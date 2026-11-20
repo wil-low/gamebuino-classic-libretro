@@ -106,6 +106,9 @@ void gbuc_options_register(retro_environment_t env)
 		LOGW("frontend rejected SET_CORE_OPTIONS; using defaults");
 }
 
+/* Returns the INDEX of the selected value in vals[] (menu order), or fallback.
+ * Callers that store a number with a different meaning than the menu index
+ * (the two "enabled/disabled" toggles) map it explicitly below. */
 static int read_str(retro_environment_t env, const char *key, const char *const *vals,
 	int nvals, int fallback)
 {
@@ -137,10 +140,15 @@ bool gbuc_options_read(retro_environment_t env)
 	struct retro_variable v;
 	int n;
 
-	gbuc_opt.audio_enabled = read_str(env, "gbuc_audio_enabled", on_off, 2, 1);
+	/* "enabled" is index 0 and "disabled" index 1: the boolean is the INVERSE of
+	 * the menu index, so map it (audio default = enabled = 1, logging default =
+	 * disabled = 0). The host preview harness (tests/hostview) caught this. */
+	n = read_str(env, "gbuc_audio_enabled", on_off, 2, 0);
+	gbuc_opt.audio_enabled = (n == 0) ? 1 : 0;
 	gbuc_opt.contrast_ramp = read_str(env, "gbuc_lcd_contrast_ramp", ramp, 3, 1);
 	gbuc_opt.rng_mode      = read_str(env, "gbuc_rng_seed", seed, 3, 0);
-	gbuc_opt.logging       = read_str(env, "gbuc_logging", on_off, 2, 0);
+	n = read_str(env, "gbuc_logging", on_off, 2, 1);
+	gbuc_opt.logging       = (n == 0) ? 1 : 0;
 
 	/* blend: off -> 1 frame (raw 1-bit), 2/3/4 frames */
 	n = read_str(env, "gbuc_lcd_gray_blend", blend, 4, 3);

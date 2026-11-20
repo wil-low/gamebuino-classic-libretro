@@ -31,8 +31,9 @@ OBJS      := $(patsubst %.c,$(OBJDIR)/%.o,$(SRCS))
 DEPS      := $(OBJS:.o=.d)
 SMOKE_C   := tests/smoke.c
 SMOKE_OBJS:= $(filter-out $(OBJDIR)/libretro.o,$(OBJS))
+HOSTVIEW_C := tests/hostview.c
 
-.PHONY: all libretro smoke audit tg5040 clean distclean
+.PHONY: all libretro smoke hostview audit tg5040 clean distclean
 
 all: $(TARGET) $(if $(wildcard $(SMOKE_C)),tests/smoke,)
 
@@ -55,6 +56,14 @@ tests/smoke: $(SMOKE_C) $(SMOKE_OBJS) | $(BUILDDIR)
 	$(CC) $(CFLAGS) -o $@ $(SMOKE_C) $(SMOKE_OBJS) $(LDLIBS)
 endif
 
+# Dev-only host preview harness: dlopen the core, render the M0 test card to PPM
+# frames, then tools/host-view.sh turns them into an MP4/GIF. NOT part of `all`
+# (the default gate surface stays host build + test loop + audits); dlopen-only,
+# it does not link the core.
+hostview: tests/hostview
+tests/hostview: $(HOSTVIEW_C) src/libretro.h | $(BUILDDIR)
+	$(CC) $(CFLAGS) -o $@ $(HOSTVIEW_C) $(LDLIBS) -ldl
+
 # §8 audits against the freshly built host object.
 # The GLIBC_2.17 symbol gate applies to the tg5040 artifact (build-tg5040.sh);
 # the host .so is audited with `host`, which reports its symbol versions.
@@ -65,7 +74,7 @@ tg5040:
 	./build-tg5040.sh tg5040
 
 clean:
-	rm -rf $(BUILDDIR) tests/smoke
+	rm -rf $(BUILDDIR) tests/smoke tests/hostview
 
 distclean: clean
 	rm -rf out tests/games

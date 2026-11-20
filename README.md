@@ -79,6 +79,25 @@ from a local Simbuino4Web checkout (`GBUC_HEX_SRC` overrides the source path) an
 they are never committed. `vendor/simbuino/` is a pinned, read-only C# reference —
 never compiled, never shipped (`tools/fetch-simbuino.sh`).
 
+### Preview on the host (dev tool, needs ffmpeg)
+
+A libretro core draws nothing by itself, so `tools/host-view.sh` plays the minarch
+role on the host: `tests/hostview.c` `dlopen()`s `build/gbuc_libretro.so`, supplies
+the environment/video/audio/input callbacks, runs frames and writes each one as a
+scaled PPM; the script encodes `out/hostview/gbuc.mp4` (+ `--gif`) and can play it
+(`--play`). It is not in `make all`, it ships in nothing, and it gates nothing.
+
+```sh
+./tools/host-view.sh                                   # 180 frames of the M0 card
+./tools/host-view.sh -n 240 -r tests/games/a2k.hex -s 8 --gif --play
+./tools/host-view.sh --opts "gbuc_logging=enabled" \
+                     --opts2 "gbuc_logging=enabled;gbuc_lcd_contrast_ramp=high" \
+                     --switch-frame 100               # proves the options pipeline
+```
+
+Printed summary: core name/version, base geometry, aspect, fps, sample rate, the
+accepted pixel format, wall fps and the audio RMS per frame.
+
 ## Core options (plan.md §6.10)
 
 minarch shows these under **Emulator → Options** (persisted in
@@ -101,3 +120,6 @@ measures tg5040 below 16 MHz of AVR emulation (plan.md §11 risk **R1**, turn #5
 See `doc/plan.md` §5 for the module map and §9 for the milestones
 (M0 packaging skeleton → M1 CPU + MVP → M2 gray/audio/EEPROM → M3 SD policy →
 M4 robustness/options → M5 release).
+
+Host-side, `tools/host-view.sh` renders the current build to an MP4 so a change can
+be eyeballed before it goes to a device.

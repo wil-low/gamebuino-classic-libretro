@@ -1,0 +1,526 @@
+/* GBUC — host preview harness (dev tool, plan.md §9 M0 hand-off aid)
+ *
+ * MIT — Gamebuino Classic (GBUC) libretro core contributors, 2026.
+ * See LICENSE, NOTICE, THIRD-PARTY.md.
+ *
+ * Not part of the core and not part of the shipped pak: it dlopens
+ * build/gbuc_libretro.so, plays the libretro role minarch plays on tg5040
+ * (environment/video/audio/input callbacks), runs N frames and writes each one
+ * as a scaled PPM so tools/host-view.sh can turn them into an MP4/GIF or feed
+ * them to ffplay. That is how the M0 test card gets eyeballed *before* the
+ * device hand-off (plan.md §9 M0 acceptance).
+ *
+ * It deliberately implements only the environment calls the core uses, so a
+ * core that starts calling something else fails loudly here instead of
+ * silently. Core options are served from a table; --opts2 switches the table at
+ * --switch-frame N, which proves the SET_CORE_OPTIONS / GET_VARIABLE /
+ * GET_VARIABLE_UPDATE path end to end.
+ *
+ * Usage: tests/hostview <core.so> <rom.hex> <frames> <out-dir> [scale] \
+ *            [--opts k=v;k=v] [--opts2 k=v;k=v] [--switch-frame N]
+ */
+#include <ctype.h>
+#include <dlfcn.h>
+#include <math.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+#include "../src/libretro.h"
+
+#define MAXOPT 8
+#define FRAMES_MAX 4096
+
+/* ------------------------------------------------------------- core handles */
+
+typedef void (*set_env_t)(retro_environment_t);
+typedef void (*set_video_t)(retro_video_refresh_t);
+typedef void (*set_audio_batch_t)(retro_audio_sample_batch_t);
+typedef void (*set_input_poll_t)(retro_input_poll_t);
+typedef void (*set_input_state_t)(retro_input_state_t);
+typedef unsigned (*api_version_t)(void);
+typedef void (*get_system_info_t)(struct retro_system_info *);
+typedef void (*get_av_info_t)(struct retro_system_av_info *);
+typedef bool (*load_game_t)(const struct retro_game_info *);
+typedef void (*unload_game_t)(void);
+typedef void (*run_t)(void);
+typedef void (*init_t)(void);
+typedef void (*deinit_t)(void);
+typedef void (*reset_t)(void);
+
+static struct {
+	set_env_t set_environment;
+	set_video_t set_video;
+	set_audio_batch_t set_audio_batch;
+	set_input_poll_t set_input_poll;
+	set_input_state_t set_input_state;
+	api_version_t api_version;
+	get_system_info_t get_system_info;
+	get_av_info_t get_av_info;
+	load_game_t load_game;
+	unload_game_t unload_game;
+	run_t run;
+	init_t init;
+	deinit_t deinit;
+	reset_t reset;
+	void *handle;
+} core;
+
+/* ------------------------------------------------------------------ state */
+
+static struct kv {
+	char key[40];
+	char val[40];
+} optab[MAXOPT];
+static int nopt;
+static int opt_dirty;
+
+static char *opts_a = (char *)"gbuc_logging=enabled";
+static char *opts_b = (char *)"gbuc_lcd_contrast_ramp=low";
+static int switch_frame = -1;
+static int stage;
+
+static enum retro_pixel_format fmt = RETRO_PIXEL_FORMAT_0RGB1555;
+static uint8_t *rgb;          /* w*h*3, RGB8 mirror of what the core drew */
+static unsigned vw, vh;
+static uint32_t pad_mask;
+static double audio_rms, audio_frames;
+static int ncore_opts;
+
+static void die(const char *msg)
+{
+	fprintf(stderr, "hostview: %s\n", msg);
+	exit(1);
+}
+
+/* ------------------------------------------------------- option table I/O */
+
+static void opt_set(const char *key, const char *val)
+{
+	int i;
+
+	for (i = 0; i < nopt; i++) {
+		if (strcmp(optab[i].key, key) == 0) {
+			snprintf(optab[i].val, sizeof(optab[i].val), "%s", val);
+			return;
+		}
+	}
+	if (nopt == MAXOPT)
+		return;
+	snprintf(optab[nopt].key, sizeof(optab[nopt].key), "%s", key);
+	snprintf(optab[nopt].val, sizeof(optab[nopt].val), "%s", val);
+	nopt++;
+}
+
+static const char *opt_get(const char *key)
+{
+	int i;
+
+	for (i = 0; i < nopt; i++)
+		if (strcmp(optab[i].key, key) == 0)
+			return optab[i].val;
+	return NULL;
+}
+
+/* Parse "k=v;k=v" into the table (frontend side of a core-options file). */
+static void opt_load(const char *spec)
+{
+	const char *p = spec;
+
+	while (p && *p) {
+		const char *eq, *end;
+		char key[40], val[40];
+		size_t n;
+
+		eq = strchr(p, '=');
+		if (!eq)
+			break;
+		end = strchr(p, ';');
+		if (!end)
+			end = p + strlen(p);
+		n = (size_t)(eq - p);
+		if (n >= sizeof(key))
+			n = sizeof(key) - 1;
+		memcpy(key, p, n);
+		key[n] = '\0';
+		n = (size_t)(end - eq - 1);
+		if (n >= sizeof(val))
+			n = sizeof(val) - 1;
+		memcpy(val, eq + 1, n);
+		val[n] = '\0';
+		{
+			char *t = key;
+			while (*t == ' ')
+				t++;
+			opt_set(t, val);
+		}
+		p = (*end == ';') ? end + 1 : NULL;
+	}
+}
+
+/* --------------------------------------------------------- libretro: env */
+
+static bool env_cb(unsigned cmd, void *data)
+{
+	switch (cmd) {
+	case RETRO_ENVIRONMENT_SET_PIXEL_FORMAT: {
+		const enum retro_pixel_format *f = data;
+		if (*f == RETRO_PIXEL_FORMAT_0RGB1555 || *f == RETRO_PIXEL_FORMAT_XRGB8888
+			|| *f == RETRO_PIXEL_FORMAT_RGB565) {
+			fmt = *f;
+			return true;
+		}
+		return false;
+	}
+	case RETRO_ENVIRONMENT_GET_LOG_INTERFACE: {
+		struct retro_log_callback *cb = data;
+		cb->log = NULL; /* we print through our own logf below */
+		return false;
+	}
+	case RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY:
+	case RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY: {
+		static const char *dir = "/tmp/gbuc-hostview";
+		const char **out = data;
+		*out = dir;
+		return true;
+	}
+	case RETRO_ENVIRONMENT_GET_INPUT_BITMASKS: {
+		bool *out = data;
+		*out = true;
+		return true;
+	}
+	case RETRO_ENVIRONMENT_GET_CORE_OPTIONS_VERSION: {
+		int *out = data;
+		*out = 2;
+		return true;
+	}
+	case RETRO_ENVIRONMENT_SET_CORE_OPTIONS: {
+		const struct retro_core_options_v2 *o = data;
+		int i;
+
+		for (i = 0; o->definitions[i].key; i++) {
+			const struct retro_core_option_v2_definition *d = &o->definitions[i];
+			int k;
+			ncore_opts++;
+			printf("  option %-24s default=%-8s values=", d->key,
+				d->default_value ? d->default_value : "?");
+			for (k = 0; k < RETRO_NUM_CORE_OPTION_VALUES_MAX && d->values[k].value; k++)
+				printf("%s%s", k ? "/" : "", d->values[k].value);
+			printf("\n");
+			if (!opt_get(d->key))
+				opt_set(d->key, d->default_value);
+		}
+		return true;
+	}
+	case RETRO_ENVIRONMENT_GET_VARIABLE: {
+		struct retro_variable *v = data;
+		const char *val = opt_get(v->key);
+		v->value = val;
+		return val != NULL;
+	}
+	case RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE: {
+		bool *out = data;
+		*out = opt_dirty != 0;
+		opt_dirty = 0;
+		return true;
+	}
+	case RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS: {
+		const struct retro_input_descriptor *d = data;
+		int i;
+		for (i = 0; d[i].description; i++)
+			printf("  input id %-3u -> \"%s\"\n", d[i].id, d[i].description);
+		return true;
+	}
+	case RETRO_ENVIRONMENT_SET_MESSAGE: {
+		const struct retro_message *m = data;
+		printf("  core message: %s\n", m->msg);
+		return true;
+	}
+	case RETRO_ENVIRONMENT_SET_SUPPORT_NO_GAME:
+		return true;
+	case RETRO_ENVIRONMENT_GET_PERF_INTERFACE:
+		return false;
+	default:
+		fprintf(stderr, "hostview: core called unimplemented env cmd %u\n", cmd);
+		return false;
+	}
+}
+
+/* ------------------------------------------------------ libretro: video etc */
+
+static void video_cb(const void *data, unsigned w, unsigned h, size_t pitch)
+{
+	unsigned x, y;
+	const uint8_t *base = data;
+
+	if (!data)
+		return;
+	if (w != vw || h != vh) {
+		free(rgb);
+		rgb = malloc((size_t)w * h * 3u);
+		if (!rgb)
+			die("out of memory");
+		vw = w;
+		vh = h;
+	}
+	for (y = 0; y < h; y++) {
+		const uint8_t *row = base + (size_t)y * pitch;
+		for (x = 0; x < w; x++) {
+			uint32_t r = 0, g = 0, b = 0;
+			if (fmt == RETRO_PIXEL_FORMAT_0RGB1555) {
+				uint32_t p = ((const uint16_t *)row)[x];
+				r = (p & 31u) << 3; g = ((p >> 5) & 31u) << 3; b = ((p >> 10) & 31u) << 3;
+			} else if (fmt == RETRO_PIXEL_FORMAT_XRGB8888) {
+				uint32_t p = ((const uint32_t *)row)[x];
+				r = (p >> 16) & 0xFFu; g = (p >> 8) & 0xFFu; b = p & 0xFFu;
+			} else { /* RGB565 */
+				uint32_t p = ((const uint16_t *)row)[x];
+				r = (p >> 11) << 3; g = ((p >> 5) & 0x3Fu) << 2; b = (p & 31u) << 3;
+			}
+			rgb[(y * w + x) * 3u + 0u] = (uint8_t)(r > 255u ? 255u : r);
+			rgb[(y * w + x) * 3u + 1u] = (uint8_t)(g > 255u ? 255u : g);
+			rgb[(y * w + x) * 3u + 2u] = (uint8_t)(b > 255u ? 255u : b);
+		}
+	}
+}
+
+static size_t audio_batch_cb(const int16_t *data, size_t frames)
+{
+	size_t i;
+	double acc = 0;
+
+	for (i = 0; i < frames; i++)
+		acc += (double)data[i] * (double)data[i];
+	audio_rms += sqrt(acc / (frames ? frames : 1));
+	audio_frames += 1.0;
+	return frames;
+}
+
+static void input_poll_cb(void)
+{
+	/* Scripted sequence so the M0 key indicators light up one at a time:
+	 * UP DOWN LEFT RIGHT A B C, 30 frames each, then release. */
+	static const unsigned order[7] = {
+		RETRO_DEVICE_ID_JOYPAD_UP, RETRO_DEVICE_ID_JOYPAD_DOWN,
+		RETRO_DEVICE_ID_JOYPAD_LEFT, RETRO_DEVICE_ID_JOYPAD_RIGHT,
+		RETRO_DEVICE_ID_JOYPAD_A, RETRO_DEVICE_ID_JOYPAD_B,
+		RETRO_DEVICE_ID_JOYPAD_X,
+	};
+	static uint32_t frame;
+	unsigned slot = (frame / 30u) % 8u;
+
+	pad_mask = (slot < 7u) ? (1u << order[slot]) : 0u;
+	frame++;
+}
+
+static int16_t input_state_cb(unsigned port, unsigned device, unsigned index, unsigned id)
+{
+	(void)port;
+	(void)device;
+	(void)index;
+	if (id == RETRO_DEVICE_ID_JOYPAD_MASK)
+		return (int16_t)pad_mask;
+	return (pad_mask & (1u << id)) ? 1 : 0;
+}
+
+/* ------------------------------------------------------------------ output */
+
+static void write_ppm(const char *path, unsigned scale)
+{
+	FILE *f = fopen(path, "wb");
+	unsigned x, y, i;
+	unsigned W = vw * scale, H = vh * scale;
+	uint8_t *line;
+
+	if (!f)
+		die("cannot open output PPM");
+	line = malloc((size_t)W * 3u);
+	if (!line)
+		die("out of memory");
+	fprintf(f, "P6\n%u %u\n255\n", W, H);
+	for (y = 0; y < vh; y++) {
+		for (x = 0; x < vw; x++) {
+			unsigned k, s;
+			const uint8_t *src = &rgb[(y * vw + x) * 3u];
+			for (s = 0; s < scale; s++)
+				for (k = 0; k < 3u; k++)
+					line[(x * scale + s) * 3u + k] = src[k];
+		}
+		for (i = 0; i < scale; i++)
+			fwrite(line, 3u, W, f);
+	}
+	free(line);
+	fclose(f);
+}
+
+static void *sym(void *handle, const char *name, bool required)
+{
+	void *p = dlsym(handle, name);
+	if (!p && required) {
+		fprintf(stderr, "hostview: core is missing export %s\n", name);
+		exit(1);
+	}
+	return p;
+}
+
+/* dlsym() returns void*; casting an object pointer to a function pointer is
+ * implementation-defined in ISO C and guaranteed by POSIX for dlsym, which is
+ * the only way to bind libretro exports. The conversion is isolated here so
+ * -Wpedantic stays on for the rest of the file. */
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wpedantic"
+
+int main(int argc, char **argv)
+{
+	const char *corepath, *rompath;
+	unsigned frames, scale = 8;
+	char outdir[400];
+	struct retro_system_info info;
+	struct retro_system_av_info av;
+	struct retro_game_info gi;
+	uint8_t *rom = NULL;
+	long romsize = 0;
+	FILE *rf;
+	size_t i;
+	double t0, t1;
+	struct timespec ts;
+
+	if (argc < 5) {
+		fprintf(stderr,
+			"usage: %s <core.so> <rom.hex> <frames> <out-dir> [scale]"
+			" [--opts k=v;k=v] [--opts2 k=v;k=v] [--switch-frame N]\n", argv[0]);
+		return 2;
+	}
+	corepath = argv[1];
+	rompath = argv[2];
+	frames = (unsigned)strtoul(argv[3], NULL, 10);
+	snprintf(outdir, sizeof(outdir), "%s", argv[4]);
+	if (argc > 5 && isdigit((unsigned char)argv[5][0]))
+		scale = (unsigned)strtoul(argv[5], NULL, 10);
+	if (scale < 1u || scale > 16u)
+		scale = 8u;
+	if (frames == 0u || frames > FRAMES_MAX)
+		frames = 120u;
+
+	for (i = 6; (size_t)i < (size_t)argc; i += 2u) {
+		if (strcmp(argv[i], "--opts") == 0 && (size_t)(i + 1) < (size_t)argc)
+			opts_a = argv[i + 1u];
+		else if (strcmp(argv[i], "--opts2") == 0 && (size_t)(i + 1) < (size_t)argc)
+			opts_b = argv[i + 1u];
+		else if (strcmp(argv[i], "--switch-frame") == 0 && (size_t)(i + 1) < (size_t)argc)
+			switch_frame = atoi(argv[i + 1u]);
+	}
+
+	rf = fopen(rompath, "rb");
+	if (!rf)
+		die("cannot open ROM");
+	fseek(rf, 0, SEEK_END);
+	romsize = ftell(rf);
+	fseek(rf, 0, SEEK_SET);
+	rom = malloc((size_t)romsize + 1u);
+	if (!rom)
+		die("out of memory");
+	if (fread(rom, 1u, (size_t)romsize, rf) != (size_t)romsize)
+		die("short read of ROM");
+	fclose(rf);
+
+	core.handle = dlopen(corepath, RTLD_NOW | RTLD_LOCAL);
+	if (!core.handle)
+		die(dlerror());
+
+	core.api_version = (api_version_t)sym(core.handle, "retro_api_version", true);
+	core.set_environment = (set_env_t)sym(core.handle, "retro_set_environment", true);
+	core.set_video = (set_video_t)sym(core.handle, "retro_set_video_refresh", true);
+	core.set_audio_batch = (set_audio_batch_t)sym(core.handle, "retro_set_audio_sample_batch", true);
+	core.set_input_poll = (set_input_poll_t)sym(core.handle, "retro_set_input_poll", true);
+	core.set_input_state = (set_input_state_t)sym(core.handle, "retro_set_input_state", true);
+	core.get_system_info = (get_system_info_t)sym(core.handle, "retro_get_system_info", true);
+	core.get_av_info = (get_av_info_t)sym(core.handle, "retro_get_system_av_info", true);
+	core.load_game = (load_game_t)sym(core.handle, "retro_load_game", true);
+	core.unload_game = (unload_game_t)sym(core.handle, "retro_unload_game", true);
+	core.init = (init_t)sym(core.handle, "retro_init", true);
+	core.deinit = (deinit_t)sym(core.handle, "retro_deinit", true);
+	core.run = (run_t)sym(core.handle, "retro_run", true);
+	core.reset = (reset_t)sym(core.handle, "retro_reset", false);
+#pragma GCC diagnostic pop
+
+	if (core.api_version() != RETRO_API_VERSION)
+		die("core API version mismatch");
+
+	printf("== hostview: %s + %s\n", corepath, rompath);
+	opt_load(opts_a);
+	core.set_environment(env_cb);
+	printf("core options seen: %d\n", ncore_opts);
+	core.set_video(video_cb);
+	core.set_audio_batch(audio_batch_cb);
+	core.set_input_poll(input_poll_cb);
+	core.set_input_state(input_state_cb);
+	core.init();
+
+	core.get_system_info(&info);
+	core.get_av_info(&av);
+	printf("core: %s %s ext=\"%s\" fullpath=%s\n", info.library_name,
+		info.library_version, info.valid_extensions,
+		info.need_fullpath ? "yes" : "no");
+	printf("av: %ux%u (max %ux%u) aspect=%.4f fps=%.3f samplerate=%.0f\n",
+		av.geometry.base_width, av.geometry.base_height,
+		av.geometry.max_width, av.geometry.max_height,
+		(double)av.geometry.aspect_ratio, av.timing.fps, av.timing.sample_rate);
+
+	memset(&gi, 0, sizeof(gi));
+	gi.path = rompath;
+	gi.data = (const char *)rom;
+	gi.size = (size_t)romsize;
+	if (!core.load_game(&gi))
+		die("retro_load_game refused the content");
+
+	{
+		char cmd[700];
+		snprintf(cmd, sizeof(cmd), "mkdir -p '%s'", outdir);
+		if (system(cmd) != 0)
+			die("cannot create output dir");
+	}
+
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	t0 = (double)ts.tv_sec + (double)ts.tv_nsec / 1e9;
+
+	for (i = 0; i < frames; i++) {
+		char path[560];
+
+		if (switch_frame >= 0 && (int)i == switch_frame && opts_b && stage == 0) {
+			stage = 1;
+			nopt = 0;
+			opt_load(opts_b);
+			opt_dirty = 1;
+			printf("== frame %u: core options switched (GET_VARIABLE_UPDATE path)\n",
+				(unsigned)i);
+		}
+		core.run();
+		if (!rgb)
+			die("core produced no video frame");
+		snprintf(path, sizeof(path), "%s/f%04u.ppm", outdir, (unsigned)i);
+		write_ppm(path, scale);
+	}
+
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	t1 = (double)ts.tv_sec + (double)ts.tv_nsec / 1e9;
+
+	printf("ran %u frames in %.3f s (%.1f fps wall, target %.0f fps)\n", frames,
+		t1 - t0, (double)frames / (t1 - t0 > 0 ? t1 - t0 : 1.0), av.timing.fps);
+	printf("audio: %.0f batches, mean RMS %.1f\n", audio_frames,
+		audio_frames > 0 ? audio_rms / audio_frames : 0.0);
+	printf("pixel format accepted: %s\n",
+		fmt == RETRO_PIXEL_FORMAT_0RGB1555 ? "0RGB1555"
+		: (fmt == RETRO_PIXEL_FORMAT_XRGB8888 ? "XRGB8888" : "RGB565"));
+	printf("frames -> %s/f0000.ppm .. f%04u.ppm (%ux%u, x%u)\n", outdir, frames - 1u,
+		vw * scale, vh * scale, scale);
+
+	core.unload_game();
+	core.deinit();
+	dlclose(core.handle);
+	free(rom);
+	free(rgb);
+	return 0;
+}
