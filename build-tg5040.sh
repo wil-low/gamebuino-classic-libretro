@@ -1,0 +1,60 @@
+#!/bin/sh
+# GBUC — cross-compile gbuc_libretro.so for tg5040 and run the plan.md §8 audits.
+#
+# MIT — Gamebuino Classic (GBUC) libretro core contributors, 2026.
+# See LICENSE, NOTICE, THIRD-PARTY.md.
+#
+# Toolchain: NextUI's own image (aarch64-nextui-linux-gnu-gcc, glibc 2.28 sysroot,
+# gcc 8.3, symbol versions <= GLIBC_2.17), so the result matches the cores NextUI
+# ships. Same shape as /home/willow/prj/nextui/zxspectrum/build-fuse-tg5040.sh.
+#
+# Usage: ./build-tg5040.sh [tg5040] [--no-audit]
+# Image pulls are slow: run it in the background and poll the log, e.g.
+#   nohup ./build-tg5040.sh tg5040 > /tmp/gbuc-build.log 2>&1 &
+set -e
+
+PLATFORM="${1:-tg5040}"
+AUDIT=1
+for a in "$@"; do [ "$a" = "--no-audit" ] && AUDIT=0; done
+[ "$PLATFORM" = tg5040 ] || { echo "v1 ships tg5040 only (plan.md §1)" >&2; exit 1; }
+
+IMAGE="ghcr.io/loveretro/tg5040-toolchain:latest"
+HERE="$(cd "$(dirname "$0")" && pwd)"
+OUT="$HERE/build/cross/$PLATFORM"
+SO="$OUT/gbuc_libretro.so"
+
+mkdir -p "$OUT"
+
+echo "== docker: $IMAGE"
+docker image inspect "$IMAGE" >/dev/null 2>&1 \
+	|| echo "   image not local; docker pulls it (~2.4 GB)"
+
+# Repo mounted at /src/gbuc; the Makefile writes build/cross/$PLATFORM/.
+docker run --rm \
+	-e HUID="$(id -u)" -e HGID="$(id -g)" \
+	-v "$HERE":/src/gbuc -w /src/gbuc "$IMAGE" /bin/bash -lc "
+	set -e
+	make -j\$(nproc) \
+		BUILDDIR=build/cross/$PLATFORM \
+		CC=aarch64-nextui-linux-gnu-gcc \
+		EXTRA_CFLAGS='-march=armv8-a+crc -mtune=cortex-a53 -fno-plt -fomit-frame-pointer' \
+		LDFLAGS='-shared -Wl,--no-undefined -Wl,-O1 -static-libgcc' \
+		libretro
+	aarch64-nextui-linux-gnu-strip /src/gbuc/build/cross/$PLATFORM/gbuc_libretro.so
+	aarch64-nextui-linux-gnu-gcc --version | head -1
+	chown -R \$HUID:\$HGID /src/gbuc/build
+"
+
+[ -f "$SO" ] || { echo "FAIL: cross build produced no $SO" >&2; exit 1; }
+
+echo
+echo "== built: $SO"
+ls -l "$SO"
+
+if [ "$AUDIT" = 1 ]; then
+	echo
+	"$HERE/tools/audit-so.sh" "$SO" 2.17
+fi
+
+echo
+echo "next: ./make-pakz.sh tg5040   (uses build/cross/$PLATFORM/gbuc_libretro.so)"

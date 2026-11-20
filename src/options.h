@@ -1,0 +1,41 @@
+/* GBUC — core options (plan.md §6.10, turns #28/#38/#51)
+ *
+ * MIT — Gamebuino Classic (GBUC) libretro core contributors, 2026.
+ * See LICENSE, NOTICE, THIRD-PARTY.md.
+ *
+ * The menu is exactly the §6.10 table: audio enable + volume, LCD gray blend,
+ * LCD contrast ramp, RNG seed, debug logging. Frameskip is not offered, and
+ * gbuc_cpu_speed / gbuc_turbo appear ONLY if the M1 aarch64 perf spike records a
+ * tg5040 number below 16 MHz AVR (turn #51, risk R1).
+ */
+#ifndef GBUC_OPTIONS_H
+#define GBUC_OPTIONS_H
+
+#include <stdbool.h>
+#include "libretro.h"
+
+typedef struct {
+	int audio_enabled;     /* gbuc_audio_enabled            1 = on   */
+	int audio_volume;      /* gbuc_audio_volume             0..100   */
+	int gray_blend;        /* gbuc_lcd_gray_blend           1..4     */
+	int contrast_ramp;     /* gbuc_lcd_contrast_ramp        0/1/2    */
+	int rng_mode;          /* gbuc_rng_seed                 0/1/2    */
+	int logging;           /* gbuc_logging                  1 = on   */
+} gbuc_options;
+
+extern gbuc_options gbuc_opt;
+
+/* Menu defaults from plan.md §6.10; applied before the frontend is asked. */
+void gbuc_options_set_defaults(void);
+
+/* Register the §6.10 menu with the frontend (RETRO_ENVIRONMENT_SET_CORE_OPTIONS). */
+void gbuc_options_register(retro_environment_t env);
+
+/* Pull every option value back out of the frontend (GET_VARIABLE).
+ * Returns true if anything changed since the previous call. */
+bool gbuc_options_read(retro_environment_t env);
+
+/* White pixel level, 0..31 per channel, from the contrast ramp option. */
+int gbuc_options_white_level(void);
+
+#endif /* GBUC_OPTIONS_H */

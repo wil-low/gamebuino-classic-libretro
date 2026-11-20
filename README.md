@@ -1,0 +1,103 @@
+# Gamebuino Classic (GBUC) — NextUI emulator pak
+
+`gbuc_libretro.so`: a libretro core (C11, libc + libm only) that runs Gamebuino
+Classic game images (`.hex`) on NextUI tg5040 (Trimui Smart Pro / Trimui Brick),
+shipped as `nextui.gbuc.tg5040.pakz`.
+
+Spec: [`doc/plan.md`](doc/plan.md) · interview record: [`doc/GRILL-ME.md`](doc/GRILL-ME.md)
+· progress ledger: `progress.txt` (not committed)
+
+**Current status: M0 — packaging skeleton.** The core draws a fixed 84x48 test
+card, reports the §6.10 core-options menu, polls input and emits silent audio.
+No ATmega emulation yet: the Intel HEX loader and the CPU land with M1.
+
+| | |
+|---|---|
+| Console | Gamebuino Classic (ATmega328P @ 16 MHz, Nokia 5110 / PCD8544 84x48) |
+| Core name / tag | `gbuc` / `GBUC` |
+| Content | `.hex` (Intel HEX), loaded at flash `0x0000`, no bootloader |
+| Screen | 84x48, 7:4, square pixels, no border, 60 fps |
+| Audio | mono 44.1 kHz |
+| Licence | MIT, derived from [Simbuino](https://github.com/Myndale/Simbuino) (MIT) — see [`NOTICE`](NOTICE), [`THIRD-PARTY.md`](THIRD-PARTY.md) |
+
+## Install
+
+<!-- BEGIN INSTALL -->
+### Install (NextUI tg5040 — Trimui Smart Pro / Trimui Brick)
+
+1. Copy `nextui.gbuc.tg5040.pakz` to the **root** of the SD card (not into a folder).
+2. Reboot the device. NextUI's boot script unzips every `*.pakz` on the SD root,
+   writes its log to `.userdata/tg5040/logs/GBUC.txt`, and deletes the archive.
+3. Games appear under `Games → tg5040 → Gamebuino Classic (GBUC)`.
+   Put your own `.hex` files in `Roms/Gamebuino Classic (GBUC)/` on the SD card.
+4. Exit a game with the **Menu** button (NextUI handles the exit; the core adds
+   nothing, plan.md §3 turn #18).
+
+**Manual install (faster iteration):** copy `Emus/tg5040/GBUC.pak/` and
+`Roms/Gamebuino Classic (GBUC)/` straight onto the SD card root and restart
+NextUI — no reboot round-trip.
+
+**Uninstall:** delete
+
+```
+/mnt/SDCARD/Emus/tg5040/GBUC.pak
+/mnt/SDCARD/Roms/Gamebuino Classic (GBUC)
+/mnt/SDCARD/.userdata/tg5040/GBUC-gbuc
+/mnt/SDCARD/.userdata/tg5040/GBUC
+```
+
+### v1 caveats (verbatim, plan.md §1/§7)
+
+- **No SD card emulation (read *and* write).** A game that drives the card-select
+  pin (PB2) freezes with an on-screen notice; press Menu to return.
+- No battery/ADC telemetry, no I2C/TWI, no USART, no backlight control
+  (brightness is NextUI's).
+- tg5040 only: no tg5050 / h700 builds.
+- No `.media` box art, no overlays, no shader presets, no Pak Store submission.
+- Savestates are refused across games (the state header carries the ROM CRC/size).
+- **No Start and no Select** — the Gamebuino has 7 switches: 4-way + A + B + C.
+  A→A, B→B, C→X (`default.cfg` binds them explicitly).
+<!-- END INSTALL -->
+
+## Building
+
+```sh
+make -j$(nproc)          # host: build/gbuc_libretro.so (+ tests/smoke when present)
+./tests/run-tests.sh     # corpus + purity + frame hashes (plan.md §10)
+./tools/audit-so.sh build/gbuc_libretro.so
+./build-tg5040.sh        # cross: build/cross/tg5040/gbuc_libretro.so + §8 audits
+./make-pakz.sh           # out/nextui.gbuc.tg5040.pakz
+```
+
+Cross builds use NextUI's toolchain image
+`ghcr.io/loveretro/tg5040-toolchain:latest` (aarch64, glibc 2.28 sysroot, gcc 8.3).
+Build gates (plan.md §8, enforced by `tools/audit-so.sh`): DT_NEEDED is libc/libm
+only; highest `GLIBC_*` symbol ≤ 2.17; ≥ 20 exported `retro_` functions.
+
+The `.hex` test games are third-party binaries: `tests/run-tests.sh` copies them
+from a local Simbuino4Web checkout (`GBUC_HEX_SRC` overrides the source path) and
+they are never committed. `vendor/simbuino/` is a pinned, read-only C# reference —
+never compiled, never shipped (`tools/fetch-simbuino.sh`).
+
+## Core options (plan.md §6.10)
+
+minarch shows these under **Emulator → Options** (persisted in
+`.userdata/tg5040/GBUC-gbuc/minarch.cfg`):
+
+| Option | Values | Default |
+|---|---|---|
+| `gbuc_audio_enabled` | enabled / disabled | enabled |
+| `gbuc_audio_volume` | 0…100 (steps of 5) | 80 |
+| `gbuc_lcd_gray_blend` | off / 2 / 3 / 4 | 3 |
+| `gbuc_lcd_contrast_ramp` | low / normal / high | normal |
+| `gbuc_rng_seed` | fixed / random / per-game | fixed |
+| `gbuc_logging` | enabled / disabled | disabled |
+
+No frameskip. No CPU % / turbo: those appear **only** if the M1 aarch64 perf spike
+measures tg5040 below 16 MHz of AVR emulation (plan.md §11 risk **R1**, turn #51).
+
+## Source layout
+
+See `doc/plan.md` §5 for the module map and §9 for the milestones
+(M0 packaging skeleton → M1 CPU + MVP → M2 gray/audio/EEPROM → M3 SD policy →
+M4 robustness/options → M5 release).

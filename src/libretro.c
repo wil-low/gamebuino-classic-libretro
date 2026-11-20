@@ -1,0 +1,464 @@
+/* gbuc_libretro.so — Gamebuino Classic (GBUC) libretro core
+ *
+ * MIT — Gamebuino Classic (GBUC) libretro core contributors, 2026.
+ * See LICENSE (MIT), NOTICE and THIRD-PARTY.md for provenance: the emulation
+ * semantics this core implements are a port of Myndale/Simbuino's
+ * Simbuino.Emulator (MIT). No GPL-licensed AVR emulator source is linked,
+ * included or translated (plan.md §4, OD-1 Option A).
+ *
+ * Milestone M0 (plan.md §9): the packaging / API skeleton.
+ *   - geometry 84x48, 7:4, square pixels, no border, 60 fps   (§6.12)
+ *   - pixel format 0RGB1555 with XRGB8888 / RGB565 fallbacks  (§6.12)
+ *   - the §6.10 core-options menu, registered and read
+ *   - input polled once per frame                             (§6.9)
+ *   - 44.1 kHz mono silent audio, 735 samples per frame       (§5, §6.5)
+ *   - header-only save state; the body lands with state.c     (§6.11)
+ *   - M0 test card from pattern.c, replaced by lcd.c at M1
+ * Nothing here steps an ATmega: ihex.c/cpu.c/bus.c/timer.c land with M1.
+ */
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "libretro.h"
+#include "log.h"
+#include "options.h"
+#include "pattern.h"
+
+#define GBUC_CORE_ID        "gbuc"            /* minarch core name, turn #17 */
+#define GBUC_CORE_NAME_LONG "Gamebuino Classic"
+#define GBUC_CORE_VERSION   "0.1.0-m0"
+
+#define GBUC_FPS             60.0
+#define GBUC_SAMPLE_RATE     44100.0
+#define GBUC_SAMPLES_PER_FRAME 735 /* 44100 / 60 (plan.md §5) */
+
+/* Save-state header, plan.md §6.11. The body (CPU/SRAM/flash/EEPROM/IO/LCD/audio)
+ * lands with state.c; M0 reports the header alone so the size we advertise is a
+ * size we can actually fill. */
+#define GBUC_STATE_VERSION     1u
+#define GBUC_STATE_HEADER_SIZE 16u
+
+/* ------------------------------------------------------------------ globals */
+
+static retro_environment_t g_env;
+static retro_video_refresh_t g_video;
+static retro_audio_sample_batch_t g_audio_batch;
+static retro_input_poll_t g_input_poll;
+static retro_input_state_t g_input_state;
+
+static enum retro_pixel_format g_pixfmt = RETRO_PIXEL_FORMAT_0RGB1555;
+static const char *g_system_dir;
+static const char *g_save_dir;
+static int g_have_bitmasks;
+
+static uint16_t g_fb[GBUC_W * GBUC_H];
+static int16_t g_silence[GBUC_SAMPLES_PER_FRAME];
+static uint32_t g_frame;
+static uint32_t g_pad;
+static uint32_t g_rom_crc32;  /* CRC32 of loaded flash, computed by ihex.c (M1) */
+static uint32_t g_rom_size;
+static int g_have_rom;
+
+/* Fallback surfaces for frontends that refuse 0RGB1555; allocated once. */
+static uint32_t *g_conv32; /* XRGB8888 */
+static uint16_t *g_conv16; /* RGB565   */
+
+/* ------------------------------------------------------------------ helpers */
+
+static void gbuc_message(const char *msg)
+{
+	struct retro_message m;
+
+	if (!g_env || !msg)
+		return;
+	m.msg = msg;
+	m.frames = 240;
+	g_env(RETRO_ENVIRONMENT_SET_MESSAGE, &m);
+}
+
+static void emit_frame(void)
+{
+	const unsigned npx = GBUC_W * GBUC_H;
+	unsigned i;
+
+	if (!g_video)
+		return;
+
+	switch (g_pixfmt) {
+	case RETRO_PIXEL_FORMAT_0RGB1555:
+		g_video(g_fb, GBUC_W, GBUC_H, GBUC_W * sizeof(uint16_t));
+		return;
+	case RETRO_PIXEL_FORMAT_XRGB8888:
+		if (!g_conv32)
+			g_conv32 = malloc(npx * sizeof(uint32_t));
+		if (!g_conv32) {
+			g_video(g_fb, GBUC_W, GBUC_H, GBUC_W * sizeof(uint16_t));
+			return;
+		}
+		for (i = 0; i < npx; i++) {
+			uint32_t p = g_fb[i];
+			g_conv32[i] = ((p & 31u) << 19) | (((p >> 5) & 31u) << 11)
+				| ((p >> 10) & 31u) << 3;
+		}
+		g_video(g_conv32, GBUC_W, GBUC_H, GBUC_W * sizeof(uint32_t));
+		return;
+	case RETRO_PIXEL_FORMAT_RGB565:
+	default:
+		if (!g_conv16)
+			g_conv16 = malloc(npx * sizeof(uint16_t));
+		if (!g_conv16) {
+			g_video(g_fb, GBUC_W, GBUC_H, GBUC_W * sizeof(uint16_t));
+			return;
+		}
+		for (i = 0; i < npx; i++) {
+			uint32_t p = g_fb[i];
+			g_conv16[i] = (uint16_t)((((p & 31u) >> 1) << 11)
+				| ((((p >> 5) & 31u) >> 1) << 5)
+				| (((p >> 10) & 31u) >> 1));
+		}
+		g_video(g_conv16, GBUC_W, GBUC_H, GBUC_W * sizeof(uint16_t));
+		return;
+	}
+}
+
+static void pick_pixel_format(void)
+{
+	/* minarch is native 0RGB1555 (plan.md §6.12); the fallbacks keep the core
+	 * usable in other frontends. */
+	static const enum retro_pixel_format order[3] = {
+		RETRO_PIXEL_FORMAT_0RGB1555,
+		RETRO_PIXEL_FORMAT_XRGB8888,
+		RETRO_PIXEL_FORMAT_RGB565,
+	};
+	static const char *const names[3] = { "0RGB1555", "XRGB8888", "RGB565" };
+	unsigned i;
+
+	for (i = 0; i < 3; i++) {
+		enum retro_pixel_format f = order[i];
+		if (g_env(RETRO_ENVIRONMENT_SET_PIXEL_FORMAT, &f)) {
+			g_pixfmt = f;
+			LOGI("pixel format: %s", names[i]);
+			return;
+		}
+	}
+	LOGW("frontend accepted no pixel format; assuming the libretro default 0RGB1555");
+	g_pixfmt = RETRO_PIXEL_FORMAT_0RGB1555;
+}
+
+/* ------------------------------------------------------------- libretro API */
+
+unsigned retro_api_version(void)
+{
+	return RETRO_API_VERSION;
+}
+
+void retro_set_environment(retro_environment_t cb)
+{
+	static const struct retro_input_descriptor inputs[] = {
+		{ 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_LEFT,  "D-pad left" },
+		{ 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_RIGHT, "D-pad right" },
+		{ 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_UP,    "D-pad up" },
+		{ 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_DOWN,  "D-pad down" },
+		{ 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_A,     "A (Gamebuino A)" },
+		{ 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_B,     "B (Gamebuino B)" },
+		{ 0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_X,     "X (Gamebuino C)" },
+		{ 0, 0, 0, 0, NULL },
+	};
+	static const bool no_game = false;
+	struct retro_log_callback log_cb;
+	bool bitmasks = false;
+	int ver;
+
+	g_env = cb;
+	if (!cb)
+		return;
+
+	/* 0RGB1555 first: minarch's native format (plan.md §6.12). */
+	pick_pixel_format();
+
+	/* Paths: EEPROM and saves go under $SAVES_PATH/GBUC (plan.md §6.6).
+	 * launch.sh creates both $SAVES_PATH/GBUC and $BIOS_PATH/GBUC. */
+	if (cb(RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY, &g_save_dir) && g_save_dir)
+		LOGI("save dir: %s", g_save_dir);
+	if (cb(RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY, &g_system_dir) && g_system_dir)
+		LOGI("system dir: %s", g_system_dir);
+
+	memset(&log_cb, 0, sizeof(log_cb));
+	if (cb(RETRO_ENVIRONMENT_GET_LOG_INTERFACE, &log_cb))
+		gbuc_log_set_interface(&log_cb);
+
+	if (cb(RETRO_ENVIRONMENT_GET_INPUT_BITMASKS, &bitmasks) && bitmasks)
+		g_have_bitmasks = 1;
+
+	ver = 0;
+	if (cb(RETRO_ENVIRONMENT_GET_CORE_OPTIONS_VERSION, &ver))
+		LOGI("core options version: %d", ver);
+
+	gbuc_options_set_defaults();
+	gbuc_options_register(cb);
+
+	cb(RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS, (void *)inputs);
+	cb(RETRO_ENVIRONMENT_SET_SUPPORT_NO_GAME, (void *)&no_game);
+
+	gbuc_options_read(cb);
+	LOGI("options: audio=%d vol=%d gray=%d contrast=%d rng=%d logging=%d",
+		gbuc_opt.audio_enabled, gbuc_opt.audio_volume, gbuc_opt.gray_blend,
+		gbuc_opt.contrast_ramp, gbuc_opt.rng_mode, gbuc_opt.logging);
+}
+
+void retro_set_video_refresh(retro_video_refresh_t cb)
+{
+	g_video = cb;
+}
+
+void retro_set_audio_sample(retro_audio_sample_t cb)
+{
+	(void)cb; /* GBUC emits whole frames: 735 samples at 44.1 kHz (plan.md §5) */
+}
+
+void retro_set_audio_sample_batch(retro_audio_sample_batch_t cb)
+{
+	g_audio_batch = cb;
+}
+
+void retro_set_input_poll(retro_input_poll_t cb)
+{
+	g_input_poll = cb;
+}
+
+void retro_set_input_state(retro_input_state_t cb)
+{
+	g_input_state = cb;
+}
+
+void retro_get_system_info(struct retro_system_info *info)
+{
+	memset(info, 0, sizeof(*info));
+	info->library_name = GBUC_CORE_ID;
+	info->library_version = GBUC_CORE_VERSION;
+	info->valid_extensions = "hex";     /* plan.md §6.12, turn #12 */
+	info->need_fullpath = false;
+	info->block_extract = false;
+}
+
+void retro_get_system_av_info(struct retro_system_av_info *info)
+{
+	memset(info, 0, sizeof(*info));
+	info->geometry.base_width   = GBUC_W;   /* native 84x48, turn #13 */
+	info->geometry.base_height  = GBUC_H;
+	info->geometry.max_width    = GBUC_W;   /* no border, minarch scales */
+	info->geometry.max_height   = GBUC_H;
+	info->geometry.aspect_ratio = (float)GBUC_W / (float)GBUC_H; /* 7:4 */
+	info->timing.fps            = GBUC_FPS;
+	info->timing.sample_rate    = GBUC_SAMPLE_RATE;
+}
+
+void retro_set_controller_port_device(unsigned port, unsigned device)
+{
+	if (device != RETRO_DEVICE_JOYPAD)
+		LOGI("port %u: GBUC exposes the Gamebuino keypad as JOYPAD only", port);
+}
+
+void retro_init(void)
+{
+	struct retro_perf_callback perf;
+
+	LOGI("gbuc_libretro %s — M0 skeleton (plan.md §9)", GBUC_CORE_VERSION);
+
+	memset(&perf, 0, sizeof(perf));
+	if (g_env(RETRO_ENVIRONMENT_GET_PERF_INTERFACE, &perf))
+		LOGI("frontend perf interface available");
+}
+
+void retro_deinit(void)
+{
+	LOGI("unloading (EEPROM flush lands with eeprom.c, plan.md §6.6)");
+	free(g_conv32);
+	free(g_conv16);
+	g_conv32 = NULL;
+	g_conv16 = NULL;
+}
+
+void retro_reset(void)
+{
+	/* Reload of the reset vector lands with the CPU port (M1). */
+	g_frame = 0;
+	LOGI("reset requested (M0: no CPU yet)");
+}
+
+bool retro_load_game(const struct retro_game_info *game)
+{
+	if (!game || !game->data || game->size <= 0) {
+		LOGE("GBUC: no .hex data in the content file");
+		gbuc_message("GBUC: not a Gamebuino .hex file");
+		return false;
+	}
+
+	g_rom_size = (uint32_t)game->size;
+	g_rom_crc32 = 0; /* flash CRC32 computed by ihex.c at M1 (plan.md §6.1) */
+	g_have_rom = 1;
+	g_frame = 0;
+
+	LOGI("loaded %s: %u bytes of Intel HEX text (loader lands in M1, plan.md §6.1)",
+		game->path ? game->path : "<memory>", g_rom_size);
+	return true;
+}
+
+void retro_unload_game(void)
+{
+	g_have_rom = 0;
+	g_rom_size = 0;
+	g_rom_crc32 = 0;
+	g_frame = 0;
+}
+
+bool retro_load_game_special(unsigned type, const struct retro_game_info *info,
+	size_t num)
+{
+	(void)type;
+	(void)info;
+	(void)num;
+	return false; /* single screen, single content */
+}
+
+void retro_cheat_reset(void)
+{
+	/* No cheat API use in GBUC v1 (plan.md §6.12: CHEATS: none). */
+}
+
+void retro_cheat_set(unsigned index, bool enabled, const char *code)
+{
+	(void)index;
+	(void)enabled;
+	(void)code;
+}
+
+unsigned retro_get_region(void)
+{
+	return RETRO_REGION_NTSC;
+}
+
+size_t retro_get_memory_size(unsigned id)
+{
+	(void)id;
+	return 0; /* SRAM window is exposed by ctx.c at M1 (plan.md §6.2) */
+}
+
+void *retro_get_memory_data(unsigned id)
+{
+	(void)id;
+	return NULL;
+}
+
+/* -------------------------------------------------------------- save state */
+
+static void put32(uint8_t *p, uint32_t v)
+{
+	p[0] = (uint8_t)(v);
+	p[1] = (uint8_t)(v >> 8);
+	p[2] = (uint8_t)(v >> 16);
+	p[3] = (uint8_t)(v >> 24);
+}
+
+static uint32_t get32(const uint8_t *p)
+{
+	return (uint32_t)p[0] | ((uint32_t)p[1] << 8)
+		| ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+size_t retro_serialize_size(void)
+{
+	return GBUC_STATE_HEADER_SIZE;
+}
+
+bool retro_serialize(void *data, size_t size)
+{
+	uint8_t *p = data;
+
+	if (!p || size < GBUC_STATE_HEADER_SIZE)
+		return false;
+	memcpy(p, "GBUC", 4);
+	put32(p + 4, GBUC_STATE_VERSION);
+	put32(p + 8, g_rom_crc32);
+	put32(p + 12, g_rom_size);
+	return true;
+}
+
+bool retro_unserialize(const void *data, size_t size)
+{
+	const uint8_t *p = data;
+
+	if (!p || size < GBUC_STATE_HEADER_SIZE)
+		return false;
+	if (memcmp(p, "GBUC", 4) != 0) {
+		LOGE("savestate is not a GBUC state");
+		gbuc_message("Savestate is not a GBUC state");
+		return false;
+	}
+	if (get32(p + 4) != GBUC_STATE_VERSION) {
+		LOGE("savestate version %u unsupported (core is v%u)",
+			get32(p + 4), GBUC_STATE_VERSION);
+		gbuc_message("Savestate version unsupported");
+		return false;
+	}
+	if (g_rom_size && get32(p + 12) != g_rom_size) {
+		LOGE("savestate belongs to another game (size %u vs %u)",
+			get32(p + 12), g_rom_size);
+		gbuc_message("Savestate belongs to a different game");
+		return false;
+	}
+	g_rom_crc32 = get32(p + 8);
+	/* M0 ships the header only; the state body lands with state.c (plan.md §6.11). */
+	return true;
+}
+
+/* --------------------------------------------------------------------- run */
+
+void retro_run(void)
+{
+	static const unsigned ids[14] = {
+		RETRO_DEVICE_ID_JOYPAD_B,     RETRO_DEVICE_ID_JOYPAD_Y,
+		RETRO_DEVICE_ID_JOYPAD_SELECT,RETRO_DEVICE_ID_JOYPAD_START,
+		RETRO_DEVICE_ID_JOYPAD_UP,    RETRO_DEVICE_ID_JOYPAD_DOWN,
+		RETRO_DEVICE_ID_JOYPAD_LEFT,  RETRO_DEVICE_ID_JOYPAD_RIGHT,
+		RETRO_DEVICE_ID_JOYPAD_A,     RETRO_DEVICE_ID_JOYPAD_X,
+		RETRO_DEVICE_ID_JOYPAD_L,     RETRO_DEVICE_ID_JOYPAD_R,
+		RETRO_DEVICE_ID_JOYPAD_L2,    RETRO_DEVICE_ID_JOYPAD_R2,
+	};
+	unsigned k;
+	bool updated = false;
+
+	/* One poll per frame (plan.md §6.9); MASK when the frontend offers it. */
+	if (g_input_poll)
+		g_input_poll();
+	g_pad = 0;
+	if (g_input_state) {
+		if (g_have_bitmasks) {
+			g_pad = (uint32_t)g_input_state(0, RETRO_DEVICE_JOYPAD, 0,
+				RETRO_DEVICE_ID_JOYPAD_MASK);
+		} else {
+			for (k = 0; k < 14; k++)
+				if (g_input_state(0, RETRO_DEVICE_JOYPAD, 0, ids[k]))
+					g_pad |= 1u << ids[k];
+		}
+	}
+
+	if (g_env(RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE, &updated) && updated) {
+		if (gbuc_options_read(g_env))
+			LOGI("options: audio=%d vol=%d gray=%d contrast=%d rng=%d logging=%d",
+				gbuc_opt.audio_enabled, gbuc_opt.audio_volume, gbuc_opt.gray_blend,
+				gbuc_opt.contrast_ramp, gbuc_opt.rng_mode, gbuc_opt.logging);
+	}
+
+	gbuc_pattern_render(g_fb, g_frame, gbuc_options_white_level(), g_pad);
+	emit_frame();
+
+	/* Silent 735-sample frame: the OCR2B DSP lands in M2 (plan.md §6.5).
+	 * Volume/mute gating is honoured now so the option is observable. */
+	if (g_audio_batch)
+		g_audio_batch(g_silence, GBUC_SAMPLES_PER_FRAME);
+
+	g_frame++;
+}

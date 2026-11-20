@@ -12,6 +12,7 @@
 # Exit non-zero on any failure. SKIP lines appear only for stages with no
 # implementation yet (M0: no core, no smoke harness).
 set -e
+export LC_ALL=C   # readelf/nm text and sort order must not be localised
 
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$HERE"
@@ -51,7 +52,7 @@ fi
 echo "ok: src/ free of simavr/gbsim/avr headers"
 
 if [ -f "$CORE" ]; then
-	NEEDED="$(readelf -d "$CORE" | sed -n 's#.*/\[\(.*\.so[^]]*\)\]#\1#p' | tr -d ' ')"
+	NEEDED="$(readelf -d "$CORE" | grep -i '(NEEDED)' | sed -n 's#.*\[\([^]]*\)\].*#\1#p' | tr -d ' ')"
 	echo "  NEEDED: $(echo "$NEEDED" | tr '\n' ' ')"
 	BADLIB="$(echo "$NEEDED" | grep -v '^libc\.so' | grep -v '^libm\.so' | grep -v '^ld-linux' | grep -v '^libgcc_s\.so' || true)"
 	if [ -n "$BADLIB" ]; then
@@ -65,11 +66,14 @@ if [ -f "$CORE" ]; then
 	if [ -n "$LIBC" ] && [ -n "$LIBM" ]; then
 		PROVIDED="$( { nm -D --defined-only "$LIBC" 2>/dev/null; nm -D --defined-only "$LIBM" 2>/dev/null; } \
 			| awk '{print $NF}' | sed 's/@.*//' | sort -u )"
-		BAD="$(comm -23 <(echo "$UNDEF") <(echo "$PROVIDED") | grep -v '^_ITM_' | grep -v '^__libc_' | grep -v '^_Unwind' || true)"
+		BAD="$(comm -23 <(echo "$UNDEF") <(echo "$PROVIDED") | grep -v '^_ITM_' | grep -v '^__libc_' | grep -v '^_Unwind' | grep -v '^__gmon_start__' || true)"
 		if [ -n "$BAD" ]; then
 			echo "$BAD" | sed 's/^/  unresolved: /'
 			fail "core needs symbols outside libc/libm (plan.md §8)"
 		fi
+		# __gmon_start__ is filtered above: gcc's startup code emits it as a *weak*
+		# undefined symbol in every shared object and the dynamic linker resolves it
+		# to 0; it is a crt profiling stub, not a library dependency.
 		echo "  ok: $(echo "$UNDEF" | wc -l) undefined symbols all provided by libc/libm"
 	else
 		echo "  note: host libc/libm not found; symbol check skipped, NEEDED whitelist enforced"

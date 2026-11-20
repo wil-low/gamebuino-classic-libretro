@@ -1,0 +1,73 @@
+# GBUC — Gamebuino Classic (GBUC) libretro core
+#
+# MIT — Gamebuino Classic (GBUC) libretro core contributors, 2026.
+# See LICENSE, NOTICE, THIRD-PARTY.md.
+#
+# plan.md §8 build contract:
+#   host:  make -j$(nproc)            -> build/gbuc_libretro.so (+ tests/smoke when it exists)
+#   cross: ./build-tg5040.sh          -> build/cross/tg5040/gbuc_libretro.so + §8 audits
+#   gates: -Wall -Wextra with zero warnings; libc+libm only; no GPL code (§4)
+#
+# Flags: CFLAGS/CC/LDFLAGS use ?= so a command line can override them; pass extra
+# flags through EXTRA_CFLAGS so the warning set survives an override.
+
+NAME      := gbuc
+TAG       := GBUC
+BUILDDIR  ?= build
+OBJDIR    := $(BUILDDIR)/obj
+TARGET    := $(BUILDDIR)/$(NAME)_libretro.so
+
+CC        ?= cc
+STD       ?= -std=c11
+WARN      ?= -Wall -Wextra -Wpedantic -Wshadow -Wstrict-prototypes -Wmissing-prototypes \
+            -Wnested-externs -Wcast-align -Wpointer-arith -Wwrite-strings
+CFLAGS    ?= -O2 -g $(STD) $(WARN) -D_GNU_SOURCE -fPIC -MMD -MP
+CFLAGS    += $(EXTRA_CFLAGS)
+LDFLAGS   ?= -shared -Wl,-O1
+LDLIBS    ?= -lm
+
+SRCS      := $(notdir $(wildcard src/*.c))
+OBJS      := $(patsubst %.c,$(OBJDIR)/%.o,$(SRCS))
+DEPS      := $(OBJS:.o=.d)
+SMOKE_C   := tests/smoke.c
+SMOKE_OBJS:= $(filter-out $(OBJDIR)/libretro.o,$(OBJS))
+
+.PHONY: all libretro smoke audit tg5040 clean distclean
+
+all: $(TARGET) $(if $(wildcard $(SMOKE_C)),tests/smoke,)
+
+# name used by the plan.md §8 cross-build snippet
+libretro: $(TARGET)
+
+$(TARGET): $(OBJS) | $(BUILDDIR)
+	$(CC) $(OBJS) $(LDFLAGS) $(LDLIBS) -o $@
+
+$(OBJDIR)/%.o: src/%.c | $(OBJDIR)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(BUILDDIR) $(OBJDIR):
+	mkdir -p $@
+
+# Headless harness (plan.md §10.1). Built only once tests/smoke.c exists (M1).
+ifneq ($(wildcard $(SMOKE_C)),)
+all: tests/smoke
+tests/smoke: $(SMOKE_C) $(SMOKE_OBJS) | $(BUILDDIR)
+	$(CC) $(CFLAGS) -o $@ $(SMOKE_C) $(SMOKE_OBJS) $(LDLIBS)
+endif
+
+# §8 audits against the freshly built host object.
+# The GLIBC_2.17 symbol gate applies to the tg5040 artifact (build-tg5040.sh);
+# the host .so is audited with `host`, which reports its symbol versions.
+audit: $(TARGET)
+	./tools/audit-so.sh $(TARGET) host
+
+tg5040:
+	./build-tg5040.sh tg5040
+
+clean:
+	rm -rf $(BUILDDIR) tests/smoke
+
+distclean: clean
+	rm -rf out tests/games
+
+-include $(DEPS)

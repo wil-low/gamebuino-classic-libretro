@@ -49,13 +49,25 @@ watchdog/sleep/power management, no external interrupts, no I2C, minimal `spm`, 
 | `HelperExtensions.cs`, `HiPerfTimer.cs` | *not ported* (WPF/host-side helpers; timing comes from minarch) | §5, §6.12 | n/a |
 | `Simbuino.UI/*`, `Simbuino.Hardware/*`, `AvalonDockMVVM/*`, `MvvmDialogs/*` | *not ported* (GUI shell only) | — | n/a |
 
-`src/libretro.c`, `src/options.c`, `src/log.c` are ours (libretro API + NextUI conventions),
-not derived from Simbuino.
+`src/libretro.c`, `src/options.c`, `src/log.c`, `src/pattern.c` (M0 test card) are ours
+(libretro API + NextUI conventions), not derived from Simbuino.
 
 `src/` modules carry a MIT derived-work header naming Simbuino as upstream where the row
 above is `ported`; when a module is added, this table gains its row in the same commit.
 
-## 2. Executable golden reference (MIT)
+## 2. libretro API header (MIT)
+
+| | |
+|---|---|
+| File | `src/libretro.h` — the libretro API header, copied **verbatim** |
+| Project | The RetroArch team's `libretro.h` (v1 API), from `libretro/fuse-libretro` `src/libretro.h` |
+| Copyright | Copyright (C) 2010-2024 The RetroArch team |
+| Licence | MIT — the permission notice is inside the header itself (lines 1-26) |
+| sha256 | `206fb1197b03adb179410ccc158793d6cec2209075a92a02e0c74b62565647b1` |
+| Use | API contract only: types, enums, environment-call ids. It is the interface our core implements; it contains no emulator code |
+| Obligations | Header shipped with its original copyright/permission text unmodified; not a GPL source, so it does not affect the core's MIT licence |
+
+## 3. Executable golden reference (MIT)
 
 | | |
 |---|---|
@@ -64,7 +76,7 @@ above is `ported`; when a module is added, this table gains its row in the same 
 | Use | Behaviour reference for LCD page-RAM state and audio timbre (plan.md §10.4) |
 | Licence | MIT — it is shipped inside the Simbuino repo |
 
-## 3. Test games (third-party binaries, not committed)
+## 4. Test games (third-party binaries, not committed)
 
 Copied by `tests/run-tests.sh` from `/home/willow/Arduino/Simbuino4Web-patched/hex` into
 gitignored `tests/games/` (plan.md §10.4 corpus, interview turn #14):
@@ -75,7 +87,7 @@ These are Gamebuino Classic games by their respective authors, distributed for t
 web emulator. They are sample ROMs only — the `.pakz` ships them under
 `Roms/Gamebuino Classic (GBUC)/` as playable samples, and they are never linked into the core.
 
-## 4. Read-only reference material (never a build input)
+## 5. Read-only reference material (never a build input)
 
 | Material | Where | Licence | Used for |
 |---|---|---|---|
