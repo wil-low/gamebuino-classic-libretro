@@ -27,3 +27,6 @@ snapshots/
 *.swp
 *~
 .DS_Store
+
+# task ledger, append-only (not committed)
+progress.txt

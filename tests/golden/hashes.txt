@@ -1,0 +1,3 @@
+# Golden snapshots, frozen after eyeball approval (plan.md §10.1, turn #40).
+# Format: <game> frames=N fnv1a=<hex> fbhash=<hex> eeprom=<hex> audio_rms=<float> cycles_per_s=<int> speed%=<float>
+# Frozen by: ./tools/freeze-golden.sh > tests/golden/hashes.txt   (see tests/golden/README.md)

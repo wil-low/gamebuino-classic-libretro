@@ -1,0 +1,110 @@
+#!/usr/bin/env bash
+# Test loop for the Gamebuino Classic (GBUC) libretro core. plan.md §10.
+#
+# 1. §10.4 corpus: copy the 6 test .hex games from the local Simbuino4Web-patched
+#    checkout into gitignored tests/games/ (third-party binaries, never committed).
+# 2. §4 purity: no simavr/gbsim/AVR headers in src/; the built core links/needs only
+#    libc+libm (DT_NEEDED whitelist + per-symbol check against libc/libm).
+# 3. §10.1 frame hashes: run tests/smoke over the corpus and diff against
+#    tests/golden/hashes.txt. Golden hashes are self-generated after eyeball
+#    approval (§10.1), so an unfrozen golden is a FAILURE once tests/smoke exists.
+#
+# Exit non-zero on any failure. SKIP lines appear only for stages with no
+# implementation yet (M0: no core, no smoke harness).
+set -e
+
+HERE="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$HERE"
+
+GAMES_SRC="${GBUC_HEX_SRC:-/home/willow/Arduino/Simbuino4Web-patched/hex}"
+GAMES="blocks.hex a2k.hex braverats.ino.hex moumou.ino.hex abcplay.ino.hex sndfx.ino.hex"
+FRAMES="${GBUC_FRAMES:-600}"
+GOLDEN="$HERE/tests/golden/hashes.txt"
+SMOKE="$HERE/tests/smoke"
+CORE="$HERE/build/gbuc_libretro.so"
+
+fail() { echo "FAIL: $*" >&2; exit 1; }
+
+lib_of() {
+	for c in /lib/x86_64-linux-gnu/"$1".so.6 /usr/lib/x86_64-linux-gnu/"$1".so.6 /usr/lib/"$1".so.6; do
+		[ -f "$c" ] && { echo "$c"; return; }
+	done
+	echo ""
+}
+
+# ---------------------------------------------------------------- 1. corpus
+echo "== corpus (plan.md §10.4)"
+[ -d "$GAMES_SRC" ] || fail "corpus source $GAMES_SRC not found (set GBUC_HEX_SRC)"
+mkdir -p "$HERE/tests/games"
+for g in $GAMES; do
+	[ -f "$GAMES_SRC/$g" ] || fail "missing test game $GAMES_SRC/$g"
+	cp -f "$GAMES_SRC/$g" "$HERE/tests/games/$g"
+	[ -s "$HERE/tests/games/$g" ] || fail "empty test game $g"
+done
+echo "ok: copied 6 games from $GAMES_SRC -> tests/games/"
+
+# ---------------------------------------------------------------- 2. purity
+echo "== purity (plan.md §4 / §8)"
+if grep -rn "simavr\|gbsim\|avr_ioport\|<avr/" src/ 2>/dev/null; then
+	fail "GPL reference code found in src/ (plan.md §4: simavr/gbsim are not sources)"
+fi
+echo "ok: src/ free of simavr/gbsim/avr headers"
+
+if [ -f "$CORE" ]; then
+	NEEDED="$(readelf -d "$CORE" | sed -n 's#.*/\[\(.*\.so[^]]*\)\]#\1#p' | tr -d ' ')"
+	echo "  NEEDED: $(echo "$NEEDED" | tr '\n' ' ')"
+	BADLIB="$(echo "$NEEDED" | grep -v '^libc\.so' | grep -v '^libm\.so' | grep -v '^ld-linux' | grep -v '^libgcc_s\.so' || true)"
+	if [ -n "$BADLIB" ]; then
+		echo "$BADLIB" | sed 's/^/  forbidden: /'
+		fail "core links a non-libc/libm library (plan.md §8)"
+	fi
+
+	UNDEF="$(nm -D --undefined-only "$CORE" | awk '{print $NF}' | sed 's/@.*//' | sort -u | grep -v '^$' || true)"
+	LIBC="$(lib_of libc)"
+	LIBM="$(lib_of libm)"
+	if [ -n "$LIBC" ] && [ -n "$LIBM" ]; then
+		PROVIDED="$( { nm -D --defined-only "$LIBC" 2>/dev/null; nm -D --defined-only "$LIBM" 2>/dev/null; } \
+			| awk '{print $NF}' | sed 's/@.*//' | sort -u )"
+		BAD="$(comm -23 <(echo "$UNDEF") <(echo "$PROVIDED") | grep -v '^_ITM_' | grep -v '^__libc_' | grep -v '^_Unwind' || true)"
+		if [ -n "$BAD" ]; then
+			echo "$BAD" | sed 's/^/  unresolved: /'
+			fail "core needs symbols outside libc/libm (plan.md §8)"
+		fi
+		echo "  ok: $(echo "$UNDEF" | wc -l) undefined symbols all provided by libc/libm"
+	else
+		echo "  note: host libc/libm not found; symbol check skipped, NEEDED whitelist enforced"
+		echo "$UNDEF" | sed 's/^/  undefined: /'
+	fi
+else
+	echo "  SKIP: $CORE not built yet"
+fi
+
+# ------------------------------------------------------- 3. frame hashes
+echo "== frame hashes (plan.md §10.1)"
+if [ ! -x "$SMOKE" ]; then
+	echo "  SKIP: tests/smoke not built yet (headless harness lands with M1)"
+	exit 0
+fi
+[ -s "$GOLDEN" ] || fail "golden hashes not frozen: $GOLDEN has no entries while tests/smoke exists"
+
+STATUS=0
+for g in $GAMES; do
+	if ! grep -q "^$g " "$GOLDEN"; then
+		echo "  MISSING-GOLDEN: $g"
+		STATUS=1
+		continue
+	fi
+	line="$("$SMOKE" "$HERE/tests/games/$g" "$FRAMES" | tail -1)"
+	want="$(grep "^$g " "$GOLDEN" | cut -d' ' -f2-)"
+	got="$(echo "$line" | cut -d' ' -f2-)"
+	if [ "$want" = "$got" ]; then
+		echo "  ok: $line"
+	else
+		echo "  DIFF: $g"
+		echo "    golden: $want"
+		echo "    got:    $got"
+		STATUS=1
+	fi
+done
+[ "$STATUS" = 0 ] || fail "frame-hash mismatches (plan.md §10.1)"
+echo "all golden hashes match"

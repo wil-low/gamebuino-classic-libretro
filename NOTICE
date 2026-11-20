@@ -1,0 +1,42 @@
+NOTICE — derived-work attribution
+================================
+
+gbuc_libretro.so ("Gamebuino Classic" libretro core) is a derivative work of
+Simbuino, licensed under the MIT License.
+
+Upstream
+  Simbuino — Gamebuino Classic emulator for .NET/WPF
+  Copyright (c) 2014-2015 Mark Feldman (aka Myndale)
+  https://github.com/Myndale/Simbuino
+  License: MIT (verbatim text in LICENSE.TXT)
+  Pinned upstream commit: 6800990c07fdd745248f1b171dfe692366083cc5 (2022-06-23)
+  See THIRD-PARTY.md for the per-file provenance table.
+
+What was derived
+  The ATmega328P CPU model (opcode set, decode/dispatch order, 2-cycle
+  pipelining, SREG flags, interrupt latency), the address-space layout
+  (word-addressed flash, SRAM, 1 KB EEPROM), the observable-IO-register bus,
+  the cycle-accurate Timer0/Timer1 next-event scheduler, the PCD8544/LCD
+  device model, the SPI master model, the EEPROM handshake model, the Intel
+  HEX record decoder, the active-low button model and the audio duty
+  reconstruction model are all derived from Simbuino's Simbuino.Emulator
+  project (src/Simbuino.Emulator/*.cs, 4134 lines).
+
+  The C11 code in src/ is our own translation, not a copy: the C# class
+  hierarchy (ObservableRegister/MemoryMappedRegister events, virtual
+  dispatch, LINQ, BigInteger) is replaced by flat arrays and function tables.
+
+Distribution obligations (MIT)
+  1. Ship LICENSE.TXT (Simbuino MIT text) verbatim.
+  2. Ship this NOTICE.
+  3. Ship the core's own LICENSE (MIT).
+  4. Keep the per-file MIT derived-work headers in the ported modules.
+  5. Publish the core's source alongside the .pakz.
+
+GPL sources are NOT used, not linked, not translated and not included
+(plan.md §4, OD-1 = Option A; enforced by the purity gate `grep -rn
+"simavr\|gbsim\|avr_ioport\|<avr/" src/`):
+  - simavr (buserror/simavr), GPLv2+/GPLv3 — read-only behaviour reference only
+  - gbsim (33d/gbsim), GPLv3 — read-only behaviour reference only
+  vendor/simbuino/ holds the C# reference copy; it is never compiled, never
+  linked and never shipped inside the .pakz.
