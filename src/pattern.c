@@ -71,7 +71,8 @@ void gbuc_pattern_render(uint16_t *fb, uint32_t frame, int white, uint32_t pad)
 		for (i = 0; i < 6; i++) {
 			uint32_t div = 100000u;
 			int d, k;
-			for (k = 0; k < 5 - i; k++)
+			/* i=0 is the leftmost (most significant) digit: divide i times. */
+			for (k = 0; k < i; k++)
 				div /= 10u;
 			d = (int)((n / div) % 10u);
 			digit(fb, 3 + i * 4, 3, d, off, on);
