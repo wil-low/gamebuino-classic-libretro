@@ -27,13 +27,13 @@ static uint16_t px(int v)
 	return (uint16_t)(c | (c << 5) | (c << 10));
 }
 
-static void digit(uint16_t *fb, int x, int y, int d, uint16_t on)
+static void digit(uint16_t *fb, int x, int y, int d, uint16_t ink, uint16_t bg)
 {
 	int r, c;
 
 	for (r = 0; r < 5; r++)
 		for (c = 0; c < 3; c++)
-			fb[(y + r) * GBUC_W + x + c] = (glyph[d][r] & (4 >> c)) ? on : 0u;
+			fb[(y + r) * GBUC_W + x + c] = (glyph[d][r] & (4 >> c)) ? ink : bg;
 }
 
 void gbuc_pattern_render(uint16_t *fb, uint32_t frame, int white, uint32_t pad)
@@ -58,17 +58,23 @@ void gbuc_pattern_render(uint16_t *fb, uint32_t frame, int white, uint32_t pad)
 		}
 	}
 
-	/* frame counter, 6 digits */
+	/* frame counter, 6 digits: black ink on a white plate covering only the
+	 * counter's own area, so it stays readable over the checkerboard. */
 	{
 		uint32_t n = frame % 1000000u;
 		int i;
+
+		for (y = 1; y <= 9; y++)
+			for (x = 1; x <= 27; x++)
+				fb[y * GBUC_W + x] = on;
+
 		for (i = 0; i < 6; i++) {
 			uint32_t div = 100000u;
 			int d, k;
 			for (k = 0; k < 5 - i; k++)
 				div /= 10u;
 			d = (int)((n / div) % 10u);
-			digit(fb, 3 + i * 4, 3, d, on);
+			digit(fb, 3 + i * 4, 3, d, off, on);
 		}
 	}
 
