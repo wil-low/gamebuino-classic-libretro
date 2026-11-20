@@ -31,6 +31,7 @@ OBJS      := $(patsubst %.c,$(OBJDIR)/%.o,$(SRCS))
 DEPS      := $(OBJS:.o=.d)
 SMOKE_C   := tests/smoke.c
 SMOKE_OBJS:= $(filter-out $(OBJDIR)/libretro.o,$(OBJS))
+IHTEST_C  := tests/ihex_test.c
 HOSTVIEW_C := tests/hostview.c
 
 .PHONY: all libretro smoke hostview audit tg5040 clean distclean
@@ -56,6 +57,14 @@ tests/smoke: $(SMOKE_C) $(SMOKE_OBJS) | $(BUILDDIR)
 	$(CC) $(CFLAGS) -o $@ $(SMOKE_C) $(SMOKE_OBJS) $(LDLIBS)
 endif
 
+# Intel HEX loader unit test (plan.md §6.1). Only ihex.o: the loader has no
+# dependencies beyond libc, which is the point of keeping it engine-agnostic.
+ifneq ($(wildcard $(IHTEST_C)),)
+all: tests/ihex_test
+tests/ihex_test: $(IHTEST_C) $(OBJDIR)/ihex.o | $(BUILDDIR)
+	$(CC) $(CFLAGS) -o $@ $(IHTEST_C) $(OBJDIR)/ihex.o $(LDLIBS)
+endif
+
 # Dev-only host preview harness: dlopen the core, render the M0 test card to PPM
 # frames, then tools/host-view.sh turns them into an MP4/GIF. NOT part of `all`
 # (the default gate surface stays host build + test loop + audits); dlopen-only,
@@ -74,7 +83,7 @@ tg5040:
 	./build-tg5040.sh tg5040
 
 clean:
-	rm -rf $(BUILDDIR) tests/smoke tests/hostview
+	rm -rf $(BUILDDIR) tests/smoke tests/ihex_test tests/hostview
 
 distclean: clean
 	rm -rf out tests/games

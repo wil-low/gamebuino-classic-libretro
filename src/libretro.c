@@ -14,7 +14,10 @@
  *   - 44.1 kHz mono silent audio, 735 samples per frame       (§5, §6.5)
  *   - header-only save state; the body lands with state.c     (§6.11)
  *   - M0 test card from pattern.c, replaced by lcd.c at M1
- * Nothing here steps an ATmega: ihex.c/cpu.c/bus.c/timer.c land with M1.
+ * M1-a (plan.md §6.1) adds the Intel HEX loader: retro_load_game() decodes the
+ * .hex into the 32 KB flash image and reports the census + CRC32 that the
+ * save-state header (§6.11) validates. Nothing steps an ATmega yet:
+ * cpu.c/bus.c/timer.c/board.c are the next M1 units.
  */
 #include <stdint.h>
 #include <stdio.h>
@@ -22,13 +25,14 @@
 #include <string.h>
 
 #include "libretro.h"
+#include "ihex.h"
 #include "log.h"
 #include "options.h"
 #include "pattern.h"
 
 #define GBUC_CORE_ID        "gbuc"            /* minarch core name, turn #17 */
 #define GBUC_CORE_NAME_LONG "Gamebuino Classic"
-#define GBUC_CORE_VERSION   "0.1.0-m0"
+#define GBUC_CORE_VERSION   "0.1.0-m1"
 
 #define GBUC_FPS             60.0
 #define GBUC_SAMPLE_RATE     44100.0
@@ -57,9 +61,14 @@ static uint16_t g_fb[GBUC_W * GBUC_H];
 static int16_t g_silence[GBUC_SAMPLES_PER_FRAME];
 static uint32_t g_frame;
 static uint32_t g_pad;
-static uint32_t g_rom_crc32;  /* CRC32 of loaded flash, computed by ihex.c (M1) */
-static uint32_t g_rom_size;
+static uint32_t g_rom_crc32;  /* CRC32 of the loaded flash image (ihex.c, §6.1) */
+static uint32_t g_rom_size;   /* loaded image size = max_addr + 1             */
 static int g_have_rom;
+
+/* The 32 KB flash image, byte addressed (plan.md §2). libretro.c owns it until
+ * ctx.c takes the address spaces over in the next M1 unit (plan.md §6.2);
+ * ihex.c only fills it. */
+static uint8_t g_flash[GBUC_FLASH_SIZE];
 
 /* Fallback surfaces for frontends that refuse 0RGB1555; allocated once. */
 static uint32_t *g_conv32; /* XRGB8888 */
@@ -265,7 +274,8 @@ void retro_init(void)
 {
 	struct retro_perf_callback perf;
 
-	LOGI("gbuc_libretro %s — M0 skeleton (plan.md §9)", GBUC_CORE_VERSION);
+	LOGI("gbuc_libretro %s — M1: loader in, no CPU stepping yet (plan.md §9)",
+		GBUC_CORE_VERSION);
 
 	memset(&perf, 0, sizeof(perf));
 	if (g_env(RETRO_ENVIRONMENT_GET_PERF_INTERFACE, &perf))
@@ -290,19 +300,43 @@ void retro_reset(void)
 
 bool retro_load_game(const struct retro_game_info *game)
 {
+	struct ihex_stats st;
+
 	if (!game || !game->data || game->size <= 0) {
 		LOGE("GBUC: no .hex data in the content file");
 		gbuc_message("GBUC: not a Gamebuino .hex file");
 		return false;
 	}
 
-	g_rom_size = (uint32_t)game->size;
-	g_rom_crc32 = 0; /* flash CRC32 computed by ihex.c at M1 (plan.md §6.1) */
+	if (ihex_load(game->data, (size_t)game->size, g_flash, sizeof(g_flash),
+			&st) != 0) {
+		const char *why = st.error[0] ? st.error : "load failed";
+
+		LOGE("GBUC: %s", why);
+		gbuc_message(why);            /* plan.md §9 M4: report, never crash */
+		return false;
+	}
+	if (st.warning[0])
+		LOGW("GBUC: %s", st.warning);
+	if (st.bytes_dropped_boot)
+		LOGI("GBUC: dropped %u bytes of the appended bootloader at 0x%X "
+			"(no bootloader emulation, plan.md §6.1)",
+			(unsigned)st.bytes_dropped_boot, (unsigned)GBUC_BOOT_REGION);
+	if (st.bytes_dropped_far)
+		LOGI("GBUC: ignored %u data bytes outside the flash window", (unsigned)st.bytes_dropped_far);
+	if (st.lines_after_eof)
+		LOGI("GBUC: ignored %u line(s) after the end-of-file record",
+			(unsigned)st.lines_after_eof);
+
+	g_rom_size = st.size;
+	g_rom_crc32 = st.crc32;
 	g_have_rom = 1;
 	g_frame = 0;
 
-	LOGI("loaded %s: %u bytes of Intel HEX text (loader lands in M1, plan.md §6.1)",
-		game->path ? game->path : "<memory>", g_rom_size);
+	LOGI("loaded %s: %u bytes of Intel HEX text -> %u bytes at 0x%04X..0x%04X, "
+		"crc32=0x%08X, %u data records", game->path ? game->path : "<memory>",
+		(unsigned)game->size, (unsigned)st.bytes_written, (unsigned)st.min_addr,
+		(unsigned)st.max_addr, g_rom_crc32, (unsigned)st.data_records);
 	return true;
 }
 
@@ -312,6 +346,7 @@ void retro_unload_game(void)
 	g_rom_size = 0;
 	g_rom_crc32 = 0;
 	g_frame = 0;
+	memset(g_flash, 0xFF, sizeof(g_flash));
 }
 
 bool retro_load_game_special(unsigned type, const struct retro_game_info *info,
@@ -406,6 +441,12 @@ bool retro_unserialize(const void *data, size_t size)
 	if (g_rom_size && get32(p + 12) != g_rom_size) {
 		LOGE("savestate belongs to another game (size %u vs %u)",
 			get32(p + 12), g_rom_size);
+		gbuc_message("Savestate belongs to a different game");
+		return false;
+	}
+	if (g_rom_crc32 && get32(p + 8) != g_rom_crc32) {
+		LOGE("savestate belongs to another game (crc32 %08X vs %08X)",
+			get32(p + 8), g_rom_crc32);
 		gbuc_message("Savestate belongs to a different game");
 		return false;
 	}

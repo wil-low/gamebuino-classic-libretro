@@ -37,3 +37,5 @@ dist/Roms/**/*.hex
 dist/**/GBUC.pak/README.txt
 # dev-only preview harness built by `make hostview` (not shipped)
 tests/hostview
+# loader unit test binary built by `make` (plan.md §6.1 gate)
+tests/ihex_test

@@ -5,7 +5,10 @@
 #    checkout into gitignored tests/games/ (third-party binaries, never committed).
 # 2. §4 purity: no simavr/gbsim/AVR headers in src/; the built core links/needs only
 #    libc+libm (DT_NEEDED whitelist + per-symbol check against libc/libm).
-# 3. §10.1 frame hashes: run tests/smoke over the corpus and diff against
+# 3. §6.1 Intel HEX loader unit test (tests/ihex_test): CRC32 self-test, the §6.1
+#    record-type / flash-window / reset-vector rules, the refusal messages §9 M4
+#    requires, and a census + reproducible CRC32 over the §10.4 corpus.
+# 4. §10.1 frame hashes: run tests/smoke over the corpus and diff against
 #    tests/golden/hashes.txt. Golden hashes are self-generated after eyeball
 #    approval (§10.1), so an unfrozen golden is a FAILURE once tests/smoke exists.
 #
@@ -83,7 +86,17 @@ else
 	echo "  SKIP: $CORE not built yet"
 fi
 
-# ------------------------------------------------------- 3. frame hashes
+# --------------------------------------------------- 3. Intel HEX loader (§6.1)
+echo "== ihex loader (plan.md §6.1)"
+if [ -f "$HERE/tests/ihex_test.c" ]; then
+	[ -x "$HERE/tests/ihex_test" ] || fail "tests/ihex_test not built (run make)"
+	"$HERE/tests/ihex_test" "$HERE/tests/games" || fail "Intel HEX loader test failed"
+	echo "  ok: loader census + refusals green"
+else
+	echo "  SKIP: tests/ihex_test.c not present"
+fi
+
+# ------------------------------------------------------- 4. frame hashes
 echo "== frame hashes (plan.md §10.1)"
 if [ ! -x "$SMOKE" ]; then
 	echo "  SKIP: tests/smoke not built yet (headless harness lands with M1)"

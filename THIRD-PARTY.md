@@ -36,7 +36,7 @@ watchdog/sleep/power management, no external interrupts, no I2C, minimal `spm`, 
 | `AtmelRegisters.cs`, `AtmelIO.cs`, `Register.cs`, `MemoryMappedRegister.cs`, `ObservableRegister.cs`, `ParameterHandler.cs` | `src/bus.c` (`io_write_hook[256]` / `io_read_hook[256]` / `port_hook[3]`) | §6.2 | planned |
 | `OpCode.cs` | `src/cpu.c` (opcode constants, pattern mask table) | §6.2 | planned |
 | timer event scheduling inside `AtmelProcessor.cs` (`UpdateTimers`, `NextTimerEvent`) | `src/timer.c` | §6.2 | planned |
-| `HexDecoder.cs`, `RecordType.cs` | `src/ihex.c` | §6.1 | planned |
+| `HexDecoder.cs` (record decode + `Packet()`), `RecordType.cs` | `src/ihex.c` (§6.1 loader; `mk_record()` in `tests/ihex_test.c` is the `Packet()` translation) | §6.1 | **ported** |
 | `LcdDevice.cs` (+ `Simbuino.UI/Lcd/*` for display mapping) | `src/lcd.c` | §6.4 | planned |
 | `SPI.cs` | `src/board.c` (SPI master wiring) + `src/lcd.c` | §6.4 | planned |
 | `EEPROM.cs` | `src/eeprom.c` | §6.6 | planned |
@@ -51,6 +51,15 @@ watchdog/sleep/power management, no external interrupts, no I2C, minimal `spm`, 
 
 `src/libretro.c`, `src/options.c`, `src/log.c`, `src/pattern.c` (M0 test card) are ours
 (libretro API + NextUI conventions), not derived from Simbuino.
+
+What `src/ihex.c` took from `HexDecoder.cs` (plan.md §4, MIT→MIT translation): the
+record-type values, the `count/address/type/data/checksum` layout, the additive
+checksum rule (`(0x100 - sum) & 0xFF`), the 0/1 data packing into the flash image and
+the address min/max census. What we added because avrdude exports need it: record types
+02/03/04/05 (Simbuino throws `NotSupportedException` on all four), 0xFF gap fill, the
+`>= 0x7800` boot-region drop, the reset-vector gate, and a returned error string instead
+of C# exceptions. `tests/ihex_test.c` is ours; its `mk_record()` is the translation of
+`HexDecoder.Packet()` used to synthesise correctly checksummed records.
 
 `src/` modules carry a MIT derived-work header naming Simbuino as upstream where the row
 above is `ported`; when a module is added, this table gains its row in the same commit.

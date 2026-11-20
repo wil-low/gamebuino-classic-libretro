@@ -7,9 +7,12 @@ shipped as `nextui.gbuc.tg5040.pakz`.
 Spec: [`doc/plan.md`](doc/plan.md) · interview record: [`doc/GRILL-ME.md`](doc/GRILL-ME.md)
 · progress ledger: `progress.txt` (not committed)
 
-**Current status: M0 — packaging skeleton.** The core draws a fixed 84x48 test
-card, reports the §6.10 core-options menu, polls input and emits silent audio.
-No ATmega emulation yet: the Intel HEX loader and the CPU land with M1.
+**Current status: M1 in progress — the Intel HEX loader is in (plan.md §6.1).** The
+core decodes a `.hex` into the 32 KB flash image, validates it (record types, the
+`0x7800` boot region, the reset vector) and reports a CRC32 + size for the save-state
+header (§6.11). It still draws the fixed 84x48 test card, reports the §6.10
+core-options menu, polls input and emits silent audio: the ATmega CPU port is the
+next M1 unit.
 
 | | |
 |---|---|
