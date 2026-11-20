@@ -51,7 +51,7 @@ Gamebuino Classic `.hex` games on NextUI tg5040, packaged as `nextui.gbuc.tg5040
    progress.txt, and stop. The turn #51 CPU %/turbo contingency fires only when a measured
    tg5040 number is recorded there.
 
-8. Commit your changes, except progress.txt. Never commit `build/`, `out/`, `*.so`,
+8. Commit your changes, except progress.txt and ./doc/plan.md. Never commit `build/`, `out/`, `*.so`,
    `*.pakz` — put them in .gitignore (first task if not present).
 
 9. After completing each task, append to progress.txt (using `cat >>`) — this is the ledger
@@ -61,7 +61,7 @@ Gamebuino Classic `.hex` games on NextUI tg5040, packaged as `nextui.gbuc.tg5040
 - Files changed
 - Measured numbers when a gate produced them (AVR cycles/s, GLIBC max, NEEDED list)
 - Any blockers or notes for next iteration
-Keep entries concise. Sacrifice grammar for the sake of concision. This file helps future
+Keep entries concise. Sacrifice grammar for the sake of concision. progress.txt helps future
 iterations skip exploration.
 
 ONLY DO ONE TASK AT A TIME. STOP AFTERWARDS.
