@@ -239,11 +239,14 @@ gamebuino-classic-libretro/
     log.c/.h               # $LOGS_PATH/GBUC.txt (host: stderr)
   vendor/
     simbuino/              # Myndale/Simbuino C# sources + LICENSE.TXT (reference only,
-                           # never compiled/linked, not shipped in the .pakz)
+                           # never compiled/linked, not shipped in the .pakz, gitignored;
+                           # pinned by upstream commit + URL in THIRD-PARTY.md, fetched by
+                           # tools/fetch-simbuino.sh)
   tests/
     smoke.c                # headless: load hex, run N frames, print FNV-1a hashes
     golden/hashes.txt      # snapshot hashes (turn #40)
-    games/                 # the 6 .hex test games (copied from Simbuino4Web-patched/hex)
+    games/                 # the 6 .hex test games, copied by run-tests.sh from
+                           # Simbuino4Web-patched/hex (gitignored: third-party binaries)
     run-tests.sh
   dist/
     Emus/tg5040/GBUC.pak/{launch.sh, gbuc_libretro.so, default.cfg}
@@ -677,9 +680,11 @@ E (clean-room CPU, highest cost, no licence benefit over A).
 
 **No open decisions remain.** Immediate next actions, in order:
 
-1. `git init`; `LICENSE` (our MIT) + `LICENSE.TXT` (Simbuino, verbatim) + `NOTICE` +
-   `THIRD-PARTY.md`; copy the C# sources into `vendor/simbuino/` (reference, uncompiled);
-   copy the 6 test `.hex` into `tests/games/`.
+1. `git init` (done); `LICENSE` (our MIT) + `LICENSE.TXT` (Simbuino, verbatim) + `NOTICE` +
+   `THIRD-PARTY.md` (incl. the pinned Simbuino commit + fetch URL); `tools/fetch-simbuino.sh`
+   to populate the gitignored `vendor/simbuino/`; `tests/run-tests.sh` copies the 6 test
+   `.hex` from `/home/willow/Arduino/Simbuino4Web-patched/hex` into gitignored
+   `tests/games/`.
 2. **M0 spike** (½ day): static-pattern core → host `.so` → docker cross `.so` → `.pakz`
    → tg5040. Proves packaging, the §8 GLIBC_2.17/NEEDED gates, and `GBUC-gbuc` options
    dir naming before any engine work.

@@ -1,0 +1,29 @@
+# build artifacts
+build/
+out/
+*.o
+*.d
+*.so
+*.so.*
+
+# pak staging: launch.sh / default.cfg are tracked sources, the staged core is not
+dist/**/*.so
+*.pakz
+
+# upstream reference copy: pinned by commit + URL in THIRD-PARTY.md, fetched by
+# tools/fetch-simbuino.sh. Never compiled, never shipped, not committed here.
+vendor/
+
+# test fixtures: third-party .hex games copied from the local Simbuino4Web-patched/hex
+# by tests/run-tests.sh; provenance recorded in THIRD-PARTY.md, not committed here
+tests/games/
+
+# perf/frame-hash scratch + device hand-off notes
+*.log
+perf/
+snapshots/
+
+# editor / OS junk
+*.swp
+*~
+.DS_Store
