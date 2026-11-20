@@ -1,0 +1,732 @@
+# Gamebuino Classic (GBUC) — NextUI emulator pak: implementation plan
+
+Plan under design: *implement nextui emulator pak for Gamebuino Classic using libretro API*
+Console tag: **GBUC** · content extension: **.hex** · target platform: **tg5040** (Trimui Smart Pro / Trimui Brick)
+Design source: `/grill-me` interview, 51 recorded turns in `.pi/grill-me/state.json`
+Status: **design complete.** OD-1 (engine + licence) is **resolved — Option A: port
+Simbuino C# → C11, core ships MIT.** No code written yet.
+
+---
+
+## 1. Goal and scope
+
+Ship `nextui.gbuc.tg5040.pakz`: a NextUI emulator pak containing a libretro core
+(`gbuc_libretro.so`) that runs Gamebuino Classic game images (`.hex`) on Trimui Smart
+Pro / Brick, bundled core-inside-pak so it survives NextUI updates.
+
+**v1 in scope** (interview turns #10, #28, #31, #33)
+
+| Area | v1 behaviour |
+|---|---|
+| Content | Intel HEX `.hex` loaded into flash at `0x0000`, no bootloader emulation |
+| CPU | ATmega328P @ 16 MHz, cycle-timed, interrupts, timers |
+| Video | 84x48 1-bit PCD8544, reported natively, 7:4, square pixels, no border |
+| Grayscale | 4-level appearance by temporal blending of the library's dithered frames (see §6.4) |
+| Audio | Mono 44.1 kHz from Timer2/OC2B duty reconstruction + light low-pass |
+| EEPROM | 1 KB persistent per ROM, `$SAVES_PATH/GBUC/<rom>.eeprom` |
+| Save states | Full state serialize (`retro_serialize`) with version + ROM CRC header |
+| Input | dpad + left stick, GB A/B/C, `RETRO_DEVICE_JOYPAD` |
+| Core options | audio enable + volume, LCD gray ramp, RNG seed, debug logging; CPU % + turbo only as the §11/R1 perf contingency (turn #51) |
+| Packaging | `.pakz` with core inside the pak + README install section |
+
+**Out of scope for v1** (turns #10, #11, #16): SD card (read **and** write),
+battery/ADC telemetry, I2C/TWI, USART, backlight/brightness, tg5050/h700 builds,
+`.media` art, overlays, presets, Pak Store submission.
+
+---
+
+## 2. Target hardware (established facts, with evidence)
+
+| Item | Value | Evidence |
+|---|---|---|
+| MCU | ATmega328P, 32-pin | `reference/` BOM in Myndale/Simbuino clone: `U1 ATMEGA328P_32PIN`; legacy.gamebuino.com/Hardware |
+| Clock | 16 MHz crystal (`X1 16MHz`) | BOM; Simbuino `AtmelProcessor.ClockSpeed = 16000000` |
+| Memories | 32 KB flash (word addressed), 2 KB SRAM, 1 KB EEPROM | ATmega328P datasheet; Simbuino `FlashSize = 32*1024/2`, `EEPROMSize = 1024` |
+| Display | Nokia 5110 module, PCD8544 controller, 84x48 monochrome, SPI | BOM `SCREEN Nokia 5110 LCD`; `Gamebuino-Classic/utility/Display.h` (`LCDWIDTH 84`, `LCDHEIGHT 48`) |
+| Audio | magnetic speaker, single PWM stream, 4 software-mixed channels | legacy Hardware page; `utility/Sound.cpp` (`analogWrite(3,1)`, "timer 2 prescaler 1 -> 30 kHz PWM on pin 3") |
+| Input | 4-way + A + B + C = 7 switches, active-low with pull-ups | legacy Hardware page; Simbuino `Buttons.cs`; gbsim `keydefs` |
+| Storage | micro SD on SPI, CS = **PB2**, read-only in Simbuino | schematic text (`PB2/SS/OC1B → SD ENABLE`); Simbuino `SdDevice.cs:17` |
+| Backlight | PWM on **PD5** (`OC0B`) | schematic (`PD5/T1/OC0B → BACKLIGHT`) |
+| Sensing | battery on ADC ch6, ambient light on ADC ch7 | Simbuino `ADC.cs` (`adc==6 → BatteryLevel 0x308`, `adc==7 → AmbientLightSensor`) |
+| I2C | PC4/PC5 (SDA/SCL) | schematic |
+
+**Authoritative pin map** (schematic `reference/Gamebuino_r2_schematics.pdf` in the Simbuino
+repo, cross-checked against Simbuino `Buttons.cs`/`LcdDevice.cs`/`SdDevice.cs` and gbsim `main.c:226-245`):
+
+| AVR pin | Arduino | Function | Direction in games |
+|---|---|---|---|
+| PB0 | D8 | BTN LEFT | input, pull-up, closed→GND |
+| PB1 | D9 | BTN UP | input, pull-up, closed→GND |
+| PB2 | D10 / SS | SD CARD ENABLE (CS) | output |
+| PB3 | D11 / MOSI | SPI MOSI (LCD + SD) | output |
+| PB4 | D12 / MISO | SPI MISO (SD DO) | input |
+| PB5 | D13 / SCK | SPI SCK | output |
+| PD2 | D2 | BTN B | input, pull-up |
+| PD3 | D3 / OC2B | SOUND PWM | output (analogWrite) |
+| PD4 | D4 | BTN A | input, pull-up |
+| PD5 | D5 / OC0B | BACKLIGHT PWM | output |
+| PD6 | D6 | BTN DOWN | input, pull-up |
+| PD7 | D7 | BTN RIGHT | input, pull-up |
+| PC0 | A0 | SCR RST | output |
+| PC1 | A1 | SCR CE/CS | output |
+| PC2 | A2 | SCR D/C | output |
+| PC3 | A3 | BTN C | input, pull-up |
+| PC4 | A4 | SDA / ambient light | — |
+| PC5 | A5 | SCL | — |
+
+Note: the legacy wiki says "arrows + A B C" with no Start/Select — the core exposes **no**
+Start/Select to libretro.
+
+---
+
+## 3. Interview decisions this plan implements
+
+Turn numbers cite the interview order; the canonical text of every question and answer is
+in `.pi/grill-me/state.json` (51 turns) and summarised in `doc/GRILL-ME.md`.
+
+| # | Topic | Decision |
+|---|---|---|
+| 6, 10 | Feature scope | LCD (1-bit) + 4-shade appearance + Timer2 audio + 1 KB EEPROM. No SD, ADC, I2C, USART, backlight |
+| 7, 11 | SD | No SD emulation; report card-absent → refined to **freeze + on-screen notice** (#31) |
+| 8, 27 | Grayscale | Blend subframes/frames into 4 levels at 60 fps; mechanism corrected (§6.4) |
+| 9, 12, 38, 51 | Core options | audio enable+volume, LCD gray ramp, RNG seed, debug logging; **no** frameskip, and CPU%/turbo only via the turn #51 perf contingency |
+| 2, 3 | Boot | Direct load at `0x0000`, no bootloader |
+| 9, 30 | Input | GB A = East/A, GB B = South/B, GB C = X, dpad + left stick |
+| 10, 29 | Saves | `retro_serialize` + EEPROM file with periodic flush; state carries version + ROM CRC32 |
+| 7, 13 | Geometry | Native 84x48, 7:4, square pixels, no border, minarch scales |
+| 11, 34 | Audio | 44.1 kHz mono, duty reconstruction, light RC/speaker low-pass |
+| 12 | Content types | `.hex` only |
+| 14, 31, 32 | Acceptance | v1: all 6 local test games full speed (SD-touching titles get substituted). MVP: `blocks.hex` + `a2k.hex`, 1-bit, input, full speed, on device |
+| 15, 39, 40 | Verification | tg5040 device available; real Gamebuino available; host build + headless frame-hash snapshots |
+| 17, 42 | Naming | `GBUC.pak`, `gbuc_libretro.so`, core name "Gamebuino Classic" |
+| 18 | Exit | NextUI Menu button exits; core adds nothing |
+| 19, 41 | Packaging | Local `.pakz` + README only |
+| 25, 37, 50 | Engine | **OD-1 = Option A**: port Myndale/Simbuino's C# `Simbuino.Emulator` to C11; no simavr, no gbsim code in the build |
+| 26, 39, 50 | Licence | MIT core derived from MIT Simbuino: keep its `LICENSE.TXT` + a `NOTICE` attribution; GPL sources (simavr, gbsim) stay out of the tree |
+| 51 | Perf contingency | CPU % + turbo knobs are added **only** if the M1 aarch64 spike shows tg5040 cannot sustain 16 MHz |
+| 44 | Next step | Start coding MVP |
+
+---
+
+## 4. Licensing and code provenance — **OD-1 resolved: Option A (MIT)**
+
+Measured facts (verified this session, evidence in §13):
+
+| Source | Licence | What it gives us | Trap |
+|---|---|---|---|
+| **simavr** (buserror/simavr; vendored copy inside gbsim) | **GPL-2.0+/GPLv3** (`COPYING` = GPLv3; per-file headers GPLv3; Debian packaging confirms) | Mature ATmega328 CPU + ioport/timer/SPI/EEPROM/ADC/UART models | Linking it into `gbuc_libretro.so` makes **the whole core GPLv3** |
+| **gbsim** (33d/gbsim) | GPLv3 | ~716 lines of PCD8544 + keypad glue, `avr_ioport` pull-up hack | GPLv3; and it is 2017-era, ELF input, no audio/SD/EEPROM |
+| **Myndale/Simbuino** (C#/WPF, Mark Feldman 2014-2015) | **MIT** (`LICENSE.TXT` in repo root, verified verbatim) | `Simbuino.Emulator`: 4134 lines C# — full opcode set (118 decorated handlers: `adc…xch`), cycle-accurate timers via `NextTimerEvent`, observable-register bus, EEPROM, SPI, LCD device, SD device, ADC, USART, HexDecoder; plus `reference/*.pdf` (ATmega328P datasheet, instruction set, **Nokia5110 datasheet**, **Gamebuino R2 schematics**, SD card spec) | It is C#/.NET 4.5 WPF — not runnable on tg5040; must be **ported to C** |
+| **Simbuino4Web** (JS, our local `-patched` copy) | MIT — it is the HTML5 port of the same engine, shipped inside the MIT-licensed Simbuino repo | Human-readable reference of the C# engine (`AtmelProcessor.js` 1934 lines, `Lcd.js`, `SdDevice.js`, `AudioPlayer.js`), runnable in a browser as a golden reference | Same C#-engine limits (below) |
+
+**Corrected assumption:** earlier turns assumed simavr was BSD-3 and Simbuino unlicensed.
+Both were wrong: simavr is GPLv3, Simbuino is MIT. This flips the licence calculus —
+the "MIT core" decision (#26) is compatible with a **Simbuino-derived** core, and
+incompatible with a **simavr-linked** core.
+
+Simbuino engine coverage/limits (from `README.TXT`, `TODO.TXT`, code inspection):
+
+- Implemented: full documented opcode set incl. aliases, flash/SRAM/EEPROM,
+  cycle-accurate Timer0/Timer1, interrupts (single pending-flag design), observable
+  IO registers, SPI master (`SPDR`/`SPCR`/`SPSR`), PCD8544 LCD (commands, addressing,
+  RST/CE/DC hooks), read-only SD (CMD0/8/16/17/23/55/58), ADC (hard-coded battery
+  0x308 / ambient 0), USART, buttons (active-low).
+- Not implemented: Timer2 PWM modes (audio is taken from **OCR2B register writes**),
+  SD **writes**, watchdog/sleep/power management, external interrupts, I2C, flash
+  self-programming semantics (`spm` decoded, behaviour minimal), bootloader.
+
+Engine options:
+
+| Option | Description | Core licence | Work | Speed risk on tg5040 |
+|---|---|---|---|---|
+| **A. Port Simbuino C# → C11 — ✅ CHOSEN (OD-1, turn #50)** (per-instruction interpreter + observable bus) | Mechanical port of `AtmelProcessor`, `AtmelContext`, `LcdDevice`, `SPI`, `EEPROM`, `ADC`, `HexDecoder`, `Buttons` with a flat C design (arrays + inline register access) | **MIT** (keep `LICENSE.TXT` + copyright notice) | Highest (CPU port ≈ 2-3 sessions) | Medium — needs a lean opcode dispatch; 16 MHz AVR ≈ 4-6 M instr/s, so ~150-250 M instr/s headroom needed |
+| **B. Port Simbuino4Web JS → C11** | Same engine, JS is already closer to C (typed arrays, plain objects) | **MIT** | High, slightly less than A | Same as A |
+| **C. simavr + clean-room board glue** | Vendor simavr, write LCD/keypad/audio/EEPROM glue from datasheets | **GPLv3** (combined work) | Lowest (glue only) | Low-medium — simavr interpreter is fast, but it is 2012-era API in the gbsim copy; modern simavr needs API work |
+| **D. Hybrid (the pre-OD-1 interview choice, turns #8/#25 — superseded by #50)** | simavr CPU + Simbuino-derived peripherals | **GPLv3** (GPL propagation, MIT code merges fine, gbsim code must stay out) | Medium | Low-medium |
+| **E. Clean-room CPU from scratch** | Own ATmega328 interpreter | MIT | Highest, no licence exposure | High until measured |
+
+Notes recorded when the decision was open (all five rows are now closed except A):
+
+- v1 needs: a CPU, ioport + pull-ups, SPI + LCD, OCR2B audio, EEPROM, a stubbed SD/ADC.
+  Simbuino's MIT engine covers all of it (SD is stubbed in v1 anyway), so
+  **Option A removes the GPL question entirely** and gives a Gamebuino-shaped core.
+- Option D/C ship a GPLv3 core: fine legally (publish the source alongside the `.pakz`),
+  and it is the fastest path to pixels on the device.
+- Option A/B are MIT and self-contained, and their LCD/SD/audio semantics are
+  Gamebuino-calibrated, which is exactly what the acceptance bar measures.
+
+**OD-1 — RESOLVED (turn #50): Option A.** Port Myndale/Simbuino's C#
+`Simbuino.Emulator` to C11 behind the thin `board.h` interface; the core ships **MIT**.
+
+Consequences that are now binding:
+
+- **No GPL code in the tree.** simavr and gbsim are not vendored, not linked, not
+  translated, and not used as a header/ABI dependency. They stay read-only behaviour
+  references (§13: pin-map cross-check and PCD8544 command-model cross-check), and
+  Option A means we have no reason to need them as a source at all.
+- **Attribution obligations (MIT):** ship Simbuino's `LICENSE.TXT` verbatim, a
+  `NOTICE` file naming the derived work ("Portions derived from Simbuino,
+  Copyright (c) 2014-2015 Mark Feldman / Simbuino contributors, MIT"), and a
+  `THIRD-PARTY.md` provenance table mapping each ported module to its C# source file.
+  `src/cpu.c`, `src/bus.c`, `src/timer.c`, `src/lcd.c`, `src/audio.c` and `src/eeprom.c`
+  carry MIT derived-work headers naming Simbuino as the upstream.
+- **Translation is allowed, not just re-derivation.** Turn #26's "clean-room"
+  constraint is superseded for the Simbuino path: a MIT→MIT port may be a
+  file-by-file translation (turn #39's pragmatic strictness now applies to
+  *GPL* sources only, which we do not touch). Simbuino4Web (JS) is the same engine
+  and serves as the executable golden reference.
+- **Reference copy kept out of the build:** `vendor/simbuino/` holds the C# sources
+  for diffing. It is never compiled, never linked, and is excluded from the `.pakz`.
+- **Option C/D (simavr) is closed**, together with risk **R3** (simavr API drift).
+  If the M1 performance spike fails (§9/§10.2), reopening the engine question reopens
+  the licence question — that trade is recorded as risk **R1** and contingency **turn #51**.
+
+---
+
+## 5. Architecture
+
+```
+                    +-----------------------------+
+ .hex  -----------> | ihex.c  -> flash[]          |
+                    +-----------------------------+
+                    +-----------------------------+
+ retro_run() -----> | cpu: run N cycles (slice)   |
+                    |  ioport/watch hooks         |
+                    +---+--------+--------+-------+
+                        |        |        |
+             +----------+  +-----+----+   +-------------+
+             |            |            |               |
+        lcd-pcd8544    audio-oc2b   eeprom      sd-stub(=freeze)
+        (PC2/PC1/PC0   (PD3 duty)   (1 KB)      (PB2 CS seen -> freeze)
+         + SPI bytes)
+             |            |            |
+             +------------+------------+
+                        |
+                 state.c (serialize/deserialize + CRC gate)
+                        |
+                 libretro.c (video 84x48 RGB1555, audio 44.1k, input, core options)
+```
+
+Repo layout (turn #37 = self-contained, no submodules; OD-1 Option A adds
+`vendor/simbuino/` as a **reference-only** copy that is never compiled or shipped):
+
+```
+gamebuino-classic-libretro/
+  README.md
+  LICENSE                  # our MIT, + NOTICE/LICENSE.TXT third-party notices (OD-1 A)
+  LICENSE.TXT              # Simbuino MIT text (verbatim, from upstream)
+  NOTICE                   # derived-work attribution (turn #50)
+  THIRD-PARTY.md           # per-file provenance: C# source -> C module mapping
+  Makefile                 # host + cross targets, platform= flags
+  build-tg5040.sh          # docker ghcr.io/loveretro/tg5040-toolchain:latest
+  make-pakz.sh             # assemble out/nextui.gbuc.tg5040.pakz
+  src/
+    libretro.c  libretro.h # API glue
+    ihex.c/.h              # Intel HEX loader
+    cpu.c/.h               # port of Simbuino AtmelProcessor / AtmelContext / FlagsRegister
+    ctx.c/.h               # flash (word-addressed) + SRAM + EEPROM address spaces
+    bus.c/.h               # observable IO bus: io_hook[256] replacing C# register events
+    timer.c/.h             # NextTimerEvent port (Timer0/1) + OCR2B write hook
+    board.h                # opaque board handle used by libretro.c
+    board.c                # pin map, glue wiring, frame/step budget
+    lcd.c/.h               # PCD8544 command/data model + framebuffer
+    audio.c/.h             # OCR2B duty -> 44.1 kHz
+    eeprom.c/.h            # 1 KB + file persistence
+    sd_stub.c/.h           # CS-detected freeze
+    input.c/.h             # libretro joypad -> AVR pins
+    state.c/.h             # serialize format v1
+    options.c/.h           # core options table
+    log.c/.h               # $LOGS_PATH/GBUC.txt (host: stderr)
+  vendor/
+    simbuino/              # Myndale/Simbuino C# sources + LICENSE.TXT (reference only,
+                           # never compiled/linked, not shipped in the .pakz)
+  tests/
+    smoke.c                # headless: load hex, run N frames, print FNV-1a hashes
+    golden/hashes.txt      # snapshot hashes (turn #40)
+    games/                 # the 6 .hex test games (copied from Simbuino4Web-patched/hex)
+    run-tests.sh
+  dist/
+    Emus/tg5040/GBUC.pak/{launch.sh, gbuc_libretro.so, default.cfg}
+    "Roms/Gamebuino Classic (GBUC)/"   # 6 sample games
+  doc/
+    plan.md                # this file
+```
+
+Frame budget (16 MHz AVR, 60 fps output):
+
+- `266,666` AVR cycles per libretro frame.
+- Run in slices: `step(4096)` loop until slice budget exhausted, draining LCD/audio
+  side-effects as they occur (hooks fire during stepping, so no post-pass is needed).
+- Audio: `735` samples per frame at 44.1 kHz (44100/60).
+- Video: push 84x48 RGB1555 every frame from `lcd.framebuffer`, applying the gray
+  temporal filter over the last `N` frames (N from the gray-ramp option).
+
+`retro_run()` pseudo-code:
+
+```
+budget = cycles_per_frame * (turbo_active ? OVERCLOCK : 1)   /* no turbo in v1: budget = 266666; turn #51 adds turbo only if the M1 perf spike fails */
+while (budget > 0) { n = min(budget, 4096); cpu_run(n); budget -= n; drain_audio(); }
+if (sd_hit_freeze) draw_notice_and_return();
+lcd_compose(contrast_ramp, blend_depth);
+retro_video(pixels, 84*48*2);
+retro_audio(samples, 735);
+eeprom_maybe_flush(now);
+```
+
+---
+
+## 6. Module specifications
+
+### 6.1 `ihex.c` — Intel HEX loader
+- Accept record types `00` data, `01` EOF, `02` extended segment address, `04` extended
+  linear address, `05` start linear address; ignore `03`/`0x04` EEPROM-type segments
+  (file type 1 = EEPROM at 0x000000F0 in Arduino exports) — only flash is loaded.
+- Target flash 32768 bytes; reject data records that fall in the boot region
+  (`>= 0x7800`) with a warning (Arduino appends the Gamebuino/Uno bootloader).
+- Fill gaps with `0xFF`; require the reset vector bytes at `0x0000`/`0x0002` to be
+  non-`0xFF`; otherwise fail with a clear message to log + `retro_set_environment`
+  message: "not a Gamebuino game .hex".
+- Compute `CRC32` of loaded flash + size for state validation (§6.11).
+- No libelf (turn #12; also keeps the core libc/libm-only).
+
+### 6.2 CPU (`src/cpu.c` + `src/bus.c`) — OD-1 Option A (MIT, Simbuino-derived)
+
+Port of Myndale/Simbuino `Simbuino.Emulator` to flat C11. Mechanical translation is
+permitted (§4); the C is ours, the behaviour and opcode semantics are Simbuino's.
+
+- Required semantics (as upstream provides them): full documented ATmega328 opcode
+  set incl. aliases (118 decorated handlers, `adc…xch`), 2-cycle pipelining model with
+  3/4-cycle multibyte ops, `SREG` flags via `FlagsRegister`, `RCALL`/`ICALL`/`JMP`/
+  `BRK`/`WDR`, SRAM wrap, `IN`/`OUT` on an observable IO bus, single-pending-flag
+  interrupt handling with 7/8-cycle vector latency, `SLEEP`/`WDR` treated as NOP
+  (no power management), `spm` decoded with minimal behaviour.
+- Flat C design replacing the C# object model:
+  - `cpu.c`: `uint8_t r[32]` (with the `R0`/`X`/`Y`/`Z` alias views), `SREG` as a byte
+    union with the flag bitfield, `uint32_t pc`, `uint32_t sps`, `uint64_t cycles`.
+  - `ctx.c`: `uint8_t sram[2048]`, `uint16_t flash[16384]` (word addressed, matching
+    Simbuino `FlashSize = 32*1024/2`), `uint8_t eeprom[1024]`.
+  - `bus.c`: `io_write_hook[256]` / `io_read_hook[256]` function tables replacing
+    Simbuino's `ObservableRegister` / `MemoryMappedRegister` events, plus
+    `port_hook[3]` for `PINx`/`PORTx`/`DDRx` writes (so §6.3 pull-up semantics work).
+  - `timer.c`: port of Simbuino's `NextTimerEvent` scheduling (Timer0/Timer1
+    cycle-accurate, single next-event link) and the OCR2B write hook used by §6.5.
+- Dispatch: priority-ordered bit-pattern table (as Simbuino does) built at
+  `cpu_init` into a flat `opcode_fn[]` array — no strings, no reflection, no boxing.
+- `board.c` (not the CPU) owns the pin map, LCD/SPI/audio/EEPROM wiring, and the
+  frame/step budget; the CPU only sees hooks. This keeps §6 modules engine-agnostic
+  and makes a future engine swap (contingency, turn #51) a `board.c`-sized change.
+- Performance gate (§10.2): ≥ 16 M AVR cycles/s sustained on host **and** on tg5040.
+  Ported C# idioms must be removed during the port, not after: no `BigInteger`,
+  no LINQ, no per-register heap objects, no virtual dispatch in the inner loop
+  (risk **R4**).
+
+### 6.3 `board.c` — pin map, keys, pull-ups
+- Buttons: implement as open-collector switches to GND on PB0/PB1/PD2/PD4/PD6/PD7/PC3.
+  Drive the pin's *input* level to `0` only when the game configured the pin as input
+  (`DDR=0`); respect pull-ups (`PORT=1` → internal pull-up) so games that poll
+  `PIND` with pull-ups see released=1/pressed=0. Never force a level into an output pin.
+- gbsim's documented quirk: simavr's `avr_ioport_update_irqs` combines pull-up value
+  with input state; the equivalent in a C port is to compute `PIN = (DDR ? OUT :
+  (PORT ? (pull && !key) : !key))`. Verify against a real game in M1 (risk R5).
+- Frame pacing reference: the library's `Gamebuino::update()` paces with
+  `millis()`/`timePerFrame` (timer0) — so the AVR's own clock must run at real
+  16 MHz for game pacing to feel right (§5).
+
+### 6.4 `lcd.c` — PCD8544 / Nokia 5110
+- Inputs: `CE(PC1)` low window, `D/C(PC2)` level, `RST(PC0)` low = reset, bytes from
+  SPI MOSI (`SPDR` writes while `SPE=1`; SPI_MODE3, MSB first, divider 8 → ~2 MHz).
+- Command decode (per `reference/Nokia5110.pdf` + `Display.h` constants):
+  - `0x2x` Function Set: TD (bit2 → all pixels on), PD (bit1 power down),
+    V/V (bit0 extended instruction set)
+  - `0x4x` Set Y (page) address, `0x8x` Set X (column) address
+  - `0x0x` Display control: `0x04` normal, `0x05` inverted, `0x01` all on, `0x00` blank
+  - Extended set: `0x8x` **Set VOP** (contrast, 7 bits), `0x1x` temp, `0x14` bias,
+    `0x04/0x06` OCP1/OTC — used by the library's gray/brightness tricks
+  - Data writes: `84 x 6` page RAM; auto-increment in the current addressing mode
+    (horizontal: page rows; vertical: column pages)
+- Frame detection: the library sends the full buffer each `Display::update()`
+  (6 pages of 84 bytes + `SETYADDR`), so a frame = the byte group between
+  `SETXADDR 0`/`SETYADDR 0` sequence and the trailing `SETYADDR`; fall back to
+  wall-clock frame emission at 60 fps if a game uses custom streaming.
+- Output: `84x48` 1-bit → RGB1555 (black `0x0000` / white from the contrast ramp),
+  honouring invert/all-on/blank modes.
+- **Grayscale (mechanism correction, this session):** the Classic library's
+  `ENABLE_GRAYSCALE` "GRAY" is **dithering** — `g = y ^ frameCount` with
+  `(sx ^ g) & 1` checkerboard placement, and the bitmap encoder's 4 shades encoded as
+  1-of-4 / 2-of-4 / 3-of-4 pixel density. It is *not* VOP-weighted subframe
+  modulation. Therefore:
+  - v1 renders the 1-bit stream exactly (that is what the real panel shows).
+  - The 4-level appearance comes from a **temporal blend** of the last N rendered
+    frames per pixel (N = 2..4, from the "LCD gray ramp" core option) emulating panel
+    persistence + eye integration, plus VOP-driven brightness mapping when a game
+    changes contrast per frame (e.g. fade effects).
+  - Interview turn #27 ("blend subframes") is kept as the *visual goal*; this section
+    defines the mechanism that actually matches the hardware/library.
+
+### 6.5 `audio.c`
+- Signal source: Timer2 fast-PWM 8-bit on **OC2B = PD3** (library: `analogWrite(3,1)`
+  then `TCCR2B` prescaler 1). Carrier = `16e6 / 256 = 62.5 kHz` (the library comment
+  says 30 kHz; the core derives the real value from `TCCR2A/B`+`OCR2A/B` and never
+  hard-codes it).
+- v1 synthesis (turn #34): on every `OCR2B` write, reconstruct duty `d = OCR2B/256`
+  (mode-dependent, incl. inverted COM2B1 polarity and non-PWM → static level),
+  emit samples between successive writes using cycle deltas from the CPU clock, then:
+  `y += (target - y) * k` first-order low-pass emulating the RC filter + speaker
+  bandwidth, DC-block, normalize to 16-bit, resample to 44 100 Hz.
+- Volume/enable core options; mute when audio disabled; no stereo.
+- Known-good reference: Simbuino's `AudioPlayer` model (`(val-128)/512`), used as the
+  golden comparison for timbre, then calibrated on the real unit (turn #16).
+
+### 6.6 `eeprom.c`
+- 1 KB array: port of Simbuino `EEPROM.cs` (honour `EEARH/EEARL` address registers and
+  `EECR` write-enable/ready handshake so erase-then-write timing is realistic).
+- File: `$SAVES_PATH/GBUC/<rom basename>.eeprom` (turn #29). Create on first write;
+  `0xFF`-initialised if absent.
+- Flush: on `retro_unload_context`, on `retro_serialize`, and every ~10 s of
+  gameplay; write via temp file + rename.
+- EEPROM is *not* stored in the state file body twice: it is part of the state (so
+  savestates work) and flushed to the file (so power cycles work).
+
+### 6.7 `sd_stub.c`
+- Watch `PB2` (SD CS). If a game drives CS active, the core sets `sd_freeze = 1`
+  (turn #31): stop stepping the CPU, render `SD not emulated` +
+  `press Menu to return` into the framebuffer, log one line to
+  `$LOGS_PATH/GBUC.txt`, and emit silent audio.
+- No SD commands are answered; MISO reads return `0xFF` so probing loops
+  (e.g. Fat16 `SDInit` retry loops) terminate predictably before the freeze notice.
+- Early M1 task: audit which of the 6 corpus games touch PB2 (§10.4) so the
+  acceptance bar can substitute SD-dependent titles (turn #31).
+
+### 6.8 ADC / backlight / I2C / USART stubs
+- ADC: answer channel 6 with a fixed battery code (`0x308`, Simbuino's value) and
+  channel 7 with `0`; conversions complete immediately (`ADSC` self-clears). Out of
+  v1 scope, so battery-reading games must not hang.
+- Backlight (PD5/OC0B): accept and ignore PWM writes (no brightness API needed,
+  NextUI owns brightness).
+- I2C (PC4/PC5) and USART (PD0/PD1): pin writes accepted, no device attached;
+  USART TX may log to `$LOGS_PATH/GBUC.txt` when the debug-logging option is on.
+
+### 6.9 `input.c`
+- `RETRO_DEVICE_JOYPAD` port 0, standard IDs. Mapping (turn #30):
+
+| libretro ID | Gamebuino | AVR pin |
+|---|---|---|
+| `JOYPAD_UP/DOWN/LEFT/RIGHT` + `LEFT_STICK` cardinal | dpad | PB1, PB0, PD6, PD7 |
+| `JOYPAD_A` (East) | **A** | PD4 |
+| `JOYPAD_B` (South) | **B** | PD2 |
+| `JOYPAD_X` (North) | **C** | PC3 |
+| `JOYPAD_START`, `JOYPAD_SELECT` | none (no such button on Gamebuino) | — |
+
+- Poll `retro_input_state` once per frame; left stick deadzone 30%; sticky
+  `RETRO_DEVICE_FRONT_OVERLAY` (NextUI Menu) is not consumed.
+- `default.cfg` in the pak ships the binds explicitly (A/DPAD_UP… + `X` for C) so the
+  GB C button is reachable on devices whose default binding differs.
+- `RETRO_DEVICE_ID_JOYPAD_MASK` supported for cheap multi-button polling.
+
+### 6.10 Core options (turns #28, #38, #51)
+Exposed via `RETRO_ENVIRONMENT_SET_CORE_OPTIONS` (v1 API) so minarch builds the
+in-game **Emulator → Options** menu. Persisted by minarch in
+`.userdata/tg5040/GBUC-gbuc/minarch.cfg` (per-game override: same folder,
+`<game name>.cfg`).
+
+| Option | Values | Default |
+|---|---|---|
+| `gbuc_audio_enabled` | enabled / disabled | enabled |
+| `gbuc_audio_volume` | 0…100 | 80 |
+| `gbuc_lcd_gray_blend` | off (1-bit) / 2 / 3 / 4 frames | 3 |
+| `gbuc_lcd_contrast_ramp` | low / normal / high (white level mapping) | normal |
+| `gbuc_rng_seed` | fixed / random / per-game deterministic | fixed 1 |
+| `gbuc_logging` | enabled / disabled | disabled |
+
+Explicitly **not** shipped (turns #38, #51): frameskip, and CPU % / turbo **unless** the
+M1 aarch64 perf spike shows tg5040 cannot sustain 16 MHz — turn #51 authorises adding
+`gbuc_cpu_speed` (10/25/50/75/100 %) and `gbuc_turbo` (bound to L2) in that case only.
+Until the spike says otherwise, the four options above are the whole menu. See risk **R1**.
+
+RNG note: the Classic library seeds `random_register()` from ADC noise; with ADC
+stubbed, seeds would repeat every run. The `gbuc_rng_seed` option supplies the seed
+(deriving it from the first `retro_input_state` transition timestamps when set to
+"random").
+
+### 6.11 `state.c` — serialization (turn #30)
+Layout (little-endian), single blob for `retro_serialize_size` / `_serialize` / `_unserialize`:
+
+```
+magic "GBUC" (4) | version u32 = 1 | rom_crc32 u32 | rom_size u32
+cpu: R[32] GPR, SREG, PC(u32), SPS(u32), cycle_counter(u64), clkpr, mcucr
+sram: 2048 B | flash: 32768 B | eeprom: 1024 B
+io: pin/port/ddr for B, C, D; spi spcr/spsr/spdr; adc admux/adcsr/adch/adcl
+timer: tccr0a/b tcnt0 ocr0a/b, tccr1a/b tcnt1 ocr1a/b, tccr2a/b tcnt2 ocr2a/b
+lcd: page RAM 84x6, x, y, extended, powerdown, invert/blank mode, vop, dc, ce, rst
+audio: last ocr2b, low-pass state, resampler phase
+input: none (transient)
+```
+- ROM bytes are included (§4 decision: no, they are **not** included — the header
+  carries `rom_crc32` + `rom_size` and `retro_unserialize` refuses a mismatch
+  with a log line + `retro_set_environment` message).
+- Size estimate: ~35 KB uncompressed; `retro_serialize_size` reports that.
+- Reject states from future versions with a clear message (no forward compat promise).
+
+### 6.12 `libretro.c` — API surface
+- `retro_get_system_info`: `"gbuc"` / `"Gamebuino Classic"`, `need_no_game = false`,
+  `valid_extensions = "hex"`.
+- `retro_get_av_info`: 84x48, `aspect_ratio = 84.0f/48.0f`, `fps = 60.0`.
+- Pixel format: request `RETRO_PIXEL_FORMAT_0RGB1555` (minarch's native format);
+  fall back to RGB8888 conversion if the env refuses.
+- Geometry change: not used (fixed).
+- `retro_set_controller_port_device`: accept and report port 0 = JOYPAD only.
+- Environment callbacks: `SET_PIXEL_FORMAT`, `SET_CORE_OPTIONS`,
+  `GET_LOG_INTERFACE` (mirrors `$LOGS_PATH/GBUC.txt`), `SET_ROTATION` (no),
+  `SYSTEM_DIRECTORY` (for EEPROM/save path discovery), `MESSAGE`,
+  `GET_SERIALIZATION_SIZE`, `SET_SUPPORT_ARCADE_OPTIONS?` no, `CHEATS: none`,
+  `PERFORMANCE_LEVEL` reported, `SET_INPUT_DESCRIPTORS` (A/B/C/Dpad).
+- `retro_run` per §5. No threads, no file watches, no dynamic allocation per frame
+  after `retro_init`; libc + libm only (§8 audit).
+
+---
+
+## 7. Pak packaging
+
+`dist/Emus/tg5040/GBUC.pak/launch.sh` (turns #4, #17 — core inside the pak because
+`.system/` is wiped on update):
+
+```sh
+#!/bin/sh
+EMU_EXE=gbuc
+CORES_PATH=$(dirname "$0")
+EMU_TAG=$(basename "$(dirname "$0")" .pak)
+ROM="$1"
+mkdir -p "$BIOS_PATH/$EMU_TAG" "$SAVES_PATH/$EMU_TAG" "$CHEATS_PATH/$EMU_TAG"
+HOME="$USERDATA_PATH"
+cd "$HOME"
+minarch.elf "$CORES_PATH/${EMU_EXE}_libretro.so" "$ROM" > "$LOGS_PATH/$EMU_TAG.txt" 2>&1
+```
+
+`make-pakz.sh` → `out/nextui.gbuc.tg5040.pakz` (zip rooted at SD root, exec bit kept):
+
+```
+Emus/tg5040/GBUC.pak/launch.sh                      (0755)
+Emus/tg5040/GBUC.pak/gbuc_libretro.so
+Emus/tg5040/GBUC.pak/default.cfg
+Roms/Gamebuino Classic (GBUC)/blocks.hex            (sample set)
+Roms/Gamebuino Classic (GBUC)/a2k.hex
+Bios/GBUC/            (empty dir, created by launch.sh)
+```
+
+Install/verify:
+- Copy `.pakz` to SD root → reboot → boot script unzips it, logs in
+  `.userdata/tg5040/logs/GBUC.txt`.
+- Manual install for iteration: copy `Emus/tg5040/GBUC.pak/` and `Roms/...` directly
+  (faster than the pakz round-trip).
+- Uninstall: delete `Emus/tg5040/GBUC.pak`, `Roms/Gamebuino Classic (GBUC)`,
+  `.userdata/tg5040/GBUC-gbuc/`, `.userdata/tg5040/GBUC/`.
+- README must state the v1 caveats verbatim: **no SD card**, no battery/I2C/serial,
+  no tg5050/h700 build, no resume-from-savestate cross-game, `Menu` button exits.
+
+---
+
+## 8. Build
+
+Host (development, x86_64):
+
+```sh
+make -j$(nproc)                # build/gbuc_libretro.so + tests/smoke
+./tests/run-tests.sh           # frame hashes + perf gate
+```
+
+tg5040 cross build (`build-tg5040.sh`, same shape as
+`/home/willow/prj/nextui/zxspectrum/build-fuse-tg5040.sh`):
+
+```sh
+docker run --rm -v "$PWD/build":/root/workspace \
+  ghcr.io/loveretro/tg5040-toolchain:latest /bin/bash -lc '
+    set -e; cd /root/workspace/src
+    make CC=aarch64-nextui-linux-gnu-gcc \
+         CFLAGS="-O2 -march=armv8-a+crc -fno-plt -fPIC" \
+         LDFLAGS="-shared -Wl,--no-undefined -Wl,-O1" \
+         libretro
+    aarch64-nextui-linux-gnu-strip gbuc_libretro.so'
+```
+
+Hard gates checked by the script (fail the build on violation):
+
+```sh
+readelf -d  gbuc_libretro.so | grep NEEDED     # only libm.so.6 / libc.so.6
+readelf -V  gbuc_libretro.so | grep -o 'GLIBC_[0-9.]*' | sort -V | tail -1   # must be <= GLIBC_2.17
+nm -D --defined-only gbuc_libretro.so | grep -c ' T retro_'                  # >= 20
+```
+
+Constraints: no libelf, no SDL, no pthreads requirement, no `gettimeofday`-driven
+threads (minarch supplies timing), no `/mnt/SDCARD` hard-coding (paths come from
+`$SAVES_PATH`), no GPL code in an MIT core (OD-1 resolved: Option A, so simavr/gbsim are
+not linked and not translated — the audit list below is the enforcement).
+
+---
+
+## 9. Milestones
+
+**M0 — skeleton + packaging proof (½ day)**
+Repo + git init, `LICENSE`, `THIRD-PARTY.md`; `libretro.c` with static test-pattern
+framebuffer; `Makefile` host + docker cross; `build-tg5040.sh`; `make-pakz.sh`;
+`launch.sh`. *Acceptance:* cross `.so` passes the §8 audits, `.pakz` installs on
+tg5040, minarch shows the pattern, log file is created.
+
+**M1 — MVP core (2-4 days, turn #43) + perf spike (turn #51 gate)**
+`ihex.c`, Simbuino→C CPU port (`cpu.c`/`bus.c`/`timer.c`), ioport + keys, SPI→LCD,
+frame/step budget, input, logging; `tests/smoke` with frame hashes; and a **perf spike**
+on aarch64 (cross-built, on-device): report AVR cycles/s for `blocks.hex` + `a2k.hex`.
+*Acceptance:* `blocks.hex` + `a2k.hex` at full speed on tg5040 with working dpad/A/B/C
+(1-bit picture), and host smoke test green (no audio, no gray yet).
+*Perf decision:* cycles/s ≥ 16 M on device → ship the §6.10 four-option menu as-is;
+below that → add the `gbuc_cpu_speed` + `gbuc_turbo` contingency (turn #51) and record
+the measured shortfall in the README.
+
+**M2 — gray + audio + EEPROM (2-3 days)**
+Temporal blend + contrast ramp, OCR2B audio path, EEPROM file persistence.
+*Acceptance:* gray/appearance matches the real Gamebuino on a gray demo,
+`sndfx.ino.hex` + `abcplay.ino.hex` audible and recognisable, EEPROM survives
+reboot (high score kept).
+
+**M3 — SD policy + full corpus (1-2 days)**
+SD CS detection + freeze notice, SD-usage audit of the corpus, substitute SD-dependent
+titles, EEPROM/state cross-check, state save/load across games refused.
+*Acceptance:* 6 corpus games at 100% speed on tg5040 with picture + gray + input +
+audio + EEPROM (turn #31), SD-touching game shows the freeze notice.
+
+**M4 — robustness and options (1-2 days)**
+Core options wired to minarch menu, state format finalised, log verbosity, error
+messages for bad `.hex`, graceful handling of `SLEEP`/watchdog/reset loops, README
+compatibility table.
+*Acceptance:* options change behaviour live; a non-game `.hex` reports an error
+without crashing minarch.
+
+**M5 — release (½ day, turn #41)**
+`nextui.gbuc.tg5040.pakz` + README (install, caveats, compatibility list,
+build-from-source), version tag, source published per licence obligations.
+
+Dependencies: M1 gates everything; M2/M3 can overlap once M1 is device-verified.
+OD-1 is answered (Option A), so M0/M1 can start immediately; the M1 perf spike decides
+whether the turn #51 speed contingency fires.
+
+---
+
+## 10. Verification and testing
+
+**10.1 Host harness (`tests/smoke.c`)**
+Load a `.hex`, run N frames with a fixed synthetic input script, print per-frame
+FNV-1a over the 84x48 framebuffer + checksum of EEPROM + audio RMS. Compare with
+`tests/golden/hashes.txt` (turn #40: snapshots frozen after eyeball approval).
+Exit non-zero on any mismatch; print the diff frame index.
+
+**10.2 Performance gate (turns #38/#51: no speed knobs by default → measurement is load-bearing)**
+Report `avr_cycles_emulated / wall_seconds` vs 16 000 000 target:
+`speed = cycles/16e6*100%` per game, host and tg5040. v1 requires ≥ 100% on tg5040
+for all 6 corpus games; record the numbers in README. Measured in the M1 perf spike
+(Simbuino-derived interpreter, `blocks.hex`/`a2k.hex`) **before** LCD/audio polish, and
+again at M3 on the full corpus. A shortfall below 100% on tg5040 fires the turn #51
+contingency: add `gbuc_cpu_speed` + `gbuc_turbo` (§6.10) and document the measured
+percentage in README; frameskip remains out of scope.
+
+**10.3 Device checklist (tg5040)**
+`.pakz` install → boot → ROM list shows games → each game: boots, picture centred,
+dpad/A/B/C responsive, audio audible, savestate save/load, exit with Menu,
+EEPROM value survives reboot, log file readable, no brightness/volume side effects.
+
+**10.4 Corpus and SD audit**
+Corpus: `blocks.hex`, `a2k.hex`, `braverats.ino.hex`, `moumou.ino.hex`,
+`abcplay.ino.hex`, `sndfx.ino.hex` (turn #14, copied from
+`/home/willow/Arduino/Simbuino4Web-patched/hex`).
+SD audit method: instrument the PB2 (SD CS) line in the core; log any active-CS
+event during a 120 s scripted run per game; anything that touches SD is
+substituted (turn #31) and recorded in the README compatibility table.
+Secondary reference: run the same game in Simbuino4Web (browser) as the golden
+behaviour reference and compare the LCD page RAM state, not pixels.
+
+**10.5 Real-hardware calibration (turn #16)**
+Gray ramp, white level, audio timbre and volume curve, and frame pacing are
+photographed/recorded on the real Gamebuino and matched via the core options
+(`gbuc_lcd_contrast_ramp`, `gbuc_audio_volume`) — no hard-coded guessing.
+
+---
+
+## 11. Risk register
+
+| ID | Risk | Impact | Mitigation |
+|---|---|---|---|
+| **R1** | No CPU%/turbo knobs by default (turn #38) and tg5040 falls short of 16 MHz AVR emulation | Unplayable core with no user remedy | Measure AVR cycles/s on tg5040 in the M1 perf spike; if short, turn #51 authorises shipping `gbuc_cpu_speed` + `gbuc_turbo` (frameskip stays out) |
+| **R2** | Licence provenance: simavr/gbsim are GPLv3, Simbuino is MIT; core ships MIT (OD-1) | Mixing GPL code into an MIT core | Resolved by OD-1 = Option A: no simavr/gbsim code in the build; ship Simbuino `LICENSE.TXT` + `NOTICE` attribution and a `THIRD-PARTY.md` provenance table |
+| **R3** | ~~simavr API drift~~ — **closed** by OD-1 (simavr is not used) | none | n/a (kept for the audit trail) |
+| **R4** | Simbuino-derived interpreter too slow on cortex-a53 | R1 | Profile early (M1 spike: run `blocks.hex` cycles/s on aarch64); optimise opcode dispatch, kill C#-style object indirection |
+| **R5** | Pull-up/input semantics mismatch (gbsim's documented "pull-up hack") | Games read stuck buttons | Explicit PIN computation rule (§6.3); verify with `blocks.hex` dpad on device |
+| **R6** | Gray appearance mismatch (temporal blend vs real panel) | Visibly wrong art | Calibrate on the real unit (§10.5); keep `gbuc_lcd_gray_blend` option incl. off = pure 1-bit |
+| **R7** | Audio timbre/level off (RC filter + piezo unknown) | Quiet/harsh sound | Calibrate against real hardware; use Simbuino's mapping as the reference curve |
+| **R8** | Games that need SD become unplayable (no SD in v1) | Compatibility loss | Freeze + notice (§6.7), README table, corpus substitution (turn #31); SD read-only as the natural M6 follow-up |
+| **R9** | `.hex` files that embed the Arduino/Gamebuino bootloader confuse the loader | Blank screen / bad vectors | Loader rules §6.1 + explicit error messages |
+| **R10** | State files exchanged across games silently corrupting a save | Data loss | CRC + size gate in header (§6.11) |
+| **R11** | minarch/core-options/preset directory naming mismatch (`GBUC-gbuc`) | Options not applied | Verify the directory name on device in M0 acceptance |
+| **R12** | Simbuino lacks Timer2/`spm`/watchdog semantics (its own TODO list) | Games using them misbehave | Stub deterministically (§6.8), log, list in README |
+
+---
+
+## 12. Open decisions and immediate next actions
+
+**OD-1 — RESOLVED (turn #50): Option A** — port Myndale/Simbuino's C# `Simbuino.Emulator`
+to C11; core ships **MIT** with Simbuino attribution. Rejected: B (JS port, same engine
+but further from the maintained upstream), C/D (GPLv3 propagation via simavr),
+E (clean-room CPU, highest cost, no licence benefit over A).
+
+**No open decisions remain.** Immediate next actions, in order:
+
+1. `git init`; `LICENSE` (our MIT) + `LICENSE.TXT` (Simbuino, verbatim) + `NOTICE` +
+   `THIRD-PARTY.md`; copy the C# sources into `vendor/simbuino/` (reference, uncompiled);
+   copy the 6 test `.hex` into `tests/games/`.
+2. **M0 spike** (½ day): static-pattern core → host `.so` → docker cross `.so` → `.pakz`
+   → tg5040. Proves packaging, the §8 GLIBC_2.17/NEEDED gates, and `GBUC-gbuc` options
+   dir naming before any engine work.
+3. **M1 CPU port + perf spike** (gate for everything else): `cpu.c`/`ctx.c`/`bus.c`/
+   `timer.c` from `vendor/simbuino/`, then measure AVR cycles/s on host **and** on
+   tg5040 with `blocks.hex`/`a2k.hex` (risks **R1**/**R4**). If the device number is
+   < 16 M, fire the turn #51 contingency before writing LCD/audio polish.
+4. M1 acceptance on device: 1-bit picture + dpad/A/B/C + full speed.
+
+---
+
+## 13. Appendix — evidence and references
+
+Local material
+- `/home/willow/prj/nextui/zxspectrum/` — proven NextUI pak shape:
+  `make-pakz.sh`, `build-fuse-tg5040.sh`, `dist/Emus/tg5040/ZXS.pak/launch.sh`,
+  `presets/minarch.*.cfg` (core-option file format), `out/nextui.zxs.tg5040.pakz`.
+- `/home/willow/prj/nextui/NextUI-20261013-0-all/` — shipped tags
+  (`GBUC` free), `Emus/<platform>/`, `Roms/<Name> (TAG)/`, `Overlays/`, `Shaders/`.
+- `/home/willow/Arduino/Gamebuino-Classic/` (library 0.5.2) — `utility/Display.h`
+  (PCD8544 constants, 84x48), `utility/Display.cpp:176` (`update()` sends 6 pages),
+  `utility/Sound.cpp:62` (Timer2, pin 3), `ENABLE_GRAYSCALE` dither code,
+  `Gamebuino.cpp:160` (`update()` frame pacing), ADC/battery.
+- `/home/willow/Arduino/Simbuino4Web-patched/` — JS engine + 6 test `.hex` games.
+- `/home/willow/Downloads/simavr/simavr-master` + gbsim clone
+  `/tmp/pi-github-repos/.../240f0644...` (gbsim README, `main.c:40-46` keydefs,
+  `main.c:226-245` LCD/SPI wiring, `pcd8544.c` command model) — **GPLv3**, and the
+  vendored simavr copy inside gbsim is GPLv3 too (`COPYING` = GNU GPL v3, per-file
+  headers, Debian copyright file). **Read-only behaviour reference; not linked, not
+  copied, not translated** (OD-1 = Option A). The keydefs triple-check the §2 pin map
+  and `pcd8544.c` the §6.4 command model; both re-derived, neither copied.
+- `/tmp/pi-github-repos/.../221a79b2.../` — **Myndale/Simbuino (MIT)**: `LICENSE.TXT`,
+  `README.TXT`, `SIMULATION.TXT` (engine design), `TODO.TXT` (limits),
+  `src/Simbuino.Emulator/*.cs` (4134 lines), `reference/` PDFs (ATmega328P datasheet,
+  instruction set, Nokia5110, **Gamebuino R2 schematics** = the pin map source,
+  SD card spec).
+
+Web
+- NextUI pak guide <https://nextui.loveretro.games/paks/making-paks/>
+- NextUI supported emulators <https://nextui.loveretro.games/getting-started/emulators/>
+- Jose Diaz-Gonzalez pak guide <http://josediazgonzalez.com/2025-06-16/writing-a-pak-for-the-minui-and-nextui-launchers/>
+- simavr <https://github.com/buserror/simavr> (GPLv3 `COPYING`)
+- gbsim <https://github.com/33d/gbsim> (GPLv3, last commit 2017)
+- Simbuino <https://github.com/Myndale/Simbuino> (MIT, C#/WPF, Simbuino4Web port in-repo)
+- Gamebuino Classic wiki archive: `/Hardware`, `/Emulators`, `/Performance optimization`
+- Compiled Gamebuino Classic game catalog <https://joyrider3774.github.io/gamebuino_classic_games_compiled/>
+
+Terms: *pak* = NextUI folder with `launch.sh`; *.pakz* = SD-root zip installed at boot;
+*minarch* = NextUI's libretro frontend; *TAG* = ROM-folder tag mapping a folder to
+`Emus/<platform>/<TAG>.pak`; *page RAM* = PCD8544's 84x6 byte shift RAM.
