@@ -17,7 +17,7 @@ export LC_ALL=C
 
 cd "$(dirname "$0")/.."
 
-FRAMES=180
+FRAMES=240
 ROM=tests/games/blocks.hex
 SCALE=8
 GIF=0
@@ -40,11 +40,16 @@ while [ $# -gt 0 ]; do
 		cat <<'EOF'
 usage: tools/host-view.sh [-n frames] [-r rom.hex] [-s scale] [--gif] [--play]
                           [--opts k=v;k=v] [--opts2 k=v;k=v] [--switch-frame N]
-  -n  frames to render (default 180)      -r  ROM (default tests/games/blocks.hex)
+  -n  frames to render (default 240)      -r  ROM (default tests/games/blocks.hex)
   -s  pixel scale for the output (default 8)
   --gif  also write out/hostview/gbuc.gif  --play  open the MP4 with ffplay
   --opts/--opts2  core option sets; --opts2 is applied at --switch-frame N, which
                   exercises the SET_CORE_OPTIONS / GET_VARIABLE(_UPDATE) path
+
+The card's 7 key indicators are driven by a scripted sequence of 20 frames per
+key, so a full cycle needs 240 frames: a 1-2 s clip only shows the first few
+boxes, that is the clip length, not a core bug. Your player's control bar also
+sits exactly on the indicator row - move the mouse off the picture to read it.
 EOF
 		exit 0 ;;
 	*) echo "host-view: unknown argument: $1" >&2; exit 2 ;;

@@ -298,10 +298,12 @@ static size_t audio_batch_cb(const int16_t *data, size_t frames)
 	return frames;
 }
 
+/* Scripted sequence so the M0 key indicators light up one at a time:
+ * UP DOWN LEFT RIGHT A B C, KEY_DWELL frames each, then release. A full cycle
+ * is 8 * KEY_DWELL frames, so the run needs that many frames to show all 7. */
+#define KEY_DWELL 20u
 static void input_poll_cb(void)
 {
-	/* Scripted sequence so the M0 key indicators light up one at a time:
-	 * UP DOWN LEFT RIGHT A B C, 30 frames each, then release. */
 	static const unsigned order[7] = {
 		RETRO_DEVICE_ID_JOYPAD_UP, RETRO_DEVICE_ID_JOYPAD_DOWN,
 		RETRO_DEVICE_ID_JOYPAD_LEFT, RETRO_DEVICE_ID_JOYPAD_RIGHT,
@@ -309,7 +311,7 @@ static void input_poll_cb(void)
 		RETRO_DEVICE_ID_JOYPAD_X,
 	};
 	static uint32_t frame;
-	unsigned slot = (frame / 30u) % 8u;
+	unsigned slot = (frame / KEY_DWELL) % 8u;
 
 	pad_mask = (slot < 7u) ? (1u << order[slot]) : 0u;
 	frame++;
@@ -402,7 +404,7 @@ int main(int argc, char **argv)
 	if (scale < 1u || scale > 16u)
 		scale = 8u;
 	if (frames == 0u || frames > FRAMES_MAX)
-		frames = 120u;
+		frames = 240u;
 
 	for (i = 6; (size_t)i < (size_t)argc; i += 2u) {
 		if (strcmp(argv[i], "--opts") == 0 && (size_t)(i + 1) < (size_t)argc)
@@ -511,6 +513,8 @@ int main(int argc, char **argv)
 		t1 - t0, (double)frames / (t1 - t0 > 0 ? t1 - t0 : 1.0), av.timing.fps);
 	printf("audio: %.0f batches, mean RMS %.1f\n", audio_frames,
 		audio_frames > 0 ? audio_rms / audio_frames : 0.0);
+	printf("input: scripted, %u frames per key, full cycle %u frames (UP DOWN LEFT "
+		"RIGHT A B C then release)\n", KEY_DWELL, 8u * KEY_DWELL);
 	printf("pixel format accepted: %s\n",
 		fmt == RETRO_PIXEL_FORMAT_0RGB1555 ? "0RGB1555"
 		: (fmt == RETRO_PIXEL_FORMAT_XRGB8888 ? "XRGB8888" : "RGB565"));
