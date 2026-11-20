@@ -85,9 +85,43 @@ M1-b translation notes (the engine modules above, recorded in the same commit as
   port has **no golden reference upstream**: upstream throws "2 word opcodes not supported",
   so those handlers are datasheet §29.3.2/§29.3.3-shaped and validated against the binutils
   ground truth in `tools/enc/` only.
+* Engine divergences and bugfixes found by the T10/T12 differential gates (the
+  independent-semantics model `tools/enc/model.py` and the corpus run), recorded so the
+  golden trace is reproducible:
+  - the ALU Rr field is bit 9 via `>>5` (upstream's own expression); the first cut tested
+    bit 8, aliasing Rr to Rd whenever Rd >= 16 and Rr < 16;
+  - STS/OUT/PUSH/pointer-ST keep the register in bits 8..4 (same field position as Rd),
+    unlike the ALU two-register form;
+  - IN/OUT address A = `((w >> 5) & 0x30) | (w & 0x0F)` over the full 0..63 range
+    (handoff §8.3's printed `((w>>6)&0x30)` mismatches 48/64 binutils encodings);
+  - pointer LD/ST/LDD/STD charge a **uniform 2 cycles** per the ATmega328P datasheet
+    instruction summary; upstream's per-variant 1/2/3 mix is flagged
+    "todo: timings need to be fixed" in upstream's own source;
+  - skip (CPSE/SBRC/SBRS/SBIC/SBIS) taken costs **1 + size(next)** (datasheet 2/3
+    cycles; upstream CPSE agrees, its SBRC-family returns a flat 2 — not copied for
+    two-word targets);
+  - the RET/RETI return PC reads the stack at SP+1/SP+2 (`ReadRamWord(SP + 1)`, also
+    the real 328P layout with the decrement-first push); upstream's RETI and CALL use
+    two push orders one byte apart, the port keeps one hardware layout for everything;
+  - SPM is the plan.md §6.2 minimal shape (R1:R0 land in `spm_page[(Z & 0x7F) & ~1]`,
+    `spm_writes++` per execution, flash never touched, SPM Z+ illegal at decode);
+  - TST is `AND Rd,Rd` and CLR is `EOR Rd,Rd` (datasheet §29.1.1) — the decode table
+    carries no TST/CLR rows and the census label classes stay binutils-clean;
+  - timer: the CTC horizon is `OCR1A - tcnt1` (not `0x10000 - tcnt1`), `wgm1` is
+    upstream's `(TCCR1B >> 1) & 0x0C`, and the prescaler/ClockTable pair is
+    `{1,8,64,256,1024,1,1}` x `2^CLKPR` — the first cut's ATmega8 table, the shifted
+    wgm decode, the delta-cycles-as-clock and the missing `Timer0/1 += cycles`
+    accumulators all stopped or slowed the Gamebuino OCR1A == 280 millis tick.
 * `tools/enc/` is host-side verification tooling (binutils oracle, plan.md §6.2/§9). It is
   never built, never shipped, never linked, never copied into `src/`, and not a licence
-  exception; the fact set it produces (encodings) is Atmel documentation-derived.
+  exception; the fact set it produces (encodings) is Atmel documentation-derived. The
+  T7/T13 additions (`table_scan.py` + `table-rules.txt` = the generated decode table,
+  `table_apply.py` = the splicer, `table_scan.py build_wordoracle()` = the isolated-word
+  binutils oracle, `model.py` = the independent-semantics differential model,
+  `engine_probe.c`/`decode_probe.c` = host-only engine probes, `harness.py`/`asmwords.py`
+  = the gate scripts, `tests/cpu/prog*.s` = the probe programs) are all our own C11/Python
+  written for this milestone: no upstream source is copied into any of them, and the
+  upstream *behaviour* they encode is cited in-place from `AtmelProcessor.cs`.
 
 ## 2. libretro API header (MIT)
 

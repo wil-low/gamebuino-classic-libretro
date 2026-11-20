@@ -96,6 +96,16 @@ else
 	echo "  SKIP: tests/ihex_test.c not present"
 fi
 
+# ------------------------------------------------------- 3b. cpu engine (T12)
+echo "== cpu engine (plan.md §6.2)"
+if [ -f "$HERE/tests/cpu_test.c" ]; then
+	[ -x "$HERE/tests/cpu_test" ] || fail "tests/cpu_test not built (run make)"
+	"$HERE/tests/cpu_test" "$HERE/tests/games" || fail "cpu engine test failed"
+	echo "  ok: decode table + corpus steps + timer scheduler + illegal path"
+else
+	echo "  SKIP: tests/cpu_test.c not present"
+fi
+
 # ------------------------------------------------------- 4. frame hashes
 echo "== frame hashes (plan.md §10.1)"
 if [ ! -x "$SMOKE" ]; then

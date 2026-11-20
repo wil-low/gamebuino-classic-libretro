@@ -29,6 +29,28 @@
 
 struct gbuc_ctx;
 
+/* Instruction ids. Public: gbuc_cpu_table_get() returns them, the tests and
+ * the T13 decode probe compare against them, and the generator
+ * (tools/enc/table_scan.py) emits these names into the family table. */
+enum gbuc_op {
+	GBUC_OP_ILLEGAL = 0,
+	GBUC_OP_ADC, GBUC_OP_ADD, GBUC_OP_ADIW, GBUC_OP_AND, GBUC_OP_ANDI,
+	GBUC_OP_ASR, GBUC_OP_BCLR, GBUC_OP_BLD, GBUC_OP_BRBC, GBUC_OP_BRBS,
+	GBUC_OP_BSET, GBUC_OP_BST, GBUC_OP_CALL, GBUC_OP_CBI, GBUC_OP_COM,
+	GBUC_OP_CP, GBUC_OP_CPC, GBUC_OP_CPI, GBUC_OP_CPSE, GBUC_OP_DEC,
+	GBUC_OP_EOR, GBUC_OP_ICALL, GBUC_OP_IJMP, GBUC_OP_IN, GBUC_OP_INC,
+	GBUC_OP_JMP, GBUC_OP_LDI, GBUC_OP_LDS, GBUC_OP_LDR,
+	GBUC_OP_LPM, GBUC_OP_LSR, GBUC_OP_MOV, GBUC_OP_MOVW, GBUC_OP_MUL,
+	GBUC_OP_MULS, GBUC_OP_MULSU, GBUC_OP_NEG, GBUC_OP_NOP, GBUC_OP_OR,
+	GBUC_OP_ORI, GBUC_OP_OUT, GBUC_OP_POP, GBUC_OP_PUSH, GBUC_OP_RCALL,
+	GBUC_OP_RET, GBUC_OP_RETI, GBUC_OP_RJMP, GBUC_OP_ROR, GBUC_OP_SBC,
+	GBUC_OP_SBCI, GBUC_OP_SBI, GBUC_OP_SBIC, GBUC_OP_SBIW, GBUC_OP_SBIS,
+	GBUC_OP_SBRC, GBUC_OP_SBRK, GBUC_OP_SBRS, GBUC_OP_SLEEP, GBUC_OP_SPM,
+	GBUC_OP_STR, GBUC_OP_STS, GBUC_OP_SUB, GBUC_OP_SUBI, GBUC_OP_SWAP,
+	GBUC_OP_WDR,
+	GBUC_OP_MAX   /* id space fits uint8_t (63 of 255 used) */
+};
+
 /* Build the decode tables. Idempotent: the tables are core-wide (the handlers
  * depend on no per-game state), so a reload/reset does not need to rebuild them.
  * Must be called before the first gbuc_cpu_step(). */
@@ -48,5 +70,11 @@ uint64_t gbuc_cpu_run(struct gbuc_ctx *ctx, uint64_t cycles);
  * the modelled flag bits; gbuc_cpu_step() takes the vector. Exported for tests
  * and for the models that raise an interrupt (plan.md §6.5's OCR2B path). */
 int gbuc_cpu_check_interrupts(struct gbuc_ctx *ctx);
+
+/* Decode-table access for the verification harness only (T7/T13: the host-only
+ * decode_probe #includes src/cpu.c and prints id/mnemonic/size/cycles per
+ * word). Not used by the interpreter's hot path. Requires gbuc_cpu_init(). */
+int gbuc_cpu_table_get(uint16_t w, uint8_t *id, uint8_t *size, uint8_t *cycles);
+const char *gbuc_cpu_table_mnemonic(uint16_t w);
 
 #endif /* GBUC_CPU_H */

@@ -5,50 +5,1497 @@
  *
  * Derived work (plan.md §4, OD-1 Option A) of Myndale/Simbuino's
  * Simbuino.Emulator/AtmelProcessor.cs + FlagsRegister.cs + AtmelInterrupt.cs
- * (MIT, Copyright (c) 2014-2015 Mark Feldman) — see THIRD-PARTY.md
+ * + OpCode.cs (MIT, Copyright (c) 2014-2015 Mark Feldman) — see THIRD-PARTY.md
  * "C# source -> C module".
+ *
+ * The decode table (T7), step/run (T8), the interrupt dispatcher (T9) and
+ * handler group 1 (T10: data/ALU/flags/bit-I/O/IN/OUT/LDS/STS/stack/plain
+ * pointer LD-ST) are real. Group 2 (T11: branches, calls, pointers, LPM,
+ * SPM) lands next; unimplemented ids hit the loud stop, not a fake.
  */
-
-/* STUB (M1-b phase A): replaced by the real decoder in T8-T11.
- * Never executes ROM. Not shippable — do not commit past checkpoint C1. */
 #include "cpu.h"
 
 #include "ctx.h"
+#include "timer.h"
 #include "log.h"
 
 #include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+/* ===================================================================== */
+/* T7 — decode table (handoff §8.1, handoff §3 "encoding ground truth")  */
+/* ===================================================================== */
+
+/* Instruction ids: one per decode rule family, named like the mnemonic
+ * (handoff §8.1 "no strings at dispatch time": the mnemonic field exists for
+ * the verification harness only, dispatch switches on these ids). Executing
+ * GBUC_OP_ILLEGAL is the handoff §8.6 path (halted + illegal_count++ + log
+ * once with PC), NOT a crash.
+ * the second word of a 2-word instruction: never a decode target.
+ * uint8_t ids cap the space at 255; 68 of them are used. */
+
+/* Family attributes, one row per decode rule:
+ *   { mask, pattern, mnemonic, id, size_words, cycles }
+ *
+ * PROVENANCE (handoff §8.1, the "transcribe, never hand-craft" rule):
+ * rows are GENERATED, not typed by hand.
+ *   tools/enc/families.txt     — the avr-as/avr-objdump -mmcu=atmega328p
+ *                                family scan (mask = bits binutils treats as
+ *                                fixed across the family, pattern, sample
+ *                                words); committed ground truth.
+ *   tools/enc/table-rules.txt  — the engine extension rows: canonical X/Y/Z
+ *                                pointer + stack forms (Rd/Rr >= 16), LDS16/
+ *                                STS16 2-word forms, the legal 32-bit q<=63
+ *                                LD/ST halves, the SPM / SPM Z+ split, exact
+ *                                LPM/ELPM words.
+ *   tools/enc/table_scan.py    — merges the two, sorts by mask popcount
+ *                                DESCENDING, simulates the engine decode over
+ *                                all 65536 words, reports the census, and
+ *                                emits these rows. Reproduce with:
+ *                                  python3 tools/enc/table_scan.py
+ *                                  python3 tools/enc/table_scan.py --emit
+ * Census at commit time (table_scan.py, 141 rows):
+ *   popcount monotonic descending: yes
+ *   legal decode starts: 63619, illegal decode starts: 1803 (1279 leftover)
+ *   id-level divergences vs the binutils family masks (per word, no stream
+ *   effects): 0
+ *   binutils ".word" set: 1279 words in 129 ranges -> the gbuc_word_ranges
+ *   table below (a mask rule cannot express it: those words are scattered
+ *   inside 0x0001..0x00FF, 0x9000..0x93FF, 0x9400..0x95FF, 0xF800..0xFFFF,
+ *   and a mask specific enough to isolate them ranks above the legal
+ *   families it overlaps, so it would swallow them)
+ *
+ * Why popcount order == priority order (handoff §3 nibble rule): a row with
+ * a mask of MORE fixed bits is strictly more specific, so first-match-wins
+ * over a popcount-descending list reproduces binutils' own decode priority.
+ * gbuc_cpu_init() asserts the descending order at table-build time, so a
+ * row inserted in the wrong place is caught by the T7 probe, not by luck.
+ * Ties (same popcount) resolve by mask descending, then pattern ascending —
+ * gbuc_cpu_init() checks a match against that same rule.
+ *
+ * Field layouts (verified against avr-as samples in tools/enc/probes/):
+ *   ALU/immediate  Rd = bits 10..4, Rr = bits 4..0, K = bits 7..0,
+ *                  A = ((w>>6)&0x30)|(w&0xF), b3..0 = SREG bit index.
+ *   Z/Y pointers   q = ((w & 0x2000) >> 2) | ((w & 0x0C00) >> 7) | ((w & 0x0070) >> 4)
+ *                  (q <= 63 legal; q >= 64 = GBUC_OP_ILLEGAL, plan.md §4),
+ *                  pointer select = bit3 (1 = Y, 0 = Z), variant = bits1..0
+ *                  (0 plain, 1 post-increment, 2 pre-decrement), Rd/Rr = bits 10..4.
+ *   2-word ops     LDS/STS/CALL/JMP: the second word holds the 16-bit data
+ *                  address / 11-bit page address (size_words = 2, the step
+ *                  loop consumes both words, handoff §8.1).
+ *   Stack          SP is 12-bit (SPL/SPH = data 0x5D/0x5E, handoff §6);
+ *                  pushes write SP-1 then SP-2, pops read SP-1 then SP-2
+ *                  (upstream PushWord/PopWord order), SP wraps at RAMEND+1.
+ *
+ * Cycle counts are the golden reference's own `return N;` values (handoff §2:
+ * ADC 1, ADIW 2, BRBS/BRBC/SBIC/SBIS/SBRC/SBRS/CPSE 2-when-taken/1-not,
+ * CALL 4, ICALL 3, IJMP 2, JMP 3, LD 1 (plain Z/Y) 2 (X and +/- forms), LDS/STS
+ * 2, LPM 3, MUL/MULS/MULSU 2, POP/PUSH 2, RCALL 3, RET/RETI 4, RJMP 2, SLEEP 1,
+ * ST 2, WDR 1, everything else 1). Rows that can skip carry the taken cost;
+ * the handlers charge 1 when the skip is not taken (cpu.h skip rule). Sizes and
+ * cycles are stored PER WORD (gbuc_size/gbuc_cycles below), not per id: one id
+ * spans several (LDR = 1-cycle ld and 2-cycle ld X+/Y+; ILLEGAL covers DES's
+ * 2 words and ELPM's 3-cycle cost).
+ *
+ * Legality routing (handoff §4, recorded in THIRD-PARTY.md): binutils decodes
+ * many words the ATmega328P does not execute — FMUL/FMULS/FMULSU, LAC/LAS/LAT/
+ * XCH, DES, EIJMP/EICALL, ELPM*, BREAK, SPM Z+ (0x95F8) and the 32-bit LD/ST
+ * displacement forms (q >= 64). Those rows carry GBUC_OP_ILLEGAL: the engine
+ * accepts the decode, and executing one is the handoff §8.6 path (halted=1,
+ * illegal_count++, log once with PC, clean loop exit), never a crash. MUL,
+ * MULS, MULSU, MOVW, ADIW, SBIW stay legal (the 328P has them; upstream has
+ * methods for them). JSR collapses into the CALL family 0x940E (plan.md §6.2:
+ * "no golden reference here, fine to improve").
+ *
+ * Binutils-parity collisions the ordering resolves (measured 2026-08 with
+ * tools/enc/table_scan.py, T13 diffs the engine against the same oracle in bulk):
+ *   0x9000 -> `lds r0, 0x9001` (LDS16 wins; `ld r0, X` is LDS-shaped on the 328P)
+ *   0x914C -> `ld r20, X`      (canonical X forms carry Rd4 = bit8, so the
+ *                               nibble-C rows cover only Rd >= 16; avr-as always
+ *                               encodes them that way)
+ *   0x9200 -> `st Z, r0`       (STS16 wins; `st X, r0` is STS-shaped)
+ *   0x900F/0x920F -> POP/PUSH  (same canonical-Rd rule; Rd >= 16 encodings)
+ *   0x95C8 -> `lpm` legal, and 0x9588/0x95A8 sleep/wdr are fixed 0xFFFF rows
+ *                               above the LPM block, so they win
+ *   0x95F8 -> SPM Z+ ILLEGAL: the families.txt spm row has mask 0xffef (bit4
+ *                               free, so it claims 0x95f8 too), hence the engine
+ *                               row carries the full 0xffff mask to outrank it
+ *   0xB000 -> `in r0, 0x00`    (IN/OUT rank above the q<=63 LDD/STD words)
+ *   0xF800 -> `brbs 0, .+2`    (BRBS/BRBC rank above BLD/BST/SBRC/SBRK)
+ */
+#define GBUC_FAM_ROWS 139   /* generated rows below; gbuc_cpu_init() asserts mask-popcount descending order */
+
+struct gbuc_family {
+	uint16_t mask;
+	uint16_t pattern;
+	const char *mnemonic;   /* verification/print only, never dispatch */
+	uint8_t id;
+	uint8_t size_words;
+	uint8_t cycles;
+};
+
+static const struct gbuc_family gbuc_families[GBUC_FAM_ROWS] = {
+	{ 0xffff, 0x0000, "nop", GBUC_OP_NOP, 1, 1 },  /* families.txt */
+	{ 0xffff, 0x9408, "sec", GBUC_OP_BSET, 1, 1 },  /* families.txt */
+	{ 0xffff, 0x9409, "ijmp", GBUC_OP_IJMP, 1, 2 },  /* families.txt */
+	{ 0xffff, 0x9418, "sez", GBUC_OP_BSET, 1, 1 },  /* families.txt */
+	{ 0xffff, 0x9419, "eijmp", GBUC_OP_ILLEGAL, 1, 1 },  /* families.txt */
+	{ 0xffff, 0x9428, "sen", GBUC_OP_BSET, 1, 1 },  /* families.txt */
+	{ 0xffff, 0x9438, "sev", GBUC_OP_BSET, 1, 1 },  /* families.txt */
+	{ 0xffff, 0x9448, "ses", GBUC_OP_BSET, 1, 1 },  /* families.txt */
+	{ 0xffff, 0x9458, "seh", GBUC_OP_BSET, 1, 1 },  /* families.txt */
+	{ 0xffff, 0x9468, "set", GBUC_OP_BSET, 1, 1 },  /* families.txt */
+	{ 0xffff, 0x9478, "sei", GBUC_OP_BSET, 1, 1 },  /* families.txt */
+	{ 0xffff, 0x9488, "clc", GBUC_OP_BCLR, 1, 1 },  /* families.txt */
+	{ 0xffff, 0x9498, "clz", GBUC_OP_BCLR, 1, 1 },  /* families.txt */
+	{ 0xffff, 0x94a8, "cln", GBUC_OP_BCLR, 1, 1 },  /* families.txt */
+	{ 0xffff, 0x94b8, "clv", GBUC_OP_BCLR, 1, 1 },  /* families.txt */
+	{ 0xffff, 0x94c8, "cls", GBUC_OP_BCLR, 1, 1 },  /* families.txt */
+	{ 0xffff, 0x94d8, "clh", GBUC_OP_BCLR, 1, 1 },  /* families.txt */
+	{ 0xffff, 0x94e8, "clt", GBUC_OP_BCLR, 1, 1 },  /* families.txt */
+	{ 0xffff, 0x94f8, "cli", GBUC_OP_BCLR, 1, 1 },  /* families.txt */
+	{ 0xffff, 0x9508, "ret", GBUC_OP_RET, 1, 4 },  /* families.txt */
+	{ 0xffff, 0x9509, "icall", GBUC_OP_ICALL, 1, 3 },  /* families.txt */
+	{ 0xffff, 0x9518, "reti", GBUC_OP_RETI, 1, 4 },  /* families.txt */
+	{ 0xffff, 0x9519, "eicall", GBUC_OP_ILLEGAL, 1, 1 },  /* families.txt */
+	{ 0xffff, 0x9588, "sleep", GBUC_OP_SLEEP, 1, 1 },  /* families.txt */
+	{ 0xffff, 0x9598, "break", GBUC_OP_ILLEGAL, 1, 1 },  /* families.txt */
+	{ 0xffff, 0x95a8, "wdr", GBUC_OP_WDR, 1, 1 },  /* families.txt */
+	{ 0xffff, 0x95c8, "lpm0", GBUC_OP_LPM, 1, 3 },  /* plain LPM (R0), the 0x95C8 word */
+	{ 0xffff, 0x95d8, "elpm", GBUC_OP_ILLEGAL, 1, 3 },  /* ELPM (plain) is not an ATmega328P instruction */
+	{ 0xffff, 0x95f8, "spm_z", GBUC_OP_ILLEGAL, 1, 1 },  /* SPM Z+ is not an ATmega328P instruction (full mask: it must outrank the families.txt spm row, whose mask 0xffef has bit4 free and therefore claims 0x95f8 too) */
+	{ 0xffef, 0x95e8, "spm", GBUC_OP_SPM, 1, 2 },  /* accepted, lands in ctx->spm_page (plan.md §6.2; handler charges 2) */
+	{ 0xff0f, 0x940b, "des", GBUC_OP_ILLEGAL, 2, 1 },  /* families.txt */
+	{ 0xff0e, 0x9004, "lpm", GBUC_OP_LPM, 1, 3 },  /* LPM Rd,Z / LPM Rd,Z+ (w&1) */
+	{ 0xff0e, 0x9006, "elpm", GBUC_OP_ILLEGAL, 1, 3 },  /* ELPM Rd,Z is not an ATmega328P instruction */
+	{ 0xff0e, 0x9007, "elpmz", GBUC_OP_ILLEGAL, 1, 3 },  /* ELPM Rd,Z+ ditto */
+	{ 0xfe0f, 0x1100, "sbrs", GBUC_OP_SBRS, 1, 1 },  /* 0x1100..0x11FF  SBRS Rd,b  (families.txt */
+	{ 0xfe0f, 0x9000, "lds", GBUC_OP_LDS, 2, 2 },  /* families.txt */
+	{ 0xfe0f, 0x9001, "ld", GBUC_OP_LDR, 1, 2 },  /* ld Rd,Z+    (0x9x01) */
+	{ 0xfe0f, 0x9002, "ld", GBUC_OP_LDR, 1, 2 },  /* ld Rd,-Z    (0x9x02) */
+	{ 0xfe0f, 0x9009, "ld", GBUC_OP_LDR, 1, 2 },  /* ld Rd,Y+    (0x9x09) */
+	{ 0xfe0f, 0x900a, "ld", GBUC_OP_LDR, 1, 2 },  /* ld Rd,-Y    (0x9x0A) */
+	{ 0xfe0f, 0x900c, "ld", GBUC_OP_LDR, 1, 2 },  /* ld Rd,X     (0x9x0C) */
+	{ 0xfe0f, 0x900d, "ld", GBUC_OP_LDR, 1, 2 },  /* ld Rd,X+    (0x9x0D) */
+	{ 0xfe0f, 0x900e, "ld", GBUC_OP_LDR, 1, 2 },  /* ld Rd,-X    (0x9x0E) */
+	{ 0xfe0f, 0x900f, "pop", GBUC_OP_POP, 1, 2 },  /* families.txt */
+	{ 0xfe0f, 0x900f, "pop", GBUC_OP_POP, 1, 2 },  /* POP Rd, Rd 16..31 */
+	{ 0xfe0f, 0x9200, "sts", GBUC_OP_STS, 2, 2 },  /* families.txt */
+	{ 0xfe0f, 0x9201, "st", GBUC_OP_STR, 1, 2 },  /* st Z+,Rr    (0x9x01) */
+	{ 0xfe0f, 0x9202, "st", GBUC_OP_STR, 1, 2 },  /* st -Z,Rr    (0x9x02) */
+	{ 0xfe0f, 0x9204, "xch", GBUC_OP_ILLEGAL, 1, 1 },  /* families.txt */
+	{ 0xfe0f, 0x9205, "las", GBUC_OP_ILLEGAL, 1, 1 },  /* families.txt */
+	{ 0xfe0f, 0x9206, "lac", GBUC_OP_ILLEGAL, 1, 1 },  /* families.txt */
+	{ 0xfe0f, 0x9207, "lat", GBUC_OP_ILLEGAL, 1, 1 },  /* families.txt */
+	{ 0xfe0f, 0x9209, "st", GBUC_OP_STR, 1, 2 },  /* st Y+,Rr    (0x9x09) */
+	{ 0xfe0f, 0x920a, "st", GBUC_OP_STR, 1, 2 },  /* st -Y,Rr    (0x9x0A) */
+	{ 0xfe0f, 0x920c, "st", GBUC_OP_STR, 1, 2 },  /* st X,Rr     (0x9x0C) */
+	{ 0xfe0f, 0x920d, "st", GBUC_OP_STR, 1, 2 },  /* st X+,Rr    (0x9x0D) */
+	{ 0xfe0f, 0x920e, "st", GBUC_OP_STR, 1, 2 },  /* st -X,Rr    (0x9x0E) */
+	{ 0xfe0f, 0x920f, "push", GBUC_OP_PUSH, 1, 2 },  /* families.txt */
+	{ 0xfe0f, 0x920f, "push", GBUC_OP_PUSH, 1, 2 },  /* PUSH Rd, Rd 16..31 */
+	{ 0xfe0f, 0x9400, "com", GBUC_OP_COM, 1, 1 },  /* families.txt */
+	{ 0xfe0f, 0x9401, "neg", GBUC_OP_NEG, 1, 1 },  /* families.txt */
+	{ 0xfe0f, 0x9402, "swap", GBUC_OP_SWAP, 1, 1 },  /* families.txt */
+	{ 0xfe0f, 0x9403, "inc", GBUC_OP_INC, 1, 1 },  /* families.txt */
+	{ 0xfe0f, 0x9405, "asr", GBUC_OP_ASR, 1, 1 },  /* families.txt */
+	{ 0xfe0f, 0x9406, "lsr", GBUC_OP_LSR, 1, 1 },  /* families.txt */
+	{ 0xfe0f, 0x9407, "ror", GBUC_OP_ROR, 1, 1 },  /* families.txt */
+	{ 0xfe0f, 0x940a, "dec", GBUC_OP_DEC, 1, 1 },  /* families.txt */
+	{ 0xfe0f, 0x940c, "jmp", GBUC_OP_JMP, 2, 3 },  /* families.txt */
+	{ 0xfe0f, 0x940d, "jmp", GBUC_OP_JMP, 2, 3 },  /* jmp with k bit 16 (nibble D) */
+	{ 0xfe0f, 0x940e, "call", GBUC_OP_CALL, 2, 4 },  /* families.txt */
+	{ 0xfe0f, 0x940f, "call", GBUC_OP_CALL, 2, 4 },  /* call with k bit 16 (nibble F) */
+	{ 0xff88, 0x0300, "mulsu", GBUC_OP_MULSU, 1, 2 },  /* families.txt */
+	{ 0xff88, 0x0308, "fmul", GBUC_OP_ILLEGAL, 1, 1 },  /* families.txt */
+	{ 0xff88, 0x0380, "fmuls", GBUC_OP_ILLEGAL, 1, 1 },  /* families.txt */
+	{ 0xff88, 0x0388, "fmulsu", GBUC_OP_ILLEGAL, 1, 1 },  /* families.txt */
+	{ 0xfe0e, 0x9408, "word94b", GBUC_OP_ILLEGAL, 1, 1 },  /* 0x94x8/9 (and 0x95-97) beyond the exact rows */
+	{ 0xfc0f, 0x9003, "word3", GBUC_OP_ILLEGAL, 1, 1 },  /* 0x9xx3 is not an ATmega328P instruction */
+	{ 0xfc0f, 0x9008, "word8", GBUC_OP_ILLEGAL, 1, 1 },  /* 0x9xx8 ditto */
+	{ 0xfc0f, 0x900b, "wordB", GBUC_OP_ILLEGAL, 1, 1 },  /* 0x9xxB ditto */
+	{ 0xfc0f, 0x9203, "word3s", GBUC_OP_ILLEGAL, 1, 1 },  /* 0x9xx3 st-side */
+	{ 0xfc0f, 0x9208, "word8s", GBUC_OP_ILLEGAL, 1, 1 },  /* 0x9xx8 st-side */
+	{ 0xfc0f, 0x920b, "wordBs", GBUC_OP_ILLEGAL, 1, 1 },  /* 0x9xxB st-side */
+	{ 0xfe0c, 0x9404, "word94", GBUC_OP_ILLEGAL, 1, 1 },  /* 0x94x4-x7 (and 0x95-97) decode nowhere */
+	{ 0xfc07, 0xf000, "brcs", GBUC_OP_BRBS, 1, 2 },  /* families.txt */
+	{ 0xfc07, 0xf001, "breq", GBUC_OP_BRBS, 1, 2 },  /* families.txt */
+	{ 0xfc07, 0xf002, "brmi", GBUC_OP_BRBS, 1, 2 },  /* families.txt */
+	{ 0xfc07, 0xf003, "brvs", GBUC_OP_BRBS, 1, 2 },  /* families.txt */
+	{ 0xfc07, 0xf004, "brlt", GBUC_OP_BRBS, 1, 2 },  /* families.txt */
+	{ 0xfc07, 0xf005, "brhs", GBUC_OP_BRBS, 1, 2 },  /* families.txt */
+	{ 0xfc07, 0xf006, "brts", GBUC_OP_BRBS, 1, 2 },  /* families.txt */
+	{ 0xfc07, 0xf007, "brie", GBUC_OP_BRBS, 1, 2 },  /* families.txt */
+	{ 0xfc07, 0xf400, "brcc", GBUC_OP_BRBC, 1, 2 },  /* families.txt */
+	{ 0xfc07, 0xf401, "brne", GBUC_OP_BRBC, 1, 2 },  /* families.txt */
+	{ 0xfc07, 0xf402, "brpl", GBUC_OP_BRBC, 1, 2 },  /* families.txt */
+	{ 0xfc07, 0xf403, "brvc", GBUC_OP_BRBC, 1, 2 },  /* families.txt */
+	{ 0xfc07, 0xf404, "brge", GBUC_OP_BRBC, 1, 2 },  /* families.txt */
+	{ 0xfc07, 0xf405, "brhc", GBUC_OP_BRBC, 1, 2 },  /* families.txt */
+	{ 0xfc07, 0xf406, "brtc", GBUC_OP_BRBC, 1, 2 },  /* families.txt */
+	{ 0xfc07, 0xf407, "brid", GBUC_OP_BRBC, 1, 2 },  /* families.txt */
+	{ 0xff00, 0x0100, "movw", GBUC_OP_MOVW, 1, 1 },  /* families.txt */
+	{ 0xff00, 0x0200, "muls", GBUC_OP_MULS, 1, 2 },  /* families.txt */
+	{ 0xff00, 0x9600, "adiw", GBUC_OP_ADIW, 1, 2 },  /* families.txt */
+	{ 0xff00, 0x9700, "sbiw", GBUC_OP_SBIW, 1, 2 },  /* families.txt */
+	{ 0xff00, 0x9800, "cbi", GBUC_OP_CBI, 1, 1 },  /* families.txt */
+	{ 0xff00, 0x9900, "sbic", GBUC_OP_SBIC, 1, 2 },  /* families.txt */
+	{ 0xff00, 0x9a00, "sbi", GBUC_OP_SBI, 1, 1 },  /* families.txt */
+	{ 0xff00, 0x9b00, "sbis", GBUC_OP_SBIS, 1, 2 },  /* families.txt */
+	{ 0xfe08, 0xf800, "bld", GBUC_OP_BLD, 1, 1 },  /* families.txt */
+	{ 0xfe08, 0xfa00, "bst", GBUC_OP_BST, 1, 1 },  /* families.txt */
+	{ 0xfe08, 0xfc00, "sbrc", GBUC_OP_SBRC, 1, 2 },  /* families.txt */
+	{ 0xfe08, 0xfe00, "sbrs", GBUC_OP_SBRS, 1, 1 },  /* families.txt */
+	{ 0xfa02, 0x9000, "lpm", GBUC_OP_LPM, 1, 3 },  /* families.txt */
+	{ 0xfc00, 0x0400, "cpc", GBUC_OP_CPC, 1, 1 },  /* families.txt */
+	{ 0xfc00, 0x0800, "sbc", GBUC_OP_SBC, 1, 1 },  /* families.txt */
+	{ 0xfc00, 0x0c00, "add", GBUC_OP_ADD, 1, 1 },  /* families.txt */
+	{ 0xfc00, 0x1000, "cpse", GBUC_OP_CPSE, 1, 2 },  /* families.txt */
+	{ 0xfc00, 0x1400, "cp", GBUC_OP_CP, 1, 1 },  /* families.txt */
+	{ 0xfc00, 0x1800, "sub", GBUC_OP_SUB, 1, 1 },  /* families.txt */
+	{ 0xfc00, 0x1c00, "adc", GBUC_OP_ADC, 1, 1 },  /* families.txt */
+	{ 0xfc00, 0x2000, "and", GBUC_OP_AND, 1, 1 },  /* families.txt */
+	{ 0xfc00, 0x2400, "eor", GBUC_OP_EOR, 1, 1 },  /* families.txt */
+	{ 0xfc00, 0x2800, "or", GBUC_OP_OR, 1, 1 },  /* families.txt */
+	{ 0xfc00, 0x2c00, "mov", GBUC_OP_MOV, 1, 1 },  /* families.txt */
+	{ 0xfc00, 0x9c00, "mul", GBUC_OP_MUL, 1, 2 },  /* families.txt */
+	{ 0xfa00, 0x9000, "elpm", GBUC_OP_ILLEGAL, 1, 3 },  /* families.txt */
+	{ 0xee00, 0x8000, "ld", GBUC_OP_LDR, 1, 2 },  /* families.txt */
+	{ 0xee00, 0x8200, "st", GBUC_OP_STR, 1, 2 },  /* families.txt */
+	{ 0xf800, 0xb000, "in", GBUC_OP_IN, 1, 1 },  /* families.txt */
+	{ 0xf800, 0xb800, "out", GBUC_OP_OUT, 1, 1 },  /* families.txt */
+	{ 0xf000, 0x3000, "cpi", GBUC_OP_CPI, 1, 1 },  /* families.txt */
+	{ 0xf000, 0x4000, "sbci", GBUC_OP_SBCI, 1, 1 },  /* families.txt */
+	{ 0xf000, 0x5000, "subi", GBUC_OP_SUBI, 1, 1 },  /* families.txt */
+	{ 0xf000, 0x6000, "ori", GBUC_OP_ORI, 1, 1 },  /* families.txt */
+	{ 0xf000, 0x7000, "andi", GBUC_OP_ANDI, 1, 1 },  /* families.txt */
+	{ 0xf000, 0xc000, "rjmp", GBUC_OP_RJMP, 1, 2 },  /* families.txt */
+	{ 0xf000, 0xd000, "rcall", GBUC_OP_RCALL, 1, 3 },  /* families.txt */
+	{ 0xf000, 0xe000, "ldi", GBUC_OP_LDI, 1, 1 },  /* families.txt */
+	{ 0xd200, 0x8000, "ldd", GBUC_OP_LDR, 1, 2 },  /* families.txt */
+	{ 0xd200, 0x8200, "std", GBUC_OP_STR, 1, 2 },  /* families.txt */
+};
+
+/* binutils ".word": executable-looking words no family row explains, i.e. the
+ * ATmega328P has no instruction there (handoff §4, plan.md §4). Sorted,
+ * non-overlapping ranges; gbuc_cpu_init() binary-searches them and marks the
+ * words GBUC_OP_ILLEGAL, size 1. 1279 words in 129 ranges.
+ *
+ * The families.txt ".word" count is 1554; 275 of those words are claimed by
+ * engine rows on purpose (plan.md §6.2): the LDS16/STS16 0x9000..0x900F /
+ * 0x9200..0x920F halves (24 words, the 2-word LDS/STS forms the 328P has),
+ * the canonical X/stack nibble-C/D forms for Rd >= 16 (0x910C..0x910F,
+ * 0x930C..0x930F etc., 92 words) and the q>=64 halves binutils leaves
+ * undecoded. Every one of them is a documented engine decision, and the
+ * table_scan.py census prints the exact set, so nothing here is silent.
+ */
+
+/* sorted, non-overlapping; binary searched at table-build time */
+#define GBUC_WORD_RANGES 129   /* generated rows below (tools/enc/table_apply.py) */
+struct gbuc_word_range {
+	uint16_t lo, hi;
+};
+
+static const struct gbuc_word_range gbuc_word_ranges[GBUC_WORD_RANGES] = {
+	{ 0x0001, 0x00ff },
+	{ 0xf808, 0xf80f },
+	{ 0xf818, 0xf81f },
+	{ 0xf828, 0xf82f },
+	{ 0xf838, 0xf83f },
+	{ 0xf848, 0xf84f },
+	{ 0xf858, 0xf85f },
+	{ 0xf868, 0xf86f },
+	{ 0xf878, 0xf87f },
+	{ 0xf888, 0xf88f },
+	{ 0xf898, 0xf89f },
+	{ 0xf8a8, 0xf8af },
+	{ 0xf8b8, 0xf8bf },
+	{ 0xf8c8, 0xf8cf },
+	{ 0xf8d8, 0xf8df },
+	{ 0xf8e8, 0xf8ef },
+	{ 0xf8f8, 0xf8ff },
+	{ 0xf908, 0xf90f },
+	{ 0xf918, 0xf91f },
+	{ 0xf928, 0xf92f },
+	{ 0xf938, 0xf93f },
+	{ 0xf948, 0xf94f },
+	{ 0xf958, 0xf95f },
+	{ 0xf968, 0xf96f },
+	{ 0xf978, 0xf97f },
+	{ 0xf988, 0xf98f },
+	{ 0xf998, 0xf99f },
+	{ 0xf9a8, 0xf9af },
+	{ 0xf9b8, 0xf9bf },
+	{ 0xf9c8, 0xf9cf },
+	{ 0xf9d8, 0xf9df },
+	{ 0xf9e8, 0xf9ef },
+	{ 0xf9f8, 0xf9ff },
+	{ 0xfa08, 0xfa0f },
+	{ 0xfa18, 0xfa1f },
+	{ 0xfa28, 0xfa2f },
+	{ 0xfa38, 0xfa3f },
+	{ 0xfa48, 0xfa4f },
+	{ 0xfa58, 0xfa5f },
+	{ 0xfa68, 0xfa6f },
+	{ 0xfa78, 0xfa7f },
+	{ 0xfa88, 0xfa8f },
+	{ 0xfa98, 0xfa9f },
+	{ 0xfaa8, 0xfaaf },
+	{ 0xfab8, 0xfabf },
+	{ 0xfac8, 0xfacf },
+	{ 0xfad8, 0xfadf },
+	{ 0xfae8, 0xfaef },
+	{ 0xfaf8, 0xfaff },
+	{ 0xfb08, 0xfb0f },
+	{ 0xfb18, 0xfb1f },
+	{ 0xfb28, 0xfb2f },
+	{ 0xfb38, 0xfb3f },
+	{ 0xfb48, 0xfb4f },
+	{ 0xfb58, 0xfb5f },
+	{ 0xfb68, 0xfb6f },
+	{ 0xfb78, 0xfb7f },
+	{ 0xfb88, 0xfb8f },
+	{ 0xfb98, 0xfb9f },
+	{ 0xfba8, 0xfbaf },
+	{ 0xfbb8, 0xfbbf },
+	{ 0xfbc8, 0xfbcf },
+	{ 0xfbd8, 0xfbdf },
+	{ 0xfbe8, 0xfbef },
+	{ 0xfbf8, 0xfbff },
+	{ 0xfc08, 0xfc0f },
+	{ 0xfc18, 0xfc1f },
+	{ 0xfc28, 0xfc2f },
+	{ 0xfc38, 0xfc3f },
+	{ 0xfc48, 0xfc4f },
+	{ 0xfc58, 0xfc5f },
+	{ 0xfc68, 0xfc6f },
+	{ 0xfc78, 0xfc7f },
+	{ 0xfc88, 0xfc8f },
+	{ 0xfc98, 0xfc9f },
+	{ 0xfca8, 0xfcaf },
+	{ 0xfcb8, 0xfcbf },
+	{ 0xfcc8, 0xfccf },
+	{ 0xfcd8, 0xfcdf },
+	{ 0xfce8, 0xfcef },
+	{ 0xfcf8, 0xfcff },
+	{ 0xfd08, 0xfd0f },
+	{ 0xfd18, 0xfd1f },
+	{ 0xfd28, 0xfd2f },
+	{ 0xfd38, 0xfd3f },
+	{ 0xfd48, 0xfd4f },
+	{ 0xfd58, 0xfd5f },
+	{ 0xfd68, 0xfd6f },
+	{ 0xfd78, 0xfd7f },
+	{ 0xfd88, 0xfd8f },
+	{ 0xfd98, 0xfd9f },
+	{ 0xfda8, 0xfdaf },
+	{ 0xfdb8, 0xfdbf },
+	{ 0xfdc8, 0xfdcf },
+	{ 0xfdd8, 0xfddf },
+	{ 0xfde8, 0xfdef },
+	{ 0xfdf8, 0xfdff },
+	{ 0xfe08, 0xfe0f },
+	{ 0xfe18, 0xfe1f },
+	{ 0xfe28, 0xfe2f },
+	{ 0xfe38, 0xfe3f },
+	{ 0xfe48, 0xfe4f },
+	{ 0xfe58, 0xfe5f },
+	{ 0xfe68, 0xfe6f },
+	{ 0xfe78, 0xfe7f },
+	{ 0xfe88, 0xfe8f },
+	{ 0xfe98, 0xfe9f },
+	{ 0xfea8, 0xfeaf },
+	{ 0xfeb8, 0xfebf },
+	{ 0xfec8, 0xfecf },
+	{ 0xfed8, 0xfedf },
+	{ 0xfee8, 0xfeef },
+	{ 0xfef8, 0xfeff },
+	{ 0xff08, 0xff0f },
+	{ 0xff18, 0xff1f },
+	{ 0xff28, 0xff2f },
+	{ 0xff38, 0xff3f },
+	{ 0xff48, 0xff4f },
+	{ 0xff58, 0xff5f },
+	{ 0xff68, 0xff6f },
+	{ 0xff78, 0xff7f },
+	{ 0xff88, 0xff8f },
+	{ 0xff98, 0xff9f },
+	{ 0xffa8, 0xffaf },
+	{ 0xffb8, 0xffbf },
+	{ 0xffc8, 0xffcf },
+	{ 0xffd8, 0xffdf },
+	{ 0xffe8, 0xffef },
+	{ 0xfff8, 0xffff },
+};
+
+/* Decode tables, indexed by flash WORD address (not by opcode value):
+ * gbuc_family_of[w] = row index, GBUC_NO_FAMILY for the ".word" set;
+ * gbuc_decode[w] = row id (second words are plain data, see gbuc_cpu_init);
+ * gbuc_size[w]/gbuc_cycles[w] = the row's cost for THIS word.
+ * Built once at gbuc_cpu_init(); the step loop reads words, so word indexing
+ * is the shape dispatch wants (plan.md §6.2). */
+#define GBUC_NO_FAMILY 0xFFu
+#define GBUC_OP_SECOND 0xFFu   /* legacy marker; no longer written anywhere */
+
+static uint8_t gbuc_family_of[0x10000];
+static uint8_t gbuc_decode[0x10000];
+static uint8_t gbuc_size[0x10000];
+static uint8_t gbuc_cycles[0x10000];
+static int gbuc_built;
+
+static int gbuc_popcount16(uint16_t v)
+{
+	int n = 0;
+	for (int b = 0; b < 16; b++)
+		n += (v >> b) & 1;
+	return n;
+}
+
+/* word -> family row index, first match wins (handoff §8.1) */
+static unsigned gbuc_family_find(uint16_t w)
+{
+	for (unsigned f = 0; f < GBUC_FAM_ROWS; f++)
+		if ((w & gbuc_families[f].mask) == gbuc_families[f].pattern)
+			return f;
+	return GBUC_NO_FAMILY;
+}
+
+/* binary search over the sorted ".word" ranges */
+static int gbuc_is_word_range(uint16_t w)
+{
+	unsigned lo = 0, hi = GBUC_WORD_RANGES;
+	while (lo < hi) {
+		unsigned mid = (lo + hi) / 2;
+		if (w < gbuc_word_ranges[mid].lo)
+			hi = mid;
+		else if (w > gbuc_word_ranges[mid].hi)
+			lo = mid + 1;
+		else
+			return 1;
+	}
+	return 0;
+}
 
 void gbuc_cpu_init(void)
 {
-	/* Stub: builds nothing yet. Idempotent (nothing to build). */
+	unsigned covered = 0;
+
+	/* table-time assertions: popcount order, and tie order within a popcount
+	 * group (mask descending, pattern ascending). A row in the wrong place
+	 * stops the core at startup with a clear message (handoff §8.1). */
+	for (unsigned f = 1; f < GBUC_FAM_ROWS; f++) {
+		int pc0 = gbuc_popcount16(gbuc_families[f - 1].mask);
+		int pc1 = gbuc_popcount16(gbuc_families[f].mask);
+		if (pc1 > pc0) {
+			fprintf(stderr, "gbuc: cpu table: family rows out of "
+				"mask-popcount order at row %u (%s, %d < %d)\n",
+				f, gbuc_families[f].mnemonic, pc0, pc1);
+			exit(1);
+		}
+		if (pc1 == pc0) {
+			if (gbuc_families[f].mask > gbuc_families[f - 1].mask) {
+				fprintf(stderr, "gbuc: cpu table: tie order broken "
+					"(mask) at row %u (%s)\n", f, gbuc_families[f].mnemonic);
+				exit(1);
+			}
+			if (gbuc_families[f].mask == gbuc_families[f - 1].mask &&
+			    gbuc_families[f].pattern < gbuc_families[f - 1].pattern) {
+				fprintf(stderr, "gbuc: cpu table: tie order broken "
+					"(pattern) at row %u (%s)\n", f, gbuc_families[f].mnemonic);
+				exit(1);
+			}
+		}
+	}
+
+	for (unsigned w = 0; w < 0x10000; w++) {
+		unsigned f = gbuc_family_find((uint16_t)w);
+		uint8_t id = (f == GBUC_NO_FAMILY) ? (uint8_t)GBUC_OP_ILLEGAL
+		                                   : gbuc_families[f].id;
+		uint8_t sz = (f == GBUC_NO_FAMILY) ? 1 : gbuc_families[f].size_words;
+		uint8_t cy = (f == GBUC_NO_FAMILY) ? 1 : gbuc_families[f].cycles;
+		if (gbuc_is_word_range((uint16_t)w)) {
+			id = (uint8_t)GBUC_OP_ILLEGAL;   /* binutils ".word" wins over a
+			                                  * family mask: the mask is
+			                                  * binutils' sloppiness, the
+			                                  * non-decode is the fact */
+			sz = 1;
+			cy = 1;
+			f = GBUC_NO_FAMILY;
+		}
+		gbuc_family_of[w] = (uint8_t)f;
+		gbuc_decode[w] = id;
+		gbuc_size[w] = sz;
+		gbuc_cycles[w] = cy;
+		if (id != GBUC_OP_ILLEGAL)
+			covered++;
+	}
+
+	/* NOTE: there is no "second word" marking. decode[] is indexed by WORD
+	 * VALUE, and a 2-word instruction's second word can be ANY value (it is
+	 * data: a 16-bit address, a page number). Marking value w+1 for every
+	 * size-2 word w corrupts unrelated legal opcodes - measured before the
+	 * removal: it marked 0x9001 (ld r0,Z+), 0x9540 (com r20) and 300+ other
+	 * legal words SECOND, because e.g. the CALL family's 0x940F-row values
+	 * are w = 0x940F | (bits 8..4), so w+1 lands on arbitrary opcodes. The
+	 * handlers read the second word with gbuc_peek_word() instead, and the
+	 * step loop's fetch-advance (size 2) keeps PC consistent. */
+
+	gbuc_built = 1;
+	LOGI("cpu table: %u words decoded, %u illegal/.word, %u ranges",
+		covered, (unsigned)(0x10000u - covered), (unsigned)GBUC_WORD_RANGES);
+}
+
+/* host verification accessors (handoff §8.1: the table is inspectable;
+ * dispatch never calls these) */
+int gbuc_cpu_table_get(uint16_t w, uint8_t *id, uint8_t *size, uint8_t *cycles)
+{
+	if (!gbuc_built)
+		return 0;
+	*id = gbuc_decode[w];
+	*size = gbuc_size[w];
+	*cycles = gbuc_cycles[w];
+	return 1;
+}
+
+const char *gbuc_cpu_table_mnemonic(uint16_t w)
+{
+	if (!gbuc_built)
+		return "<unbuilt>";
+	if (gbuc_family_of[w] == GBUC_NO_FAMILY)
+		return ".word";
+	return gbuc_families[gbuc_family_of[w]].mnemonic;
+}
+
+/* ===================================================================== */
+/* T8 dispatch — handler bodies arrive at T10 (data/ALU/flags) and T11   */
+/* (branches/stack/pointers/LPM). Each handler returns the cycles it     */
+/* consumed, charging upstream's own numbers (handoff §2), and sets      */
+/* *mod_pc when it wrote PC itself (the fetch-advance convention).       */
+/* ===================================================================== */
+
+/* ===================================================================== */
+/* T10 - handler group 1: data, ALU, flags, bit/I/O, IN/OUT, LDS/STS,    */
+/* stack, plain pointer LD/ST (handoff §8.3, plan.md §2 cycle table)      */
+/* ===================================================================== */
+
+/* Field extraction, datasheet section 29.1.1 ordering. Canonical X/stack forms
+ * carry Rd >= 16 (handoff §8.3 "the Rd/Rr >= 16 rule"); the 0x9400-block forms
+ * use the same rule as the family census (tools/enc/families.txt mask=fe0f). */
+#define R_D(w)   ((uint8_t)(((w) >> 4) & 0x1Fu))
+#define R_DHI(w) ((uint8_t)(16u + (((w) >> 4) & 0x0Fu)))
+#define R_DLO(w) ((uint8_t)((w) & 0x0Fu))
+/* Two-register ALU/CPSE/MUL Rr: bit 9 is Rr's high bit (datasheet §29.1.1
+ * "00rd dddd rrrr" layouts), NOT bit 8 - bit 8 is Rd's high bit; and bit 9
+ * reaches the nibble position via >>5 (upstream: "(opcode >> 5) & 0x10"), not
+ * >>9, which would test the bit against mask 0x10 after it moved to bit 0 and
+ * always yield 0 (measured: "adc r20,r21" read r5). The store-side families
+ * (STS/OUT/PUSH/pointer ST) keep Rr/Rd in bits 8..4, i.e. plain R_D(w). */
+#define R_R(w)   ((uint8_t)((((w) >> 5) & 0x10u) | ((w) & 0x0Fu)))
+#define R_RHI(w) ((uint8_t)(16u + ((w) & 0x0Fu)))
+#define IMM8(w)  ((uint8_t)((((w) >> 4) & 0xF0u) | ((w) & 0x0Fu)))
+/* LDD/STD q, split over three bit groups (upstream OpCode_LD_Z and the
+ * binutils round-trip agree: "ldd r20,Y+16"=0x8948 -> q=16,
+ * "ldd r20,Y+33"=0xA149 -> q=33, "ldd r20,Z+5"=0x8145 -> q=5). */
+#define Q7(w)    ((uint8_t)((((w) >> 8) & 0x20u) | (((w) >> 7) & 0x18u) | \
+                            ((w) & 0x07u)))
+/* 7-bit and 8-bit signed branch offsets (plan.md §2 RJMP/BRBS k). K7 is the
+ * 7-bit two's-complement field (w>>3)&0x7F, sign bit 0x40: value = x - 0x80
+ * when x & 0x40, i.e. x - 2*(x & 0x40) in pure arithmetic. */
+#define K7(w)    ((int)(((w) >> 3) & 0x7Fu) - 2 * (int)(((w) >> 3) & 0x40u))
+#define K8(w)    ((int)(signed char)(uint8_t)((w) & 0xFFu))
+/* IN/OUT 6-bit I/O address and SBI/CBI/SBIC/SBIS 5-bit port address. Derived
+ * from binutils over the full operand range (all 64 IN/OUT addresses and all
+ * 32 ports assemble and disassemble back with zero mismatches):
+ *     A = ((w >> 5) & 0x30) | (w & 0x0F)      P = (w >> 3) & 0x1F
+ * handoff §8.3's printed formula ((w>>6)&0x30 | w&0xF) mismatches 48 of 64
+ * addresses, i.e. it is wrong; the handoff's own worked example (in r24,0x24
+ * must read io[0x44]) only closes with the formula above, so the engine uses
+ * the empirical one and the divergence is recorded in the ledger + commit.
+ * Both then go through the +0x20 data-address alias (plan.md §6.2, OD-14). */
+#define A6(w)      ((uint8_t)((((w) >> 5) & 0x30u) | ((w) & 0x0Fu)))
+#define A5_P(w)    ((uint8_t)(((w) >> 3) & 0x1Fu))
+
+/* Flag write-back. FlagsRegister.cs (translated): every flag is stored
+ * independently and set_S() recomputes S = N ^ V on every change, so a handler
+ * that assigns C,Z,N,V,H recomputes S and leaves T and I untouched.
+ * Argument convention: -1 = leave the current value, 0 = CLEAR,
+ * anything > 0 = set. (A plain >0-only test would turn every explicit
+ * "clear" into a keep - measured: ADC 0+0xF+1 kept a stale C.) */
+static int gbuc_flagarg(int arg, int old)
+{
+	if (arg < 0)
+		return old ? 1 : 0;
+	return arg ? 1 : 0;
+}
+
+static void gbuc_flags(struct gbuc_ctx *ctx, int c, int z, int n, int v,
+                       int h, int t)
+{
+	uint8_t old = ctx->sreg;
+	int nc = gbuc_flagarg(c, old & GBUC_FLAG_C);
+	int nz = gbuc_flagarg(z, old & GBUC_FLAG_Z);
+	int nn = gbuc_flagarg(n, old & GBUC_FLAG_N);
+	int nv = gbuc_flagarg(v, old & GBUC_FLAG_V);
+	int nh = gbuc_flagarg(h, old & GBUC_FLAG_H);
+	int nt = gbuc_flagarg(t, old & GBUC_FLAG_T);
+
+	/* gbuc_sreg_set() (not a direct ctx->sreg store): it keeps the data-space
+	 * io[GBUC_SREG] mirror in sync (plan.md §6.2, measured: a direct store
+	 * left io[0x5F] stale while SREG moved). S is written as N ^ V; I and T
+	 * survive unless a handler touched T explicitly. */
+	gbuc_sreg_set(ctx, (uint8_t)((nc ? GBUC_FLAG_C : 0) |
+	    (nz ? GBUC_FLAG_Z : 0) | (nn ? GBUC_FLAG_N : 0) |
+	    (nv ? GBUC_FLAG_V : 0) | (nh ? GBUC_FLAG_H : 0) |
+	    (nt ? GBUC_FLAG_T : 0) | ((nn ^ nv) ? GBUC_FLAG_S : 0) |
+	    (old & GBUC_FLAG_I)));
+}
+
+/* Flag formulas per group, transliterated from the upstream Simbuino opcode
+ * handlers (the golden reference for this port) and equal to the datasheet
+ * §29.8.1 summary. Carry/borrow terms use the arithmetic borrow identity
+ * (borrow out of bit 3 = (a&0xF) < (b&0xF)+c), overflow uses the
+ * two-term datasheet form reduced to (a⊕r)&(b⊕r) for adds and
+ * (a⊕b)&(a⊕r) for subs - the (a⊕b⊕r) shortcut is WRONG for adds
+ * (0xFF+0x01 would report V=1). _z is the final Z to write: the carry
+ * family (SBC/CPC/SBCI) merges Z with its old value (upstream:
+ * "Z = (R == 0) ? old_Z : 0"). */
+/* r is the FULL unmasked sum (9-bit): C = carry-out = (r >> 8) & 1, the
+ * flag formulas use (uint8_t)r, and cin feeds the half-carry term only.
+ * (Passing cin as the C flag measured wrong: "adc 0+0xF+1" reported C=1.) */
+#define ARITH_FLAGS(r, x, y, cin)                                        \
+	do {                                                               \
+		int _r = (r), _a = (x), _b = (y), _ci = (cin);                  \
+		gbuc_flags(ctx, (_r >> 8) & 1, (_r & 0xFFu) == 0,               \
+		    (_r >> 7) & 1,                                              \
+		    (((_a ^ _r) & (_b ^ _r)) >> 7) & 1,                         \
+		    (((_a & 0xFu) + (_b & 0xFu) + _ci) >> 4) & 1, -1);          \
+	} while (0)
+#define SUB_FLAGS(r, a, b, bc, z)                                        \
+	do {                                                               \
+		int _r = (r), _a = (a), _b = (b), _bc = (bc);                   \
+		gbuc_flags(ctx, (_a < _b + _bc) ? 1 : 0, (z),                   \
+		    (_r >> 7) & 1, (((_a ^ _b) & (_a ^ _r)) >> 7) & 1,          \
+		    (((_a & 0xFu) - ((_b & 0xFu) + _bc)) >> 4) & 1, -1);        \
+	} while (0)
+/* Old-Z merge for the carry family (upstream: "Z = (R == 0) ? Z : 0"). */
+#define OLD_Z(ctx)   (((ctx)->sreg & GBUC_FLAG_Z) ? 1 : 0)
+/* V = S ^ C for ASR/LSR/ROR (datasheet: "V = S ^ C"); gbuc_flags() computes
+ * S = N ^ V from the V we write, so passing V = n ^ c lands exactly. */
+#define SHIFT_FLAGS(r, c)                                                \
+	do {                                                               \
+		int _r = (r), _n = (_r >> 7) & 1;                               \
+		gbuc_flags(ctx, (c), _r == 0, _n, _n ^ (c), -1, -1);            \
+	} while (0)
+#define NEG_FLAGS(r, a)                                                  \
+	do {                                                               \
+		int _r = (r), _a = (a);                                         \
+		gbuc_flags(ctx, _a != 0, _r == 0, (_r >> 7) & 1, (_a == 0x80),   \
+		    ((0 - (_a & 0xF)) >> 4) & 1, -1);                           \
+	} while (0)
+/* AND/OR/EOR/ANDI/ORI: C, H and T are UNAFFECTED (datasheet; upstream
+ * touches only Z, N, V=0). */
+#define LOGIC_FLAGS(r)                                                   \
+	do {                                                               \
+		int _r = (r);                                                    \
+		gbuc_flags(ctx, -1, _r == 0, (_r >> 7) & 1, 0, -1, -1);        \
+	} while (0)
+
+/* 16-bit register pairs: ADIW/SBIW index 24 + 2*d, d = (w>>4)&3
+ * (upstream OpCode_ADIW: "lo = 24 + (d << 1)"). */
+#define PAIR_LO(w)   ((uint8_t)(24u + ((((w) >> 4) & 3u) << 1)))
+/* ADIW/SBIW 6-bit K: low nibble + bits 7-6 as K5-K4 (upstream:
+ * "K = (opcode & 0x0f) + ((opcode >> 2) & 0x30)"). */
+#define K6(w)        ((uint8_t)(((w) & 0x0Fu) + (((w) >> 2) & 0x30u)))
+static int gbuc_pair_get(struct gbuc_ctx *ctx, uint8_t lo)
+{
+	return (int)((GBUC_R(ctx, (uint8_t)((lo + 1u) & 0x1Fu)) << 8) |
+	            GBUC_R(ctx, lo));
+}
+static void gbuc_pair_set(struct gbuc_ctx *ctx, uint8_t lo, int v)
+{
+	GBUC_R(ctx, lo) = (uint8_t)(v & 0xFFu);
+	GBUC_R(ctx, (uint8_t)((lo + 1u) & 0x1Fu)) = (uint8_t)((v >> 8) & 0xFFu);
+}
+
+/* Stack: SP decrements before the write and after the read (upstream's
+ * RAM[SP.Value--] and RAM[++SP.Value] idiom; 12-bit wrap, plan.md §6.2).
+ * The pushed value is PC in WORD addresses, self-consistent with the
+ * word-addressed PC: RET/RETI return to the interrupted word. */
+static void gbuc_push8(struct gbuc_ctx *ctx, uint8_t v)
+{
+	uint32_t sp = (ctx->sp - 1u) & 0xFFFu;
+	gbuc_mem_write(ctx, (uint16_t)(GBUC_SRAM_BASE + sp), v);
+	gbuc_sp_set(ctx, sp);
+}
+static uint8_t gbuc_pop8(struct gbuc_ctx *ctx)
+{
+	uint8_t v = gbuc_mem_read(ctx, (uint16_t)(GBUC_SRAM_BASE + (ctx->sp & 0xFFFu)));
+	gbuc_sp_set(ctx, (ctx->sp + 1u) & 0xFFFu);
+	return v;
+}
+
+static int gbuc_peek_word(struct gbuc_ctx *ctx)
+{
+	return (int)ctx->flash[(ctx->pc + 1u) % GBUC_FLASH_WORDS];
+}
+
+/* Pointer pairs: 0 = X (R26:R27), 1 = Y (R28:R29), 2 = Z (R30:R31). */
+#define GBUC_PTR_X 0u
+#define GBUC_PTR_Y 1u
+#define GBUC_PTR_Z 2u
+#define PTR_GET(ctx, p)    gbuc_pair_get((ctx), (uint8_t)(26u + 2u * (p)))
+#define PTR_SET(ctx, p, v) gbuc_pair_set((ctx), (uint8_t)(26u + 2u * (p)), (v))
+
+/* Skip-one semantics (handoff §8.5): the skipped instruction is measured from
+ * flash (its decode-table size), PC moves past it, and the skip cycle is
+ * charged here. A .word skip target is the illegal path. */
+static unsigned gbuc_skip_next(struct gbuc_ctx *ctx, int *mod_pc)
+{
+	uint16_t nw = ctx->flash[(ctx->pc + 1u) % GBUC_FLASH_WORDS];
+	uint8_t nid = gbuc_decode[nw];
+	unsigned sz;
+
+	*mod_pc = 1;
+	if (nid == GBUC_OP_ILLEGAL) {
+		ctx->halted = 1;
+		ctx->illegal_opcode = nw;
+		ctx->illegal_count++;
+		LOGW("opcode .word 0x%04x at PC=0x%04x+1 (skip target): illegal, halting",
+			nw, ctx->pc % GBUC_FLASH_WORDS);
+		return 1;
+	}
+	sz = gbuc_size[nw];
+	ctx->pc = (uint32_t)((ctx->pc + 1u + sz) % GBUC_FLASH_WORDS);
+	/* taken = 1 + size(next) cycles (datasheet: 2 for a one-word target,
+	 * 3 for a two-word one; upstream's own OpCode_CPSE charges
+	 * "1 + nextOpCodeSize" - its SBRC/SBRS/SBIC/SBIS charge a flat 2,
+	 * which the port does NOT copy for two-word targets). */
+	return 1u + sz;
+}
+
+/* One instruction of group 1. Returns the cycles consumed and sets *mod_pc
+ * when it wrote PC itself; a negative return means "not group 1" (T11's
+ * handlers and the loud stop live in gbuc_execute). */
+static int gbuc_exec_data(struct gbuc_ctx *ctx, uint16_t w, uint8_t id,
+                          int *mod_pc)
+{
+	int i;
+
+	*mod_pc = 0;
+	switch (id) {
+
+	/* --- register data, no flags --- */
+	case GBUC_OP_MOV:
+		GBUC_R(ctx, R_D(w)) = GBUC_R(ctx, R_R(w));
+		return 1;
+	case GBUC_OP_MOVW:
+		/* d = 2*((w>>4)&0xF), r = 2*(w&0xF); copies the 16-bit pair
+		 * (upstream OpCode_MOVW). No flags. */
+		{
+			uint8_t d = (uint8_t)((((w) >> 4) & 0x0Fu) << 1);
+			uint8_t s = (uint8_t)((w & 0x0Fu) << 1);
+
+			GBUC_R(ctx, d) = GBUC_R(ctx, s);
+			GBUC_R(ctx, (uint8_t)(d + 1u)) = GBUC_R(ctx, (uint8_t)(s + 1u));
+		}
+		return 1;
+	case GBUC_OP_LDI:
+		GBUC_R(ctx, R_DHI(w)) = IMM8(w);
+		return 1;
+
+	/* --- two-operand ALU. The 4th ARITH_FLAGS arg is the CARRY-IN (the
+	 * half-carry formula adds it); the ADC site must pass the OLD C, not
+	 * (i >> 8) - measured: "adc r20,r21" with 0+0xF+C=1 reported H=0. */
+	case GBUC_OP_ADC:
+		{
+			uint8_t a = GBUC_R(ctx, R_D(w)), b = GBUC_R(ctx, R_R(w));
+			int cin = (ctx->sreg & GBUC_FLAG_C) ? 1 : 0;
+
+			i = a + b + cin;
+			GBUC_R(ctx, R_D(w)) = (uint8_t)i;
+			ARITH_FLAGS(i, a, b, cin);
+		}
+		return 1;
+	case GBUC_OP_ADD:
+		{
+			uint8_t a = GBUC_R(ctx, R_D(w)), b = GBUC_R(ctx, R_R(w));
+
+			i = a + b;
+			GBUC_R(ctx, R_D(w)) = (uint8_t)i;
+			ARITH_FLAGS(i, a, b, 0);
+		}
+		return 1;
+	case GBUC_OP_SUB:
+		{
+			uint8_t a = GBUC_R(ctx, R_D(w)), b = GBUC_R(ctx, R_R(w));
+			uint8_t r8 = (uint8_t)(a - b);
+			GBUC_R(ctx, R_D(w)) = r8;
+			SUB_FLAGS(r8, a, b, 0, r8 == 0);
+		}
+		return 1;
+	case GBUC_OP_SBC:
+		{
+			uint8_t a = GBUC_R(ctx, R_D(w)), b = GBUC_R(ctx, R_R(w));
+			int bc = (ctx->sreg & GBUC_FLAG_C) ? 1 : 0;
+			uint8_t r8 = (uint8_t)(a - b - bc);
+			GBUC_R(ctx, R_D(w)) = r8;
+			SUB_FLAGS(r8, a, b, bc, (r8 == 0) ? OLD_Z(ctx) : 0);
+		}
+		return 1;
+	case GBUC_OP_AND:
+		GBUC_R(ctx, R_D(w)) &= GBUC_R(ctx, R_R(w));
+		LOGIC_FLAGS(GBUC_R(ctx, R_D(w)));
+		return 1;
+	case GBUC_OP_ANDI:
+		GBUC_R(ctx, R_DHI(w)) &= IMM8(w);
+		LOGIC_FLAGS(GBUC_R(ctx, R_DHI(w)));
+		return 1;
+	case GBUC_OP_OR:
+		GBUC_R(ctx, R_D(w)) |= GBUC_R(ctx, R_R(w));
+		LOGIC_FLAGS(GBUC_R(ctx, R_D(w)));
+		return 1;
+	case GBUC_OP_ORI:
+		GBUC_R(ctx, R_DHI(w)) |= IMM8(w);
+		LOGIC_FLAGS(GBUC_R(ctx, R_DHI(w)));
+		return 1;
+	case GBUC_OP_EOR:
+		GBUC_R(ctx, R_D(w)) ^= GBUC_R(ctx, R_R(w));
+		LOGIC_FLAGS(GBUC_R(ctx, R_D(w)));
+		return 1;
+	case GBUC_OP_CP:
+		{
+			uint8_t a = GBUC_R(ctx, R_D(w)), b = GBUC_R(ctx, R_R(w));
+			uint8_t r8 = (uint8_t)(a - b);
+			SUB_FLAGS(r8, a, b, 0, r8 == 0);
+		}
+		return 1;
+	case GBUC_OP_CPC:
+		{
+			uint8_t a = GBUC_R(ctx, R_D(w)), b = GBUC_R(ctx, R_R(w));
+			int bc = (ctx->sreg & GBUC_FLAG_C) ? 1 : 0;
+			uint8_t r8 = (uint8_t)(a - b - bc);
+			SUB_FLAGS(r8, a, b, bc, (r8 == 0) ? OLD_Z(ctx) : 0);
+		}
+		return 1;
+	case GBUC_OP_CPI:
+		{
+			uint8_t a = GBUC_R(ctx, R_DHI(w)), b = IMM8(w);
+			uint8_t r8 = (uint8_t)(a - b);
+			SUB_FLAGS(r8, a, b, 0, r8 == 0);
+		}
+		return 1;
+	case GBUC_OP_SBCI:
+		{
+			uint8_t a = GBUC_R(ctx, R_DHI(w)), b = IMM8(w);
+			int bc = (ctx->sreg & GBUC_FLAG_C) ? 1 : 0;
+			uint8_t r8 = (uint8_t)(a - b - bc);
+			GBUC_R(ctx, R_DHI(w)) = r8;
+			SUB_FLAGS(r8, a, b, bc, (r8 == 0) ? OLD_Z(ctx) : 0);
+		}
+		return 1;
+	case GBUC_OP_SUBI:
+		{
+			uint8_t a = GBUC_R(ctx, R_DHI(w)), b = IMM8(w);
+			uint8_t r8 = (uint8_t)(a - b);
+			GBUC_R(ctx, R_DHI(w)) = r8;
+			SUB_FLAGS(r8, a, b, 0, r8 == 0);
+		}
+		return 1;
+
+	/* --- multiply group: result in R1:R0, C = product bit 15, Z = product
+	 * zero (upstream MUL/MULS/MULSU: "(result >> 15) & 1", "result == 0") --- */
+	case GBUC_OP_MUL:
+		i = (int)GBUC_R(ctx, R_D(w)) * (int)GBUC_R(ctx, R_R(w));
+		goto mul_done;
+	case GBUC_OP_MULS:
+		i = (int)(signed char)GBUC_R(ctx, R_DHI(w)) * (int)(signed char)GBUC_R(ctx, R_RHI(w));
+		goto mul_done;
+	case GBUC_OP_MULSU:
+		i = (int)(signed char)GBUC_R(ctx, R_DHI(w)) * (int)GBUC_R(ctx, R_RHI(w));
+		goto mul_done;
+mul_done:
+		GBUC_R(ctx, 1) = (uint8_t)((i >> 8) & 0xFF);
+		GBUC_R(ctx, 0) = (uint8_t)(i & 0xFF);
+		/* C = bit 15 of the product, Z = product zero; H/V/N untouched
+		 * (upstream OpCode_MUL/MULS/MULSU). */
+		gbuc_flags(ctx, (i >> 15) & 1, i == 0, -1, -1, -1, -1);
+		return 2;
+
+	/* --- 16-bit immediate on R25:R24 .. R31:R30, 2 cycles. Flags per upstream
+	 * OpCode_ADIW/OpCode_SBIW: N = R15, V = not(Rdh7)&R15 (ADIW) /
+	 * Rdh7&not(R15) (SBIW), C = not(R15)&Rdh7 (ADIW) / R15&not(Rdh7) (SBIW),
+	 * Z = 16-bit result zero; H untouched. */
+	case GBUC_OP_ADIW: {
+		uint8_t lo = PAIR_LO(w);
+		int p = gbuc_pair_get(ctx, lo);
+		int k = K6(w);
+		int r = p + k;
+		int rdh7 = (p >> 15) & 1, r15 = (r >> 15) & 1;
+
+		gbuc_pair_set(ctx, lo, r);
+		gbuc_flags(ctx, (rdh7 ^ 1) & r15, (r & 0xFFFF) == 0, r15,
+		           (rdh7 ^ 1) & r15, -1, -1);
+		return 2;
+	}
+	case GBUC_OP_SBIW: {
+		uint8_t lo = PAIR_LO(w);
+		int p = gbuc_pair_get(ctx, lo);
+		int k = K6(w);
+		int r = p - k;
+		int rdh7 = (p >> 15) & 1, r15 = (r >> 15) & 1;
+
+		gbuc_pair_set(ctx, lo, r);
+		gbuc_flags(ctx, r15 & (rdh7 ^ 1), (r & 0xFFFF) == 0, r15,
+		           rdh7 & (r15 ^ 1), -1, -1);
+		return 2;
+	}
+
+	/* --- single-operand ALU --- */
+	case GBUC_OP_COM:
+		/* C = 1 always, V = 0, H/T untouched (upstream OpCode_COM). */
+		GBUC_R(ctx, R_D(w)) = (uint8_t)~GBUC_R(ctx, R_D(w));
+		gbuc_flags(ctx, 1, GBUC_R(ctx, R_D(w)) == 0,
+		           (GBUC_R(ctx, R_D(w)) >> 7) & 1, 0, -1, -1);
+		return 1;
+	case GBUC_OP_NEG:
+		i = GBUC_R(ctx, R_D(w));
+		GBUC_R(ctx, R_D(w)) = (uint8_t)(0 - i);
+		NEG_FLAGS((uint8_t)(0 - i), i);
+		return 1;
+	case GBUC_OP_INC: {
+		/* V = (old == 0x7F), C/H untouched (upstream OpCode_INC). */
+		uint8_t v = (uint8_t)(GBUC_R(ctx, R_D(w)) + 1u);
+
+		GBUC_R(ctx, R_D(w)) = v;
+		gbuc_flags(ctx, -1, v == 0, (v >> 7) & 1,
+		           GBUC_R(ctx, R_D(w)) == 0x80u, -1, -1);
+		return 1;
+	}
+	case GBUC_OP_DEC: {
+		/* V = (old == 0x80), C/H untouched (upstream OpCode_DEC). */
+		uint8_t old = GBUC_R(ctx, R_D(w));
+		uint8_t v = (uint8_t)(old - 1u);
+
+		GBUC_R(ctx, R_D(w)) = v;
+		gbuc_flags(ctx, -1, v == 0, (v >> 7) & 1, old == 0x80u, -1, -1);
+		return 1;
+	}
+	case GBUC_OP_ASR:
+		i = GBUC_R(ctx, R_D(w));
+		GBUC_R(ctx, R_D(w)) = (uint8_t)((i >> 1) | (i & 0x80));
+		SHIFT_FLAGS(GBUC_R(ctx, R_D(w)), i & 1);
+		return 1;
+	case GBUC_OP_LSR:
+		i = GBUC_R(ctx, R_D(w));
+		GBUC_R(ctx, R_D(w)) = (uint8_t)(i >> 1);
+		SHIFT_FLAGS(GBUC_R(ctx, R_D(w)), i & 1);
+		return 1;
+	case GBUC_OP_ROR:
+		/* New C = old bit 0 (NOT the old C - upstream: "SREG.C = Rd & 1"). */
+		i = GBUC_R(ctx, R_D(w));
+		GBUC_R(ctx, R_D(w)) = (uint8_t)((i >> 1) |
+		            ((ctx->sreg & GBUC_FLAG_C) ? 0x80 : 0));
+		SHIFT_FLAGS(GBUC_R(ctx, R_D(w)), i & 1);
+		return 1;
+	case GBUC_OP_SWAP:
+		i = GBUC_R(ctx, R_D(w));
+		GBUC_R(ctx, R_D(w)) = (uint8_t)((i >> 4) | (i << 4));
+		return 1;
+
+	/* --- flag and bit ops --- */
+	case GBUC_OP_BST:
+		gbuc_sreg_flags(ctx, GBUC_FLAG_T, (GBUC_R(ctx, R_D(w)) >> (w & 7u)) & 1);
+		return 1;
+	case GBUC_OP_BLD:
+		/* Rd bit b = T; T itself is untouched (upstream OpCode_BLD). */
+		if (ctx->sreg & GBUC_FLAG_T)
+			GBUC_R(ctx, R_D(w)) |= (uint8_t)(1u << (w & 7u));
+		else
+			GBUC_R(ctx, R_D(w)) &= (uint8_t)~(1u << (w & 7u));
+		return 1;
+	case GBUC_OP_BSET:
+		gbuc_sreg_flags(ctx, (uint8_t)(1u << ((w >> 4) & 7u)), 1);
+		return 1;
+	case GBUC_OP_BCLR:
+		gbuc_sreg_flags(ctx, (uint8_t)(1u << ((w >> 4) & 7u)), 0);
+		return 1;
+	case GBUC_OP_SBI:
+		ctx->io[GBUC_IO_BASE + A5_P(w)] |= (uint8_t)(1u << (w & 7u));
+		return 1;
+	case GBUC_OP_CBI:
+		ctx->io[GBUC_IO_BASE + A5_P(w)] &= (uint8_t)~(1u << (w & 7u));
+		return 1;
+	case GBUC_OP_SBRS:
+		if (GBUC_R(ctx, R_D(w)) & (1u << (w & 7u)))
+			return (int)gbuc_skip_next(ctx, mod_pc);
+		return 1;
+	case GBUC_OP_SBRC:
+		if (!(GBUC_R(ctx, R_D(w)) & (1u << (w & 7u))))
+			return (int)gbuc_skip_next(ctx, mod_pc);
+		return 1;
+	case GBUC_OP_SBIS:
+		if (ctx->io[GBUC_IO_BASE + A5_P(w)] & (1u << (w & 7u)))
+			return (int)gbuc_skip_next(ctx, mod_pc);
+		return 1;
+	case GBUC_OP_SBIC:
+		if (!(ctx->io[GBUC_IO_BASE + A5_P(w)] & (1u << (w & 7u))))
+			return (int)gbuc_skip_next(ctx, mod_pc);
+		return 1;
+	case GBUC_OP_CPSE:
+		if (GBUC_R(ctx, R_D(w)) == GBUC_R(ctx, R_R(w)))
+			return (int)gbuc_skip_next(ctx, mod_pc);
+		return 1;
+
+	/* --- IN/OUT: the +0x20 data-address alias (plan.md §6.2 OD-14:
+	 * "in r24,0x3D" SPL = 0x5D, probe "in r24,0x3D" = b7 8d) --- */
+	case GBUC_OP_IN:
+		GBUC_R(ctx, R_D(w)) = gbuc_io_read(ctx, (uint8_t)(GBUC_IO_BASE + A6(w)));
+		return 1;
+	case GBUC_OP_OUT:
+		/* OUT's Rr lives in bits 8..4, the same field position as IN's Rd. */
+		gbuc_io_write(ctx, (uint8_t)(GBUC_IO_BASE + A6(w)), GBUC_R(ctx, R_D(w)));
+		return 1;
+
+	/* --- direct data-space access: 2 words, 2 cycles (plan.md §6.2 probe
+	 * "lds r24,0x005D" = 80 91 5d 00; the second word is the 16-bit address) --- */
+	case GBUC_OP_LDS:
+		GBUC_R(ctx, R_D(w)) = gbuc_mem_read(ctx, (uint16_t)gbuc_peek_word(ctx));
+		return 2;
+	case GBUC_OP_STS:
+		gbuc_mem_write(ctx, (uint16_t)gbuc_peek_word(ctx), GBUC_R(ctx, R_D(w)));
+		return 2;
+
+	/* --- stack, 2 cycles each --- */
+	case GBUC_OP_PUSH:
+		gbuc_push8(ctx, GBUC_R(ctx, R_D(w)));
+		return 2;
+	case GBUC_OP_POP:
+		GBUC_R(ctx, R_D(w)) = gbuc_pop8(ctx);
+		return 2;
+
+	/* --- all pointer LD/ST forms (datasheet §29.3.2/§29.3.3, verified word by
+	 * word against avr-objdump over the full nibble map, Rd=20 column):
+	 *   bit12 set (0x9x00), nibble: 1=Z+  2=-Z  9=Y+  A=-Y  C=X  D=X+  E=-X
+	 *   bit12 clear (0x8x00): LDD/STD, ptr = bit3 (Y) / Z,
+	 *                         q = ((w>>8)&0x20)|((w>>7)&0x18)|(w&7)
+	 * (other 0x9x00 nibbles decode to LDS/STS/LPM/POP/PUSH/.word ids and never
+	 * reach this case. bit 8 is Rd's high bit, set in both halves - do NOT
+	 * discriminate on it.) The register field is bits 8..4 for both LD and ST.
+	 * Cycles: 2 for every form - the ATmega328P datasheet instruction summary
+	 * lists 2 across the board; upstream's 1/2/3 per-variant mix is flagged
+	 * "todo: timings need to be fixed" in its own source, so the port follows
+	 * the datasheet and the divergence is recorded in the ledger. */
+	case GBUC_OP_LDR:
+	case GBUC_OP_STR: {
+		uint8_t reg = R_D(w);            /* Rd (LD) / Rr (ST), both bits 8..4 */
+		uint8_t p = GBUC_PTR_Z;
+		uint8_t nib = (uint8_t)(w & 0x0Fu);
+		uint16_t a;
+		int upd = 0;                     /* +1 post-inc, -1 pre-dec, 0 none */
+
+		if (w & 0x1000u) {
+			switch (nib) {
+			case 0x1: p = GBUC_PTR_Z; upd = 1; break;
+			case 0x2: p = GBUC_PTR_Z; upd = -1; break;
+			case 0x9: p = GBUC_PTR_Y; upd = 1; break;
+			case 0xA: p = GBUC_PTR_Y; upd = -1; break;
+			case 0xC: p = GBUC_PTR_X; break;
+			case 0xD: p = GBUC_PTR_X; upd = 1; break;
+			case 0xE: p = GBUC_PTR_X; upd = -1; break;
+			default:
+				return -1;               /* unreachable with a verified decode */
+			}
+			a = PTR_GET(ctx, p);
+			if (upd < 0) {
+				a = (uint16_t)(a - 1u);
+				PTR_SET(ctx, p, a);
+			}
+		} else {
+			/* LDD/STD q form; q = 0 is the plain "ld Rd,Y/Z" encoding. */
+			p = (w & 0x0008u) ? GBUC_PTR_Y : GBUC_PTR_Z;
+			a = (uint16_t)(PTR_GET(ctx, p) + Q7(w));
+		}
+		if (id == GBUC_OP_LDR)
+			GBUC_R(ctx, reg) = gbuc_mem_read(ctx, a);
+		else
+			gbuc_mem_write(ctx, a, GBUC_R(ctx, reg));
+		if (upd > 0)
+			PTR_SET(ctx, p, (uint16_t)(a + 1u));
+		return 2;
+	}
+
+	/* --- branches: BRBS/BRBC (and the bit-forms binutils names breq/brne/...;
+	 * the families map them to the same ids). s = w & 7 in SREG bit order
+	 * (C Z N V S H T I, datasheet §29.9.2); k = K7(w), target = PC + k + 1;
+	 * taken = 2 cycles, not taken = 1 (upstream OpCode_BRBS/BRBC). S is the
+	 * derived N ^ V bit our SREG keeps. */
+	case GBUC_OP_BRBS:
+	case GBUC_OP_BRBC: {
+		static const uint8_t bit[8] = {
+			GBUC_FLAG_C, GBUC_FLAG_Z, GBUC_FLAG_N, GBUC_FLAG_V,
+			GBUC_FLAG_S, GBUC_FLAG_H, GBUC_FLAG_T, GBUC_FLAG_I
+		};
+		uint8_t f = bit[w & 7u];
+		int set = (ctx->sreg & f) ? 1 : 0;
+		int taken = (id == GBUC_OP_BRBS) ? set : !set;
+
+		if (taken) {
+			ctx->pc = (uint32_t)(((int)ctx->pc + 1 + K7(w)) % GBUC_FLASH_WORDS);
+			*mod_pc = 1;
+			return 2;
+		}
+		return 1;
+	}
+
+	/* --- jumps and calls. RJMP/RCALL: k = sign8(w & 0xFF), target = PC+k+1
+	 * (upstream). CALL/RCALL/ICALL push the return PC low then high (upstream
+	 * "RAM[SP] = nextPC >> 8; RAM[SP-1] = nextPC; SP -= 2" = our two push8s;
+	 * 12-bit SP wrap). JMP/CALL target = second word (the k bits of word 1
+	 * are above 32 KB on this device and land in the rows that carry the k16
+	 * bit; the 16 KB word flash wraps them). */
+	case GBUC_OP_RJMP:
+		ctx->pc = (uint32_t)(((int)ctx->pc + 1 + K8(w)) % GBUC_FLASH_WORDS);
+		*mod_pc = 1;
+		return 2;
+	case GBUC_OP_RCALL:
+		{
+			uint16_t next = (uint16_t)((ctx->pc + 1u) % GBUC_FLASH_WORDS);
+
+			gbuc_push8(ctx, (uint8_t)(next & 0xFFu));
+			gbuc_push8(ctx, (uint8_t)(next >> 8));
+			ctx->pc = (uint32_t)(((int)ctx->pc + 1 + K8(w)) % GBUC_FLASH_WORDS);
+		}
+		*mod_pc = 1;
+		return 3;
+	case GBUC_OP_JMP:
+		ctx->pc = (uint32_t)((unsigned)gbuc_peek_word(ctx) % GBUC_FLASH_WORDS);
+		*mod_pc = 1;
+		return 3;
+	case GBUC_OP_CALL:
+		{
+			uint16_t next = (uint16_t)((ctx->pc + 2u) % GBUC_FLASH_WORDS);
+			uint16_t target = (uint16_t)((unsigned)gbuc_peek_word(ctx) %
+			                             GBUC_FLASH_WORDS);
+
+			gbuc_push8(ctx, (uint8_t)(next & 0xFFu));
+			gbuc_push8(ctx, (uint8_t)(next >> 8));
+			ctx->pc = target;
+		}
+		*mod_pc = 1;
+		return 4;
+	case GBUC_OP_IJMP:
+		ctx->pc = PTR_GET(ctx, GBUC_PTR_Z) % GBUC_FLASH_WORDS;
+		*mod_pc = 1;
+		return 2;
+	case GBUC_OP_ICALL:
+		{
+			uint16_t next = (uint16_t)((ctx->pc + 1u) % GBUC_FLASH_WORDS);
+
+			gbuc_push8(ctx, (uint8_t)(next & 0xFFu));
+			gbuc_push8(ctx, (uint8_t)(next >> 8));
+			ctx->pc = PTR_GET(ctx, GBUC_PTR_Z) % GBUC_FLASH_WORDS;
+		}
+		*mod_pc = 1;
+		return 3;
+
+	/* --- returns: PC = stack(SP+1) | stack(SP+2) << 8, SP += 2 (upstream
+	 * OpCode_RET's ReadRamWord(SP + 1), which is also the real 328P layout:
+	 * with the decrement-first push, the return LOW byte sits at SP+1 and
+	 * the HIGH byte at SP+2). The first cut popped at SP/SP+1, which read
+	 * the return byte-SWAPPED and sent "call" + "ret" into erased flash -
+	 * caught by the blocks.hex corpus run (T12). Upstream's own RETI reads
+	 * its interrupt-frame layout at SP+1/SP+2 too; upstream's two push
+	 * orders differ by one byte from each other, while the port keeps ONE
+	 * hardware layout for everything. RETI additionally sets SREG.I. */
+	case GBUC_OP_RET:
+	case GBUC_OP_RETI:
+		{
+			uint8_t lo = gbuc_mem_read(ctx, (uint16_t)(GBUC_SRAM_BASE +
+			    ((ctx->sp + 1u) & 0xFFFu)));
+			uint8_t hi = gbuc_mem_read(ctx, (uint16_t)(GBUC_SRAM_BASE +
+			    ((ctx->sp + 2u) & 0xFFFu)));
+
+			gbuc_sp_set(ctx, (ctx->sp + 2u) & 0xFFFu);
+			ctx->pc = (uint32_t)(((unsigned)lo | ((unsigned)hi << 8)) %
+			                     GBUC_FLASH_WORDS);
+		}
+		*mod_pc = 1;
+		if (id == GBUC_OP_RETI)
+			gbuc_sreg_flags(ctx, GBUC_FLAG_I, 1);
+		return 4;
+
+	/* --- LPM: Rd,Z / Rd,Z+ / plain (R0). Byte = flash word [Z >> 1]
+	 * byte-selected by Z bit 0 (upstream OpCode_LPM, plan.md §2). The
+	 * discriminator is the low NIBBLE (upstream: switch (opcode & 0x0f)):
+	 * 8 = plain LPM 0x95C8 (R0, no post-inc - bit 9 is NOT it: 0x95C8 has
+	 * bit9 clear and the first cut wrote R_D = r28), 4 = Rd,Z, 5 = Rd,Z+
+	 * (the FF0E row's bit 3 is free, so nibbles C/D also match the row, but
+	 * the pointer rows outrank it and claim those first). 3 cycles. */
+	case GBUC_OP_LPM:
+		{
+			uint16_t z = PTR_GET(ctx, GBUC_PTR_Z);
+			uint16_t word = ctx->flash[(z >> 1) % GBUC_FLASH_WORDS];
+			uint8_t byte = (z & 1u) ? (uint8_t)(word >> 8) : (uint8_t)word;
+			unsigned nib = w & 0x0Fu;
+
+			if (nib == 0x08u)
+				GBUC_R(ctx, 0) = byte;
+			else
+				GBUC_R(ctx, R_D(w)) = byte;
+			if (nib == 0x05u)
+				PTR_SET(ctx, GBUC_PTR_Z, (uint16_t)(z + 1u));
+		}
+		return 3;
+
+	/* --- SPM (plan.md §6.2 minimal, upstream throws): the R1:R0 pair lands
+	 * in ctx->spm_page at the page-buffer word position (Z & 0x7F, byte
+	 * pair), spm_writes counts every executed SPM, flash is never touched.
+	 * SPM Z+ (0x95F8) is ILLEGAL at decode and never reaches here. */
+	case GBUC_OP_SPM:
+		{
+			unsigned off = (unsigned)(PTR_GET(ctx, GBUC_PTR_Z) & 0x7Fu) & ~1u;
+
+			ctx->spm_page[off] = GBUC_R(ctx, 0);
+			ctx->spm_page[off + 1u] = GBUC_R(ctx, 1);
+			ctx->spm_writes++;
+		}
+		return 2;
+
+	/* --- SLEEP/WDR: accepted no-ops, 1 cycle (plan.md §6.2; upstream WDR
+	 * returns 1, SLEEP throws upstream and the port accepts it). */
+	case GBUC_OP_SLEEP:
+	case GBUC_OP_WDR:
+		return 1;
+
+	default:
+		return -1;
+	}
+}
+
+static unsigned gbuc_execute(struct gbuc_ctx *ctx, uint16_t w, uint8_t id, int *mod_pc)
+{
+	int r = gbuc_exec_data(ctx, w, id, mod_pc);
+	if (r >= 0)
+		return (unsigned)r;
+
+	switch (id) {
+	case GBUC_OP_NOP:
+		return 1;
+	default:
+		break;
+	}
+
+	/* Unimplemented id (should be unreachable now that both handler groups
+	 * are in). Handoff §9.3's rule: log once, halt, never execute a
+	 * half-modelled instruction; the step loop stops (§8.6). */
+	if (!ctx->halted) {
+		ctx->halted = 1;
+		ctx->illegal_opcode = w;
+		ctx->illegal_count++;
+		LOGW("opcode %s (0x%04x) at PC=0x%04x: handler lands in T11",
+			gbuc_cpu_table_mnemonic(w), w, ctx->pc % GBUC_FLASH_WORDS);
+	}
+	return 1;
 }
 
 int gbuc_cpu_step(struct gbuc_ctx *ctx)
 {
-	if (ctx == NULL) {
+	uint16_t w;
+	uint8_t id, size, cycles;
+	int mod;
+	uint64_t taken;
+
+	if (!ctx || ctx->halted)
+		return 0;
+
+	if (!gbuc_built)
+		gbuc_cpu_init();
+
+	/* timer services are due (handoff §8.2, plan.md §6.5) */
+	if (ctx->cycles >= ctx->next_timer_event)
+		gbuc_timer_update(ctx);
+
+	/* an interrupt eats the step, exactly like upstream Step() returning after
+	 * CheckInterrupts (T9's dispatcher below implements the vector) */
+	taken = gbuc_cpu_check_interrupts(ctx);
+	if (taken) {
+		ctx->cycles += taken;
 		return 0;
 	}
-	ctx->halted = 1;   /* clean stop, no crash, no ROM execution */
-	return 0;
+
+	w = ctx->flash[ctx->pc % GBUC_FLASH_WORDS];
+	id = gbuc_decode[w];
+	size = gbuc_size[w];
+	cycles = gbuc_cycles[w];
+
+	if (id == GBUC_OP_ILLEGAL) {
+		/* handoff §8.6: halt, record, log once, stay alive — never a crash */
+		ctx->halted = 1;
+		ctx->illegal_opcode = w;
+		ctx->illegal_count++;
+		ctx->cycles += cycles;
+		LOGE("illegal opcode 0x%04x at PC=0x%04x (step %d)", w,
+			ctx->pc % GBUC_FLASH_WORDS, ctx->illegal_count);
+		return (int)cycles;
+	}
+
+	mod = 0;
+	cycles = (uint8_t)gbuc_execute(ctx, w, id, &mod);
+
+	/* fetch-advance convention: the step loop owns PC when the handler did not
+	 * jump; jumps set *mod (handoff §8.2). Wrap modulo flash size (plan.md §2). */
+	if (!mod)
+		ctx->pc = (ctx->pc + size) % GBUC_FLASH_WORDS;
+
+	ctx->cycles += cycles;
+	return (int)cycles;
 }
 
 uint64_t gbuc_cpu_run(struct gbuc_ctx *ctx, uint64_t cycles)
 {
-	static int logged;
+	uint64_t used = 0;
 
-	if (!logged) {
-		logged = 1;
-		LOGI("GBUC: cpu stub — the decoder lands in M1-b phase B (T8-T11)");
+	if (!ctx)
+		return 0;
+	if (!gbuc_built)
+		gbuc_cpu_init();
+
+	while (used < cycles) {
+		int s = gbuc_cpu_step(ctx);
+		if (s <= 0)
+			break;          /* halted, interrupt-serviced, or no ctx */
+		used += (uint64_t)s;
 	}
-	if (ctx == NULL) {
-		return 0u;
-	}
-	/* Loop-free: 0 steps, and the caller's slice budget is reported back. */
-	return cycles;
+	return used;
 }
+
+/* ===================================================================== */
+/* T9 - interrupt dispatcher (handoff §8.4, plan.md §2 vector order)      */
+/* ===================================================================== */
+
+/* One row per interrupt source the dispatcher knows (plan.md §2: priority
+ * order 0x00..0x2C = RESET first, then index 1..23). Upstream
+ * AtmelProcessor.CheckInterrupts() (translated) gates every source on
+ * SREG.I, on its hardware flag bit living in its TIFR/EIFR/UCSR/SPCR
+ * register (`if (RAM[TIFR0][TOV0] != 0)`), and services exactly one source
+ * per Step() call: push PC low then high, PC = vector, SREG.I = 0, clear the
+ * flag, charge 4 cycles. `internal_flag` is upstream's extra gate for the
+ * timer sources (Timer0OutputCompareFlag / Timer1OutputCompareFlag /
+ * Timer1OverflowFlag, set by timer.c's translated UpdateTimers).
+ *
+ * Vectors are WORD addresses (ctx->pc is word-addressed, plan.md §2): the
+ * datasheet lists byte addresses, vector word = byte / 2.
+ *
+ * `flag_index` is the gbuc_irq bit the raising model mirrors into
+ * ctx->interrupt_flags (cpu.h contract, plan.md §6.2); clearing it here keeps
+ * that mirror honest. The enable gate is TIMSK0/1/2, EIMSK, SPCR.SPIE,
+ * UCSR0B and EECR.EERE, all read through ctx->io (zero at reset, so a source
+ * fires only once the guest program enabled it - upstream's behaviour too).
+ */
+struct gbuc_irq_ent {
+	uint8_t flag_index;    /* enum gbuc_irq bit in ctx->interrupt_flags */
+	uint8_t priority;      /* plan.md §2 order: 1 = highest after RESET */
+	uint8_t flag_reg;      /* data address of the flag register */
+	uint8_t flag_bit;
+	uint8_t en_reg;        /* data address of the enable register */
+	uint8_t en_bit;
+	uint8_t internal;      /* 1: gated by t0_ocf, 2: t1_ocf, 3: t1_ovf, 0: none */
+	uint16_t vector;       /* WORD address */
+};
+
+#define GBUC_IRQ_NONE 0xFFu
+
+static const struct gbuc_irq_ent gbuc_irq_table[] = {
+	/* flag_index, prio, flag reg, bit, en reg, bit, internal, vector */
+	{ GBUC_IRQ_OVF0,   1,  GBUC_IO_TIFR0,  0, GBUC_IO_TIMSK0, 0, 1, 0x0029 },
+	{ GBUC_IRQ_STC0,   2,  GBUC_IO_TIFR0,  1, GBUC_IO_TIMSK0, 1, 0, 0x002A },
+	{ GBUC_IRQ_STC1B,  3,  GBUC_IO_TIFR1,  2, GBUC_IO_TIMSK1, 2, 0, 0x002B },
+	{ GBUC_IRQ_OVF1,   4,  GBUC_IO_TIFR1,  0, GBUC_IO_TIMSK1, 0, 3, 0x002C },
+	{ GBUC_IRQ_STC1A,  5,  GBUC_IO_TIFR1,  1, GBUC_IO_TIMSK1, 1, 2, 0x002D },
+	{ GBUC_IRQ_INT0,  11,  GBUC_IO_EIFR,   0, GBUC_IO_EIMSK,  0, 0, 0x0031 },
+	{ GBUC_IRQ_STC2A, 11,  GBUC_IO_TIFR2,  1, GBUC_IO_TIMSK2, 1, 0, 0x0033 },
+	{ GBUC_IRQ_STC2B, 12,  GBUC_IO_TIFR2,  2, GBUC_IO_TIMSK2, 2, 0, 0x0034 },
+	{ GBUC_IRQ_OVF2,  13,  GBUC_IO_TIFR2,  0, GBUC_IO_TIMSK2, 0, 0, 0x0035 },
+	{ GBUC_IRQ_INT1,  14,  GBUC_IO_EIFR,   1, GBUC_IO_EIMSK,  1, 0, 0x0039 },
+	{ GBUC_IRQ_USB,   15,  GBUC_IO_EIFR,   7, GBUC_IO_EIMSK,  7, 0, 0x003A },
+	{ GBUC_IRQ_SPDR,  17,  GBUC_IO_SPCR,   7, GBUC_IO_SPCR,   6, 0, 0x003E },
+	{ GBUC_IRQ_UDR,   19,  GBUC_IO_UCSR0A, 7, GBUC_IO_UCSR0B, 0, 0, 0x0042 },
+	{ GBUC_IRQ_TXC,   20,  GBUC_IO_UCSR0A, 6, GBUC_IO_UCSR0B, 6, 0, 0x0043 },
+	{ GBUC_IRQ_TOC1,  21,  GBUC_IO_TIFR1,  3, GBUC_IO_TIMSK1, 3, 0, 0x0049 },
+	{ GBUC_IRQ_EEREADY, 23, GBUC_IO_EECR,   2, GBUC_IO_EECR,   2, 0, 0x004B },
+};
+#define GBUC_IRQ_ROWS ((int)(sizeof(gbuc_irq_table) / sizeof(gbuc_irq_table[0])))
 
 int gbuc_cpu_check_interrupts(struct gbuc_ctx *ctx)
 {
-	(void)ctx;
-	return 0;
+	int best = -1;
+
+	if (!ctx)
+		return 0;
+
+	/* global gate, upstream's first line */
+	if ((ctx->sreg & GBUC_FLAG_I) == 0)
+		return 0;
+
+	for (int i = 0; i < GBUC_IRQ_ROWS; i++) {
+		const struct gbuc_irq_ent *e = &gbuc_irq_table[i];
+		uint8_t flag, en;
+
+		if (best >= 0 && gbuc_irq_table[best].priority <= e->priority)
+			continue;                     /* a higher-priority source is ready */
+		if (e->internal == 1 && !ctx->t0_ocf)
+			continue;
+		if (e->internal == 2 && !ctx->t1_ocf)
+			continue;
+		if (e->internal == 3 && !ctx->t1_ovf)
+			continue;
+
+		flag = ctx->io[e->flag_reg];
+		en = ctx->io[e->en_reg];
+		if (((flag >> e->flag_bit) & 1u) == 0 || ((en >> e->en_bit) & 1u) == 0)
+			continue;
+
+		best = i;
+	}
+
+	if (best < 0)
+		return 0;
+
+	{
+		const struct gbuc_irq_ent *e = &gbuc_irq_table[best];
+		uint32_t sp;
+		uint16_t pcw = (uint16_t)(ctx->pc % GBUC_FLASH_WORDS);
+
+		/* push PC low then high, 12-bit SP wrap at RAMEND+1 (upstream's array
+		 * wrap; SP decrements before each write, upstream's SP.Value--) */
+		sp = (ctx->sp - 1u) & 0xFFFu;
+		gbuc_mem_write(ctx, (uint16_t)(GBUC_SRAM_BASE + sp), (uint8_t)(pcw & 0xFFu));
+		gbuc_sp_set(ctx, sp);
+		sp = (sp - 1u) & 0xFFFu;
+		gbuc_mem_write(ctx, (uint16_t)(GBUC_SRAM_BASE + sp), (uint8_t)(pcw >> 8));
+		gbuc_sp_set(ctx, sp);
+
+		ctx->pc = e->vector;
+		gbuc_sreg_flags(ctx, GBUC_FLAG_I, 0);   /* SREG.I = 0, upstream's exit */
+
+		/* clear the source: hardware flag bit, the model mirror bit, and the
+		 * upstream internal timer flags (RAM[TIFR][bit] = 0 in CheckInterrupts) */
+		/* the flag bit is cleared by hardware when the vector is executed
+		 * (datasheet §12.6.2); upstream does the same in CheckInterrupts
+		 * (`RAM[TIFR0][TOV0] = 0`). Plain store: the bus veto path belongs
+		 * to the IN/OUT instruction handlers, not to the dispatcher. */
+		ctx->io[e->flag_reg] = (uint8_t)(ctx->io[e->flag_reg] & ~(1u << e->flag_bit));
+		ctx->interrupt_flags &= ~(1u << e->flag_index);
+		ctx->interrupt_pending = 0;
+		if (e->internal == 1)
+			ctx->t0_ocf = 0;
+		if (e->internal == 2)
+			ctx->t1_ocf = 0;
+		if (e->internal == 3)
+			ctx->t1_ovf = 0;
+
+		return 4;                          /* the fixed 4-cycle latency, §8.4 */
+	}
 }

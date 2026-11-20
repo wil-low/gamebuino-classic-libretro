@@ -43,3 +43,5 @@ tests/ihex_test
 # decode probe the encoding harness compiles against src/cpu.c (T13)
 tests/cpu_test
 tools/enc/decode_probe
+tools/enc/engine_probe
+tools/enc/__pycache__/

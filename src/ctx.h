@@ -31,6 +31,10 @@
 #define GBUC_FLASH_WORDS   16384u
 #define GBUC_FLASH_BYTES   32768u
 #define GBUC_SRAM_SIZE     2048u
+/* IN/OUT/SBI/CBI/SBIC/SBIS carry the 5-bit I/O address; ctx->io[] is indexed
+ * by DATA address, so every I/O access adds 0x20 (plan.md §6.2 OD-14, iom328p
+ * _SFR_IO8(x) == _SFR_MEM8(x + 0x20)). */
+#define GBUC_IO_BASE       0x20u
 #define GBUC_SRAM_BASE     0x0100u
 #define GBUC_SRAM_TOP      0x08FFu
 #define GBUC_EEPROM_SIZE   1024u

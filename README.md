@@ -7,7 +7,8 @@ shipped as `nextui.gbuc.tg5040.pakz`.
 Spec: [`doc/plan.md`](doc/plan.md) · interview record: [`doc/GRILL-ME.md`](doc/GRILL-ME.md)
 · progress ledger: `progress.txt` (not committed)
 
-**Current status: M1-b in progress — loader + engine glue are in (plan.md §6.1, §6.2).**
+**Current status: M1-b engine complete — the ATmega328P interpreter executes the
+corpus (blocks.hex/a2k.hex 10000 steps, illegal_count 0; plan.md §6.2, handoff §8-§9).**
 The core decodes a `.hex` into the 32 KB flash image, validates it (record types, the
 `0x7800` boot region, the reset vector) and reports a CRC32 + size for the save-state
 header (§6.11); `struct gbuc_ctx` now owns flash/RAM/EEPROM/IO with the bus hook tables

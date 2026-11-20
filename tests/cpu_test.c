@@ -1,0 +1,300 @@
+/* GBUC — CPU engine self-check test (plan.md §6.2, task T12)
+ *
+ * MIT — Gamebuino Classic (GBUC) libretro core contributors, 2026.
+ * See LICENSE (MIT), NOTICE and THIRD-PARTY.md.
+ *
+ * Not a derived work of Simbuino: the expectations here are the plan.md §6.2
+ * conventions and the ATmega328P datasheet numbers, expressed as a host test.
+ *
+ * Usage: tests/cpu_test [games-dir]        (default: tests/games)
+ *
+ * stage 1  decode table: gbuc_cpu_init() idempotent; the §3 probe encodings
+ *          decode to the right id, size and cycles.
+ * stage 2  the §10.4 corpus through the real engine: blocks.hex + a2k.hex load
+ *          via the §6.1 loader, reset vector is the 2-word JMP (0x940C) to a
+ *          target inside flash, 10000 steps with illegal_count == 0, cycles
+ *          advancing, no halt.
+ * stage 3  timer scheduler: 1 s horizon after reset, the prescaler table via
+ *          a timer-0 run, and the timer-1 CTC millis tick firing at
+ *          OCR1A == 280 (the Gamebuino 60 fps tick, plan.md §6.2).
+ * stage 4  illegal-opcode path: BREAK (0x9598) halts once with
+ *          illegal_opcode/illegal_count and step() returns 0 afterwards.
+ *
+ * NOT in this test: frame hashes / smoke (plan.md §10.1) — that is M1-c and
+ * tests/run-tests.sh stage 4 stays SKIP until then.
+ *
+ * Exit code: 0 = all good, 1 = any failure.
+ */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "../src/cpu.h"
+#include "../src/ctx.h"
+#include "../src/timer.h"
+#include "../src/ihex.h"
+
+static int g_fails;
+static int g_checks;
+
+#define CHECK(cond, msg) do {                                                   \
+	g_checks++;                                                                \
+	if (!(cond)) {                                                             \
+		g_fails++;                                                          \
+		printf("  FAIL: %s (%s:%d)\n", (msg), __FILE__, __LINE__);        \
+	}                                                                        \
+} while (0)
+
+#define GBUC_GAME_BYTES GBUC_FLASH_SIZE
+
+/* --------------------------------- stage 1: decode table spot checks */
+static void test_table(void)
+{
+	static const struct {
+		uint16_t w;
+		uint8_t id;
+		uint8_t size;
+		uint8_t cycles;
+		const char *name;
+	} spots[] = {
+		{ 0x0000, GBUC_OP_NOP,    1, 1, "nop" },
+		{ 0x0C94, GBUC_OP_ADD,    1, 1, "add r20,r22" },
+		{ 0x1F45, GBUC_OP_ADC,    1, 1, "adc r20,r21" },
+		{ 0xE080, GBUC_OP_LDI,    1, 1, "ldi r24" },
+		{ 0x0100, GBUC_OP_MOVW,   1, 1, "movw" },
+		{ 0x9540, GBUC_OP_COM,    1, 1, "com r20" },
+		{ 0x9541, GBUC_OP_NEG,    1, 1, "neg r20" },
+		{ 0x9542, GBUC_OP_SWAP,   1, 1, "swap r20" },
+		{ 0x9543, GBUC_OP_INC,    1, 1, "inc r20" },
+		{ 0x9545, GBUC_OP_ASR,    1, 1, "asr r20" },
+		{ 0x9546, GBUC_OP_LSR,    1, 1, "lsr r20" },
+		{ 0x9547, GBUC_OP_ROR,    1, 1, "ror r20" },
+		{ 0x954A, GBUC_OP_DEC,    1, 1, "dec r20" },
+		{ 0x2344, GBUC_OP_AND,    1, 1, "tst r20 = and r20,r20" },
+		{ 0x2744, GBUC_OP_EOR,    1, 1, "clr r20 = eor r20,r20" },
+		{ 0x9180, GBUC_OP_LDS,    2, 2, "lds r24,k" },
+		{ 0x9240, GBUC_OP_STS,    2, 2, "sts k,r20" },
+		{ 0x95C8, GBUC_OP_LPM,    1, 3, "lpm" },
+		{ 0x914D, GBUC_OP_LDR,    1, 2, "ld r20,X+" },
+		{ 0x8140, GBUC_OP_LDR,    1, 2, "ld r20,Z" },
+		{ 0x8349, GBUC_OP_STR,    1, 2, "st Y+,r20" },
+		{ 0x814D, GBUC_OP_LDR,    1, 2, "ldd r20,Y+5" },
+		{ 0xB584, GBUC_OP_IN,     1, 1, "in r24,0x24" },
+		{ 0xBD44, GBUC_OP_OUT,    1, 1, "out 0x24,r20" },
+		{ 0xB78D, GBUC_OP_IN,     1, 1, "in r24,0x3D (SPL)" },
+		{ 0x95E8, GBUC_OP_SPM,    1, 2, "spm" },
+		{ 0x9601, GBUC_OP_ADIW,   1, 2, "adiw r24,1" },
+		{ 0x9701, GBUC_OP_SBIW,   1, 2, "sbiw r24,1" },
+		{ 0x9F45, GBUC_OP_MUL,    1, 2, "mul r20,r21" },
+		{ 0x0245, GBUC_OP_MULS,   1, 2, "muls r20,r21" },
+		{ 0x0345, GBUC_OP_MULSU,  1, 2, "mulsu r20,r21" },
+		{ 0x93FF, GBUC_OP_PUSH,   1, 2, "push r31" },
+		{ 0x91FF, GBUC_OP_POP,    1, 2, "pop r31" },
+		{ 0xC000, GBUC_OP_RJMP,   1, 2, "rjmp" },
+		{ 0xD000, GBUC_OP_RCALL,  1, 3, "rcall" },
+		{ 0xF001, GBUC_OP_BRBS,   1, 2, "breq (table carries the taken cost)" },
+		{ 0xF401, GBUC_OP_BRBC,   1, 2, "brne (table carries the taken cost)" },
+		{ 0x940E, GBUC_OP_CALL,   2, 4, "call" },
+		{ 0x940C, GBUC_OP_JMP,    2, 3, "jmp" },
+		{ 0x9409, GBUC_OP_IJMP,   1, 2, "ijmp" },
+		{ 0x9509, GBUC_OP_ICALL,  1, 3, "icall" },
+		{ 0x9508, GBUC_OP_RET,    1, 4, "ret" },
+		{ 0x9518, GBUC_OP_RETI,   1, 4, "reti" },
+		{ 0x9588, GBUC_OP_SLEEP,  1, 1, "sleep" },
+		{ 0x95A8, GBUC_OP_WDR,    1, 1, "wdr" },
+		/* handoff §4 legality: decoded by binutils, not a 328P instruction */
+		{ 0x95F8, GBUC_OP_ILLEGAL, 1, 1, "spm Z+" },
+		{ 0x9598, GBUC_OP_ILLEGAL, 1, 1, "break" },
+		{ 0x940B, GBUC_OP_ILLEGAL, 2, 1, "des (2-word)" },
+		{ 0x0308, GBUC_OP_ILLEGAL, 1, 1, "fmul" },
+		{ 0x9146, GBUC_OP_ILLEGAL, 1, 3, "elpm r20,Z" },
+		{ 0x9204, GBUC_OP_ILLEGAL, 1, 1, "xch Z,r0" },
+	};
+	size_t i;
+
+	gbuc_cpu_init();
+	gbuc_cpu_init();                        /* idempotent: second call no-ops */
+
+	for (i = 0; i < sizeof(spots) / sizeof(spots[0]); i++) {
+		uint8_t id = 0, size = 0, cycles = 0;
+		int ok = gbuc_cpu_table_get(spots[i].w, &id, &size, &cycles);
+
+		CHECK(ok, spots[i].name);
+		if (!ok)
+			continue;
+		if (id != spots[i].id || size != spots[i].size ||
+		    cycles != spots[i].cycles) {
+			g_fails++;
+			g_checks++;
+			printf("  FAIL: %s (w=0x%04X: id %u/%u size %u/%u cyc %u/%u)\n",
+			       spots[i].name, spots[i].w,
+			       id, spots[i].id, size, spots[i].size,
+			       cycles, spots[i].cycles);
+		} else {
+			g_checks++;
+		}
+	}
+	printf("  ok: %zu decode spots + init idempotence\n",
+	       sizeof(spots) / sizeof(spots[0]));
+}
+
+/* --------------------------------------- stage 2: corpus through the engine */
+static void test_corpus(const char *games_dir)
+{
+	static const char *games[] = { "blocks.hex", "a2k.hex" };
+	static struct gbuc_ctx ctx;
+	size_t g;
+
+	if (!games_dir)
+		games_dir = "tests/games";
+
+	for (g = 0; g < sizeof(games) / sizeof(games[0]); g++) {
+		char path[512];
+		FILE *f;
+		long flen;
+		size_t got;
+		uint8_t *bytes, *image = malloc(GBUC_GAME_BYTES);
+		struct ihex_stats st;
+		int i;
+
+		snprintf(path, sizeof(path), "%s/%s", games_dir, games[g]);
+		f = fopen(path, "rb");
+		CHECK(image != NULL, "malloc flash image");
+		if (!f) {
+			printf("  SKIP: %s not present (%s)\n", games[g], path);
+			free(image);
+			continue;
+		}
+		/* The .hex TEXT can exceed the flash image (bootloader records at
+		 * the tail); size the text buffer to the FILE like ihex_test
+		 * does. Text and image stay separate: ihex_load 0xFF-fills the
+		 * destination before parsing, so text == destination eats
+		 * itself. */
+		fseek(f, 0, SEEK_END);
+		flen = ftell(f);
+		fseek(f, 0, SEEK_SET);
+		bytes = malloc((size_t)flen + 1u);
+		CHECK(bytes != NULL, "malloc .hex text");
+		if (!bytes) {
+			fclose(f);
+			free(image);
+			continue;
+		}
+		got = fread(bytes, 1, (size_t)flen, f);
+		fclose(f);
+		bytes[got] = '\0';
+
+		gbuc_ctx_init(&ctx);
+		CHECK(ihex_load((const char *)bytes, got, image, GBUC_GAME_BYTES,
+		                &st) == 0,
+		      games[g]);
+		gbuc_ctx_load_flash(&ctx, image, GBUC_GAME_BYTES);
+		free(bytes);
+
+		/* reset vector: the 2-word JMP (handoff §11: corpus games start
+		 * with "0C 94"); target lands inside the 16 K word flash. */
+		{
+			uint8_t jid = 0, jsize = 0, jcy = 0;
+
+			CHECK(ctx.flash[0] == 0x940Cu, "reset vector is JMP");
+			CHECK(gbuc_cpu_table_get(0x940C, &jid, &jsize, &jcy) &&
+			      jsize == 2, "JMP is 2 words");
+			CHECK(ctx.flash[1] < GBUC_FLASH_WORDS,
+			      "vector target in flash");
+		}
+
+		for (i = 0; i < 10000; i++) {
+			int c = gbuc_cpu_step(&ctx);
+
+			if (c <= 0)
+				break;
+		}
+		CHECK(!ctx.halted, "10000 steps without a halt");
+		CHECK(ctx.illegal_count == 0, "10000 steps without an illegal");
+		CHECK(ctx.cycles >= 10000u, "cycles advanced past 10000");
+		CHECK(ctx.pc < GBUC_FLASH_WORDS, "PC stayed inside flash");
+		printf("  ok: %s: 10000 steps, PC=%04X, cycles=%llu, illegal=%u\n",
+		       games[g], ctx.pc, (unsigned long long)ctx.cycles,
+		       ctx.illegal_count);
+		free(image);
+	}
+}
+
+/* ----------------------------------------------- stage 3: timer scheduler */
+static void test_timers(void)
+{
+	static struct gbuc_ctx ctx;
+
+	gbuc_ctx_init(&ctx);
+	gbuc_ctx_reset(&ctx);
+	gbuc_timer_init(&ctx);
+	CHECK(ctx.next_timer_event == GBUC_CLOCK_HZ,
+	      "reset: 1 s minimum horizon (16 M cycles)");
+
+	/* flash is zeroed = a NOP slide; step through real cycles with the
+	 * timer-1 CTC millis tick armed: TCCR1B = 0x09 (WGM12 + prescale 1),
+	 * OCR1A = 280 (the Gamebuino 60 fps tick, plan.md §6.2). */
+	gbuc_io_write(&ctx, GBUC_IO_TCCR1A, 0x00);
+	gbuc_io_write(&ctx, GBUC_IO_TCCR1B, 0x09);
+	gbuc_io_write(&ctx, GBUC_IO_OCR1AL, 0x18);      /* 280 = 0x0118 */
+	gbuc_io_write(&ctx, GBUC_IO_OCR1AH, 0x01);
+	gbuc_io_write(&ctx, GBUC_IO_TCNT1L, 0x00);
+	gbuc_io_write(&ctx, GBUC_IO_TCNT1H, 0x00);
+	gbuc_timer_invalidate(&ctx);
+
+	gbuc_cpu_run(&ctx, 400);
+
+	CHECK(ctx.t1_ocf == 1, "timer-1 CTC millis tick fired at OCR1A == 280");
+	CHECK((ctx.io[GBUC_IO_TIFR1] & 0x02u) != 0,
+	      "TIFR1 OCF1A bit set by the millis tick");
+	printf("  ok: OCR1A=280 CTC fired after %llu cycles\n",
+	       (unsigned long long)ctx.cycles);
+
+	/* prescaler table via timer 0: select = 3 -> prescale 64. Upstream's
+	 * horizon is the 0x100 overflow (a kept quirk: timer 0 ticks lazily,
+	 * once per 64*256 = 16384 cycles, in a 256-count chunk), so the run
+	 * goes past the horizon and the chunk lands: TCNT0 wraps to 0 and the
+	 * overflow flags fire. */
+	gbuc_ctx_reset(&ctx);
+	gbuc_timer_init(&ctx);
+	gbuc_io_write(&ctx, GBUC_IO_TCCR0B, 0x03);
+	gbuc_io_write(&ctx, GBUC_IO_TCNT0, 0x00);
+	gbuc_timer_invalidate(&ctx);
+	gbuc_cpu_run(&ctx, 16500);
+	CHECK(ctx.t0_ocf == 1, "prescale 64: 16384 cycles fire the overflow tick");
+	CHECK(ctx.io[GBUC_IO_TCNT0] == 0, "TCNT0 wrapped modulo 0x100");
+	CHECK(ctx.next_timer_event > ctx.cycles, "horizon re-armed ahead");
+	printf("  ok: prescale 64 -> TCNT0=%u after the overflow tick\n",
+	       ctx.io[GBUC_IO_TCNT0]);
+}
+
+/* ------------------------------------------- stage 4: illegal opcode path */
+static void test_illegal(void)
+{
+	static struct gbuc_ctx ctx;
+
+	gbuc_ctx_init(&ctx);
+	gbuc_ctx_reset(&ctx);
+	ctx.flash[0] = 0x9598;                  /* BREAK: binutils decodes it,
+	                                        * the 328P does not execute it */
+
+	CHECK(gbuc_cpu_step(&ctx) > 0, "first step charges the illegal word");
+	CHECK(ctx.halted == 1, "illegal word halts (handoff §8.6)");
+	CHECK(ctx.illegal_opcode == 0x9598, "illegal_opcode records the word");
+	CHECK(ctx.illegal_count == 1, "illegal_count counts once");
+	CHECK(gbuc_cpu_step(&ctx) == 0, "step() returns 0 while halted");
+	CHECK(ctx.illegal_count == 1, "no double count while halted");
+	printf("  ok: BREAK halts once, step() idle afterwards\n");
+}
+
+int main(int argc, char **argv)
+{
+	printf("GBUC cpu_test\n");
+	test_table();
+	test_corpus(argc > 1 ? argv[1] : "tests/games");
+	test_timers();
+	test_illegal();
+
+	printf("cpu_test: %d checks, %d failures\n", g_checks, g_fails);
+	return g_fails ? 1 : 0;
+}

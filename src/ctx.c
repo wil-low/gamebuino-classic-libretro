@@ -38,6 +38,11 @@ void gbuc_sreg_set(struct gbuc_ctx *ctx, uint8_t v)
 
 /* plan.md §2: S = N ^ V, recomputed on every flag change (Simbuino's
  * FlagsRegister.SetS, called from every flag setter in FlagsRegister.cs). */
+/* Direct SREG bit set/clear: the upstream BSET/BCLR/BLD-style path
+ * ("SREG.Value |= (1 << s)") that writes the bits verbatim, INCLUDING S for
+ * BSET 4 / BCLR 4 (upstream writes the S bit directly there, bypassing the
+ * S = N ^ V recomputation). Flag-formula handlers use gbuc_flags() instead,
+ * which recomputes S on every write. */
 void gbuc_sreg_flags(struct gbuc_ctx *ctx, uint8_t mask, int on)
 {
 	uint8_t v = ctx->sreg;
@@ -47,8 +52,6 @@ void gbuc_sreg_flags(struct gbuc_ctx *ctx, uint8_t mask, int on)
 	} else {
 		v &= (uint8_t)~mask;
 	}
-	v = (uint8_t)((v & (uint8_t)~GBUC_FLAG_S) |
-		      (((v & GBUC_FLAG_N) != 0) ^ ((v & GBUC_FLAG_V) != 0) ? GBUC_FLAG_S : 0u));
 	gbuc_sreg_set(ctx, v);
 }
 

@@ -90,13 +90,28 @@ void gbuc_timer_init(struct gbuc_ctx *ctx)
 	gbuc_bus_attach_write(ctx, GBUC_IO_TCNT1L, invalidate_hook, NULL);
 }
 
-/* AtmelProcessor.cs:1574 / :1600 prescaler table:
- * 0 stopped, 1..7 = 1, 8, 64, 128, 256, 1024, 1023 (which means 128*8). */
-static long gbuc_prescale(int select, long cycles)
+/* AtmelProcessor.cs:25-26 prescaler table (the real ATmega328P select table:
+ * 0 stopped, then 1, 8, 64, 256, 1024; selects 6/7 mean 1). The first cut had
+ * the old ATmega8 values {1, 8, 64, 128, 256, 1024, 1023} - index 4 must be
+ * 256, or a TCCR0B select of 4 prescales by 128 instead of 256. The "clock"
+ * factor is ClockTable[CLKPR] = 2^CLKPR for CLKPR 0..8 (1 by default - it is
+ * a DIVIDE factor, not a Hz; the first cut passed the delta-cycle count here,
+ * which inflated div by six orders of magnitude and stopped the timers). */
+static long gbuc_prescale(int select, long clock)
 {
-	static const long prescale[8] = { 0, 1, 8, 64, 128, 256, 1024, 128 * 8 };
+	static const long prescale[8] = { 0, 1, 8, 64, 256, 1024, 1, 1 };
 
-	return cycles * prescale[select & 7];
+	return clock * prescale[select & 7];
+}
+
+/* ClockTable[CLKPR] (AtmelProcessor.cs:25): 2^CLKPR for 0..8, 1 above. */
+static long gbuc_clock_factor(const struct gbuc_ctx *ctx)
+{
+	int clkpr = ctx->io[GBUC_IO_CLKPR];
+
+	if (clkpr < 0 || clkpr > 8)
+		return 1;
+	return 1L << clkpr;
 }
 
 void gbuc_timer_update(struct gbuc_ctx *ctx)
@@ -110,7 +125,11 @@ void gbuc_timer_update(struct gbuc_ctx *ctx)
 	uint8_t tifr1 = ctx->io[GBUC_IO_TIFR1];
 	int wgm0 = (tccr0a & 3) | ((tccr0b >> 1) & 4);
 	int select0 = tccr0b & 7;
-	int wgm1 = (tccr1a & 3) | ((tccr1b << 1) & 8);
+	/* Upstream: (TCCR1B >> 1) & 0x0C — wgm bits 3-2 from TCCR1B bits 3-2.
+	 * The first cut had (tccr1b << 1) & 8, which reads bit 2: with the real
+	 * CTC encoding TCCR1B = 0x09 (WGM12 = bit 3) it decodes wgm = 0, normal
+	 * mode, and the OCR1A == 280 Gamebuino millis tick never fires. */
+	int wgm1 = (tccr1a & 3) | ((tccr1b >> 1) & 0x0C);
 	int select1 = tccr1b & 7;
 	long horizon;
 
@@ -126,9 +145,15 @@ void gbuc_timer_update(struct gbuc_ctx *ctx)
 	horizon = (long)cycles + GBUC_TIMER_SECOND;
 
 	if (select0 != 0) {
-		long div0 = gbuc_prescale(select0, (long)cycles);
-		int tcnt0 = ctx->io[GBUC_IO_TCNT0] + (int)(ctx->timer0 / (uint32_t)div0);
+		long div0 = gbuc_prescale(select0, gbuc_clock_factor(ctx));
+		int tcnt0;
 
+		/* Upstream :1575-1577: Timer0 += cycles (the fractional cycle
+		 * accumulator), THEN tcnt0 += Timer0/div, THEN Timer0 %= div.
+		 * The first cut dropped the +=, so the accumulator never moved
+		 * and TCNT0 never ticked. */
+		ctx->timer0 += (uint32_t)cycles;
+		tcnt0 = ctx->io[GBUC_IO_TCNT0] + (int)(ctx->timer0 / (uint32_t)div0);
 		ctx->timer0 %= (uint32_t)div0;
 		if (tcnt0 >= 0x100) {
 			tcnt0 %= 0x100;
@@ -150,11 +175,13 @@ void gbuc_timer_update(struct gbuc_ctx *ctx)
 	}
 
 	if (select1 != 0) {
-		long div1 = gbuc_prescale(select1, (long)cycles);
-		int tcnt1 = ((int)ctx->io[GBUC_IO_TCNT1H] << 8) + ctx->io[GBUC_IO_TCNT1L] +
-			(int)(ctx->timer1 / (uint64_t)div1);
+		long div1 = gbuc_prescale(select1, gbuc_clock_factor(ctx));
+		int tcnt1;
 		int ocr1a = ((int)ctx->io[GBUC_IO_OCR1AH] << 8) + ctx->io[GBUC_IO_OCR1AL];
 
+		ctx->timer1 += (uint32_t)cycles;        /* upstream :1597 */
+		tcnt1 = ((int)ctx->io[GBUC_IO_TCNT1H] << 8) + ctx->io[GBUC_IO_TCNT1L] +
+			(int)(ctx->timer1 / (uint64_t)div1);
 		ctx->timer1 %= (uint32_t)div1;
 		if (tcnt1 >= 0x10000) {
 			tcnt1 %= 0x10000;
@@ -189,8 +216,16 @@ void gbuc_timer_update(struct gbuc_ctx *ctx)
 				ctx->io[GBUC_IO_TCNT1L] = (uint8_t)tcnt1;
 			}
 			ctx->io[GBUC_IO_TIFR1] = tifr1;
-			if (div1 * (long)(0x10000 - tcnt1) < horizon)
-				horizon = div1 * (long)(0x10000 - tcnt1);
+			/* CTC horizon: the next event is the COMPARE at OCR1A, not the
+			 * 0x10000 overflow. The first cut used (0x10000 - tcnt1) here, so
+			 * with the real CTC encoding the Gamebuino millis tick fired
+			 * every ~65536 cycles instead of every OCR1A = 280. Upstream:
+			 * "if (OCR1A > 0) NextTimerEvent = Math.Min(..., div1 * (OCR1A -
+			 * tcnt1))". With ocr1a <= tcnt1 (after the modulo above tcnt1 is
+			 * already < ocr1a; ocr1a == 0 keeps the overflow horizon like
+			 * upstream, which skips the Min for a zero OCR1A). */
+			if (ocr1a > tcnt1 && div1 * (long)(ocr1a - tcnt1) < horizon)
+				horizon = div1 * (long)(ocr1a - tcnt1);
 			break;
 		default:      /* normal (0, 1, 2, 3, 5..7, 10, 11, 13, 14) */
 			if (div1 * (long)(0x10000 - tcnt1) < horizon)

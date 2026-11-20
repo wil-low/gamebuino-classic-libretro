@@ -1,0 +1,116 @@
+# GBUC decode-table engine extension rules (M1-b T7, plan.md §6.2, handoff §8.1)
+#
+# Companion of tools/enc/families.txt (the avr-as/avr-objdump ground truth).
+# families.txt carries the family masks binutils reports; this file adds the
+# rows the engine needs on top of them:
+#
+#   * canonical Rd>=16 pointer/stack forms (handoff §8.1 nibble rule), which
+#     families.txt does not carry as separate families;
+#   * the 16-bit LDS/STS forms (upstream Simbuino: NotImplementedException;
+#     this port owns them, plan.md §6.2);
+#   * the 32-bit displacement (q) families: the q<=63 halves the families.txt
+#     mask misses, the q>=64 half is not executable on the ATmega328P;
+#   * SPM (accepted, plan.md §6.2 page buffer) and SPM Z+ (0x95F8, illegal);
+#   * NOTE cycles: every LD/ST/LDD/STD pointer form is 2 cycles per the
+#     ATmega328P datasheet instruction summary; upstream Simbuino's mixed
+#     1/2/3 per variant is flagged "todo: timings need to be fixed" in its own
+#     source, so the port uses the datasheet uniformly (ledger divergence note).
+#   * LPM/ELPM exactly as binutils encodes them: the 10-bit base with Rd = 0,
+#     so the mask fixes bits 10..4 (families.txt' fa02/fa00 masks also cover
+#     the 0x91xx..0x97xx words owned by the LDS/POP/PUSH/LDX/COM families);
+#   * the undecodable (".word") sets, which must route to GBUC_OP_ILLEGAL.
+#
+# Columns: mask pattern mnemonic op_id size_words cycles note
+# tools/enc/table-scan.py merges these with families.txt, sorts by mask
+# popcount descending (== the engine's first-match-wins priority), simulates the
+# decode over the whole map and prints the census incl. every divergence from the
+# binutils linear decode.
+
+# ---- SPM (popcount 15) ----------------------------------------------------
+FFEF 95E8 spm      GBUC_OP_SPM     1 2  accepted, lands in ctx->spm_page (plan.md §6.2; handler charges 2)
+FFFF 95F8 spm_z    GBUC_OP_ILLEGAL 1 1  SPM Z+ is not an ATmega328P instruction (full mask: it must outrank the families.txt spm row, whose mask 0xffef has bit4 free and therefore claims 0x95f8 too)
+
+# ---- LDS/STS (2 words, always): the families.txt rows (mask 0xFE0F, pattern
+# 0x9000/0x9200) already claim EVERY nibble-0 0x9x00 word, any Rd, and that is
+# the whole 2-word LDS/STS set (binutils, word-isolated: 0x9000/0x9010/0x9180
+# all decode as lds/sts consuming the next word). There is no separate
+# "16-bit LDS" set on the ATmega328P: words 0x9001-0x900F / 0x9201-0x920F are
+# legal ONE-word pointer forms (ld r0,Z+ etc.) and must NOT be swallowed -
+# the earlier lds16/sts16 rows did exactly that and are gone.
+
+# ---- undecodable 0x9x00 nibbles (3, 8, B), any Rd (binutils ".word") --------
+# binutils leaves 0x9xx3/0x9xx8/0x9xxB undecodable for every Rd (word-isolated
+# oracle); the families "ld"/"st" masks (0xEE00) would otherwise claim them.
+# The mask fixes bits 15-12 = 1001 AND bits 11-10 = 00 (11 is MUL's block,
+# 10 is SBI/ADIW's, 01 is the 0x94xx/0x95xx block - without that, 0xD003 would
+# swallow legal RCALLs and 0x9C03 legal MULs) and the full low nibble; Rd free.
+FC0F 9003 word3    GBUC_OP_ILLEGAL 1 1  0x9xx3 is not an ATmega328P instruction
+FC0F 9008 word8    GBUC_OP_ILLEGAL 1 1  0x9xx8 ditto
+FC0F 900B wordB    GBUC_OP_ILLEGAL 1 1  0x9xxB ditto
+FC0F 9203 word3s   GBUC_OP_ILLEGAL 1 1  0x9xx3 st-side
+FC0F 9208 word8s   GBUC_OP_ILLEGAL 1 1  0x9xx8 st-side
+FC0F 920B wordBs   GBUC_OP_ILLEGAL 1 1  0x9xxB st-side
+
+# ---- canonical X-pointer and stack forms, Rd >= 16 (popcount 12) -----------
+FE0F 900F pop      GBUC_OP_POP     1 2  POP Rd, Rd 16..31
+FE0F 920F push     GBUC_OP_PUSH    1 2  PUSH Rd, Rd 16..31
+
+# ---- canonical Y/Z pointer forms (popcount 12) ----------------------------
+# (The plain Y/Z q=0 words 0x8x00/0x8x08 need no rows: the families.txt
+# "ld"/"st" rows (mask 0xEE00) already claim them with the right id; the old
+# engine rows only added label noise. Row labels below follow the binutils
+# mnemonic so the census label-only class stays empty; the note column keeps
+# the variant documentation.)
+FE0F 9001 ld       GBUC_OP_LDR     1 2  ld Rd,Z+    (0x9x01)
+FE0F 9002 ld       GBUC_OP_LDR     1 2  ld Rd,-Z    (0x9x02)
+FE0F 9009 ld       GBUC_OP_LDR     1 2  ld Rd,Y+    (0x9x09)
+FE0F 900A ld       GBUC_OP_LDR     1 2  ld Rd,-Y    (0x9x0A)
+FE0F 900C ld       GBUC_OP_LDR     1 2  ld Rd,X     (0x9x0C)
+FE0F 900D ld       GBUC_OP_LDR     1 2  ld Rd,X+    (0x9x0D)
+FE0F 900E ld       GBUC_OP_LDR     1 2  ld Rd,-X    (0x9x0E)
+FE0F 9201 st       GBUC_OP_STR     1 2  st Z+,Rr    (0x9x01)
+FE0F 9202 st       GBUC_OP_STR     1 2  st -Z,Rr    (0x9x02)
+FE0F 9209 st       GBUC_OP_STR     1 2  st Y+,Rr    (0x9x09)
+FE0F 920A st       GBUC_OP_STR     1 2  st -Y,Rr    (0x9x0A)
+FE0F 920C st       GBUC_OP_STR     1 2  st X,Rr     (0x9x0C)
+FE0F 920D st       GBUC_OP_STR     1 2  st X+,Rr    (0x9x0D)
+FE0F 920E st       GBUC_OP_STR     1 2  st -X,Rr    (0x9x0E)
+
+# ---- 32-bit displacement (q): the legal halves the families.txt mask misses
+
+# ---- LPM/ELPM (word-isolated oracle masks; the earlier fa1f rows left bits
+# 11-10 free and swallowed 0x9404-class words and Rd!=0 forms). Full prefix
+# 1001 000x, bits 3-1 = 010; bit0 free = plain vs Z+ (handler reads w&1), Rd
+# bits free. ELPM (nibbles 6/7 and the plain 0x95D8) is not a 328P instruction.
+FFFF 95C8 lpm0     GBUC_OP_LPM     1 3  plain LPM (R0), the 0x95C8 word
+FFFF 95D8 elpm     GBUC_OP_ILLEGAL 1 3  ELPM (plain) is not an ATmega328P instruction
+FF0E 9004 lpm      GBUC_OP_LPM     1 3  LPM Rd,Z / LPM Rd,Z+ (w&1)
+FF0E 9006 elpm     GBUC_OP_ILLEGAL 1 3  ELPM Rd,Z is not an ATmega328P instruction
+FF0E 9007 elpmz    GBUC_OP_ILLEGAL 1 3  ELPM Rd,Z+ ditto
+
+# ---- 0x94xx-0x97xx nibbles 4-7, bits 11-9 = 010: binutils ".word" -----------
+# Two rows: nibbles 4-7 (bits 3-2 = 01) and nibbles 8/9 (bits 3-1 = 100, bit0
+# free); bit9 fixed = 0 so the ADIW/SBIW block (bit9 = 1) is untouched, and the
+# popcount sits below the legal asr/lsr/ror families rows (11) but above the
+# families lpm row (7) whose coarse 0xFA02 mask would claim them.
+FE0C 9404 word94   GBUC_OP_ILLEGAL 1 1  0x94x4-x7 (and 0x95-97) decode nowhere
+FE0E 9408 word94b  GBUC_OP_ILLEGAL 1 1  0x94x8/9 (and 0x95-97) beyond the exact rows
+
+# ---- JMP/CALL with the 22-bit k16 bit set (binutils still decodes them) -----
+FE0F 940D jmp      GBUC_OP_JMP     2 3  jmp with k bit 16 (nibble D)
+FE0F 940F call     GBUC_OP_CALL    2 4  call with k bit 16 (nibble F)
+
+
+# ---- pseudo-instruction words avr-as names TST / CLR / SBRS (popcount 10) ---
+# binutils disassembles these words under their own mnemonic; the datasheet
+# defines them as OR Rd,Rd / EOR Rd,Rd / a register bit skip. Giving them own
+# rows keeps the census label-clean (handoff §8.1 "label = mnemonic from the
+# family") and each handler charges the same flags/cycles as its base op.
+#  TST (0x2400..0x27FF) and CLR (0x2408..0x27FF) get NO rows of their own: binutils
+#  labels them only for the exact Rd==Rr words (context-sensitive disassembly) and
+#  their full 64-word ranges belong to the or/eor family masks. They are handled as
+#  aliases in the OR/EOR cases (identical flags and cycles, datasheet §29.1.1), so a
+#  row here would only move label divergence from 0 to 128 words.
+FE0F 1100 sbrs     GBUC_OP_SBRS    1 1  0x1100..0x11FF  SBRS Rd,b  (families.txt
+#  has no sbrs family: its 6-bit sbrc/sbrs rows absorb it, so the engine adds
+#  the row at the cpse/sbrk popcount-11 level to keep first-match order sane)

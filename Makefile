@@ -65,6 +65,15 @@ tests/ihex_test: $(IHTEST_C) $(OBJDIR)/ihex.o | $(BUILDDIR)
 	$(CC) $(CFLAGS) -o $@ $(IHTEST_C) $(OBJDIR)/ihex.o $(LDLIBS)
 endif
 
+# CPU engine self-check (plan.md §6.2, T12). Links the whole engine plus
+# ihex.o (the corpus stage loads real games through the §6.1 loader).
+ifneq ($(wildcard tests/cpu_test.c),)
+all: tests/cpu_test
+tests/cpu_test: tests/cpu_test.c $(filter-out $(OBJDIR)/libretro.o,$(OBJS)) | $(BUILDDIR)
+	$(CC) $(CFLAGS) -o $@ tests/cpu_test.c \
+	    $(filter-out $(OBJDIR)/libretro.o,$(OBJS)) $(LDLIBS)
+endif
+
 # Dev-only host preview harness: dlopen the core, render the M0 test card to PPM
 # frames, then tools/host-view.sh turns them into an MP4/GIF. NOT part of `all`
 # (the default gate surface stays host build + test loop + audits); dlopen-only,
@@ -83,7 +92,7 @@ tg5040:
 	./build-tg5040.sh tg5040
 
 clean:
-	rm -rf $(BUILDDIR) tests/smoke tests/ihex_test tests/hostview
+	rm -rf $(BUILDDIR) tests/smoke tests/ihex_test tests/cpu_test tests/hostview
 
 distclean: clean
 	rm -rf out tests/games
