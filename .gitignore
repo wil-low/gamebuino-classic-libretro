@@ -39,3 +39,7 @@ dist/**/GBUC.pak/README.txt
 tests/hostview
 # loader unit test binary built by `make` (plan.md §6.1 gate)
 tests/ihex_test
+# M1-b engine self-check binary (plan.md §9 M1 gate, T12) and the host-only
+# decode probe the encoding harness compiles against src/cpu.c (T13)
+tests/cpu_test
+tools/enc/decode_probe

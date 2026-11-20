@@ -1,0 +1,6 @@
+	lds	r24, 0x005c
+	lds	r24, 0x005d
+	lds	r24, 0x005e
+	lds	r24, 0x005f
+	sts	0x005c, r24
+	sts	0x005d, r24

@@ -1,0 +1,24 @@
+.global v
+v:
+	com	r20
+	com	r0
+	neg	r20
+	neg	r0
+	swap	r20
+	swap	r0
+	asr	r20
+	asr	r0
+	lsr	r20
+	lsr	r0
+	ror	r20
+	ror	r0
+	inc	r20
+	inc	r0
+	dec	r20
+	dec	r0
+	tst	r20
+	clr	r20
+	mul	r20,r3
+	mulsu	r16,r19
+	muls	r20,r16
+	mul	r0,r1

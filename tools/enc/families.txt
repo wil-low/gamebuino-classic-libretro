@@ -1,0 +1,116 @@
+# GBUC ATmega328P opcode ground truth (plan.md §6.2)
+# oracle: GNU objdump (GNU Binutils) 2.45.50.20251209
+# method: .word 0x0000..0xFFFF -> avr-as -mmcu=atmega328p -> avr-objdump -d
+# families ordered by fixed-bit count (decode priority order)
+# count mask  pattern  samples
+
+break    count=1     mask=ffff pattern=9598  9598 break
+clc      count=1     mask=ffff pattern=9488  9488 clc
+clh      count=1     mask=ffff pattern=94d8  94d8 clh
+cli      count=1     mask=ffff pattern=94f8  94f8 cli
+cln      count=1     mask=ffff pattern=94a8  94a8 cln
+cls      count=1     mask=ffff pattern=94c8  94c8 cls
+clt      count=1     mask=ffff pattern=94e8  94e8 clt
+clv      count=1     mask=ffff pattern=94b8  94b8 clv
+clz      count=1     mask=ffff pattern=9498  9498 clz
+eicall   count=1     mask=ffff pattern=9519  9519 eicall
+eijmp    count=1     mask=ffff pattern=9419  9419 eijmp
+icall    count=1     mask=ffff pattern=9509  9509 icall
+ijmp     count=1     mask=ffff pattern=9409  9409 ijmp
+nop      count=1     mask=ffff pattern=0000  0000 nop
+ret      count=1     mask=ffff pattern=9508  9508 ret
+reti     count=1     mask=ffff pattern=9518  9518 reti
+sec      count=1     mask=ffff pattern=9408  9408 sec
+seh      count=1     mask=ffff pattern=9458  9458 seh
+sei      count=1     mask=ffff pattern=9478  9478 sei
+sen      count=1     mask=ffff pattern=9428  9428 sen
+ses      count=1     mask=ffff pattern=9448  9448 ses
+set      count=1     mask=ffff pattern=9468  9468 set
+sev      count=1     mask=ffff pattern=9438  9438 sev
+sez      count=1     mask=ffff pattern=9418  9418 sez
+sleep    count=1     mask=ffff pattern=9588  9588 sleep
+wdr      count=1     mask=ffff pattern=95a8  95a8 wdr
+spm      count=2     mask=ffef pattern=95e8  95e8 spm | 95f8 spm	Z+
+des      count=16    mask=ff0f pattern=940b  940b des	0 | 941b des	1 | 942b des	2 | 943b des	3
+asr      count=32    mask=fe0f pattern=9405  9405 asr	r0 | 9415 asr	r1 | 9425 asr	r2 | 9435 asr	r3
+call     count=32    mask=fe0f pattern=940e  940e call	0x1281e | 941e call	0x5283e | 942e call	0x9285e | 943e call	0xd287e
+com      count=32    mask=fe0f pattern=9400  9400 com	r0 | 9410 com	r1 | 9420 com	r2 | 9430 com	r3
+dec      count=32    mask=fe0f pattern=940a  940a dec	r0 | 941a dec	r1 | 942a dec	r2 | 943a dec	r3
+inc      count=32    mask=fe0f pattern=9403  9403 inc	r0 | 9413 inc	r1 | 9423 inc	r2 | 9433 inc	r3
+jmp      count=32    mask=fe0f pattern=940c  940c jmp	0x1281a | 941c jmp	0x5283a | 942c jmp	0x9285a | 943c jmp	0xd287a
+lac      count=32    mask=fe0f pattern=9206  9206 lac	Z, r0 | 9216 lac	Z, r1 | 9226 lac	Z, r2 | 9236 lac	Z, r3
+las      count=32    mask=fe0f pattern=9205  9205 las	Z, r0 | 9215 las	Z, r1 | 9225 las	Z, r2 | 9235 las	Z, r3
+lat      count=32    mask=fe0f pattern=9207  9207 lat	Z, r0 | 9217 lat	Z, r1 | 9227 lat	Z, r2 | 9237 lat	Z, r3
+lds      count=32    mask=fe0f pattern=9000  9000 lds	r0, 0x9001 | 9010 lds	r1, 0x9011 | 9020 lds	r2, 0x9021 | 9030 lds	r3, 0x9031
+lsr      count=32    mask=fe0f pattern=9406  9406 lsr	r0 | 9416 lsr	r1 | 9426 lsr	r2 | 9436 lsr	r3
+neg      count=32    mask=fe0f pattern=9401  9401 neg	r0 | 9411 neg	r1 | 9421 neg	r2 | 9431 neg	r3
+pop      count=32    mask=fe0f pattern=900f  900f pop	r0 | 901f pop	r1 | 902f pop	r2 | 903f pop	r3
+push     count=32    mask=fe0f pattern=920f  920f push	r0 | 921f push	r1 | 922f push	r2 | 923f push	r3
+ror      count=32    mask=fe0f pattern=9407  9407 ror	r0 | 9417 ror	r1 | 9427 ror	r2 | 9437 ror	r3
+sts      count=32    mask=fe0f pattern=9200  9200 sts	0x9201, r0 | 9210 sts	0x9211, r1 | 9220 sts	0x9221, r2 | 9230 sts	0x9231, r3
+swap     count=32    mask=fe0f pattern=9402  9402 swap	r0 | 9412 swap	r1 | 9422 swap	r2 | 9432 swap	r3
+xch      count=32    mask=fe0f pattern=9204  9204 xch	Z, r0 | 9214 xch	Z, r1 | 9224 xch	Z, r2 | 9234 xch	Z, r3
+fmul     count=64    mask=ff88 pattern=0308  0308 fmul	r16, r16 | 0309 fmul	r16, r17 | 030a fmul	r16, r18 | 030b fmul	r16, r19
+fmuls    count=64    mask=ff88 pattern=0380  0380 fmuls	r16, r16 | 0381 fmuls	r16, r17 | 0382 fmuls	r16, r18 | 0383 fmuls	r16, r19
+fmulsu   count=64    mask=ff88 pattern=0388  0388 fmulsu	r16, r16 | 0389 fmulsu	r16, r17 | 038a fmulsu	r16, r18 | 038b fmulsu	r16, r19
+mulsu    count=64    mask=ff88 pattern=0300  0300 mulsu	r16, r16 | 0301 mulsu	r16, r17 | 0302 mulsu	r16, r18 | 0303 mulsu	r16, r19
+brcc     count=128   mask=fc07 pattern=f400  f400 brcc	.+0 | f408 brcc	.+2 | f410 brcc	.+4 | f418 brcc	.+6
+brcs     count=128   mask=fc07 pattern=f000  f000 brcs	.+0 | f008 brcs	.+2 | f010 brcs	.+4 | f018 brcs	.+6
+breq     count=128   mask=fc07 pattern=f001  f001 breq	.+0 | f009 breq	.+2 | f011 breq	.+4 | f019 breq	.+6
+brge     count=128   mask=fc07 pattern=f404  f404 brge	.+0 | f40c brge	.+2 | f414 brge	.+4 | f41c brge	.+6
+brhc     count=128   mask=fc07 pattern=f405  f405 brhc	.+0 | f40d brhc	.+2 | f415 brhc	.+4 | f41d brhc	.+6
+brhs     count=128   mask=fc07 pattern=f005  f005 brhs	.+0 | f00d brhs	.+2 | f015 brhs	.+4 | f01d brhs	.+6
+brid     count=128   mask=fc07 pattern=f407  f407 brid	.+0 | f40f brid	.+2 | f417 brid	.+4 | f41f brid	.+6
+brie     count=128   mask=fc07 pattern=f007  f007 brie	.+0 | f00f brie	.+2 | f017 brie	.+4 | f01f brie	.+6
+brlt     count=128   mask=fc07 pattern=f004  f004 brlt	.+0 | f00c brlt	.+2 | f014 brlt	.+4 | f01c brlt	.+6
+brmi     count=128   mask=fc07 pattern=f002  f002 brmi	.+0 | f00a brmi	.+2 | f012 brmi	.+4 | f01a brmi	.+6
+brne     count=128   mask=fc07 pattern=f401  f401 brne	.+0 | f409 brne	.+2 | f411 brne	.+4 | f419 brne	.+6
+brpl     count=128   mask=fc07 pattern=f402  f402 brpl	.+0 | f40a brpl	.+2 | f412 brpl	.+4 | f41a brpl	.+6
+brtc     count=128   mask=fc07 pattern=f406  f406 brtc	.+0 | f40e brtc	.+2 | f416 brtc	.+4 | f41e brtc	.+6
+brts     count=128   mask=fc07 pattern=f006  f006 brts	.+0 | f00e brts	.+2 | f016 brts	.+4 | f01e brts	.+6
+brvc     count=128   mask=fc07 pattern=f403  f403 brvc	.+0 | f40b brvc	.+2 | f413 brvc	.+4 | f41b brvc	.+6
+brvs     count=128   mask=fc07 pattern=f003  f003 brvs	.+0 | f00b brvs	.+2 | f013 brvs	.+4 | f01b brvs	.+6
+adiw     count=256   mask=ff00 pattern=9600  9600 adiw	r24, 0x00 | 9601 adiw	r24, 0x01 | 9602 adiw	r24, 0x02 | 9603 adiw	r24, 0x03
+bld      count=256   mask=fe08 pattern=f800  f800 bld	r0, 0 | f801 bld	r0, 1 | f802 bld	r0, 2 | f803 bld	r0, 3
+bst      count=256   mask=fe08 pattern=fa00  fa00 bst	r0, 0 | fa01 bst	r0, 1 | fa02 bst	r0, 2 | fa03 bst	r0, 3
+cbi      count=256   mask=ff00 pattern=9800  9800 cbi	0x00, 0 | 9801 cbi	0x00, 1 | 9802 cbi	0x00, 2 | 9803 cbi	0x00, 3
+movw     count=256   mask=ff00 pattern=0100  0100 movw	r0, r0 | 0101 movw	r0, r2 | 0102 movw	r0, r4 | 0103 movw	r0, r6
+muls     count=256   mask=ff00 pattern=0200  0200 muls	r16, r16 | 0201 muls	r16, r17 | 0202 muls	r16, r18 | 0203 muls	r16, r19
+sbi      count=256   mask=ff00 pattern=9a00  9a00 sbi	0x00, 0 | 9a01 sbi	0x00, 1 | 9a02 sbi	0x00, 2 | 9a03 sbi	0x00, 3
+sbic     count=256   mask=ff00 pattern=9900  9900 sbic	0x00, 0 | 9901 sbic	0x00, 1 | 9902 sbic	0x00, 2 | 9903 sbic	0x00, 3
+sbis     count=256   mask=ff00 pattern=9b00  9b00 sbis	0x00, 0 | 9b01 sbis	0x00, 1 | 9b02 sbis	0x00, 2 | 9b03 sbis	0x00, 3
+sbiw     count=256   mask=ff00 pattern=9700  9700 sbiw	r24, 0x00 | 9701 sbiw	r24, 0x01 | 9702 sbiw	r24, 0x02 | 9703 sbiw	r24, 0x03
+sbrc     count=256   mask=fe08 pattern=fc00  fc00 sbrc	r0, 0 | fc01 sbrc	r0, 1 | fc02 sbrc	r0, 2 | fc03 sbrc	r0, 3
+sbrs     count=256   mask=fe08 pattern=fe00  fe00 sbrs	r0, 0 | fe01 sbrs	r0, 1 | fe02 sbrs	r0, 2 | fe03 sbrs	r0, 3
+lpm      count=65    mask=fa02 pattern=9000  9004 lpm	r0, Z | 9005 lpm	r0, Z+ | 9014 lpm	r1, Z | 9015 lpm	r1, Z+
+adc      count=1024  mask=fc00 pattern=1c00  1c00 adc	r0, r0 | 1c01 adc	r0, r1 | 1c02 adc	r0, r2 | 1c03 adc	r0, r3
+add      count=1024  mask=fc00 pattern=0c00  0c00 add	r0, r0 | 0c01 add	r0, r1 | 0c02 add	r0, r2 | 0c03 add	r0, r3
+and      count=1024  mask=fc00 pattern=2000  2000 and	r0, r0 | 2001 and	r0, r1 | 2002 and	r0, r2 | 2003 and	r0, r3
+cp       count=1024  mask=fc00 pattern=1400  1400 cp	r0, r0 | 1401 cp	r0, r1 | 1402 cp	r0, r2 | 1403 cp	r0, r3
+cpc      count=1024  mask=fc00 pattern=0400  0400 cpc	r0, r0 | 0401 cpc	r0, r1 | 0402 cpc	r0, r2 | 0403 cpc	r0, r3
+cpse     count=1024  mask=fc00 pattern=1000  1000 cpse	r0, r0 | 1001 cpse	r0, r1 | 1002 cpse	r0, r2 | 1003 cpse	r0, r3
+elpm     count=65    mask=fa00 pattern=9000  9006 elpm	r0, Z | 9007 elpm	r0, Z+ | 9016 elpm	r1, Z | 9017 elpm	r1, Z+
+eor      count=1024  mask=fc00 pattern=2400  2400 eor	r0, r0 | 2401 eor	r0, r1 | 2402 eor	r0, r2 | 2403 eor	r0, r3
+ld       count=256   mask=ee00 pattern=8000  8000 ld	r0, Z | 8008 ld	r0, Y | 8010 ld	r1, Z | 8018 ld	r1, Y
+mov      count=1024  mask=fc00 pattern=2c00  2c00 mov	r0, r0 | 2c01 mov	r0, r1 | 2c02 mov	r0, r2 | 2c03 mov	r0, r3
+mul      count=1024  mask=fc00 pattern=9c00  9c00 mul	r0, r0 | 9c01 mul	r0, r1 | 9c02 mul	r0, r2 | 9c03 mul	r0, r3
+or       count=1024  mask=fc00 pattern=2800  2800 or	r0, r0 | 2801 or	r0, r1 | 2802 or	r0, r2 | 2803 or	r0, r3
+sbc      count=1024  mask=fc00 pattern=0800  0800 sbc	r0, r0 | 0801 sbc	r0, r1 | 0802 sbc	r0, r2 | 0803 sbc	r0, r3
+st       count=256   mask=ee00 pattern=8200  8200 st	Z, r0 | 8208 st	Y, r0 | 8210 st	Z, r1 | 8218 st	Y, r1
+sub      count=1024  mask=fc00 pattern=1800  1800 sub	r0, r0 | 1801 sub	r0, r1 | 1802 sub	r0, r2 | 1803 sub	r0, r3
+in       count=2048  mask=f800 pattern=b000  b000 in	r0, 0x00 | b001 in	r0, 0x01 | b002 in	r0, 0x02 | b003 in	r0, 0x03
+out      count=2048  mask=f800 pattern=b800  b800 out	0x00, r0 | b801 out	0x01, r0 | b802 out	0x02, r0 | b803 out	0x03, r0
+andi     count=4096  mask=f000 pattern=7000  7000 andi	r16, 0x00 | 7001 andi	r16, 0x01 | 7002 andi	r16, 0x02 | 7003 andi	r16, 0x03
+cpi      count=4096  mask=f000 pattern=3000  3000 cpi	r16, 0x00 | 3001 cpi	r16, 0x01 | 3002 cpi	r16, 0x02 | 3003 cpi	r16, 0x03
+ldd      count=4032  mask=d200 pattern=8000  8001 ldd	r0, Z+1 | 8002 ldd	r0, Z+2 | 8003 ldd	r0, Z+3 | 8004 ldd	r0, Z+4
+ldi      count=4096  mask=f000 pattern=e000  e000 ldi	r16, 0x00 | e001 ldi	r16, 0x01 | e002 ldi	r16, 0x02 | e003 ldi	r16, 0x03
+ori      count=4096  mask=f000 pattern=6000  6000 ori	r16, 0x00 | 6001 ori	r16, 0x01 | 6002 ori	r16, 0x02 | 6003 ori	r16, 0x03
+rcall    count=4096  mask=f000 pattern=d000  d000 rcall	.+0 | d001 rcall	.+2 | d002 rcall	.+4 | d003 rcall	.+6
+rjmp     count=4096  mask=f000 pattern=c000  c000 rjmp	.+0 | c001 rjmp	.+2 | c002 rjmp	.+4 | c003 rjmp	.+6
+sbci     count=4096  mask=f000 pattern=4000  4000 sbci	r16, 0x00 | 4001 sbci	r16, 0x01 | 4002 sbci	r16, 0x02 | 4003 sbci	r16, 0x03
+std      count=4032  mask=d200 pattern=8200  8201 std	Z+1, r0 | 8202 std	Z+2, r0 | 8203 std	Z+3, r0 | 8204 std	Z+4, r0
+subi     count=4096  mask=f000 pattern=5000  5000 subi	r16, 0x00 | 5001 subi	r16, 0x01 | 5002 subi	r16, 0x02 | 5003 subi	r16, 0x03
+.word    count=1554  mask=0000 pattern=0000  0001 .word	0x0001 | 0002 .word	0x0002 | 0003 .word	0x0003 | 0004 .word	0x0004
+
+families: 107
+decoded words: 65408

@@ -29,13 +29,13 @@ watchdog/sleep/power management, no external interrupts, no I2C, minimal `spm`, 
 
 | Simbuino C# source (`src/Simbuino.Emulator/`) | C module | plan.md | status |
 |---|---|---|---|
-| `AtmelProcessor.cs` (opcode map, decode, dispatch, pipelining, PC control) | `src/cpu.c` | §6.2 | planned |
-| `AtmelContext.cs` (R[], RAM, word-addressed Flash, EEPROM array, Clock, NextTimerEvent) | `src/ctx.c` | §6.2 | planned |
-| `FlagsRegister.cs` | `src/cpu.c` (SREG union) | §6.2 | planned |
-| `AtmelInterrupt.cs` | `src/cpu.c` (single pending flag, vector latency) | §6.2 | planned |
-| `AtmelRegisters.cs`, `AtmelIO.cs`, `Register.cs`, `MemoryMappedRegister.cs`, `ObservableRegister.cs`, `ParameterHandler.cs` | `src/bus.c` (`io_write_hook[256]` / `io_read_hook[256]` / `port_hook[3]`) | §6.2 | planned |
-| `OpCode.cs` | `src/cpu.c` (opcode constants, pattern mask table) | §6.2 | planned |
-| timer event scheduling inside `AtmelProcessor.cs` (`UpdateTimers`, `NextTimerEvent`) | `src/timer.c` | §6.2 | planned |
+| `AtmelProcessor.cs` (opcode map, decode, dispatch, pipelining, PC control) | `src/cpu.c` | §6.2 | **ported** (M1-b) |
+| `AtmelContext.cs` (R[], RAM, word-addressed Flash, EEPROM array, Clock, NextTimerEvent) | `src/ctx.c` | §6.2 | **ported** (M1-b) |
+| `FlagsRegister.cs` | `src/cpu.c` (SREG union) | §6.2 | **ported** (M1-b, S = N ^ V recompute) |
+| `AtmelInterrupt.cs` | `src/cpu.c` (single pending flag, vector latency) | §6.2 | **ported** (M1-b) |
+| `AtmelRegisters.cs`, `AtmelIO.cs`, `Register.cs`, `MemoryMappedRegister.cs`, `ObservableRegister.cs`, `ParameterHandler.cs` | `src/bus.c` (`io_hook_w[256]` / `io_hook_r[256]` in `struct gbuc_ctx`, handoff §7.1) | §6.2 | **ported** (M1-b) |
+| `OpCode.cs` | `src/cpu.c` (opcode constants, pattern mask table) | §6.2 | **ported** (M1-b) |
+| timer event scheduling inside `AtmelProcessor.cs` (`UpdateTimers`, `NextTimerEvent`) | `src/timer.c` | §6.2 | **ported** (M1-b) |
 | `HexDecoder.cs` (record decode + `Packet()`), `RecordType.cs` | `src/ihex.c` (§6.1 loader; `mk_record()` in `tests/ihex_test.c` is the `Packet()` translation) | §6.1 | **ported** |
 | `LcdDevice.cs` (+ `Simbuino.UI/Lcd/*` for display mapping) | `src/lcd.c` | §6.4 | planned |
 | `SPI.cs` | `src/board.c` (SPI master wiring) + `src/lcd.c` | §6.4 | planned |
@@ -63,6 +63,31 @@ of C# exceptions. `tests/ihex_test.c` is ours; its `mk_record()` is the translat
 
 `src/` modules carry a MIT derived-work header naming Simbuino as upstream where the row
 above is `ported`; when a module is added, this table gains its row in the same commit.
+
+M1-b translation notes (the engine modules above, recorded in the same commit as the rows):
+* `src/ctx.c` / `src/ctx.h`: `AtmelContext`'s flat register/IO/SRAM/Flash/EEPROM arrays
+  become `struct gbuc_ctx`. The I/O array is indexed by **data-space** address (the
+  `_SFR_IO8(x) + 0x20` alias rule of `avr/include/avr/iom328p.h`), so `SPL = 0x5D`,
+  `SPH = 0x5E`, `SREG = 0x5F` (datasheet §6.5.1; probe `lds r24,0x005D` = `80 91 5d 00`).
+  `ctx->sp` is the single 12-bit-meaningful SP with SPL/SPH mirrors; reset = PC 0,
+  SP 0x8FF. Reset clears EEPROM by choice (upstream only clears it in the constructor);
+  reset does **not** clear the bus hook tables (upstream `Register.Reset()` zeroes values
+  only — device models survive resets).
+* `src/bus.c`: handoff §7.1 API — hooks carry `user` + `ctx` and live inside
+  `struct gbuc_ctx` (not file statics), so several machines can coexist. Write-through
+  before the hook fires, matching upstream `WriteRegister` ordering.
+* `src/timer.c` / `src/timer.h`: `UpdateTimers`/`NextTimerEvent` scheduling with the
+  32-bit delta arithmetic kept as upstream (divergence note 1: truncates after ~134 s of
+  emulated time). Register constants are data addresses (`TCCR0A = 0x44` = `_SFR_IO8(0x24)`).
+* `src/cpu.c`: decode/dispatch/PC control from `AtmelProcessor.cs` + `OpCode.cs`, flag
+  semantics from `FlagsRegister.cs` (`S = N ^ V` recomputed on every flag write), interrupt
+  single-pending-flag + 4-cycle vector latency from `AtmelInterrupt.cs`. The LDS/STS 16-bit
+  port has **no golden reference upstream**: upstream throws "2 word opcodes not supported",
+  so those handlers are datasheet §29.3.2/§29.3.3-shaped and validated against the binutils
+  ground truth in `tools/enc/` only.
+* `tools/enc/` is host-side verification tooling (binutils oracle, plan.md §6.2/§9). It is
+  never built, never shipped, never linked, never copied into `src/`, and not a licence
+  exception; the fact set it produces (encodings) is Atmel documentation-derived.
 
 ## 2. libretro API header (MIT)
 

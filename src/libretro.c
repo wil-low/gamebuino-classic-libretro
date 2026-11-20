@@ -18,6 +18,11 @@
  * .hex into the 32 KB flash image and reports the census + CRC32 that the
  * save-state header (§6.11) validates. Nothing steps an ATmega yet:
  * cpu.c/bus.c/timer.c/board.c are the next M1 units.
+ * M1-b (plan.md §6.2, handoff §7.5) moves flash ownership into struct gbuc_ctx
+ * (ctx->flash, word-addressed) via gbuc_ctx_load_flash(); the loader API and the
+ * CRC/size reporting stay byte-identical because the CRC keys the state header.
+ * retro_run() still renders the M0 pattern card — M1-b does NOT call gbuc_cpu_run
+ * from the frame loop (that wiring is M1-c board/smoke work).
  */
 #include <stdint.h>
 #include <stdio.h>
@@ -25,6 +30,7 @@
 #include <string.h>
 
 #include "libretro.h"
+#include "ctx.h"
 #include "ihex.h"
 #include "log.h"
 #include "options.h"
@@ -65,10 +71,15 @@ static uint32_t g_rom_crc32;  /* CRC32 of the loaded flash image (ihex.c, §6.1)
 static uint32_t g_rom_size;   /* loaded image size = max_addr + 1             */
 static int g_have_rom;
 
-/* The 32 KB flash image, byte addressed (plan.md §2). libretro.c owns it until
- * ctx.c takes the address spaces over in the next M1 unit (plan.md §6.2);
- * ihex.c only fills it. */
+/* The 32 KB flash image, byte addressed (plan.md §2). libretro.c keeps it only as
+ * the ihex.c staging buffer; the address spaces the CPU sees live in g_ctx
+ * (handoff §7.5 — flash ownership moved via gbuc_ctx_load_flash's byte->word
+ * pack). ihex.c's CRC/size census is computed on these bytes, unchanged. */
 static uint8_t g_flash[GBUC_FLASH_SIZE];
+
+/* The one machine. M1-b: loaded + reset here, stepped by nobody yet (M1-c wires
+ * retro_run -> gbuc_cpu_run; the M0 pattern card keeps rendering). */
+static struct gbuc_ctx g_ctx;
 
 /* Fallback surfaces for frontends that refuse 0RGB1555; allocated once. */
 static uint32_t *g_conv32; /* XRGB8888 */
@@ -280,6 +291,11 @@ void retro_init(void)
 	memset(&perf, 0, sizeof(perf));
 	if (g_env(RETRO_ENVIRONMENT_GET_PERF_INTERFACE, &perf))
 		LOGI("frontend perf interface available");
+
+	/* Handoff §7.5/§7.1: the machine exists from retro_init on; device models attach
+	 * their I/O hooks after this (gbuc_bus_init lives inside gbuc_ctx_init),
+	 * and gbuc_ctx_reset() keeps them across resets. */
+	gbuc_ctx_init(&g_ctx);
 }
 
 void retro_deinit(void)
@@ -293,9 +309,10 @@ void retro_deinit(void)
 
 void retro_reset(void)
 {
-	/* Reload of the reset vector lands with the CPU port (M1). */
+	/* The CPU port owns the reset path now (plan.md §6.1: PC = 0, SP = RAMEND). */
+	gbuc_ctx_reset(&g_ctx);
 	g_frame = 0;
-	LOGI("reset requested (M0: no CPU yet)");
+	LOGI("reset: PC=0, SP=0x%X (M1-b: no clock stepping yet)", (unsigned)g_ctx.sp);
 }
 
 bool retro_load_game(const struct retro_game_info *game)
@@ -333,6 +350,10 @@ bool retro_load_game(const struct retro_game_info *game)
 	g_have_rom = 1;
 	g_frame = 0;
 
+	/* handoff §7.5: pack the 32 KB image into ctx->flash (low byte at the even
+	 * word, tail padded 0xFFFF = erased flash) and reset the machine. */
+	gbuc_ctx_load_flash(&g_ctx, g_flash, GBUC_FLASH_SIZE);
+
 	LOGI("loaded %s: %u bytes of Intel HEX text -> %u bytes at 0x%04X..0x%04X, "
 		"crc32=0x%08X, %u data records", game->path ? game->path : "<memory>",
 		(unsigned)game->size, (unsigned)st.bytes_written, (unsigned)st.min_addr,
@@ -347,6 +368,7 @@ void retro_unload_game(void)
 	g_rom_crc32 = 0;
 	g_frame = 0;
 	memset(g_flash, 0xFF, sizeof(g_flash));
+	gbuc_ctx_load_flash(&g_ctx, g_flash, GBUC_FLASH_SIZE);
 }
 
 bool retro_load_game_special(unsigned type, const struct retro_game_info *info,

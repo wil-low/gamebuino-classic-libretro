@@ -1,0 +1,298 @@
+/* GBUC — ATmega328P machine state: register file, SRAM, flash, EEPROM, SREG,
+ * the stack pointer, the data-space window, reset and flash load
+ * (plan.md §6.2, §2, §6.1)
+ *
+ * MIT — Gamebuino Classic (GBUC) libretro core contributors, 2026.
+ * See LICENSE (MIT), NOTICE and THIRD-PARTY.md.
+ *
+ * Derived work (plan.md §4, OD-1 Option A) of Myndale/Simbuino's
+ * Simbuino.Emulator/AtmelContext.cs + AtmelRegisters.cs (MIT, Copyright (c)
+ * 2014-2015 Mark Feldman) — see THIRD-PARTY.md "C# source -> C module".
+ *
+ * Ported C# semantics as-is (plan.md §6.1): the flat RAM array with the I/O
+ * window living in the same bytes as the register file (Simbuino's
+ * AtmelContext.RAM), SP = RAMEND = 0x8FF and PC = 0 on reset/load, and flash
+ * packed 16 bits per word from the 16 KB image. The ATmega328P addressing facts
+ * (SRAM 0x100..0x8FF, register file R0..R31 at 0x00..0x1F, SPL/SPH as one 12-bit
+ * SP, SREG at 0x5F) are the data sheet's (plan.md §2).
+ */
+#ifndef GBUC_CTX_H
+#define GBUC_CTX_H
+
+#include <stdint.h>
+
+#include "bus.h"   /* gbuc_io_write_fn / gbuc_io_read_fn; bus.h forward-declares
+                     struct gbuc_ctx, so this include direction is the only one */
+
+/* plan.md §3/§2 geometry: ATmega328P at 16 MHz, 32 KB word-addressed flash,
+ * 2 KB SRAM at 0x0100..0x08FF, 1 KB EEPROM, 256-byte I/O window. */
+#define GBUC_CYCLES_PER_US 16u
+#define GBUC_CLOCK_HZ      16000000u
+#define GBUC_FLASH_WORDS   16384u
+#define GBUC_FLASH_BYTES   32768u
+#define GBUC_SRAM_SIZE     2048u
+#define GBUC_SRAM_BASE     0x0100u
+#define GBUC_SRAM_TOP      0x08FFu
+#define GBUC_EEPROM_SIZE   1024u
+#define GBUC_SP_RESET      0x08FFu
+/* VERIFIED, DO NOT CHANGE (handoff §6). The ATmega328P stack pointer is the I/O
+ * pair SPL 0x3D / SPH 0x3E and SREG is I/O 0x3F (datasheet §6.5.1 rows
+ * "0x3D (0x5D) SPL", "0x3E (0x5E) SPH", "0x3F (0x5F) SREG"; _SFR_IO8(x) ⇒ data
+ * address x + 0x20 in /usr/lib/avr/include/avr/iom328p.h), so the DATA addresses
+ * below are 0x5D / 0x5E / 0x5F. avr-as evidence:
+ *     lds r24,0x005D  = 80 91 5d 00      in r24,0x3D = 8d b7
+ * A mid-session draft of this file claimed SPL 0x5C / SPH 0x5D / a SPH that shares
+ * its address with SPSR: that is the classic-ATmega8 layout, it is WRONG for the
+ * 328P, and it is recorded in handoff §6 as NOT a to-do (the 328P's SPSR is the SPI
+ * status register, data 0x4D, an unrelated register). */
+#define GBUC_SPL           0x5Du
+#define GBUC_SPH           0x5Eu
+#define GBUC_SREG_ADDR     0x5Fu
+
+/* Data-space register addresses, the index space of ctx->io[] (handoff §6).
+ *
+ * Verified against /usr/lib/avr/include/avr/iom328p.h: a register declared
+ * _SFR_IO8(x) has DATA address x + 0x20, one declared _SFR_MEM8(y) has data
+ * address y (spot-checked: TCCR0A _SFR_IO8(0x24) ⇒ 0x44, SPL 0x3D ⇒ 0x5D,
+ * SPH 0x3E ⇒ 0x5E, SREG 0x3F ⇒ 0x5F, EECR 0x1F ⇒ 0x3F, PORTD 0x0B ⇒ 0x2B).
+ *
+ * THE ALIAS RULE (handoff §6 — the rule cpu.c implements): ctx->io[] is indexed by
+ * DATA address 0x00..0xFF. IN/OUT carry the 6-bit I/O address, so their handlers
+ * add 0x20 before calling gbuc_io_read/gbuc_io_write; LDS/STS/LDD/STD already carry
+ * data addresses and pass them unchanged. One register is therefore reached both
+ * ways — avr-as/avr-objdump evidence: in r20,0x24 = 44 b5 and sts 0x0044,r20 =
+ * 40 93 44 00 (TCCR0A); in r24,0x3D = 8d b7 and lds r24,0x005D = 80 91 5d 00 (SPL).
+ * Data-address ranges (plan.md §2, datasheet §6.1.1): <0x20 register file,
+ * 0x20..0xFF I/O + extended I/O (extended I/O is reachable only by LDS/STS/LD/ST/
+ * LDD/STD), >=0x100 SRAM with the 2 KB wrap.
+ */
+#define GBUC_IO_PINB     0x23u   /* I/O 0x03 */
+#define GBUC_IO_DDRB     0x24u   /* I/O 0x04 */
+#define GBUC_IO_PORTB    0x25u   /* I/O 0x05 */
+#define GBUC_IO_PINC     0x26u   /* I/O 0x06 */
+#define GBUC_IO_DDRC     0x27u   /* I/O 0x07 */
+#define GBUC_IO_PORTC    0x28u   /* I/O 0x08 */
+#define GBUC_IO_PIND     0x29u   /* I/O 0x09 */
+#define GBUC_IO_DDRD     0x2Au   /* I/O 0x0A */
+#define GBUC_IO_PORTD    0x2Bu   /* I/O 0x0B */
+#define GBUC_IO_TIFR0    0x35u   /* I/O 0x15 */
+#define GBUC_IO_TIFR1    0x36u   /* I/O 0x16 */
+#define GBUC_IO_TIFR2    0x37u   /* I/O 0x17 */
+#define GBUC_IO_EIFR     0x3Cu   /* I/O 0x1C */
+#define GBUC_IO_EIMSK    0x3Du   /* I/O 0x1D */
+#define GBUC_IO_GPIOR0   0x5Eu   /* I/O 0x1E (shares its byte with SPH, plan.md §2) */
+#define GBUC_IO_EECR     0x3Fu   /* I/O 0x1F (plan.md §6.6 EEPROM control) */
+#define GBUC_IO_EEDR     0x40u   /* I/O 0x20 */
+#define GBUC_IO_EEARL    0x41u   /* I/O 0x21 */
+#define GBUC_IO_EEARH    0x42u   /* I/O 0x22 */
+#define GBUC_IO_TCCR0A   0x44u   /* I/O 0x24 */
+#define GBUC_IO_TCCR0B   0x45u   /* I/O 0x25 */
+#define GBUC_IO_TCNT0    0x46u   /* I/O 0x26 */
+#define GBUC_IO_OCR0A    0x47u   /* I/O 0x27 */
+#define GBUC_IO_OCR0B    0x48u   /* I/O 0x28 (backlight PWM, PD5, plan.md §2) */
+#define GBUC_IO_GPIOR1   0x4Au   /* I/O 0x2A */
+#define GBUC_IO_GPIOR2   0x4Bu   /* I/O 0x2B */
+#define GBUC_IO_SPCR     0x4Cu   /* I/O 0x2C (LCD/SD SPI, plan.md §6.4) */
+#define GBUC_IO_SPSR     0x4Du   /* I/O 0x2D — SPI status; NOT the stack-pointer SPSR */
+#define GBUC_IO_SPDR     0x4Eu   /* I/O 0x2E */
+#define GBUC_IO_CLKPR    0x61u
+#define GBUC_IO_PRR      0x64u
+#define GBUC_IO_OSCCAL   0x66u
+#define GBUC_IO_PCICR    0x68u
+#define GBUC_IO_EICRA    0x69u
+#define GBUC_IO_PCMSK0   0x6Bu
+#define GBUC_IO_PCMSK1   0x6Cu
+#define GBUC_IO_PCMSK2   0x6Du
+#define GBUC_IO_TIMSK0   0x6Eu
+#define GBUC_IO_TIMSK1   0x6Fu
+#define GBUC_IO_TIMSK2   0x70u
+#define GBUC_IO_ADCL     0x78u
+#define GBUC_IO_ADCH     0x79u
+#define GBUC_IO_ADCSRA   0x7Au
+#define GBUC_IO_ADCSRB   0x7Bu
+#define GBUC_IO_ADMUX    0x7Cu
+#define GBUC_IO_DIDR0    0x7Eu
+#define GBUC_IO_DIDR1    0x7Fu
+#define GBUC_IO_TCCR1A   0x80u
+#define GBUC_IO_TCCR1B   0x81u
+#define GBUC_IO_TCCR1C   0x82u
+#define GBUC_IO_TCNT1L   0x84u
+#define GBUC_IO_TCNT1H   0x85u
+#define GBUC_IO_ICR1L    0x86u
+#define GBUC_IO_ICR1H    0x87u
+#define GBUC_IO_OCR1AL   0x88u   /* millis tick when == 280, plan.md §6.2 */
+#define GBUC_IO_OCR1AH   0x89u
+#define GBUC_IO_OCR1BL   0x8Au   /* SD CARD ENABLE (PB2), plan.md §2 */
+#define GBUC_IO_OCR1BH   0x8Bu
+#define GBUC_IO_TCCR2A   0xB0u
+#define GBUC_IO_TCCR2B   0xB1u   /* OC2B = SOUND PWM (PD3), plan.md §6.5 */
+#define GBUC_IO_TCNT2    0xB2u
+#define GBUC_IO_OCR2A    0xB3u
+#define GBUC_IO_OCR2B    0xB4u
+#define GBUC_IO_ASSR     0xB6u
+#define GBUC_IO_TWBR     0xB8u
+#define GBUC_IO_TWSR     0xB9u
+#define GBUC_IO_TWAR     0xBAu
+#define GBUC_IO_TWDR     0xBBu
+#define GBUC_IO_TWAMR    0xBDu
+#define GBUC_IO_UCSR0A   0xC0u
+#define GBUC_IO_UCSR0B   0xC1u
+#define GBUC_IO_UCSR0C   0xC2u
+#define GBUC_IO_UBRR0L   0xC4u
+#define GBUC_IO_UDR0     0xC6u
+
+/* SREG bits, ATmega328P order C,Z,N,V,S,H,T,I (plan.md §2). */
+#define GBUC_FLAG_C 0x01u
+#define GBUC_FLAG_Z 0x02u
+#define GBUC_FLAG_N 0x04u
+#define GBUC_FLAG_V 0x08u
+#define GBUC_FLAG_S 0x10u
+#define GBUC_FLAG_H 0x20u
+#define GBUC_FLAG_T 0x40u
+#define GBUC_FLAG_I 0x80u
+
+/* Modelled interrupt sources (plan.md §6.2). The value is the flag bit index;
+ * the comment is the ATmega328P vector (word address) and reset-vector priority
+ * the dispatcher uses (plan.md §2: priority order 0x00..0x2C = index 0..22).
+ * Only these are raised by the M2/M4 models; the dispatcher knows them all. */
+enum gbuc_irq {
+	GBUC_IRQ_OVF0    = 0,   /* 0x52, priority 1  Timer0 overflow */
+	GBUC_IRQ_STC0    = 1,   /* 0x54, priority 2  Timer0 compare A */
+	GBUC_IRQ_STC1B   = 2,   /* 0x56, priority 3  Timer1 compare B */
+	GBUC_IRQ_OVF1    = 3,   /* 0x58, priority 4  Timer1 overflow */
+	GBUC_IRQ_STC1A   = 4,   /* 0x5A, priority 5  Timer1 compare A */
+	GBUC_IRQ_STC2A   = 12,  /* 0x66, priority 11 Timer2 compare A */
+	GBUC_IRQ_STC2B   = 11,  /* 0x68, priority 12 Timer2 compare B */
+	GBUC_IRQ_OVF2    = 10,  /* 0x6A, priority 13 Timer2 overflow */
+	GBUC_IRQ_INT1    = 16,  /* 0x72, priority 14 External 1 */
+	GBUC_IRQ_INT0    = 5,   /* 0x62, priority 11 External 0 */
+	GBUC_IRQ_USB     = 6,   /* 0x74, priority 15 USB */
+	GBUC_IRQ_SPDR    = 7,   /* 0x7C, priority 17 SPI transfer done */
+	GBUC_IRQ_UDR     = 8,   /* 0x84, priority 19 USART RX complete */
+	GBUC_IRQ_TXC     = 9,   /* 0x86, priority 20 USART TX complete */
+	GBUC_IRQ_TOC1    = 15,  /* 0x92, priority 21 Timer1 capture */
+	GBUC_IRQ_EEREADY = 13   /* 0x96, priority 23 EEPROM ready */
+};
+
+/* plan.md §6.1: this struct is the save-state payload together with the state
+ * blocks of the bus/timer/video/audio modules and the plan.md §6.10 option state
+ * in options.c. */
+struct gbuc_ctx {
+	/* I/O window. Simbuino's flat RAM puts the I/O registers, the register file
+	 * and the SRAM in one array; the union keeps them sharing bytes the same way
+	 * so IN, LDS and a direct register write all hit the same storage
+	 * (plan.md §2: R0..R31 alias SRAM 0x00..0x1F). */
+	union {
+		uint8_t io[256];
+		uint8_t regfile[32];
+	};
+	uint8_t sram[GBUC_SRAM_SIZE];          /* 0x0100..0x08FF */
+	uint16_t flash[GBUC_FLASH_WORDS];      /* word-addressed program memory */
+	uint8_t eeprom[GBUC_EEPROM_SIZE];      /* plan.md §6.6 */
+
+	uint32_t pc;            /* word address (plan.md §2) */
+	/* SP: the ATmega328P stack pointer is a full 16-bit register pair, SPL (data
+	 * 0x5D) + SPH (data 0x5E) (datasheet §6.5.1). ctx->sp is the single value, the
+	 * two io[] bytes are its mirrors, and only the low 12 bits are meaningful
+	 * because RAMEND = 0x8FF (plan.md §2; divergence recorded in handoff §11). */
+	uint32_t sp;            /* 12-bit SP value, SPL/SPH are its mirrors (plan.md §2) */
+	uint8_t sreg;           /* SREG at 0x5F (plan.md §2) */
+
+	uint64_t cycles;            /* machine clock, in CPU cycles (plan.md §4.5) */
+	uint64_t last_timer_update;
+	uint64_t next_timer_event;
+	uint64_t frames;
+
+	uint32_t interrupt_pending; /* Simbuino's single pending flag (§6.2) */
+	uint32_t interrupt_flags;   /* modelled flag bits (§6.2) */
+
+	int halted;             /* non-zero: stop stepping, keep the core alive */
+	uint16_t illegal_opcode;
+	int illegal_count;
+
+	/* plan.md §2: flash self-programming (SPM) and lock bits are not modelled.
+	 * A ROM that executes SPM is counted here so the README divergence row and
+	 * the progress ledger name it, and the game keeps running. */
+	uint32_t spm_writes;
+
+	uint32_t rng_seed; /* plan.md §6.10 RNG seed core option */
+
+	/* ---- M1-b engine fields (handoff §6 field list). All of them are part of the
+	 * plan.md §6.11 save-state payload: the §6.11 "timer" block already lists the
+	 * TCCR/TCNT/OCR bytes (they live in io[]), and these are the rest of the
+	 * scheduler/machine state the payload carries.
+	 *
+	 * Deliberately NOT added here (handoff §6): the optional uint16_t eear /
+	 * uint8_t eedr / uint8_t eecr duplicates. EEARL 0x41, EEARH 0x42, EEDR 0x40 and
+	 * EECR 0x3F live in io[] already, and the M2 EEPROM model (plan.md §6.6) reads
+	 * and writes them through its bus hooks; adding ctx copies of them would create
+	 * two sources of truth. Decide the model in M2, not here. */
+	uint32_t timer0;      /* timer0 fractional cycle accumulator (Simbuino AtmelContext.Timer0) */
+	uint32_t timer1;      /* timer1 fractional cycle accumulator (AtmelContext.Timer1) */
+	uint8_t t0_ocf;       /* AtmelContext.Timer0OutputCompareFlag */
+	uint8_t t1_ocf;       /* AtmelContext.Timer1OutputCompareFlag (the millis tick) */
+	uint8_t t1_ovf;       /* AtmelContext.Timer1OverflowFlag */
+	uint8_t clock_prescale; /* CLKPR divide, plan.md §2 (16 MHz fixed; recorded, not applied) */
+	uint8_t spm_page[256];  /* SPM landing buffer — SPM never touches flash (plan.md §6.2) */
+	uint8_t lockbits;       /* lock bits: counted/documented divergence, not modelled (handoff §11) */
+
+	/* I/O bus hooks, one slot per data address 0x00..0xFF (handoff §7.1, plan.md
+	 * §6.2: bus.c's hook tables live here, not in bus.c statics, because the bus
+	 * is per-machine state). Save-state note (plan.md §6.11): these fields belong
+	 * to the serialize payload as the *fact* that an address is observable — the
+	 * pointers themselves are never serialized; the models re-attach their hooks
+	 * at init/unserialize, exactly as Simbuino's AtmelIO constructor does. */
+	gbuc_io_write_fn io_hook_w[256];
+	void *io_hook_w_user[256];
+	gbuc_io_read_fn io_hook_r[256];
+	void *io_hook_r_user[256];
+};
+
+/* Register file (plan.md §2: R0..R31, X = R26:R27, Y = R28:R29, Z = R30:R31,
+ * low byte at the even register). */
+#define GBUC_R(ctx, n)        ((ctx)->regfile[n])
+#define GBUC_SET_R(ctx, n, v) ((ctx)->regfile[n] = (uint8_t)(v))
+#define GBUC_X(ctx) ((uint16_t)((ctx)->regfile[26] | ((ctx)->regfile[27] << 8)))
+#define GBUC_Y(ctx) ((uint16_t)((ctx)->regfile[28] | ((ctx)->regfile[29] << 8)))
+#define GBUC_Z(ctx) ((uint16_t)((ctx)->regfile[30] | ((ctx)->regfile[31] << 8)))
+#define GBUC_SET_X(ctx, v) do { (ctx)->regfile[26] = (uint8_t)(v); (ctx)->regfile[27] = (uint8_t)((v) >> 8); } while (0)
+#define GBUC_SET_Y(ctx, v) do { (ctx)->regfile[28] = (uint8_t)(v); (ctx)->regfile[29] = (uint8_t)((v) >> 8); } while (0)
+#define GBUC_SET_Z(ctx, v) do { (ctx)->regfile[30] = (uint8_t)(v); (ctx)->regfile[31] = (uint8_t)((v) >> 8); } while (0)
+
+/* SREG. gbuc_sreg_flags() keeps S = N ^ V after every flag change, as Simbuino's
+ * FlagsRegister.SetS() does (plan.md §2). */
+void gbuc_sreg_set(struct gbuc_ctx *ctx, uint8_t v);
+void gbuc_sreg_flags(struct gbuc_ctx *ctx, uint8_t mask, int on);
+#define GBUC_SREG(ctx)     ((ctx)->sreg)
+#define GBUC_SREG_IS(ctx, f) (((ctx)->sreg & (f)) != 0)
+
+/* Stack pointer, 12-bit like the ATmega328P, mirrored into SPL/SPH. */
+void gbuc_sp_set(struct gbuc_ctx *ctx, uint32_t value);
+
+/* Data space (plan.md §2): 0x00..0x1F register file, 0x20..0xFF I/O and
+ * extended I/O, 0x100..0x8FF SRAM. Every access below 0x100 goes through
+ * gbuc_io_read/gbuc_io_write so attached device hooks fire for IN/OUT, LDS/STS
+ * and LDD/STD alike (plan.md §6.2). */
+uint8_t gbuc_mem_read(struct gbuc_ctx *ctx, uint16_t addr);
+void gbuc_mem_write(struct gbuc_ctx *ctx, uint16_t addr, uint8_t value);
+
+/* I/O window access with the bus hooks (plan.md §6.2). */
+uint8_t gbuc_io_read(struct gbuc_ctx *ctx, uint8_t addr);
+void gbuc_io_write(struct gbuc_ctx *ctx, uint8_t addr, uint8_t value);
+
+void gbuc_ctx_init(struct gbuc_ctx *ctx);
+void gbuc_ctx_reset(struct gbuc_ctx *ctx);
+
+/* plan.md §6.1: pack the 16 KB image into 16384 words little-endian
+ * (low byte at the even address, as Simbuino's Initialize() and the ATmega328P
+ * row layout do), PC = 0, SP = RAMEND. */
+void gbuc_ctx_load_flash(struct gbuc_ctx *ctx, const uint8_t *bytes, uint32_t count);
+
+/* Fetch the instruction word at PC; PC is a word address and wraps at the flash
+ * size, like Simbuino's PC Addresser (plan.md §2). */
+static inline uint16_t gbuc_fetch(struct gbuc_ctx *ctx)
+{
+	return ctx->flash[ctx->pc % GBUC_FLASH_WORDS];
+}
+
+#endif /* GBUC_CTX_H */

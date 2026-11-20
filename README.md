@@ -7,12 +7,13 @@ shipped as `nextui.gbuc.tg5040.pakz`.
 Spec: [`doc/plan.md`](doc/plan.md) · interview record: [`doc/GRILL-ME.md`](doc/GRILL-ME.md)
 · progress ledger: `progress.txt` (not committed)
 
-**Current status: M1 in progress — the Intel HEX loader is in (plan.md §6.1).** The
-core decodes a `.hex` into the 32 KB flash image, validates it (record types, the
+**Current status: M1-b in progress — loader + engine glue are in (plan.md §6.1, §6.2).**
+The core decodes a `.hex` into the 32 KB flash image, validates it (record types, the
 `0x7800` boot region, the reset vector) and reports a CRC32 + size for the save-state
-header (§6.11). It still draws the fixed 84x48 test card, reports the §6.10
-core-options menu, polls input and emits silent audio: the ATmega CPU port is the
-next M1 unit.
+header (§6.11); `struct gbuc_ctx` now owns flash/RAM/EEPROM/IO with the bus hook tables
+and the timer scheduling constants (handoff §6/§7). It still draws the fixed 84x48 test
+card, reports the §6.10 core-options menu, polls input and emits silent audio: the ATmega
+decoder (`src/cpu.c`) is the rest of this M1 unit.
 
 | | |
 |---|---|

@@ -1,0 +1,235 @@
+/* GBUC — ATmega328P machine state implementation
+ * (plan.md §6.2, §2, §6.1; handoff §7.3 re-check against the amended ctx.h)
+ *
+ * MIT — Gamebuino Classic (GBUC) libretro core contributors, 2026.
+ * See LICENSE (MIT), NOTICE and THIRD-PARTY.md.
+ *
+ * Derived work (plan.md §4, OD-1 Option A) of Myndale/Simbuino's
+ * Simbuino.Emulator/AtmelContext.cs + AtmelRegisters.cs (MIT, Copyright (c)
+ * 2014-2015 Mark Feldman) — see THIRD-PARTY.md "C# source -> C module".
+ *
+ * Ported C# semantics as-is (plan.md §6.1, handoff §2/§7.3):
+ *   - the flat RAM array (AtmelContext.R = mapped R0..R31, then the 224 I/O
+ *     registers, then 2 KB SRAM): ctx.h's io[]/regfile[] union keeps the same
+ *     sharing, so IN, LDS and a direct R[] write all hit one byte;
+ *   - write-through before the device event fires (AtmelRegisters.WriteRegister
+ *     stores, then raises OnRegisterChanged) and a read event's value replacing
+ *     the value the reader sees (ObservableRegister's RegisterReadHandler(ref));
+ *   - Reset() zeroes the register array, PC, Clock, the timer accumulators and the
+ *     timer flags, and leaves EEPROM alone (upstream clears EEPROM once, in the
+ *     AtmelContext constructor's ClearEEPROM(), never in Reset);
+ *   - register hooks are wired once (AtmelContext's static constructor) and
+ *     survive Reset() — upstream Register.Reset() only zeroes the value, so
+ *     gbuc_ctx_reset() must not clear ctx's hook tables (§7.3);
+ *   - reset and flash load leave PC = 0 and SP = RAMEND = 0x8FF, and
+ *     Initialize()/HexDecoder packing writes flash 16 bits per word with the low
+ *     byte at the even address, padding the tail with 0xFFFF.
+ */
+#include "ctx.h"
+#include "bus.h"
+
+#include <string.h>
+
+void gbuc_sreg_set(struct gbuc_ctx *ctx, uint8_t v)
+{
+	ctx->sreg = v;
+	ctx->io[GBUC_SREG_ADDR] = v;
+}
+
+/* plan.md §2: S = N ^ V, recomputed on every flag change (Simbuino's
+ * FlagsRegister.SetS, called from every flag setter in FlagsRegister.cs). */
+void gbuc_sreg_flags(struct gbuc_ctx *ctx, uint8_t mask, int on)
+{
+	uint8_t v = ctx->sreg;
+
+	if (on) {
+		v |= mask;
+	} else {
+		v &= (uint8_t)~mask;
+	}
+	v = (uint8_t)((v & (uint8_t)~GBUC_FLAG_S) |
+		      (((v & GBUC_FLAG_N) != 0) ^ ((v & GBUC_FLAG_V) != 0) ? GBUC_FLAG_S : 0u));
+	gbuc_sreg_set(ctx, v);
+}
+
+/* plan.md §2 + handoff §11: the 328P SP is the SPL/SPH register pair (data 0x5D /
+ * 0x5E); ctx->sp is the one value, the two io[] bytes are mirrors of it, and the
+ * 12-bit mask is the RAMEND 0x8FF window the datasheet's SP limits describe. */
+void gbuc_sp_set(struct gbuc_ctx *ctx, uint32_t value)
+{
+	ctx->sp = value & 0xFFFu;
+	ctx->io[GBUC_SPL] = (uint8_t)(ctx->sp & 0xFFu);
+	ctx->io[GBUC_SPH] = (uint8_t)((ctx->sp >> 8) & 0x0Fu);
+}
+
+/* I/O read. The bus hook wins over the stored byte, as ObservableRegister's read
+ * event returns the device's value to the reader (plan.md §6.1); the stored byte
+ * is left untouched. SPL/SPH/SREG are served from ctx->sp/ctx->sreg, the single
+ * values the mirrors reflect (handoff §7.3). */
+uint8_t gbuc_io_read(struct gbuc_ctx *ctx, uint8_t addr)
+{
+	gbuc_io_read_fn hook;
+	void *user;
+
+	hook = gbuc_bus_resolve_read(ctx, addr, &user);
+	if (hook != NULL) {
+		return hook(user, ctx, addr, ctx->io[addr]);
+	}
+	if (addr == GBUC_SPL) {
+		return (uint8_t)(ctx->sp & 0xFFu);
+	}
+	if (addr == GBUC_SPH) {
+		return (uint8_t)((ctx->sp >> 8) & 0x0Fu);
+	}
+	if (addr == GBUC_SREG_ADDR) {
+		return ctx->sreg;
+	}
+	return ctx->io[addr];
+}
+
+/* I/O write, the §7.1 bus shape: store first (Simbuino's WriteRegister order),
+ * then raise the hook with the old and the new value.
+ *
+ * VETO SHAPE (handoff §7.1/T4, documented decision): a model that must reject a
+ * guest write does it by calling gbuc_io_write() from inside its hook with the
+ * value it wants. That re-enters this function: the stored byte becomes the
+ * model's value and the hook fires again with old = the guest value and
+ * new = the model's value, so a veto must be self-accepting — on the second call
+ * the model sees its own value, writes nothing and returns. Fan-out is depth 1
+ * for a well-behaved model, and a model that keeps writing a new value is a bug
+ * in the model, not in the bus. gbuc_io_read always reports the stored byte, so
+ * the guest's next read sees the vetoed value.
+ *
+ * SPL/SPH/SREG keep ctx->sp / ctx->sreg in sync (gbuc_sp_set / gbuc_sreg_set), and
+ * their "old" values come from the single values, not from the stale mirror. */
+void gbuc_io_write(struct gbuc_ctx *ctx, uint8_t addr, uint8_t value)
+{
+	gbuc_io_write_fn hook;
+	void *user;
+	uint8_t oldv;
+
+	if (addr == GBUC_SPL) {
+		oldv = (uint8_t)(ctx->sp & 0xFFu);
+		gbuc_sp_set(ctx, (ctx->sp & 0x0F00u) | value);
+	} else if (addr == GBUC_SPH) {
+		oldv = (uint8_t)((ctx->sp >> 8) & 0x0Fu);
+		gbuc_sp_set(ctx, (ctx->sp & 0x00FFu) | ((uint32_t)(value & 0x0Fu) << 8));
+	} else if (addr == GBUC_SREG_ADDR) {
+		oldv = ctx->sreg;
+		gbuc_sreg_set(ctx, value);
+	} else {
+		oldv = ctx->io[addr];
+		ctx->io[addr] = value;
+	}
+
+	hook = gbuc_bus_resolve_write(ctx, addr, &user);
+	if (hook != NULL) {
+		hook(user, ctx, addr, oldv, value);
+	}
+}
+
+/* Data space (plan.md §2, handoff §6 alias rule): <0x20 is the register file,
+ * 0x20..0xFF is I/O + extended I/O and goes through gbuc_io_read/write so every
+ * IN/OUT, LDS/STS and LDD/STD touch reaches the attached models, >=0x100 is SRAM
+ * with plan.md §6.2's 2 KB wrap (0x100 + ((addr - 0x100) & 0x7FF)). */
+uint8_t gbuc_mem_read(struct gbuc_ctx *ctx, uint16_t addr)
+{
+	if (addr < 0x20u) {
+		return ctx->regfile[addr];
+	}
+	if (addr < GBUC_SRAM_BASE) {
+		return gbuc_io_read(ctx, (uint8_t)addr);
+	}
+	return ctx->sram[(addr - GBUC_SRAM_BASE) & (GBUC_SRAM_SIZE - 1u)];
+}
+
+void gbuc_mem_write(struct gbuc_ctx *ctx, uint16_t addr, uint8_t value)
+{
+	if (addr < 0x20u) {
+		ctx->regfile[addr] = value;
+		return;
+	}
+	if (addr < GBUC_SRAM_BASE) {
+		gbuc_io_write(ctx, (uint8_t)addr, value);
+		return;
+	}
+	ctx->sram[(addr - GBUC_SRAM_BASE) & (GBUC_SRAM_SIZE - 1u)] = value;
+}
+
+/* Full init of one machine: zero everything, clear the bus slots, reset. Calling
+ * it again on a live machine is allowed and drops attached hooks on purpose (it is
+ * a fresh machine, the models attach again afterwards). */
+void gbuc_ctx_init(struct gbuc_ctx *ctx)
+{
+	memset(ctx, 0, sizeof(*ctx));
+	gbuc_bus_init(ctx);
+	gbuc_ctx_reset(ctx);
+}
+
+/* plan.md §6.1: reset leaves PC = 0, SP = RAMEND, and the machine state clean; it
+ * is also what a fresh load does after packing flash.
+ *
+ * What it clears (handoff §7.3, mirroring AtmelContext.Reset's field list): the
+ * register file/I/O window, SRAM, pc/sreg/sp, the machine clock, the timer
+ * accumulators and flags, the interrupt flags, the halt/illegal counters, the SPM
+ * page buffer and lock bits, and the EEPROM array. Upstream's Reset() does not
+ * touch EEPROM (ClearEEPROM is constructor-only, EEPROM.cs) — the EEPROM array is
+ * cleared here as M1-b's documented choice, and the plan.md §6.6 EEPROM model
+ * loads the persisted $SAVES_PATH/GBUC/<rom>.eeprom bytes *after* the reset in M2,
+ * so persistence is unaffected.
+ *
+ * What it does NOT clear: the bus hook tables. AtmelContext wires its hooks in the
+ * static constructor and Register.Reset() only zeroes the byte, so device models
+ * attach once after gbuc_ctx_init/gbuc_bus_init and survive every reset.
+ *
+ * next_timer_event = 1 s (16,000,000 cycles) is timer.c's minimum horizon;
+ * upstream's Reset() sets NextTimerEvent = 0, which produces one zero-delta
+ * UpdateTimers() call on the first step and the same 1 s horizon from then on. */
+void gbuc_ctx_reset(struct gbuc_ctx *ctx)
+{
+	ctx->pc = 0u;
+	ctx->sreg = 0u;
+	ctx->cycles = 0u;
+	ctx->last_timer_update = 0u;
+	ctx->next_timer_event = GBUC_CLOCK_HZ;
+	ctx->frames = 0u;
+	ctx->interrupt_pending = 0u;
+	ctx->interrupt_flags = 0u;
+	ctx->halted = 0;
+	ctx->illegal_opcode = 0u;
+	ctx->illegal_count = 0;
+	ctx->spm_writes = 0u;
+	ctx->timer0 = 0u;
+	ctx->timer1 = 0u;
+	ctx->t0_ocf = 0u;
+	ctx->t1_ocf = 0u;
+	ctx->t1_ovf = 0u;
+	ctx->clock_prescale = 0u;
+	ctx->lockbits = 0u;
+	memset(ctx->io, 0, sizeof(ctx->io));
+	memset(ctx->sram, 0, sizeof(ctx->sram));
+	memset(ctx->spm_page, 0, sizeof(ctx->spm_page));
+	memset(ctx->eeprom, 0, sizeof(ctx->eeprom));
+	gbuc_sp_set(ctx, GBUC_SP_RESET);
+}
+
+/* plan.md §6.1: Simbuino's Initialize()/HexDecoder packing writes the 16 KB image
+ * into 16384 words little-endian (low byte at the even address, the ATmega328P row
+ * layout) and resets PC/SP. The loader pads the tail with 0xFF, which is what
+ * erased ATmega328P flash holds (ihex.c fills gaps with 0xFF, plan.md §6.1). */
+void gbuc_ctx_load_flash(struct gbuc_ctx *ctx, const uint8_t *bytes, uint32_t count)
+{
+	uint32_t i;
+	uint32_t words = count / 2u;
+
+	if (words > GBUC_FLASH_WORDS) {
+		words = GBUC_FLASH_WORDS;
+	}
+	for (i = 0u; i < words; i++) {
+		ctx->flash[i] = (uint16_t)(bytes[i * 2u] | (bytes[i * 2u + 1u] << 8));
+	}
+	for (i = words; i < GBUC_FLASH_WORDS; i++) {
+		ctx->flash[i] = 0xFFFFu;
+	}
+	gbuc_ctx_reset(ctx);
+}
