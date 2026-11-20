@@ -2,7 +2,7 @@
 
 Plan under design: *implement nextui emulator pak for Gamebuino Classic using libretro API*
 Console tag: **GBUC** · content extension: **.hex** · target platform: **tg5040** (Trimui Smart Pro / Trimui Brick)
-Design source: `/grill-me` interview, 51 recorded turns in `.pi/grill-me/state.json`
+Design source: `/grill-me` interview, 51 resolved turns, recorded in `doc/GRILL-ME.md`
 Status: **design complete.** OD-1 (engine + licence) is **resolved — Option A: port
 Simbuino C# → C11, core ships MIT.** No code written yet.
 
@@ -81,8 +81,8 @@ Start/Select to libretro.
 
 ## 3. Interview decisions this plan implements
 
-Turn numbers cite the interview order; the canonical text of every question and answer is
-in `.pi/grill-me/state.json` (51 turns) and summarised in `doc/GRILL-ME.md`.
+Turn numbers cite the interview order; the canonical text of every question, its recommended
+answer and the chosen answer is in `doc/GRILL-ME.md` (51 turns).
 
 | # | Topic | Decision |
 |---|---|---|
