@@ -34,7 +34,13 @@ decoder (`src/cpu.c`) is the rest of this M1 unit.
 2. Reboot the device. NextUI's boot script unzips every `*.pakz` on the SD root,
    writes its log to `.userdata/tg5040/logs/GBUC.txt`, and deletes the archive.
 3. Games appear under `Games → tg5040 → Gamebuino Classic (GBUC)`.
-   Put your own `.hex` files in `Roms/Gamebuino Classic (GBUC)/` on the SD card.
+   The pak ships the test corpus as samples: `blocks.hex`, `braverats.ino.hex`,
+   `moumou.ino.hex`, `sndfx.ino.hex`, `a2k.hex`. Add your own `.hex` files to
+   `Roms/Gamebuino Classic (GBUC)/` on the SD card.
+   `a2k.hex` is a pre-R2 title: it drives its LCD control lines on PC3/PC4/PC5,
+   which the Gamebuino R2 pin map (plan.md §2) assigns to BTN C / SDA / SCL, so it
+   runs (no crash, sound and input work) without a picture. Sample set = corpus,
+   plan.md §7.
 4. Exit a game with the **Menu** button (NextUI handles the exit; the core adds
    nothing, plan.md §3 turn #18).
 

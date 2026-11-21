@@ -25,7 +25,11 @@ PAK="Emus/$PLATFORM/$TAG.pak"
 NAME="nextui.$EXE.$PLATFORM"
 CROSS="$HERE/build/cross/$PLATFORM/$EXE"_libretro.so
 ROMS="Roms/Gamebuino Classic ($TAG)"
-SAMPLES="blocks.hex a2k.hex"
+# plan.md §7: the sample set IS the corpus (plan.md §10.4, minus the title that is
+# not a working app). a2k.hex ships with a caveat the README states: it drives its LCD
+# lines on PC3/PC4/PC5 (pre-R2 wiring), so on the frozen plan.md §2 pin map it runs
+# without a picture.
+SAMPLES="blocks.hex a2k.hex braverats.ino.hex moumou.ino.hex sndfx.ino.hex"
 
 # --- gate: the cross core must exist and pass the §8 audits
 [ -f "$CROSS" ] || {
