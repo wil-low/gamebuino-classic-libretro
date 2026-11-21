@@ -103,6 +103,9 @@ uint64_t gbuc_board_cycles_ran(const struct gbuc_board *b);
 struct gbuc_lcd *gbuc_board_lcd(struct gbuc_board *b);
 void gbuc_board_compose(struct gbuc_board *b, uint16_t *fb, int white);
 
+/* The panel's control lines are PC0/PC1/PC2 (plan.md §2) and board.c's PORTC hook
+ * is what feeds them (gbuc_lcd_port_write). There is exactly one map: see the
+ * note in lcd.h on why (measured 2026-11-21). */
 /* The stub-touch counters (diag.h). Counters only - they never change what the
  * guest sees, so adding them cannot mask or cause a game bug. */
 struct gbuc_diag *gbuc_board_diag(struct gbuc_board *b);

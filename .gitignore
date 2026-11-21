@@ -61,3 +61,10 @@ tests/lcd_test
 
 # stall probe (Makefile `tests/probe_stall`, outside `all`, never a gate)
 tests/probe_stall
+# 2026-11-21 dev probes (Makefile targets outside `all`, never gates):
+# drawing-call trace, LCD control-line trace, register-file/SFR layout probe,
+# Arduino pin-table LPM probe
+tests/probe_draw
+tests/probe_lcdpins
+tests/probe_union
+tests/probe_lpm

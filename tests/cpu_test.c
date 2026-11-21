@@ -33,6 +33,7 @@
 #include "../src/ctx.h"
 #include "../src/timer.h"
 #include "../src/ihex.h"
+#include "../src/bus.h"
 
 static int g_fails;
 static int g_checks;
@@ -269,6 +270,105 @@ static void test_timers(void)
 }
 
 /* ------------------------------------------- stage 4: illegal opcode path */
+/* Gate for the register-file / I/O-window partitioning (src/ctx.h): r26..r31 are the
+ * X, Y and Z pointers, and on the ATmega328P they live in data 0x00..0x1F while the
+ * ports live in 0x20..0x5F (PORTC = data 0x28 = I/O 0x08 + 0x20, iom328p.h). A union
+ * over io[] for regfile put r28 on PORTC; a2k.hex then painted its frame buffer
+ * addresses onto the panel's RST/CE/DC lines and nothing drew. Words assembled by
+ * avr-as -mmcu=atmega328p (tools/enc/probes/union-collision.s, binutils as the
+ * encoding oracle). */
+static int g_reg_portc_writes;
+
+static void note_portc_write(void *user, struct gbuc_ctx *c, unsigned addr,
+	uint8_t oldv, uint8_t newv)
+{
+	(void)user; (void)c; (void)addr; (void)oldv; (void)newv;
+	g_reg_portc_writes++;
+}
+
+static void test_regfile_alias(void)
+{
+	static struct gbuc_ctx ctx;
+	/* tools/enc/probes/regfile-alias.s, assembled by avr-as -mmcu=atmega328p
+	 * (tools/enc/asmwords.py --list); the STS's address is the word after it. */
+	static const uint16_t words[] = {
+		0xE188, /* ldi r24, 0x18 */
+		0x01EC, /* movw r28, r24 : Y = r24:r25 = 0x0018 */
+		0xE0D1, /* ldi r29, 0x01 : Y = 0x0118, in SRAM */
+		0x9380, 0x0028, /* sts 0x0028, r24 : PORTC, the real write */
+		0xE082, /* ldi r24, 0x02 */
+		0xB988, /* out 0x08, r24 : PORTC through IN/OUT (+0x20) */
+		0x8388, /* st  Y, r24   : SRAM[0x0118] = 0x02 */
+		0x9A40, /* sbi 0x08, 0 : PORTC bit0 (the panel's RST line) */
+		0x9841, /* cbi 0x08, 1 : PORTC bit1 (CE) */
+		0x9A42, /* sbi 0x08, 2 : PORTC bit2 (DC) */
+		0xC000  /* rjmp .+0 */
+	};
+	unsigned i;
+
+	g_reg_portc_writes = 0;
+	gbuc_ctx_init(&ctx);
+	gbuc_ctx_reset(&ctx);
+	gbuc_bus_attach_write(&ctx, GBUC_IO_PORTC, note_portc_write, NULL);
+	for (i = 0u; i < sizeof(words) / sizeof(words[0]); i++)
+		ctx.flash[i] = words[i];
+	ctx.pc = 0u;
+
+	for (i = 0u; i < 2u; i++)
+		gbuc_cpu_step(&ctx);                 /* ldi r24, movw r28:r29 */
+
+	CHECK(ctx.regfile[28] == 0x18 && ctx.regfile[29] == 0x00,
+	      "movw loads the Y pointer into the register file");
+	CHECK(ctx.io[GBUC_IO_PORTC] == 0u,
+	      "a Y-pointer write must not touch PORTC");
+	CHECK(g_reg_portc_writes == 0,
+	      "a Y-pointer write raises no PORTC bus event (the panel never sees it)");
+
+	gbuc_cpu_step(&ctx);                       /* ldi r29, 0x01 -> Y = 0x0118 */
+	gbuc_cpu_step(&ctx);                       /* sts 0x0028, r24 (2 words, 1 step) */
+
+	CHECK(ctx.io[GBUC_IO_PORTC] == 0x18u,
+	      "STS to data 0x28 writes PORTC (iom328p.h: _SFR_MEM8(0x28))");
+	CHECK(g_reg_portc_writes == 1, "the STS reaches the PORTC hook exactly once");
+
+	gbuc_cpu_step(&ctx);                       /* ldi r24, 0x02 */
+	gbuc_cpu_step(&ctx);                       /* out 0x08, r24 */
+	gbuc_cpu_step(&ctx);                       /* st Y, r24 : SRAM[0x0118] */
+
+	CHECK(ctx.io[GBUC_IO_PORTC] == 0x02u, "OUT 0x08 = data 0x28 = PORTC");
+	CHECK(ctx.regfile[28] == 0x18u,
+	      "a PORTC write must not reach into the game's Y pointer");
+	CHECK(ctx.sram[0x18] == 0x02u, "st Y writes SRAM at the Y address");
+
+	/* SBI/CBI are the shape Arduino's digitalWrite() fast path compiles to
+	 * ("*port |= mask" / "*port &= ~mask"), i.e. how a Gamebuino program drives the
+	 * panel's RST/CE/DC lines. They are I/O-register RMWs, so they must reach the
+	 * bus hooks like OUT does - src/board.c's PORTC hook is what feeds
+	 * gbuc_lcd_port_write, and the pre-fix direct store in src/cpu.c skipped it. */
+	gbuc_cpu_step(&ctx);                       /* sbi 0x08, 0 */
+	CHECK(ctx.io[GBUC_IO_PORTC] == 0x03u, "SBI sets its bit in PORTC");
+	gbuc_cpu_step(&ctx);                       /* cbi 0x08, 1 */
+	CHECK(ctx.io[GBUC_IO_PORTC] == 0x01u, "CBI clears its bit in PORTC");
+	gbuc_cpu_step(&ctx);                       /* sbi 0x08, 2 */
+	CHECK(ctx.io[GBUC_IO_PORTC] == 0x05u, "SBI sets its bit in PORTC (DC)");
+	CHECK(g_reg_portc_writes == 5,
+	      "SBI/CBI raise PORTC bus events, so the LCD's control-line hook sees them");
+	CHECK(ctx.regfile[28] == 0x18u,
+	      "and they still leave the game's Y pointer alone");
+
+	/* Data 0x00..0x1F is the register file on this part: LDS/STS there must hit the
+	 * GPRs, and must not be a way to reach the SFR window. */
+	gbuc_mem_write(&ctx, 0x0018u, 0x5Au);
+	CHECK(ctx.regfile[24] == 0x5Au, "STS to data 0x18 writes r24 (register file)");
+	gbuc_io_write(&ctx, GBUC_IO_PORTC, 0x3Fu);
+	CHECK(ctx.regfile[24] == 0x5Au, "PORTC stays out of the register file");
+	CHECK(gbuc_mem_read(&ctx, GBUC_IO_PORTC) == 0x3Fu,
+	      "data 0x28 reads the SFR window, not the register file");
+
+	printf("  ok: register file and SFR window are separate (r26..r31 do not alias "
+	       "the ports)\n");
+}
+
 static void test_illegal(void)
 {
 	static struct gbuc_ctx ctx;
@@ -293,6 +393,7 @@ int main(int argc, char **argv)
 	test_table();
 	test_corpus(argc > 1 ? argv[1] : "tests/games");
 	test_timers();
+	test_regfile_alias();
 	test_illegal();
 
 	printf("cpu_test: %d checks, %d failures\n", g_checks, g_fails);

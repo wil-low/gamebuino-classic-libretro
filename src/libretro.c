@@ -663,7 +663,7 @@ void retro_run(void)
 		 * gbuc_lcd_gray_blend has no effect until then. */
 		gbuc_board_compose(&g_board, g_fb, gbuc_options_white_level());
 		LOGD("frame %u: lcd %s, %u lit, vop=%u, x=%u y=%u, %llu data bytes, "
-			"%llu frames sent, %llu ignored", (unsigned)g_frame,
+			"%llu frames sent, %llu ignored (in reset), %llu with CE high", (unsigned)g_frame,
 			gbuc_lcd_mode_name(gbuc_board_lcd(&g_board)),
 			gbuc_lcd_lit_pixels(gbuc_board_lcd(&g_board)),
 			(unsigned)gbuc_board_lcd(&g_board)->vop,
@@ -671,7 +671,8 @@ void retro_run(void)
 			(unsigned)gbuc_board_lcd(&g_board)->y,
 			(unsigned long long)gbuc_board_lcd(&g_board)->bytes_data,
 			(unsigned long long)gbuc_board_lcd(&g_board)->frames_sent,
-			(unsigned long long)gbuc_board_lcd(&g_board)->bytes_ignored);
+			(unsigned long long)gbuc_board_lcd(&g_board)->bytes_ignored,
+			(unsigned long long)gbuc_board_lcd(&g_board)->bytes_ce_high);
 	} else {
 		/* No content: the M0 packaging test card (plan.md §9 M0). minarch always
 		 * starts this core with a .hex, so this is the diagnostic screen a core

@@ -191,14 +191,33 @@ enum gbuc_irq {
  * blocks of the bus/timer/video/audio modules and the plan.md §6.10 option state
  * in options.c. */
 struct gbuc_ctx {
-	/* I/O window. Simbuino's flat RAM puts the I/O registers, the register file
-	 * and the SRAM in one array; the union keeps them sharing bytes the same way
-	 * so IN, LDS and a direct register write all hit the same storage
-	 * (plan.md §2: R0..R31 alias SRAM 0x00..0x1F). */
-	union {
-		uint8_t io[256];
-		uint8_t regfile[32];
-	};
+	/* Data space, in the ATmega328P's own partitioning (datasheet "ATmega328P",
+	 * DS40011, "Data Memory": the register file is 0x0000..0x001F, the I/O and
+	 * extended I/O registers are 0x0020..0x005F, SRAM starts at 0x0100):
+	 *
+	 *   regfile[32]  = r0..r31, reached as register numbers by the instruction
+	 *                  handlers (GBUC_R/GBUC_SET_R) and as data 0x00..0x1F by
+	 *                  LDS/STS (gbuc_mem_read/write routes that range here)
+	 *   io[256]      = data 0x20..0xFF: the SFR window, which IN/OUT reach by
+	 *                  adding 0x20 to their 6-bit I/O address (iom328p.h: PORTC is
+	 *                  _SFR_MEM8(0x28), i.e. I/O 0x08 + 0x20)
+	 *
+	 * These must NOT share bytes. Simbuino's single flat array makes the register
+	 * file and the I/O window neighbours of one array (plan.md §6.2), and the
+	 * obvious C spelling of that is a union over io[] - which is wrong on this
+	 * part, because regfile[n] then lands on data 0x00+n and the r26..r31 pair
+	 * registers alias the port registers: X = io[0x26]/io[0x27] = PINC/DDRC,
+	 * Y = io[0x28]/io[0x29] = PORTC/PIND, Z = io[0x2A]/io[0x2B] = DDRD/PORTD.
+	 * Measured on a2k.hex (tests/games, crc32 7cc82dcf): every Y-pointer write in
+	 * the display code moved the LCD control lines, with PORTC running
+	 * 08 18 1C 1A 12 3A 3B 3F (the low byte of _displayBuffer's address) with no
+	 * bus hook firing at all - so the panel's RST line (PC0) tracked bit 0 of the
+	 * frame-buffer pointer, the panel sat in reset, and 135991 MOSI bytes in 200
+	 * frames were dropped (tests/probe_lcdpins). In the other direction a real
+	 * PORTC write from the library's digitalWrite clobbers the game's r28. Gate:
+	 * tests/cpu_test.c's register-file/I/O-window separation test. */
+	uint8_t io[256];                        /* data 0x20..0xFF: SFR window */
+	uint8_t regfile[32];                    /* r0..r31: data 0x00..0x1F */
 	uint8_t sram[GBUC_SRAM_SIZE];          /* 0x0100..0x08FF */
 	uint16_t flash[GBUC_FLASH_WORDS];      /* word-addressed program memory */
 	uint8_t eeprom[GBUC_EEPROM_SIZE];      /* plan.md §6.6 */

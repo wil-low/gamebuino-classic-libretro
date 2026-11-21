@@ -9,7 +9,9 @@
  * the 84x48 panel size, the PC0/PC1/PC2 (RST/CE/DC) control lines, the byte
  * decode order (data, function set, then the H==0 page/column commands), the
  * horizontal auto-increment rule (x wraps at 84 and advances the page), the
- * RST-edge reset rule and the "CE high -> ignore the byte" gate.
+ * RST-edge reset rule. What is NOT taken from upstream is its "CE high -> ignore
+ * the byte" gate: the Gamebuino's panel ties SCE low, so CE is a record here, not
+ * a gate (divergence D8, see src/lcd.c:gbuc_lcd_mosi).
  * What plan.md §6.4 adds on top of upstream (which decodes commands only and
  * keeps no shift RAM): the 84x6 page RAM itself, the display-control modes
  * (normal / inverted / all-on / blank), the TD and PD bits of Function Set, the
@@ -72,7 +74,10 @@ struct gbuc_lcd {
 
 	uint64_t bytes_data;        /* MOSI bytes taken as display data */
 	uint64_t bytes_cmd;         /* MOSI bytes taken as commands */
-	uint64_t bytes_ignored;     /* MOSI bytes with CE high (chip not selected) */
+	uint64_t bytes_ignored;     /* MOSI bytes dropped: the panel is in reset */
+	uint64_t bytes_ce_high;     /* MOSI bytes taken with CE high (divergence D8):
+	                             * count only - the discrete-module gate upstream
+	                             * applies here, the Gamebuino's panel does not. */
 	uint64_t frames_sent;       /* Display::update() signatures seen (§6.4) */
 	uint64_t data_since_frame;  /* data bytes since the last frame signature */
 };
@@ -93,8 +98,12 @@ void gbuc_lcd_init(struct gbuc_lcd *l);
  * clears the hook tables. */
 void gbuc_lcd_attach(struct gbuc_lcd *l, struct gbuc_ctx *ctx);
 
-/* A PORTC write happened (PC0 RST, PC1 CE, PC2 DC). Called from board.c's
- * PORTC hook with the value the guest just wrote. */
+/* A PORTC write happened (PC0 RST, PC1 CE, PC2 DC, plan.md §2). Called from
+ * board.c's PORTC hook with the value the guest just wrote. There is one control
+ * line map in this core (plan.md §2): measured 2026-11-21, no second wiring is
+ * evidenced anywhere in the corpus, in Simbuino's model (whose LCD bits are
+ * hardcoded PC0/PC1/PC2 consts, with no fallback) or in the Gamebuino libraries
+ * (old and current: SCR_RST = A0, SCR_CS = A1, SCR_DC = A2). */
 void gbuc_lcd_port_write(struct gbuc_lcd *l, uint8_t portc);
 
 /* Deliver one MOSI byte, gated on the current CE/DC/RST lines. Used by the SPDR

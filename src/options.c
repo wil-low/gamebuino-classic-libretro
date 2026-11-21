@@ -16,7 +16,14 @@ gbuc_options gbuc_opt;
 static char vol_label[VOL_STEPS][4];
 static struct retro_core_option_value vol_values[VOL_STEPS + 1];
 
-static struct retro_core_option_v2_definition defs[7]; /* 6 options + terminator */
+/* GBUC_NOPTS = the option count; every table below is sized GBUC_NOPTS + 1 so the
+ * last entry is the terminator each wire format needs (v2/v1: a zeroed definition,
+ * v0: a zeroed retro_variable). Adding an option = GBUC_NOPTS + 1 + one set_opt(). */
+#define GBUC_NOPTS 6
+#define GBUC_NSTR(x) #x
+#define GBUC_N(x) GBUC_NSTR(x)
+
+static struct retro_core_option_v2_definition defs[GBUC_NOPTS + 1];
 
 /* categories must NOT be NULL. minarch.elf (tg5040, .system/tg5040/bin/minarch.elf,
  * OptionList_v2_init @0x464040) dereferences it unconditionally at function entry:
@@ -48,9 +55,9 @@ static struct retro_core_options_v2 options_v2;
  * ("This core has no options" in minarch) while the env call still returns true.
  * The env handler in tests/hostview used to read a v2 struct in the v1 case for
  * exactly this reason, which is why the host harness never caught it. */
-static struct retro_core_option_definition defs_v1[7];
-static struct retro_variable vars[7];
-static char var_str[7][256];
+static struct retro_core_option_definition defs_v1[GBUC_NOPTS + 1];
+static struct retro_variable vars[GBUC_NOPTS + 1];
+static char var_str[GBUC_NOPTS + 1][256];
 static int registered;
 
 static void build_legacy_tables(void);
@@ -61,6 +68,9 @@ static void set_opt(int idx, const char *key, const char *desc, const char *info
 {
 	const char *all[5] = { v0, v1, v2, v3, v4 };
 	unsigned i;
+
+	if (idx < 0 || idx >= GBUC_NOPTS)
+		return;   /* never reached: every call site is inside the table */
 
 	memset(&defs[idx], 0, sizeof(defs[idx]));
 	defs[idx].key = key;
@@ -124,7 +134,7 @@ static void build_legacy_tables(void)
 {
 	int i, k;
 
-	for (i = 0; i < 6; i++) {
+	for (i = 0; i < GBUC_NOPTS; i++) {
 		size_t n;
 
 		memset(&defs_v1[i], 0, sizeof(defs_v1[i]));
@@ -150,8 +160,8 @@ static void build_legacy_tables(void)
 
 	/* Terminators: v1 ends on a zeroed definition (all fields zero, so key and
 	 * values[0].value are both NULL), v0 ends on a zeroed retro_variable. */
-	memset(&defs_v1[6], 0, sizeof(defs_v1[6]));
-	memset(&vars[6], 0, sizeof(vars[6]));
+	memset(&defs_v1[GBUC_NOPTS], 0, sizeof(defs_v1[GBUC_NOPTS]));
+	memset(&vars[GBUC_NOPTS], 0, sizeof(vars[GBUC_NOPTS]));
 }
 
 void gbuc_options_set_defaults(void)
@@ -191,29 +201,29 @@ void gbuc_options_register(retro_environment_t env)
 	 * to stderr, which launch.sh redirects into $LOGS_PATH/GBUC.txt): if the frontend
 	 * dies inside one of these calls, the call it died in is the last line in the file. */
 	if (ver >= 2) {
-		LOGI("core options: calling SET_CORE_OPTIONS_V2 (version %u, 6 options, "
+		LOGI("core options: calling SET_CORE_OPTIONS_V2 (version %u, " GBUC_N(GBUC_NOPTS) " options, "
 			"categories=%p [key=%s] definitions=%p [key=%s])", ver,
 			(void *)options_v2.categories,
 			cats[0].key ? cats[0].key : "NULL",
 			(void *)options_v2.definitions,
 			defs[0].key ? defs[0].key : "NULL");
 		if (env(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_V2, &options_v2)) {
-			LOGI("core options registered: SET_CORE_OPTIONS_V2 (version %u), 6 options", ver);
+			LOGI("core options registered: SET_CORE_OPTIONS_V2 (version %u), " GBUC_N(GBUC_NOPTS) " options", ver);
 			return;
 		}
 		LOGW("core options: SET_CORE_OPTIONS_V2 refused by the frontend");
 	}
 	if (ver >= 1) {
-		LOGI("core options: calling SET_CORE_OPTIONS (version %u, 6 options)", ver);
+		LOGI("core options: calling SET_CORE_OPTIONS (version %u, " GBUC_N(GBUC_NOPTS) " options)", ver);
 		if (env(RETRO_ENVIRONMENT_SET_CORE_OPTIONS, defs_v1)) {
-			LOGI("core options registered: SET_CORE_OPTIONS (version %u), 6 options", ver);
+			LOGI("core options registered: SET_CORE_OPTIONS (version %u), " GBUC_N(GBUC_NOPTS) " options", ver);
 			return;
 		}
 		LOGW("core options: SET_CORE_OPTIONS (v1 array) refused by the frontend");
 	}
-	LOGI("core options: calling SET_VARIABLES (version %u, 6 options)", ver);
+	LOGI("core options: calling SET_VARIABLES (version %u, " GBUC_N(GBUC_NOPTS) " options)", ver);
 	if (env(RETRO_ENVIRONMENT_SET_VARIABLES, (void *)vars)) {
-		LOGI("core options registered: SET_VARIABLES (version %u), 6 options", ver);
+		LOGI("core options registered: SET_VARIABLES (version %u), " GBUC_N(GBUC_NOPTS) " options", ver);
 		return;
 	}
 	LOGW("frontend accepted no core options API (version %u); using defaults", ver);

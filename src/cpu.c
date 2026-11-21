@@ -1039,11 +1039,30 @@ mul_done:
 	case GBUC_OP_BCLR:
 		gbuc_sreg_flags(ctx, (uint8_t)(1u << ((w >> 4) & 7u)), 0);
 		return 1;
+	/* SBI/CBI are read-modify-writes of an I/O register, so they must go through the
+	 * bus (gbuc_io_read/gbuc_io_write, plan.md §6.2) exactly like OUT does: the
+	 * Gamebuino library's digitalWrite() fast path ("*port |= mask", "*port &=
+	 * ~mask" in Arduino's wiring.c) compiles to SBI/CBI on PORTC, and writing
+	 * io[] directly here meant the LCD's RST/CE/DC fan-out hook in src/board.c
+	 * never saw a single one of them. Measured on tests/games/a2k.hex: with the
+	 * direct store, gbuc_io_write never fired for PORTC in the first 60 frames, the
+	 * panel sat in reset (RST = PC0 = 0) and 73789 MOSI bytes in 130 frames were
+	 * ignored. Gate: tests/cpu_test.c's SBI/CBI bus-event checks. */
 	case GBUC_OP_SBI:
-		ctx->io[GBUC_IO_BASE + A5_P(w)] |= (uint8_t)(1u << (w & 7u));
+		{
+			uint8_t a = (uint8_t)(GBUC_IO_BASE + A5_P(w));
+
+			gbuc_io_write(ctx, a, (uint8_t)(gbuc_io_read(ctx, a) |
+				(1u << (w & 7u))));
+		}
 		return 1;
 	case GBUC_OP_CBI:
-		ctx->io[GBUC_IO_BASE + A5_P(w)] &= (uint8_t)~(1u << (w & 7u));
+		{
+			uint8_t a = (uint8_t)(GBUC_IO_BASE + A5_P(w));
+
+			gbuc_io_write(ctx, a, (uint8_t)(gbuc_io_read(ctx, a) &
+				~(uint8_t)(1u << (w & 7u))));
+		}
 		return 1;
 	case GBUC_OP_SBRS:
 		if (GBUC_R(ctx, R_D(w)) & (1u << (w & 7u)))

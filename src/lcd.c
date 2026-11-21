@@ -74,6 +74,7 @@ void gbuc_lcd_init(struct gbuc_lcd *l)
 	l->bytes_data = 0u;
 	l->bytes_cmd = 0u;
 	l->bytes_ignored = 0u;
+	l->bytes_ce_high = 0u;
 	l->frames_sent = 0u;
 	l->data_since_frame = 0u;
 }
@@ -85,14 +86,16 @@ void gbuc_lcd_init(struct gbuc_lcd *l)
  * RST low for 10 ms and then high, so both edges are resets here: low starts the
  * reset (plan.md §6.4 "RST(PC0) low = reset") and the rising edge ends it,
  * which is the edge upstream acts on. Bytes arriving while RST is low are
- * ignored, as on the real chip. */
-void gbuc_lcd_port_write(struct gbuc_lcd *l, uint8_t portc)
+ * ignored, as on the real chip.
+ *
+ * The byte is PORTC, the only control-line port in this core (plan.md §2). */
+void gbuc_lcd_port_write(struct gbuc_lcd *l, uint8_t port)
 {
-	int rst = (portc & GBUC_LCD_BIT_RST) != 0;
+	int rst = (port & GBUC_LCD_BIT_RST) != 0;
 	int rising = rst && !l->rst;
 
-	l->ce = (portc & GBUC_LCD_BIT_CE) != 0;
-	l->dc = (portc & GBUC_LCD_BIT_DC) != 0;
+	l->ce = (port & GBUC_LCD_BIT_CE) != 0;
+	l->dc = (port & GBUC_LCD_BIT_DC) != 0;
 
 	if (!rst) {
 		if (!l->in_reset) {
@@ -236,8 +239,23 @@ void gbuc_lcd_command(struct gbuc_lcd *l, uint8_t b)
 	LOGD("lcd: H==1 command 0x%02X unmodelled", (unsigned)b);
 }
 
-/* plan.md §6.4: "CE(PC1) low window, D/C(PC2) level, RST(PC0) low = reset, bytes
- * from SPI MOSI". The line states come from the last PORTC write. */
+/* plan.md §6.4: "D/C(PC2) level, RST(PC0) low = reset, bytes from SPI MOSI".
+ * The line states come from the last PORTC write.
+ *
+ * CE IS NOT A GATE ON A GAMEBUINO (divergence D8, measured 2026-11-21).
+ * Upstream gates here (LcdDevice.cs:238 / Lcd.js:115 "SCE high -> return"), which
+ * is right for a bare PCD8544 module on a breadboard and wrong for this console:
+ * the Nokia 5110 module the Gamebuino uses has its SCE pin tied low, and the
+ * library treats the MCU's CS pin (A1/PC1) as a formality - Display::command()
+ * does digitalWrite(cs, LOW); SPI.transfer(); digitalWrite(cs, HIGH), so the line
+ * is high between transfers, which is exactly when a CS-ignoring transfer begins.
+ * Measured on the corpus (tests/probe_lcdpins, 60 frames/title): the four titles
+ * that render assert CE low around every transfer and have ignored == 0, so this
+ * gate drops NOTHING for them; a2k.hex asserts CE low exactly once (in begin()),
+ * raises it and never lowers it again - 522 MOSI bytes/frame, every one dropped,
+ * lit == 0, an empty screen on device (doc/device-logs, progress.txt 2026-11-21).
+ * So the byte is taken whatever CE says, and CE is kept as a record (for the log,
+ * the §6.11 payload and this census counter). */
 void gbuc_lcd_mosi(struct gbuc_lcd *l, uint8_t data)
 {
 	if (l->in_reset) {
@@ -245,8 +263,7 @@ void gbuc_lcd_mosi(struct gbuc_lcd *l, uint8_t data)
 		return;
 	}
 	if (l->ce) {
-		l->bytes_ignored++;   /* chip not selected: the byte is not for us */
-		return;
+		l->bytes_ce_high++;   /* the discrete-module gate would have dropped this */
 	}
 	if (l->dc) {
 		gbuc_lcd_data(l, data);

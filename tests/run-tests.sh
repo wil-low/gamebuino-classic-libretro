@@ -7,7 +7,8 @@
 #    libc+libm (DT_NEEDED whitelist + per-symbol check against libc/libm).
 # 2b. §6.10 core-options wire format, tested against a minarch-parity frontend: the
 #     core runs under tests/hostview with the frontend core-options version served as
-#     2, 1 and 0, and must register exactly 6 options every time. hostview reproduces
+#     2, 1 and 0, and must register exactly the 6 §6.10 options every time (no LCD
+#     pin-map option: plan.md §2 has one wiring, measured 2026-11-21). hostview reproduces
 #     minarch.elf's SET_CORE_OPTIONS_V2 strictness (OptionList_v2_init dereferences
 #     `categories` unconditionally at +0x2c, so categories == NULL crashes the real
 #     frontend) and refuses that payload - that is exactly the 2026-11-21 device

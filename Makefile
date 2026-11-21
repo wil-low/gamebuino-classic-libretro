@@ -114,6 +114,42 @@ tests/probe_stall: tests/probe_stall.c $(filter-out $(OBJDIR)/libretro.o,$(OBJS)
 	    $(filter-out $(OBJDIR)/libretro.o,$(OBJS)) $(LDLIBS)
 endif
 
+# Dev-only drawing-call probe (tests/probe_draw.c): the braverats freeze is not a
+# register busy-wait (no halt, no stall counters), the PC sits in the library's
+# drawPixel/line-fill code, so the question is what the guest is drawing and with
+# which arguments. Traces calls at guest PCs given on the command line. Outside
+# `all`, never a gate.
+ifneq ($(wildcard tests/probe_draw.c),)
+tests/probe_draw: tests/probe_draw.c $(filter-out $(OBJDIR)/libretro.o,$(OBJS)) | $(BUILDDIR)
+	$(CC) $(CFLAGS) -o $@ tests/probe_draw.c \
+	    $(filter-out $(OBJDIR)/libretro.o,$(OBJS)) $(LDLIBS)
+endif
+
+# Dev-only LCD control-line probe (tests/probe_lcdpins.c): the a2k shape - CPU
+# healthy, MOSI bytes sent, every one of them dropped by src/lcd.c's CE gate.
+# Traces every PORTC/DDRC/PORTB/SPDR/SPSR/SPCR write with its PC plus the panel's
+# line state, so the guest's CS toggles can be named with avr-objdump. Outside
+# `all`, never a gate.
+ifneq ($(wildcard tests/probe_lcdpins.c),)
+tests/probe_lcdpins: tests/probe_lcdpins.c $(filter-out $(OBJDIR)/libretro.o,$(OBJS)) | $(BUILDDIR)
+	$(CC) $(CFLAGS) -o $@ tests/probe_lcdpins.c \
+	    $(filter-out $(OBJDIR)/libretro.o,$(OBJS)) $(LDLIBS)
+endif
+
+# Dev-only register-file / SFR-window layout probe (tests/probe_union.c) and
+# Arduino pin-table LPM probe (tests/probe_lpm.c): both measure engine addressing,
+# both print measurements only. Outside `all`, never a gate.
+ifneq ($(wildcard tests/probe_union.c),)
+tests/probe_union: tests/probe_union.c $(filter-out $(OBJDIR)/libretro.o,$(OBJS)) | $(BUILDDIR)
+	$(CC) $(CFLAGS) -o $@ tests/probe_union.c \
+	    $(filter-out $(OBJDIR)/libretro.o,$(OBJS)) $(LDLIBS)
+endif
+ifneq ($(wildcard tests/probe_lpm.c),)
+tests/probe_lpm: tests/probe_lpm.c $(filter-out $(OBJDIR)/libretro.o,$(OBJS)) | $(BUILDDIR)
+	$(CC) $(CFLAGS) -o $@ tests/probe_lpm.c \
+	    $(filter-out $(OBJDIR)/libretro.o,$(OBJS)) $(LDLIBS)
+endif
+
 # Dev-only host preview harness: dlopen the core, render the M0 test card to PPM
 # frames, then tools/host-view.sh turns them into an MP4/GIF. NOT part of `all`
 # (the default gate surface stays host build + test loop + audits); dlopen-only,
@@ -133,7 +169,8 @@ tg5040:
 
 clean:
 	rm -rf $(BUILDDIR) tests/smoke tests/ihex_test tests/cpu_test tests/board_test \
-	       tests/lcd_test tests/hostview tests/probe_halt tests/probe_stall
+	       tests/lcd_test tests/hostview tests/probe_halt tests/probe_stall \
+	       tests/probe_draw tests/probe_lcdpins tests/probe_union tests/probe_lpm
 
 distclean: clean
 	rm -rf out tests/games

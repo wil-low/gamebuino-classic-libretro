@@ -661,6 +661,60 @@ static void test_corpus_keyseq(const char *games_dir)
 	}
 }
 
+
+/* ---------------- stage 9: panel control lines come from PORTC only (plan.md §2)
+ *
+ * src/bus.c keeps one hook slot per address and the ioport model owns PORTC, so
+ * src/board.c is the fan-out point that feeds the panel (plan.md §6.4). Exactly
+ * one map exists: PC0 RST, PC1 CE, PC2 DC. Measured 2026-11-21: the Gamebuino
+ * libraries (current Gamebuino-Classic and the old pre-R2 one, both
+ * SCR_RST=A0/SCR_CS=A1/SCR_DC=A2) and Simbuino's own model (LcdDevice.cs /
+ * Lcd.js, hardcoded bit consts, no fallback) all agree, so no other port feeds
+ * the panel here. */
+static void test_lcd_pins(void)
+{
+	struct gbuc_ctx *ctx;
+	struct gbuc_lcd *l;
+	struct gbuc_keys keys;
+
+	gbuc_board_init(&board);
+	ctx = gbuc_board_ctx(&board);
+	l = gbuc_board_lcd(&board);
+	CHECK(l->in_reset == 1, "panel starts in reset (no PORT write yet)");
+
+	/* PORTD (PD7/PD6/PD5 = BTN RIGHT/DOWN/backlight, §2) never feeds the panel. */
+	gbuc_io_write(ctx, GBUC_IO_PORTD,
+		GBUC_LCD_BIT_RST | GBUC_LCD_BIT_CE | GBUC_LCD_BIT_DC);
+	CHECK(l->in_reset == 1, "PORTD writes move no panel line (plan.md §2)");
+	CHECK(l->rst == 0 && l->ce == 0 && l->dc == 0,
+		"PORTD writes leave every panel line at its reset level");
+
+	/* PORTC: PC0 RST (both edges), PC1 CE, PC2 DC. */
+	gbuc_io_write(ctx, GBUC_IO_PORTC, GBUC_LCD_BIT_RST);
+	CHECK(l->in_reset == 0, "PORTC PC0 high ends the reset");
+	gbuc_io_write(ctx, GBUC_IO_PORTC, GBUC_LCD_BIT_RST | GBUC_LCD_BIT_DC);
+	CHECK(l->dc == 1, "PORTC PC2 is D/C");
+	gbuc_io_write(ctx, GBUC_IO_PORTC, GBUC_LCD_BIT_RST | GBUC_LCD_BIT_CE);
+	CHECK(l->ce == 1 && l->dc == 0, "PORTC PC1 is CE, PC2 low = commands");
+	gbuc_io_write(ctx, GBUC_IO_PORTC, 0x00u);
+	CHECK(l->in_reset == 1, "PORTC PC0 low = reset (plan.md §6.4)");
+	gbuc_io_write(ctx, GBUC_IO_PORTC, GBUC_LCD_BIT_RST);
+	CHECK(l->in_reset == 0, "PORTC PC0 rising edge ends the reset");
+
+	/* The fan-out is additive: the ioport model keeps serving the same port. */
+	gbuc_keys_zero(&keys);
+	gbuc_io_write(ctx, GBUC_IO_DDRD, 0x00u);
+	gbuc_io_write(ctx, GBUC_IO_PORTD, 0x00u);
+	gbuc_keys_set(&keys, GBUC_KEY_DOWN, 1);
+	gbuc_board_set_keys(&board, &keys);
+	CHECK((gbuc_io_read(ctx, GBUC_IO_PIND) & 0x40u) == 0x00u,
+		"PD6 pressed reads 0 through the same hook (§6.3, R5)");
+	gbuc_keys_zero(&keys);
+	gbuc_board_set_keys(&board, &keys);
+	CHECK((gbuc_io_read(ctx, GBUC_IO_PIND) & 0x40u) == 0x40u,
+		"PD6 released with pull-up reads 1 (§6.3)");
+}
+
 int main(int argc, char **argv)
 {
 	const char *games_dir = (argc > 1) ? argv[1] : "tests/games";
@@ -690,6 +744,9 @@ int main(int argc, char **argv)
 
 	printf("== stage 8: corpus + hostview key sequence (§10.4, input-visible states)\n");
 	test_corpus_keyseq(games_dir);
+
+	printf("== stage 9: panel control lines from PORTC only (plan.md §2/§6.4)\n");
+	test_lcd_pins();
 
 	printf("board_test: %d checks, %d failures\n", g_checks, g_fails);
 	return g_fails ? 1 : 0;

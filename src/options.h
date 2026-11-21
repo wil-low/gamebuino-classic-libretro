@@ -3,10 +3,16 @@
  * MIT — Gamebuino Classic (GBUC) libretro core contributors, 2026.
  * See LICENSE, NOTICE, THIRD-PARTY.md.
  *
- * The menu is exactly the §6.10 table: audio enable + volume, LCD gray blend,
- * LCD contrast ramp, RNG seed, debug logging. Frameskip is not offered, and
+ * The menu is the §6.10 table: audio enable + volume, LCD gray blend, LCD
+ * contrast ramp, RNG seed, debug logging. Frameskip is not offered, and
  * gbuc_cpu_speed / gbuc_turbo appear ONLY if the M1 aarch64 perf spike records a
- * tg5040 number below 16 MHz AVR (turn #51, risk R1).
+ * tg5040 number below 16 MHz AVR (turn #51, risk R1; measured 2026-11-21:
+ * 5.26-5.97 M on tg5040, so they are authorised by measurement and not written
+ * yet).
+ *
+ * No LCD pin-map option: measured 2026-11-21 (see src/lcd.h and plan.md §2), the
+ * panel lines are PC0/PC1/PC2 in every source of truth we have, so the fix for a
+ * title that drives nothing is its own build, not a core option.
  */
 #ifndef GBUC_OPTIONS_H
 #define GBUC_OPTIONS_H

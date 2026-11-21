@@ -116,7 +116,7 @@ static void iop_write(void *user, struct gbuc_ctx *ctx, unsigned addr,
 		return;
 	}
 	if (addr == addr_port[GBUC_PORT_C]) {
-		gbuc_lcd_port_write(&b->lcd, newv);
+		gbuc_lcd_port_write(&b->lcd, newv);   /* plan.md §2: PC0/PC1/PC2 */
 	}
 	/* PB2 = SD CARD ENABLE: the §6.7 freeze watch is not written yet, so the
 	 * counter in diag.c is what names a card-probing game in the log. Counters

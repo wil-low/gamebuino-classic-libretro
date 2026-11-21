@@ -19,8 +19,9 @@
  *   4 the library's real byte stream, transcribed from the pinned reference
  *     vendor/simbuino/Gamebuino/Gamebuino.cpp (Display::begin) and
  *     Gamebuino_Display.cpp (writeMemory/flush) - MIT, upstream Simbuino
- *   5 corpus: the pinned tests/games hex files through the board, census printed,
- *     the two MVP titles asserted (plan.md §9 M1's bar)
+ *   5 corpus: the pinned tests/games hex files through the board, census printed
+ *     and asserted (plan.md §9 M1's "1-bit picture" bar on all five titles;
+ *     a2k.hex is the 2026-11-21 arduino-cli rebuild, plan.md §10.4)
  *
  * A failing check exits non-zero and names itself.
  */
@@ -79,13 +80,26 @@ static void stage_panel_state(void)
 	gbuc_lcd_port_write(&l, GBUC_LCD_BIT_RST);            /* rising edge ends it */
 	CHECK_EQ(l.in_reset, 0u, "the RST rising edge ends the reset");
 
-	/* CE(PC1) high = chip not selected: the byte never reaches the panel. */
-	gbuc_lcd_port_write(&l, GBUC_LCD_BIT_RST | GBUC_LCD_BIT_CE);
-	gbuc_lcd_mosi(&l, 0x21u);
-	CHECK_EQ(l.extended, 0u, "CE high: the byte is not for the panel");
-	gbuc_lcd_port_write(&l, GBUC_LCD_BIT_RST);
-	gbuc_lcd_mosi(&l, 0x21u);
-	CHECK_EQ(l.extended, 1u, "CE low window: the command is taken");
+	/* Divergence D8: CE(PC1) high does not gate the byte. Upstream LcdDevice.cs
+	 * drops MOSI while CE is high - correct for a bare 5110 module, wrong for this
+	 * console, where SCE is tied low and CS is a formality the library pulses
+	 * around each transfer (src/lcd.c:gbuc_lcd_mosi, plan.md §2/§6.4). The byte is
+	 * taken and counted in bytes_ce_high, so the census still shows the shape. */
+	{
+		uint64_t ce0 = l.bytes_ce_high, ig0 = l.bytes_ignored;
+
+		gbuc_lcd_port_write(&l, GBUC_LCD_BIT_RST | GBUC_LCD_BIT_CE);
+		gbuc_lcd_mosi(&l, 0x21u);
+		CHECK_EQ(l.extended, 1u, "CE high: the byte still reaches the panel (D8)");
+		CHECK_EQ(l.bytes_ce_high - ce0, 1u,
+		       "CE high: accepted and counted, not dropped (D8)");
+		CHECK_EQ(l.bytes_ignored - ig0, 0u,
+		       "CE high is not an ignore reason (D8)");
+		ce0 = l.bytes_ce_high;
+		gbuc_lcd_port_write(&l, GBUC_LCD_BIT_RST);
+		gbuc_lcd_mosi(&l, 0x21u);
+		CHECK_EQ(l.bytes_ce_high - ce0, 0u, "CE low window: no new CE-high byte");
+	}
 
 	/* Function Set (plan.md §6.4): bit0 V/V, bit1 PD, bit2 TD. */
 	gbuc_lcd_command(&l, 0x20u);
@@ -278,10 +292,16 @@ static void stage_spi(void)
 	       "a SPDR write sets SPSR.SPIF (the driver's transfer poll)");
 	CHECK_EQ(gbuc_io_read(ctx, GBUC_IO_SPDR), 0xFFu,
 	       "SPDR reads 0xFF: no device drives MISO (plan.md §6.7)");
-	gbuc_io_write(ctx, GBUC_IO_PORTC, GBUC_LCD_BIT_RST | GBUC_LCD_BIT_CE);
-	gbuc_io_write(ctx, GBUC_IO_SPDR, 0x5Au);
-	CHECK_EQ(l->bytes_ignored >= 1u, 1u,
-	       "CE high: an SPDR write is counted as ignored");
+	{
+		uint64_t ce0 = l->bytes_ce_high, ig0 = l->bytes_ignored;
+
+		gbuc_io_write(ctx, GBUC_IO_PORTC, GBUC_LCD_BIT_RST | GBUC_LCD_BIT_CE);
+		gbuc_io_write(ctx, GBUC_IO_SPDR, 0x5Au);
+		CHECK_EQ(l->bytes_ce_high - ce0, 1u,
+		       "CE high: the SPDR write reaches the panel and is counted (D8)");
+		CHECK_EQ(l->bytes_ignored - ig0, 0u,
+		       "CE high: an SPDR write is never ignored (D8)");
+	}
 }
 
 /* ------------------------------------------------------------------ */
@@ -399,7 +419,6 @@ static void stage_corpus(void)
 		size_t len = 0;
 		struct ihex_stats st;
 		unsigned f;
-		int pre_r2 = strcmp(titles[t], "a2k.hex") == 0;
 
 		snprintf(path, sizeof(path), "tests/games/%s", titles[t]);
 		text = read_file(path, &len);
@@ -430,35 +449,18 @@ static void stage_corpus(void)
 		ctx = gbuc_board_ctx(&b);
 		l = gbuc_board_lcd(&b);
 		printf("  %-20s halt=%u cycles=%llu pc=0x%04X data=%llu cmd=%llu "
-		       "ignored=%llu frames=%llu lit=%u mode=%s vop=%u y=%u x=%u "
-		       "lines rst=%d ce=%d dc=%d in_reset=%d\n",
+		       "ignored=%llu ce_high=%llu frames=%llu lit=%u mode=%s vop=%u "
+		       "y=%u x=%u lines rst=%d ce=%d dc=%d in_reset=%d\n",
 		       titles[t], (unsigned)ctx->halted,
 		       (unsigned long long)b.cycles_ran, (unsigned)ctx->pc,
 		       (unsigned long long)l->bytes_data,
 		       (unsigned long long)l->bytes_cmd,
 		       (unsigned long long)l->bytes_ignored,
+		       (unsigned long long)l->bytes_ce_high,
 		       (unsigned long long)l->frames_sent,
 		       gbuc_lcd_lit_pixels(l), gbuc_lcd_mode_name(l),
 		       (unsigned)l->vop, (unsigned)l->y, (unsigned)l->x,
 		       l->rst, l->ce, l->dc, l->in_reset);
-		if (pre_r2) {
-			/* The panel is released from reset at a2k's last PORTC value (PC0 of
-			 * that byte is high), but every MOSI byte was delivered while a2k's
-			 * own RST line (its PC3) held the panel: under plan.md §2, PC0 was low
-			 * for the whole transfer window. Census only. */
-			CHECK_EQ(ctx->halted, 0u,
-			       "6500: the pre-R2 title runs without halting");
-			CHECK(l->bytes_ignored > 0u,
-			      "6500: a2k's MOSI stream is counted (ignored), not lost");
-			CHECK_EQ(l->bytes_data, 0u,
-			       "6500: the §2 map gives a2k no panel data (documented, plan.md §2)");
-			CHECK_EQ(l->bytes_cmd, 0u,
-			       "6500: the §2 map gives a2k no panel commands (documented, plan.md §2)");
-			printf("       census only: a2k.hex drives its LCD lines on PC3/PC4/PC5 "
-			       "(pre-R2 wiring); plan.md §2 = PC3 BTN C, PC4 SDA, PC5 SCL -> "
-			       "plan.md §10.4 substitution candidate\n");
-			continue;
-		}
 		CHECK_EQ(ctx->halted, 0u, "6500: the title runs without halting");
 		CHECK(l->bytes_data > 0u,
 		      "6500: SPI.transfer bytes reach the panel (plan.md §6.4)");
@@ -468,6 +470,7 @@ static void stage_corpus(void)
 		      "6500: the title paints a 1-bit picture (plan.md §9 M1)");
 	}
 }
+
 
 int main(void)
 {

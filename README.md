@@ -37,10 +37,11 @@ decoder (`src/cpu.c`) is the rest of this M1 unit.
    The pak ships the test corpus as samples: `blocks.hex`, `braverats.ino.hex`,
    `moumou.ino.hex`, `sndfx.ino.hex`, `a2k.hex`. Add your own `.hex` files to
    `Roms/Gamebuino Classic (GBUC)/` on the SD card.
-   `a2k.hex` is a pre-R2 title: it drives its LCD control lines on PC3/PC4/PC5,
-   which the Gamebuino R2 pin map (plan.md §2) assigns to BTN C / SDA / SCL, so it
-   runs (no crash, sound and input work) without a picture. Sample set = corpus,
-   plan.md §7.
+   `a2k.hex` is the 2026-11-21 rebuild of `/home/willow/Arduino/A2K` with
+   `arduino-cli compile --fqbn arduino:avr:uno` (plan.md §10.4): the 2015 binary in
+   the Simbuino4Web hex folder drives none of this console's panel lines, so it
+   rendered an empty screen on device and in Simbuino alike; the rebuild shows its
+   title and plays. Sample set = corpus, plan.md §7.
 4. Exit a game with the **Menu** button (NextUI handles the exit; the core adds
    nothing, plan.md §3 turn #18).
 
@@ -123,8 +124,17 @@ minarch shows these under **Emulator → Options** (persisted in
 | `gbuc_rng_seed` | fixed / random / per-game | fixed |
 | `gbuc_logging` | enabled / disabled | disabled |
 
-No frameskip. No CPU % / turbo: those appear **only** if the M1 aarch64 perf spike
-measures tg5040 below 16 MHz of AVR emulation (plan.md §11 risk **R1**, turn #51).
+No frameskip, and no CPU % / turbo option in the shipped menu.
+
+**Measured on tg5040 (plan.md §10.2):** 5.26-5.97 M AVR cycles/s = **33-37 %** of the
+16 MHz the emulated ATmega328P runs at (braverats, `perf:` log lines, frames 120-240;
+host for comparison: 40-80 M). The device is therefore ~3x slower than real time,
+which is audible: the speaker buzzes, because the audio FIFO starves while the core
+burns its frame budget. That number authorises the turn #51 contingency
+(`gbuc_cpu_speed` 10/25/50/75/100 % + `gbuc_turbo` on L2, plan.md §6.10, risk **R1**);
+it is not implemented yet, so every game currently plays at ~1/3 speed. The core's
+own panel/audio state is unaffected by the option menu: read the `perf:` line in
+`.userdata/tg5040/logs/GBUC.txt` for the live number.
 
 ## Source layout
 

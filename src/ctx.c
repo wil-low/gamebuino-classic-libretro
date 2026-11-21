@@ -10,8 +10,13 @@
  *
  * Ported C# semantics as-is (plan.md §6.1, handoff §2/§7.3):
  *   - the flat RAM array (AtmelContext.R = mapped R0..R31, then the 224 I/O
- *     registers, then 2 KB SRAM): ctx.h's io[]/regfile[] union keeps the same
- *     sharing, so IN, LDS and a direct R[] write all hit one byte;
+ *     registers, then 2 KB SRAM). ctx.c keeps that *partitioning* - gbuc_mem_read/
+ *     write send data 0x00..0x1F to regfile[], 0x20..0xFF to io[] (through the bus
+ *     hooks) and 0x100+ to sram[] - but in two arrays, not one: upstream's R[] puts
+ *     the register file at indices 0..31 and the I/O window at 32..255, so r28
+ *     (index 28) and PORTC (I/O 0x08, index 40) are different slots, and a union of
+ *     regfile over io[0..31] would collide them. Measured symptom in src/ctx.h;
+ *     gate in tests/cpu_test.c.
  *   - write-through before the device event fires (AtmelRegisters.WriteRegister
  *     stores, then raises OnRegisterChanged) and a read event's value replacing
  *     the value the reader sees (ObservableRegister's RegisterReadHandler(ref));
@@ -210,6 +215,7 @@ void gbuc_ctx_reset(struct gbuc_ctx *ctx)
 	ctx->clock_prescale = 0u;
 	ctx->lockbits = 0u;
 	memset(ctx->io, 0, sizeof(ctx->io));
+	memset(ctx->regfile, 0, sizeof(ctx->regfile));   /* was shared with io[0..31] */
 	memset(ctx->sram, 0, sizeof(ctx->sram));
 	memset(ctx->spm_page, 0, sizeof(ctx->spm_page));
 	memset(ctx->eeprom, 0, sizeof(ctx->eeprom));

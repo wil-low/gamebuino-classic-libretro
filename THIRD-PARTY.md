@@ -115,8 +115,9 @@ M1-b translation notes (the engine modules above, recorded in the same commit as
 * M1-c, `src/lcd.c` (from `LcdDevice.cs` + `SPI.cs`): taken upstream — the 84x48 panel, the
   PC0/PC1/PC2 (RST/CE/DC) control lines, the command decode order (Function Set first,
   then the H==0 page/column commands), the horizontal auto-increment rule (`x` wraps at 84
-  and advances the page, page wraps at 6), the RST-edge reset rule and the "CE high ->
-  ignore the MOSI byte" gate. plan.md §6.4's additions (ours, re-derived from the PCD8544
+  and advances the page, page wraps at 6) and the RST-edge reset rule. What is NOT taken is
+  upstream's "CE high -> ignore the MOSI byte" gate (divergence D8): CE is a record here.
+  plan.md §6.4's additions (ours, re-derived from the PCD8544
   command table + the library's constants, no code taken): the 84x6 page RAM, the four
   display-control modes, the extended instruction set, the `Display::update()` frame
   signature (a trailing `SETYADDR` after >= 5 pages) and the 0RGB1555 composition.
@@ -195,6 +196,18 @@ One title from the turn #14 corpus is **out** (2026-11-21, user decision): it is
 app, so it is no gate subject and no sample ROM. The D1 finding below was first traced on that
 title; `braverats.ino.hex` and `sndfx.ino.hex` carry the same evidence in the gates.
 
+`a2k.hex` was **rebuilt** on 2026-11-21 (plan.md §10.4 substitution), same route as
+`braverats.ino.hex`: `arduino-cli 1.4.1 compile --fqbn arduino:avr:uno
+--libraries "$HOME/Arduino/libraries"` on `/home/willow/Arduino/A2K/A2K.ino` (the 2015 source
+tree, Atmel Studio project of the same code). The shipped file is the build output
+(11266 bytes, crc32 0x347FDE1A); the 2015 binary that came from the Simbuino4Web corpus is kept
+next to it as `hex/a2k.hex.legacy-2015-pre-r2`. Reason: the legacy binary drives no panel control
+line the console has — `tests/probe_lcdpins` shows `PORTC = 0x18` held for the whole transfer
+window (PC0 RST low => panel in reset, PC2 D/C low => every byte a command) with only PD0
+toggling, so it paints nothing here and nothing in Simbuino4Web either (same two lines, §5 row
+"LcdDevice pin wiring"), while the rebuild paints on the plan.md §2 pins (host: lit=686, 9
+`Display::update()` frames; confirmed on tg5040 by the user).
+
 These are Gamebuino Classic games by their respective authors, distributed for the Simbuino
 web emulator. They are sample ROMs only — the `.pakz` ships them under
 `Roms/Gamebuino Classic (GBUC)/` as playable samples, and they are never linked into the core.
@@ -208,6 +221,8 @@ web emulator. They are sample ROMs only — the `.pakz` ships them under
 | `reference/ATMega328p_data_sheet.pdf`, `Atmel_8-bit-AVR_*.pdf` | `vendor/simbuino/reference/` | MIT (in Simbuino repo) | CPU/peripheral semantics |
 | `reference/SDCardStandardv1.9.pdf` | `vendor/simbuino/reference/` | MIT (in Simbuino repo) | SD audit background (§6.7) |
 | `/home/willow/Arduino/Gamebuino-Classic/` (library 0.5.2) | local | MIT | frame pacing, PCD8544 constants, dithered gray, Timer2 audio facts (§6.4, §6.5) |
+| `/home/willow/Arduino/libraries/Gamebuino/` (the pre-R2 library, Aurélien Rodot 2014) | local | **LGPL-3.0** | NOT USED as a source. Facts only: `settings.c` SCR_RST=A0/SCR_CS=A1/SCR_DC=A2 + SCR_CLK 13/SCR_DIN 11, `Display.cpp` begin()/command()/data() line order (the D8 evidence), and the build recipe of the rebuilt `a2k` corpus title (§4) |
+| Simbuino `LcdDevice.cs` / Simbuino4Web `Lcd.js` pin wiring | `vendor/simbuino/`, `/home/willow/Arduino/Simbuino4Web-patched/` | MIT | Fact: the panel lines are hardcoded `const` bits `RESET_BIT 0`, `SCE_BIT 1`, `DC_BIT 2` on `AtmelContext.C` in both, with **no fallback for any other mapping** (the only `PORTD` use is the backlight, `& 0x20`). That is why one control-line map exists in `src/lcd.c` and why no pin-map core option is shipped |
 | simavr (buserror/simavr) | `/home/willow/Downloads/simavr/simavr-master` | **GPLv2+/GPLv3** | NOT USED as a source. Cross-check of pin map / ioport pull-up quirk only (§6.3, risk R5) |
 | gbsim (33d/gbsim) | local clone | **GPLv3** | NOT USED as a source. Cross-check of PCD8544 command model + keydefs only (§6.4, §2) |
 
@@ -230,6 +245,7 @@ upstream; each has a gate line that pins it. Frame hashes move with these fixes
 | D4 | LD/ST cycle count | `AtmelProcessor.cs` returns 1/2/3 per pointer variant, with its own comment `todo: timings need to be fixed` | 2 cycles for every LD/ST form | ATmega328P datasheet instruction summary; timing is auditable by cycle counts, so the datasheet number is the one the gates can check |
 | D5 | Pin-change interrupts | Not modelled upstream at all | `PCINT0..2` rows (flag `EIFR.PCIFn`, enable `EIMSK.PCIEn`, vectors 0x04/0x06/0x08) | plan.md §2 R5 (the button-crosstalk rule) is only testable with the pin-change path present; `tests/board_test` stage 2 exercises it |
 | D6 | Timer0 overflow enable semantics | `CheckInterrupts` gates the timer sources on the model-internal flag (`Timer0OutputCompareFlag`) and `TIMSK0`, using the 2560 flag/enable pairing (`SPCR` for the SPI flag/enable, `UCSR0B` bit 0 for the USART enables) | Datasheet pairing: SPI flag `SPSR.SPIF`/enable `SPCR.SPIE`; USART RX `UCSR0A.RXCU`/`UCSR0B.RXCIE`, UDRE `UCSR0A.UDRE`/`UCSR0B.UDRIE`; ADC `ADCSRA.ADIF`/`ADCSRA.ADIE` | The upstream pairing arms USART/SPI interrupts on the wrong enable bits (`UCSR0B` bit 0 is RXEN, not an interrupt enable), which the games' own init writes expose |
+| D8 | CE gates the MOSI byte | `LcdDevice.cs:238` / `Lcd.js:115`: `if (SCE_PORT.WriteRegister.Value & (1 << SCE_BIT)) return;` — every byte arriving while the line is high is dropped. Correct for a bare PCD8544 module on a breadboard | CE is a record, not a gate: the byte is taken whatever CE says, and counted in `bytes_ce_high` so the census still shows the shape | The console's Nokia 5110 module ties SCE low, and both Gamebuino libraries pulse the MCU's CS pin around every transfer (`Display::command()/data()`: `digitalWrite(cs, LOW); SPI.transfer(); digitalWrite(cs, HIGH)`), so a CS-ignoring transfer begins with the line high. Census with `tests/probe_lcdpins` (60 frames/title): the rendering titles assert CE low around every transfer (gate would drop nothing); the 2015 `a2k` binary asserts CE low exactly once and delivers 522 bytes/frame with CE high — the upstream gate blanks it in Simbuino4Web exactly as it did here. Pinned by `tests/lcd_test` stage 1 (panel state) + stage 3 (SPI path) |
 
 Reference facts (pin map, PCD8544 commands, key definitions) that upstream shares with the
 GPL cross-checks are re-derived from the datasheets and the MIT Gamebuino library, as §5
