@@ -65,9 +65,9 @@ void gbuc_sreg_flags(struct gbuc_ctx *ctx, uint8_t mask, int on)
  * 12-bit mask is the RAMEND 0x8FF window the datasheet's SP limits describe. */
 void gbuc_sp_set(struct gbuc_ctx *ctx, uint32_t value)
 {
-	ctx->sp = value & 0xFFFu;
+	ctx->sp = value & GBUC_SP_MASK;
 	ctx->io[GBUC_SPL] = (uint8_t)(ctx->sp & 0xFFu);
-	ctx->io[GBUC_SPH] = (uint8_t)((ctx->sp >> 8) & 0x0Fu);
+	ctx->io[GBUC_SPH] = (uint8_t)((ctx->sp >> 8) & GBUC_SPH_MASK);
 }
 
 /* I/O read. The bus hook wins over the stored byte, as ObservableRegister's read
@@ -87,7 +87,7 @@ uint8_t gbuc_io_read(struct gbuc_ctx *ctx, uint8_t addr)
 		return (uint8_t)(ctx->sp & 0xFFu);
 	}
 	if (addr == GBUC_SPH) {
-		return (uint8_t)((ctx->sp >> 8) & 0x0Fu);
+		return (uint8_t)((ctx->sp >> 8) & GBUC_SPH_MASK);
 	}
 	if (addr == GBUC_SREG_ADDR) {
 		return ctx->sreg;
@@ -120,8 +120,8 @@ void gbuc_io_write(struct gbuc_ctx *ctx, uint8_t addr, uint8_t value)
 		oldv = (uint8_t)(ctx->sp & 0xFFu);
 		gbuc_sp_set(ctx, (ctx->sp & 0x0F00u) | value);
 	} else if (addr == GBUC_SPH) {
-		oldv = (uint8_t)((ctx->sp >> 8) & 0x0Fu);
-		gbuc_sp_set(ctx, (ctx->sp & 0x00FFu) | ((uint32_t)(value & 0x0Fu) << 8));
+		oldv = (uint8_t)((ctx->sp >> 8) & GBUC_SPH_MASK);
+		gbuc_sp_set(ctx, (ctx->sp & 0x00FFu) | ((uint32_t)(value & GBUC_SPH_MASK) << 8));
 	} else if (addr == GBUC_SREG_ADDR) {
 		oldv = ctx->sreg;
 		gbuc_sreg_set(ctx, value);

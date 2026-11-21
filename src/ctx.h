@@ -31,6 +31,27 @@
 #define GBUC_FLASH_WORDS   16384u
 #define GBUC_FLASH_BYTES   32768u
 #define GBUC_SRAM_SIZE     2048u
+
+/* SP width - the modelled choice.
+ *
+ * Default (datasheet shape): the ATmega328P implements an 11-bit SP for its 2 KB
+ * SRAM (SPL = SP7:SP0 at data 0x5D, SPH = SP10:SP8 at data 0x5E; the user notes for
+ * 328P that bits above SP10/SP11 have no flip-flops, read as 0 and ignore writes).
+ * So gbuc_sp_set masks the pair to GBUC_SP_MASK and SPH keeps GBUC_SPH_MASK bits.
+ *
+ * GBUC_SP_16BIT: model SP as the full 16-bit register pair, which is what the golden
+ * engine does (Index_files/MemoryMappedRegister.js: SP = R[SPL] | (R[SPH] << 8), and
+ * push/pop/ret update it with & 0xffff). The difference shows when a program's own
+ * arithmetic drives SP past RAMEND: the masked model truncates at the SPL/SPH write,
+ * the 16-bit model keeps the value and the out-of-SRAM address then goes through the
+ * 2 KB SRAM wrap in gbuc_mem_read/write. Measured against the corpus, progress.txt. */
+#ifdef GBUC_SP_16BIT
+#define GBUC_SP_MASK  0xFFFFu
+#define GBUC_SPH_MASK 0xFFu
+#else
+#define GBUC_SP_MASK  0xFFFu
+#define GBUC_SPH_MASK 0x0Fu
+#endif
 /* IN/OUT/SBI/CBI/SBIC/SBIS carry the 5-bit I/O address; ctx->io[] is indexed
  * by DATA address, so every I/O access adds 0x20 (plan.md §6.2 OD-14, iom328p
  * _SFR_IO8(x) == _SFR_MEM8(x + 0x20)). */

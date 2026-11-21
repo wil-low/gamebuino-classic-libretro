@@ -743,14 +743,14 @@ static void gbuc_pair_set(struct gbuc_ctx *ctx, uint8_t lo, int v)
  * .word 0x003A (T15, plan.md §10.1 hash note: frame hashes move with engine fixes). */
 static void gbuc_push8(struct gbuc_ctx *ctx, uint8_t v)
 {
-	uint32_t sp = (ctx->sp - 1u) & 0xFFFu;
+	uint32_t sp = (ctx->sp - 1u) & GBUC_SP_MASK;
 	gbuc_mem_write(ctx, (uint16_t)sp, v);
 	gbuc_sp_set(ctx, sp);
 }
 static uint8_t gbuc_pop8(struct gbuc_ctx *ctx)
 {
-	uint8_t v = gbuc_mem_read(ctx, (uint16_t)(ctx->sp & 0xFFFu));
-	gbuc_sp_set(ctx, (ctx->sp + 1u) & 0xFFFu);
+	uint8_t v = gbuc_mem_read(ctx, (uint16_t)(ctx->sp & GBUC_SP_MASK));
+	gbuc_sp_set(ctx, (ctx->sp + 1u) & GBUC_SP_MASK);
 	return v;
 }
 
@@ -1272,10 +1272,10 @@ mul_done:
 	case GBUC_OP_RET:
 	case GBUC_OP_RETI:
 		{
-			uint8_t lo = gbuc_mem_read(ctx, (uint16_t)(ctx->sp & 0xFFFu));
-			uint8_t hi = gbuc_mem_read(ctx, (uint16_t)((ctx->sp + 1u) & 0xFFFu));
+			uint8_t lo = gbuc_mem_read(ctx, (uint16_t)(ctx->sp & GBUC_SP_MASK));
+			uint8_t hi = gbuc_mem_read(ctx, (uint16_t)((ctx->sp + 1u) & GBUC_SP_MASK));
 
-			gbuc_sp_set(ctx, (ctx->sp + 2u) & 0xFFFu);
+			gbuc_sp_set(ctx, (ctx->sp + 2u) & GBUC_SP_MASK);
 			ctx->pc = (uint32_t)(((unsigned)lo | ((unsigned)hi << 8)) %
 			                     GBUC_FLASH_WORDS);
 		}
@@ -1582,10 +1582,10 @@ int gbuc_cpu_check_interrupts(struct gbuc_ctx *ctx)
 		 * CALL/RCALL/ICALL pushes and the RET/RETI reads above agree with, see the
 		 * stack-layout note. 12-bit SP wrap, SP decrements before each write
 		 * (upstream's SP.Value-- array wrap). */
-		sp = (ctx->sp - 1u) & 0xFFFu;
+		sp = (ctx->sp - 1u) & GBUC_SP_MASK;
 		gbuc_mem_write(ctx, (uint16_t)sp, (uint8_t)(pcw >> 8));
 		gbuc_sp_set(ctx, sp);
-		sp = (sp - 1u) & 0xFFFu;
+		sp = (sp - 1u) & GBUC_SP_MASK;
 		gbuc_mem_write(ctx, (uint16_t)sp, (uint8_t)(pcw & 0xFFu));
 		gbuc_sp_set(ctx, sp);
 

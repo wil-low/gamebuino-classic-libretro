@@ -103,11 +103,11 @@ static void sp_write(void *user, struct gbuc_ctx *ctx, unsigned addr,
 	 * reads whatever the program keeps there. */
 	if (sp_watch_frame == frame_now && sp_logs < SP_LOG_MAX) {
 		sp_logs++;
-		printf("   sp-write f=%u PC=0x%04X %s: SPL=%02X SPH=%02X -> SP=0x%03X"
+		printf("   sp-write f=%u PC=0x%04X %s: SPL=%02X SPH=%02X -> SP=0x%04X"
 		       "  X=%04X Y=%04X Z=%04X\n",
 		       frame_now, (unsigned)(ctx->pc % GBUC_FLASH_WORDS),
 		       addr == GBUC_SPL ? "SPL" : "SPH", ctx->io[GBUC_SPL], ctx->io[GBUC_SPH],
-		       (unsigned)(ctx->sp & 0xFFFu), GBUC_X(ctx), GBUC_Y(ctx), GBUC_Z(ctx));
+		       (unsigned)ctx->sp, GBUC_X(ctx), GBUC_Y(ctx), GBUC_Z(ctx));
 		if (sp_logs == SP_LOG_MAX)
 			printf("   (sp-write log capped at %u entries)\n", SP_LOG_MAX);
 	}
@@ -161,7 +161,7 @@ static void dump_stack(const struct gbuc_ctx *ctx, const char *why)
 	unsigned k;
 
 	printf("== %s ==\n", why);
-	printf("PC=0x%04X(word) SP=0x%03X SREG=%02X cycles=%llu illegal=%d halted=%d\n",
+	printf("PC=0x%04X(word) SP=0x%04X SREG=%02X cycles=%llu illegal=%d halted=%d\n",
 	       (unsigned)(ctx->pc % GBUC_FLASH_WORDS), sp, ctx->sreg,
 	       (unsigned long long)ctx->cycles, ctx->illegal_count, ctx->halted);
 	printf("X=%04X Y=%04X Z=%04X  r18..r27=%02X %02X %02X %02X %02X %02X %02X %02X %02X %02X\n",
@@ -194,7 +194,7 @@ static void dump_tail(unsigned from, unsigned to)
 		unsigned idx = (ring_i - (to - i) + RING * 2u) % RING;
 		const struct slot *s = &ring[idx];
 
-		printf("   %04X %04X  SP=%03X  %s%s\n", s->pc, s->op, s->sp,
+		printf("   %04X %04X  SP=%04X  %s%s\n", s->pc, s->op, s->sp,
 		       gbuc_cpu_table_mnemonic(s->op), s->irq ? "  <- interrupt taken" : "");
 	}
 }
@@ -289,9 +289,9 @@ int main(int argc, char **argv)
 			ring_push(&b.ctx, 0);
 			if (n_pc_watch && pc_watched(before) && pc_watch_prints < 300u) {
 				pc_watch_prints++;
-				printf("   watch f=%u PC=0x%04X %04X %-8s SP=%03X X=%04X Y=%04X Z=%04X\n",
+				printf("   watch f=%u PC=0x%04X %04X %-8s SP=%04X X=%04X Y=%04X Z=%04X\n",
 				       f, before, op, gbuc_cpu_table_mnemonic(op),
-				       (unsigned)(b.ctx.sp & 0xFFFu), GBUC_X(&b.ctx), GBUC_Y(&b.ctx),
+				       (unsigned)b.ctx.sp, GBUC_X(&b.ctx), GBUC_Y(&b.ctx),
 				       GBUC_Z(&b.ctx));
 			}
 			used = gbuc_cpu_step(&b.ctx);
@@ -316,9 +316,9 @@ int main(int argc, char **argv)
 					if (events == 1u) {
 						event_frame = f;
 						event_pc = after;
-						printf("\n!! frame %u: PC 0x%04X -> 0x%04X by opcode %04X (%s), SP=%03X\n",
+						printf("\n!! frame %u: PC 0x%04X -> 0x%04X by opcode %04X (%s), SP=%04X\n",
 						       f, before, after, op, gbuc_cpu_table_mnemonic(op),
-						       (unsigned)(b.ctx.sp & 0xFFFu));
+						       (unsigned)b.ctx.sp);
 						dump_tail(ring_n > TAIL ? ring_n - TAIL : 0u, ring_n);
 						dump_stack(&b.ctx, "machine state at the first reset-area landing");
 					}
@@ -331,24 +331,24 @@ int main(int argc, char **argv)
 			if (y_watch && GBUC_Y(&b.ctx) > 0x8FFu && y_bad_events < 12u) {
 				y_bad_events++;
 				printf("!! frame %u: Y (frame pointer) = 0x%04X (was 0x%04X) after PC=0x%04X "
-				       "%04X %s: SP=0x%03X X=%04X Z=%04X\n", f, GBUC_Y(&b.ctx), y_before,
-				       before, op, gbuc_cpu_table_mnemonic(op), (unsigned)(b.ctx.sp & 0xFFFu),
+				       "%04X %s: SP=0x%04X X=%04X Z=%04X\n", f, GBUC_Y(&b.ctx), y_before,
+				       before, op, gbuc_cpu_table_mnemonic(op), (unsigned)b.ctx.sp,
 				       GBUC_X(&b.ctx), GBUC_Z(&b.ctx));
 				if (y_bad_events == 12u)
 					printf("   (Y-out-of-SRAM log capped at 12 entries)\n");
 			}
-			if ((b.ctx.sp & 0xFFFu) < sp_min) sp_min = (unsigned)(b.ctx.sp & 0xFFFu);
-			if ((b.ctx.sp & 0xFFFu) > sp_max) sp_max = (unsigned)(b.ctx.sp & 0xFFFu);
-			if ((b.ctx.sp & 0xFFFu) < fsp_min) fsp_min = (unsigned)(b.ctx.sp & 0xFFFu);
-			if ((b.ctx.sp & 0xFFFu) > fsp_max) fsp_max = (unsigned)(b.ctx.sp & 0xFFFu);
+			if ((b.ctx.sp & 0xFFFu) < sp_min) sp_min = (unsigned)b.ctx.sp;
+			if ((b.ctx.sp & 0xFFFu) > sp_max) sp_max = (unsigned)b.ctx.sp;
+			if ((b.ctx.sp & 0xFFFu) < fsp_min) fsp_min = (unsigned)b.ctx.sp;
+			if ((b.ctx.sp & 0xFFFu) > fsp_max) fsp_max = (unsigned)b.ctx.sp;
 			if ((b.ctx.sp & 0xFFFu) > 0x8FFu && sp_out_events < 12u) {
 				sp_out_events++;
 				if (sp_out_events == 1u) {
 					sp_out_frame = f;
 					sp_watch_frame = f;   /* the hook now logs this frame's SP moves */
 					printf("\n!! frame %u: SP left SRAM at PC=0x%04X opcode %04X (%s): "
-					       "SP=0x%03X (RAMEND=0x8FF)\n", f, before, op,
-					       gbuc_cpu_table_mnemonic(op), (unsigned)(b.ctx.sp & 0xFFFu));
+					       "SP=0x%04X (RAMEND=0x8FF)\n", f, before, op,
+					       gbuc_cpu_table_mnemonic(op), (unsigned)b.ctx.sp);
 					dump_tail(ring_n > TAIL ? ring_n - TAIL : 0u, ring_n);
 					dump_stack(&b.ctx, "machine state when SP first left SRAM");
 				}
@@ -360,7 +360,7 @@ int main(int argc, char **argv)
 			printf("   frame %3u: IRQ=%3u", f, irq_frame);
 			for (i = 0u; i < 40u; i++)
 				if (vec[i]) printf(" w%u=%u", i, vec[i]);
-			printf("  SP=%03X..%03X  sent=%llu\n", fsp_min, fsp_max,
+			printf("  SP=%04X..%03X  sent=%llu\n", fsp_min, fsp_max,
 			       (unsigned long long)b.lcd.bytes_data);
 		}
 	}

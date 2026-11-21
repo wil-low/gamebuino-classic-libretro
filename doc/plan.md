@@ -77,6 +77,17 @@ repo, cross-checked against Simbuino `Buttons.cs`/`LcdDevice.cs`/`SdDevice.cs` a
 Note: the legacy wiki says "arrows + A B C" with no Start/Select — the core exposes **no**
 Start/Select to libretro.
 
+**One control-line map, measured 2026-11-21.** The panel's RST/CE/DC lines are PC0/PC1/PC2 in
+every source we can check: the R2 schematics (above), *both* Gamebuino libraries' `settings.c`
+(`/home/willow/Arduino/libraries/Gamebuino/`, pre-R2, LGPL, and `Gamebuino-Classic/` 0.5.2:
+`SCR_RST A0`, `SCR_CS A1`, `SCR_DC A2`), and Simbuino's own model (`LcdDevice.cs` / `Lcd.js`
+hardcode `RESET_BIT 0`, `SCE_BIT 1`, `DC_BIT 2` on port C with **no fallback** for any other
+wiring; its only `PORTD` use is the backlight `& 0x20`). So the core models one map and ships no
+pin-map core option (§6.10). A binary that drives none of these lines is a **build** problem, not
+a core-option problem: the 2015 `a2k` binary holds `PORTC = 0x18` for the whole transfer window
+(PC0 low => panel in reset; PC2 low => every MOSI byte a command) and paints nothing in our core
+*and* in Simbuino4Web; the arduino-cli rebuild of the same source paints on these pins (§10.4).
+
 ---
 
 ## 3. Interview decisions this plan implements
@@ -441,6 +452,11 @@ in-game **Emulator → Options** menu. Persisted by minarch in
 | `gbuc_rng_seed` | fixed / random / per-game deterministic | fixed 1 |
 | `gbuc_logging` | enabled / disabled | disabled |
 
+Not shipped, with the evidence recorded (§2): an **LCD pin map** option — considered on
+2026-11-21 for the a2k title, measured against the schematics, both Gamebuino libraries and
+Simbuino's model, and rejected: there is only one panel wiring, and the title's fix is its own
+rebuild (§10.4). The `gbuc_lcd_pinmap` code and its tests were removed the same day.
+
 Explicitly **not** shipped (turns #38, #51): frameskip, and CPU % / turbo **unless** the
 M1 aarch64 perf spike shows tg5040 cannot sustain 16 MHz — turn #51 authorises adding
 `gbuc_cpu_speed` (10/25/50/75/100 %) and `gbuc_turbo` (bound to L2) in that case only.
@@ -651,6 +667,14 @@ EEPROM value survives reboot, log file readable, no brightness/volume side effec
 Corpus: `blocks.hex`, `a2k.hex`, `braverats.ino.hex`, `moumou.ino.hex`,
 `sndfx.ino.hex` (turn #14, copied from
 `/home/willow/Arduino/Simbuino4Web-patched/hex`).
+
+**Substitution (2026-11-21):** `a2k.hex` is the arduino-cli rebuild of
+`/home/willow/Arduino/A2K/A2K.ino` (`arduino-cli 1.4.1 compile --fqbn arduino:avr:uno
+--libraries "$HOME/Arduino/libraries"`, same route as `braverats.ino.hex`), installed over the
+2015 binary in that hex folder (kept as `a2k.hex.legacy-2015-pre-r2`). It is not a pin-map
+question (§2): the legacy binary drives no panel line of this console, so it renders in no
+emulator, ours or Simbuino's. Rebuilt it paints: host lit=686 over 9 `Display::update()` frames,
+confirmed on tg5040 (title + play, no freeze).
 SD audit method: instrument the PB2 (SD CS) line in the core; log any active-CS
 event during a 120 s scripted run per game; anything that touches SD is
 substituted (turn #31) and recorded in the README compatibility table.
