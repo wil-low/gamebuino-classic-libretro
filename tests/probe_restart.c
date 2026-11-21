@@ -1,0 +1,389 @@
+/* GBUC — dev probe: who sent the guest back to the reset vector? (host only,
+ * not a gate, not shipped)
+ *
+ * MIT — Gamebuino Classic (GBUC) libretro core contributors, 2026.
+ *
+ * Why: on tg5040 blocks.hex shows its title, and pressing A makes it blink and
+ * return to the title (doc/device-logs/GBUC-blocks.txt, 2026-11-21). The log's
+ * signature is the boot sequence running a second time: frames 28-30 have BTN A
+ * pressed (PIND bit 4), frame 31 logs "lcd: RST low -> reset" with vop=0 and 0
+ * lit pixels, frame 32 logs "RST high -> out of reset" + "Set VOP = 60" — that is
+ * Display::begin(), i.e. setup() running again. So the program reached PC 0.
+ *
+ * Same family as the stage-8 halts (blocks/a2k/moumou at PC=0x3FFE, opcode
+ * 0xFFFF): in both cases the CPU leaves code through a *computed* address. A
+ * popped word 0x0000 restarts the program, a popped 0xFFFF halts it. This probe
+ * names the transition and the SP around it: it steps instruction by instruction,
+ * reports every landing in the reset/vector area with the instruction that caused
+ * it, and logs every guest write to SPL/SPH (data 0x5D/0x5E) — the only way a
+ * program moves its own stack pointer, which is how GCC's big-argument
+ * trampolines and __builtin_alloca allocate at run time.
+ *
+ * Usage: tests/probe_restart <game.hex> [frames] [frame=pressbits...]
+ *   pressbits = joypad bit id (B=0 A=8 UP=4 DOWN=5 LEFT=6 RIGHT=7 X=9, §6.9);
+ *   "30=8" presses A from frame 30, "42=0" releases it. With no masks, the
+ *   default script presses A at frame 30 (the reported case).
+ */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "../src/board.h"
+#include "../src/bus.h"
+#include "../src/cpu.h"
+#include "../src/ctx.h"
+#include "../src/diag.h"
+#include "../src/ihex.h"
+#include "../src/input.h"
+#include "../src/lcd.h"
+#include "../src/timer.h"
+
+#define RING 8000
+#define TAIL 70
+#define VECTOR_WORDS 0x33u   /* word 0 (reset) + the 26 avr-libc __vector_N slots */
+#define SP_LOG_MAX 60u
+
+struct slot {
+	uint16_t pc;   /* word address of the instruction about to execute */
+	uint16_t op;   /* that flash word */
+	uint16_t sp;   /* SP before the instruction */
+	int irq;       /* step() returned 0: an interrupt was taken */
+};
+
+static struct slot ring[RING];
+static unsigned ring_n, ring_i;
+
+static unsigned frame_now;
+static unsigned sp_logs;
+static unsigned sp_watch_frame = 0xFFFFFFFFu;
+static unsigned sp_min_seen = 0xFFFu;
+
+/* Optional PC watch list: print every execution of these word addresses with the
+ * registers that drive the stack (X = the size a trampoline allocates, Z = its
+ * target / the size it frees). */
+#define PC_WATCH_MAX 8u
+static uint16_t pc_watch[PC_WATCH_MAX];
+static unsigned n_pc_watch, pc_watch_prints;
+
+static int pc_watched(uint16_t word)
+{
+	unsigned i;
+
+	for (i = 0u; i < n_pc_watch; i++)
+		if (pc_watch[i] == word)
+			return 1;
+	return 0;
+}
+
+static void ring_push(const struct gbuc_ctx *ctx, int irq)
+{
+	ring[ring_i].pc = (uint16_t)(ctx->pc % GBUC_FLASH_WORDS);
+	ring[ring_i].op = ctx->flash[ctx->pc % GBUC_FLASH_WORDS];
+	ring[ring_i].sp = (uint16_t)(ctx->sp & 0xFFFu);
+	ring[ring_i].irq = irq;
+	ring_i = (ring_i + 1u) % RING;
+	if (ring_n < RING)
+		ring_n++;
+}
+
+/* Guest SPL/SPH writes: the only self-inflicted moves of the stack pointer.
+ * Counters + the first SP_LOG_MAX of them, printed with the PC and the X/Y/Z
+ * registers, because the GCC alloca/trampoline pattern sizes the allocation from
+ * a register pair. */
+static void sp_write(void *user, struct gbuc_ctx *ctx, unsigned addr,
+	uint8_t oldv, uint8_t newv)
+{
+	(void)user; (void)oldv; (void)newv;
+
+	if (ctx->sp < sp_min_seen)
+		sp_min_seen = (uint32_t)ctx->sp;
+	/* Log every self-inflicted SP move in the frame where the stack left RAM.
+	 * RAMEND = 0x8FF, so SP > 0x8FF means the machine popped past the bottom of
+	 * its own stack: from there on every push writes SRAM[0x100..] and every pop
+	 * reads whatever the program keeps there. */
+	if (sp_watch_frame == frame_now && sp_logs < SP_LOG_MAX) {
+		sp_logs++;
+		printf("   sp-write f=%u PC=0x%04X %s: SPL=%02X SPH=%02X -> SP=0x%03X"
+		       "  X=%04X Y=%04X Z=%04X\n",
+		       frame_now, (unsigned)(ctx->pc % GBUC_FLASH_WORDS),
+		       addr == GBUC_SPL ? "SPL" : "SPH", ctx->io[GBUC_SPL], ctx->io[GBUC_SPH],
+		       (unsigned)(ctx->sp & 0xFFFu), GBUC_X(ctx), GBUC_Y(ctx), GBUC_Z(ctx));
+		if (sp_logs == SP_LOG_MAX)
+			printf("   (sp-write log capped at %u entries)\n", SP_LOG_MAX);
+	}
+}
+
+static uint8_t *read_file(const char *path, size_t *len_out)
+{
+	FILE *f = fopen(path, "rb");
+	long len;
+	uint8_t *buf;
+
+	if (!f) return NULL;
+	fseek(f, 0, SEEK_END);
+	len = ftell(f);
+	fseek(f, 0, SEEK_SET);
+	buf = malloc((size_t)len + 1u);
+	if (!buf) { fclose(f); return NULL; }
+	*len_out = fread(buf, 1, (size_t)len, f);
+	buf[*len_out] = '\0';
+	fclose(f);
+	return buf;
+}
+
+struct press { unsigned frame; uint32_t bits; };
+static struct press presses[32];
+static unsigned n_presses;
+
+static void add_press(unsigned frame, uint32_t bits)
+{
+	if (n_presses < 32u) {
+		presses[n_presses].frame = frame;
+		presses[n_presses].bits = bits;
+		n_presses++;
+	}
+}
+
+static uint32_t pad_at(unsigned frame)
+{
+	uint32_t bits = 0u;
+	unsigned i;
+
+	for (i = 0u; i < n_presses; i++)
+		if (frame >= presses[i].frame)
+			bits = presses[i].bits;
+	return bits;
+}
+
+static void dump_stack(const struct gbuc_ctx *ctx, const char *why)
+{
+	uint16_t sp = (uint16_t)(ctx->sp & 0xFFFu);
+	unsigned k;
+
+	printf("== %s ==\n", why);
+	printf("PC=0x%04X(word) SP=0x%03X SREG=%02X cycles=%llu illegal=%d halted=%d\n",
+	       (unsigned)(ctx->pc % GBUC_FLASH_WORDS), sp, ctx->sreg,
+	       (unsigned long long)ctx->cycles, ctx->illegal_count, ctx->halted);
+	printf("X=%04X Y=%04X Z=%04X  r18..r27=%02X %02X %02X %02X %02X %02X %02X %02X %02X %02X\n",
+	       GBUC_X(ctx), GBUC_Y(ctx), GBUC_Z(ctx),
+	       GBUC_R(ctx, 18), GBUC_R(ctx, 19), GBUC_R(ctx, 20), GBUC_R(ctx, 21), GBUC_R(ctx, 22),
+	       GBUC_R(ctx, 23), GBUC_R(ctx, 24), GBUC_R(ctx, 25), GBUC_R(ctx, 26), GBUC_R(ctx, 27));
+	printf("words at/below SP (little-endian, the first is what RET pops):\n   ");
+	for (k = 0u; k < 20u; k++) {
+		uint16_t a = (uint16_t)((sp + k) & 0xFFFu);
+		uint8_t lo, hi;
+
+		if (a < GBUC_SRAM_BASE) {
+			printf(" ----");   /* the 12-bit wrap: not SRAM at all */
+			continue;
+		}
+		lo = ctx->sram[a - GBUC_SRAM_BASE];
+		hi = (a + 1u <= 0x8FFu) ? ctx->sram[a + 1u - GBUC_SRAM_BASE] : 0u;
+		printf(" %04X", (unsigned)(lo | (hi << 8)));
+		if ((k % 10u) == 9u) printf("\n   ");
+	}
+	printf("\n");
+}
+
+static void dump_tail(unsigned from, unsigned to)
+{
+	unsigned i;
+
+	printf("execution tail (PC word / opcode / SP before the step):\n");
+	for (i = from; i < to; i++) {
+		unsigned idx = (ring_i - (to - i) + RING * 2u) % RING;
+		const struct slot *s = &ring[idx];
+
+		printf("   %04X %04X  SP=%03X  %s%s\n", s->pc, s->op, s->sp,
+		       gbuc_cpu_table_mnemonic(s->op), s->irq ? "  <- interrupt taken" : "");
+	}
+}
+
+int main(int argc, char **argv)
+{
+	static struct gbuc_board b;
+	struct gbuc_keys keys;
+	uint8_t *text, *image;
+	size_t len = 0;
+	struct ihex_stats st;
+	unsigned frames = (argc > 2) ? (unsigned)atoi(argv[2]) : 400u;
+	unsigned f, i;
+	unsigned sp_min = 0xFFFu, sp_max = 0u;
+	unsigned events = 0u, event_frame = 0u;
+	uint16_t event_pc = 0u;
+	unsigned n_jmp = 0u, n_call = 0u, n_ret = 0u, n_reti = 0u, n_ijmp = 0u, n_icall = 0u;
+	unsigned sp_out_events = 0u, sp_out_frame = 0u;
+	unsigned y_bad_events = 0u;
+	int y_watch = 0;
+
+	if (argc < 2) { fprintf(stderr, "usage: probe_restart game.hex [frames] [frame=bits...]\n"); return 2; }
+	text = read_file(argv[1], &len);
+	if (!text) { fprintf(stderr, "cannot read %s\n", argv[1]); return 2; }
+	image = malloc(GBUC_FLASH_SIZE);
+	if (!image) { fprintf(stderr, "out of memory\n"); return 2; }
+	if (ihex_load((const char *)text, len, image, GBUC_FLASH_SIZE, &st) != 0) {
+		fprintf(stderr, "load failed: %s\n", st.error);
+		return 2;
+	}
+
+	for (i = 3u; i < (unsigned)argc; i++) {
+		char *eq = strchr(argv[i], '=');
+
+		if (!strncmp(argv[i], "--watchpc=", 10)) {
+			const char *p = argv[i] + 10;
+
+			while (*p && n_pc_watch < PC_WATCH_MAX) {
+				char *end;
+				unsigned long v = strtoul(p, &end, 0);
+
+				pc_watch[n_pc_watch++] = (uint16_t)v;
+				if (*end != ',') break;
+				p = end + 1;
+			}
+			continue;
+		}
+		if (!strncmp(argv[i], "--ywatch", 8)) { y_watch = 1; continue; }
+		if (!strncmp(argv[i], "--watchframe=", 13)) {
+			sp_watch_frame = (unsigned)atoi(argv[i] + 13);
+			printf("(logging every guest SPL/SPH write in frame %u)\n", sp_watch_frame);
+			continue;
+		}
+		unsigned frame, bits;
+
+		if (!eq) { fprintf(stderr, "bad mask %s (want frame=bits)\n", argv[i]); return 2; }
+		frame = (unsigned)atoi(argv[i]);
+		bits = (unsigned)strtoul(eq + 1, NULL, 0);
+		add_press(frame, bits);
+	}
+	if (n_presses == 0u) {   /* the reported case: title shown, then A */
+		add_press(30u, 1u << GBUC_PAD_A);
+		add_press(42u, 0u);
+	}
+
+	gbuc_board_init(&b);
+	gbuc_board_load_flash(&b, image, GBUC_FLASH_SIZE);
+	gbuc_bus_attach_write(&b.ctx, GBUC_SPL, sp_write, NULL);
+	gbuc_bus_attach_write(&b.ctx, GBUC_SPH, sp_write, NULL);
+	printf("loaded %s: %u records, %u bytes 0x%04X..0x%04X, crc=%08X\n", argv[1],
+	       st.data_records, st.bytes_written, st.min_addr, st.max_addr, (unsigned)st.crc32);
+	printf("(guest SPL/SPH writes are logged with their PC; the reset-vector landing is\n"
+	       " reported with the instruction that caused it)\n");
+
+	for (f = 0u; f < frames; f++) {
+		uint64_t budget = GBUC_CYCLES_PER_FRAME;
+		unsigned irq_frame = 0u, vec[40];
+		unsigned fsp_min = 0xFFFu, fsp_max = 0u;
+
+		frame_now = f;
+		memset(vec, 0, sizeof(vec));
+		gbuc_keys_update(&keys, pad_at(f), 0, 0);
+		gbuc_board_set_keys(&b, &keys);
+
+		while (budget > 0u && !b.ctx.halted) {
+			uint64_t used;
+			uint16_t before = (uint16_t)(b.ctx.pc % GBUC_FLASH_WORDS);
+			uint16_t op = b.ctx.flash[before];
+			uint16_t y_before = GBUC_Y(&b.ctx);
+			int irq;
+
+			ring_push(&b.ctx, 0);
+			if (n_pc_watch && pc_watched(before) && pc_watch_prints < 300u) {
+				pc_watch_prints++;
+				printf("   watch f=%u PC=0x%04X %04X %-8s SP=%03X X=%04X Y=%04X Z=%04X\n",
+				       f, before, op, gbuc_cpu_table_mnemonic(op),
+				       (unsigned)(b.ctx.sp & 0xFFFu), GBUC_X(&b.ctx), GBUC_Y(&b.ctx),
+				       GBUC_Z(&b.ctx));
+			}
+			used = gbuc_cpu_step(&b.ctx);
+			irq = (used == 0u) && !b.ctx.halted;
+			if (irq) {
+				irq_frame++;
+				if (b.ctx.pc < 40u) vec[b.ctx.pc]++;
+			}
+			if (op == 0x940Cu) n_jmp++;
+			else if (op == 0x940Eu) n_call++;
+			else if (op == 0x9500u) n_ret++;
+			else if (op == 0x9501u) n_reti++;
+			else if (op == 0x9401u) n_ijmp++;
+			else if (op == 0x9405u) n_icall++;
+			budget = (used >= budget) ? 0u : (budget - used);
+
+			{
+				uint16_t after = (uint16_t)(b.ctx.pc % GBUC_FLASH_WORDS);
+
+				if (after < VECTOR_WORDS && before >= VECTOR_WORDS && !irq) {
+					events++;
+					if (events == 1u) {
+						event_frame = f;
+						event_pc = after;
+						printf("\n!! frame %u: PC 0x%04X -> 0x%04X by opcode %04X (%s), SP=%03X\n",
+						       f, before, after, op, gbuc_cpu_table_mnemonic(op),
+						       (unsigned)(b.ctx.sp & 0xFFFu));
+						dump_tail(ring_n > TAIL ? ring_n - TAIL : 0u, ring_n);
+						dump_stack(&b.ctx, "machine state at the first reset-area landing");
+					}
+				}
+			}
+
+			/* The frame pointer (GCC AVR uses Y) must live in SRAM. A Y above
+			 * RAMEND means the frame pointer itself is garbage, and every
+			 * ldd/std/push-pair around it then reads/writes the wrong bytes. */
+			if (y_watch && GBUC_Y(&b.ctx) > 0x8FFu && y_bad_events < 12u) {
+				y_bad_events++;
+				printf("!! frame %u: Y (frame pointer) = 0x%04X (was 0x%04X) after PC=0x%04X "
+				       "%04X %s: SP=0x%03X X=%04X Z=%04X\n", f, GBUC_Y(&b.ctx), y_before,
+				       before, op, gbuc_cpu_table_mnemonic(op), (unsigned)(b.ctx.sp & 0xFFFu),
+				       GBUC_X(&b.ctx), GBUC_Z(&b.ctx));
+				if (y_bad_events == 12u)
+					printf("   (Y-out-of-SRAM log capped at 12 entries)\n");
+			}
+			if ((b.ctx.sp & 0xFFFu) < sp_min) sp_min = (unsigned)(b.ctx.sp & 0xFFFu);
+			if ((b.ctx.sp & 0xFFFu) > sp_max) sp_max = (unsigned)(b.ctx.sp & 0xFFFu);
+			if ((b.ctx.sp & 0xFFFu) < fsp_min) fsp_min = (unsigned)(b.ctx.sp & 0xFFFu);
+			if ((b.ctx.sp & 0xFFFu) > fsp_max) fsp_max = (unsigned)(b.ctx.sp & 0xFFFu);
+			if ((b.ctx.sp & 0xFFFu) > 0x8FFu && sp_out_events < 12u) {
+				sp_out_events++;
+				if (sp_out_events == 1u) {
+					sp_out_frame = f;
+					sp_watch_frame = f;   /* the hook now logs this frame's SP moves */
+					printf("\n!! frame %u: SP left SRAM at PC=0x%04X opcode %04X (%s): "
+					       "SP=0x%03X (RAMEND=0x8FF)\n", f, before, op,
+					       gbuc_cpu_table_mnemonic(op), (unsigned)(b.ctx.sp & 0xFFFu));
+					dump_tail(ring_n > TAIL ? ring_n - TAIL : 0u, ring_n);
+					dump_stack(&b.ctx, "machine state when SP first left SRAM");
+				}
+			}
+		}
+		b.frames_ran++;
+
+		if (f < 40u || (f % 30u) == 0u) {
+			printf("   frame %3u: IRQ=%3u", f, irq_frame);
+			for (i = 0u; i < 40u; i++)
+				if (vec[i]) printf(" w%u=%u", i, vec[i]);
+			printf("  SP=%03X..%03X  sent=%llu\n", fsp_min, fsp_max,
+			       (unsigned long long)b.lcd.bytes_data);
+		}
+	}
+
+	printf("\nframes=%llu cycles=%llu halted=%d illegal=%d lit=%u panel_bytes=%llu\n",
+	       (unsigned long long)b.frames_ran, (unsigned long long)gbuc_board_cycles_ran(&b),
+	       b.ctx.halted, b.ctx.illegal_count, (unsigned)gbuc_lcd_lit_pixels(&b.lcd),
+	       (unsigned long long)b.lcd.bytes_data);
+	printf("reset-area landings=%u (first at frame %u, PC=0x%04X)\n", events, event_frame,
+	       (unsigned)event_pc);
+	printf("SP range over the run: 0x%03X .. 0x%03X (SRAM is 0x0100..0x08FF, RAMEND=0x8FF)"
+	       "%s\n", sp_min, sp_max,
+	       sp_out_events ? " - SP left SRAM, first in frame " : "");
+	if (sp_out_events)
+		printf("   SP left SRAM %u time(s), first in frame %u\n", sp_out_events, sp_out_frame);
+	printf("computed transfers: JMP=%u CALL=%u RET=%u RETI=%u IJMP=%u ICALL=%u\n",
+	       n_jmp, n_call, n_ret, n_reti, n_ijmp, n_icall);
+	{
+		char sum[320];
+		gbuc_diag_summary(&b.diag, sum, sizeof(sum));
+		printf("diag: %s\n", sum);
+	}
+	printf("\ndisassemble: avr-objcopy -I ihex -O binary <hex> flash.bin && avr-objdump "
+	       "-b binary -m avr5 -D --start-address=0x<2*PCword> flash.bin\n");
+	return 0;
+}

@@ -136,6 +136,18 @@ tests/probe_lcdpins: tests/probe_lcdpins.c $(filter-out $(OBJDIR)/libretro.o,$(O
 	    $(filter-out $(OBJDIR)/libretro.o,$(OBJS)) $(LDLIBS)
 endif
 
+# Dev-only reset-vector probe (tests/probe_restart.c): the blocks.hex symptom -
+# title shown, press A, blink, title again (doc/device-logs/GBUC-blocks.txt) - is
+# the boot sequence running twice, so the CPU reached PC 0. This probe names the
+# instruction and the SP/stack words behind every landing in the reset/vector
+# area, which is the same mechanism as the stage-8 PC=0x3FFE halts. Outside
+# `all`, never a gate.
+ifneq ($(wildcard tests/probe_restart.c),)
+tests/probe_restart: tests/probe_restart.c $(filter-out $(OBJDIR)/libretro.o,$(OBJS)) | $(BUILDDIR)
+	$(CC) $(CFLAGS) -o $@ tests/probe_restart.c \
+	    $(filter-out $(OBJDIR)/libretro.o,$(OBJS)) $(LDLIBS)
+endif
+
 # Dev-only register-file / SFR-window layout probe (tests/probe_union.c) and
 # Arduino pin-table LPM probe (tests/probe_lpm.c): both measure engine addressing,
 # both print measurements only. Outside `all`, never a gate.
@@ -170,7 +182,8 @@ tg5040:
 clean:
 	rm -rf $(BUILDDIR) tests/smoke tests/ihex_test tests/cpu_test tests/board_test \
 	       tests/lcd_test tests/hostview tests/probe_halt tests/probe_stall \
-	       tests/probe_draw tests/probe_lcdpins tests/probe_union tests/probe_lpm
+	       tests/probe_draw tests/probe_lcdpins tests/probe_union tests/probe_lpm \
+	       tests/probe_restart
 
 distclean: clean
 	rm -rf out tests/games
