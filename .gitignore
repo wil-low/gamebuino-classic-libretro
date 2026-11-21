@@ -68,3 +68,6 @@ tests/probe_draw
 tests/probe_lcdpins
 tests/probe_union
 tests/probe_lpm
+
+# pi session exports dropped in the tree by the harness; never committed
+pi-session-*.html
