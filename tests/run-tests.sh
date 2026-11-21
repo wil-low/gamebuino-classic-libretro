@@ -8,6 +8,12 @@
 # 3. §6.1 Intel HEX loader unit test (tests/ihex_test): CRC32 self-test, the §6.1
 #    record-type / flash-window / reset-vector rules, the refusal messages §9 M4
 #    requires, and a census + reproducible CRC32 over the §10.4 corpus.
+# 3b. §6.2 CPU engine self-test (tests/cpu_test): decode table, corpus steps, the
+#     NextTimerEvent scheduler, the illegal-opcode path.
+# 3c. §6.3/§6.9/§5 board glue (tests/board_test): the plan.md §2 pin map, the §6.3
+#     open-collector + pull-up rule (risk R5), the §6.9 joypad/stick mapping, the
+#     266 666-cycle frame budget, a corpus run with keys, and the §10.2 AVR
+#     cycles/s report (informational on host: the §10.2 gate is the tg5040 number).
 # 4. §10.1 frame hashes: run tests/smoke over the corpus and diff against
 #    tests/golden/hashes.txt. Golden hashes are self-generated after eyeball
 #    approval (§10.1), so an unfrozen golden is a FAILURE once tests/smoke exists.
@@ -104,6 +110,16 @@ if [ -f "$HERE/tests/cpu_test.c" ]; then
 	echo "  ok: decode table + corpus steps + timer scheduler + illegal path"
 else
 	echo "  SKIP: tests/cpu_test.c not present"
+fi
+
+# ------------------------------------------------------- 3c. board glue (§6.3/§6.9/§5)
+echo "== board glue (plan.md §6.3 ioport + R5, §6.9 input, §5 frame budget, §10.2 perf)"
+if [ -f "$HERE/tests/board_test.c" ]; then
+	[ -x "$HERE/tests/board_test" ] || fail "tests/board_test not built (run make)"
+	"$HERE/tests/board_test" "$HERE/tests/games" || fail "board glue test failed"
+	echo "  ok: pin map + pull-up rule + joypad mapping + 266666-cycle frame + corpus frames"
+else
+	echo "  SKIP: tests/board_test.c not present"
 fi
 
 # ------------------------------------------------------- 4. frame hashes

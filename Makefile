@@ -74,6 +74,27 @@ tests/cpu_test: tests/cpu_test.c $(filter-out $(OBJDIR)/libretro.o,$(OBJS)) | $(
 	    $(filter-out $(OBJDIR)/libretro.o,$(OBJS)) $(LDLIBS)
 endif
 
+# Board glue self-check (plan.md §6.3 ioport + pull-ups/R5, §6.9 input mapping,
+# §5 frame budget). Whole engine minus the libretro glue, like cpu_test.
+ifneq ($(wildcard tests/board_test.c),)
+all: tests/board_test
+tests/board_test: tests/board_test.c $(filter-out $(OBJDIR)/libretro.o,$(OBJS)) | $(BUILDDIR)
+	$(CC) $(CFLAGS) -o $@ tests/board_test.c \
+	    $(filter-out $(OBJDIR)/libretro.o,$(OBJS)) $(LDLIBS)
+endif
+
+# Dev-only halt trace probe (NOT part of `all`, never a gate): runs the board on
+# one .hex and prints the last N steps (PC/opcode/SP/SREG), register and timer
+# state, or a full trace (`trace` as argv[4]) / state dumps at given PCs. This is
+# how the T15 stack-layout and interrupt-vector bugs were found; it is the only
+# tool that shows the engine's per-instruction behaviour. Kept out of the gates so
+# a probe can never weaken one.
+ifneq ($(wildcard tests/probe_halt.c),)
+tests/probe_halt: tests/probe_halt.c $(filter-out $(OBJDIR)/libretro.o,$(OBJS)) | $(BUILDDIR)
+	$(CC) $(CFLAGS) -o $@ tests/probe_halt.c \
+	    $(filter-out $(OBJDIR)/libretro.o,$(OBJS)) $(LDLIBS)
+endif
+
 # Dev-only host preview harness: dlopen the core, render the M0 test card to PPM
 # frames, then tools/host-view.sh turns them into an MP4/GIF. NOT part of `all`
 # (the default gate surface stays host build + test loop + audits); dlopen-only,
@@ -92,7 +113,8 @@ tg5040:
 	./build-tg5040.sh tg5040
 
 clean:
-	rm -rf $(BUILDDIR) tests/smoke tests/ihex_test tests/cpu_test tests/hostview
+	rm -rf $(BUILDDIR) tests/smoke tests/ihex_test tests/cpu_test tests/board_test \
+	       tests/hostview tests/probe_halt
 
 distclean: clean
 	rm -rf out tests/games

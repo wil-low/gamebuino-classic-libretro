@@ -45,3 +45,8 @@ tests/cpu_test
 tools/enc/decode_probe
 tools/enc/engine_probe
 tools/enc/__pycache__/
+
+# M1-c board/input self-check binary (plan.md §10.4 gate) and the dev-only halt
+# trace probe (Makefile `tests/probe_halt`, outside `all`, never a gate)
+tests/board_test
+tests/probe_halt

@@ -1,0 +1,522 @@
+/* GBUC — board glue self-check (plan.md §6.3 ioport + R5, §6.9 input, §5 frame
+ * budget, §10.2 perf report)
+ *
+ * MIT — Gamebuino Classic (GBUC) libretro core contributors, 2026.
+ * See LICENSE (MIT), NOTICE and THIRD-PARTY.md.
+ *
+ * Not a derived work of Simbuino: the expectations are the plan.md §2 pin map,
+ * the plan.md §6.3 pin rule, the plan.md §6.9 libretro mapping and the plan.md
+ * §5 frame budget, expressed as a host test (same standing as tests/cpu_test.c).
+ *
+ * Usage: tests/board_test [games-dir]      (default: tests/games)
+ *
+ * stage 1  pin map: key -> (port, bit) is plan.md §2 == Simbuino Buttons.cs
+ *          (B1 UP, B0 LEFT, D6 DOWN, D7 RIGHT, D4 A, D2 B, C3 C).
+ * stage 2  the §6.3 rule (risk R5): pull-up released/pressed, output pins never
+ *          forced by a pressed key, the pull-up-off case, no crosstalk, io[PINx]
+ *          == the read-hook value (the SBIC/SBIS path in src/cpu.c reads io[]),
+ *          and a guest write to PINx being discarded.
+ * stage 3  libretro mapping (§6.9): the 7 keys from the joypad bitmask, dpad +
+ *          left stick, START/SELECT/Y/L/R/L2/R2 mapping to nothing, 30% deadzone.
+ * stage 4  frame budget (§5): one frame == 266 666 AVR cycles in 4096-cycle
+ *          slices, machine clock exact, slice count exact; a halted CPU stops
+ *          the frame short and keeps the core alive (§9 M4).
+ * stage 5  corpus (§10.4): every game runs 60 frames with key presses, no halt,
+ *          no illegal opcode, the clock tracks the frame count exactly.
+ * stage 6  perf report (§10.2, risks R1/R4): AVR cycles/s on this host for
+ *          blocks.hex + a2k.hex. Informational: the §10.2 gate is the tg5040
+ *          number, which is a device hand-off (progress.txt), so no threshold
+ *          is asserted here and no gate is weakened by printing it.
+ *
+ * Exit code: 0 = all good, 1 = any failure.
+ */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+#include "../src/board.h"
+#include "../src/bus.h"
+#include "../src/ctx.h"
+#include "../src/ihex.h"
+#include "../src/input.h"
+#include "../src/log.h"
+
+static int g_fails;
+static int g_checks;
+
+#define CHECK(cond, msg) do {                                                   \
+	g_checks++;                                                                \
+	if (!(cond)) {                                                             \
+		g_fails++;                                                          \
+		printf("  FAIL: %s (%s:%d)\n", (msg), __FILE__, __LINE__);        \
+	}                                                                        \
+} while (0)
+
+static struct gbuc_board board;
+
+/* ------------------------------------------------- stage 1: pin map (§2, §6.9) */
+static void test_pinmap(void)
+{
+	static const struct {
+		int key;
+		int port;
+		int bit;
+		const char *name;
+	} want[] = {
+		{ GBUC_KEY_UP,    GBUC_PORT_B, 1, "UP    = PB1 (D9)"  },
+		{ GBUC_KEY_DOWN,  GBUC_PORT_D, 6, "DOWN  = PD6 (D6)"  },
+		{ GBUC_KEY_LEFT,  GBUC_PORT_B, 0, "LEFT  = PB0 (D8)"  },
+		{ GBUC_KEY_RIGHT, GBUC_PORT_D, 7, "RIGHT = PD7 (D7)"  },
+		{ GBUC_KEY_A,     GBUC_PORT_D, 4, "A     = PD4 (D4)"  },
+		{ GBUC_KEY_B,     GBUC_PORT_D, 2, "B     = PD2 (D2)"  },
+		{ GBUC_KEY_C,     GBUC_PORT_C, 3, "C     = PC3 (A3)"  },
+	};
+	size_t i;
+
+	for (i = 0u; i < sizeof(want) / sizeof(want[0]); i++) {
+		CHECK(gbuc_key_port(want[i].key) == want[i].port, want[i].name);
+		CHECK(gbuc_key_bit(want[i].key) == want[i].bit, want[i].name);
+	}
+	CHECK(gbuc_key_port(-1) == -1, "key port bounds");
+	CHECK(gbuc_key_bit(GBUC_KEY_COUNT) == -1, "key bit bounds");
+	printf("  ok: 7 keys on the plan.md §2 pins\n");
+}
+
+/* --------------------------------------- stage 2: ioport + pull-ups (§6.3, R5) */
+static void test_ioport(void)
+{
+	struct gbuc_ctx *ctx = gbuc_board_ctx(&board);
+	struct gbuc_keys keys;
+	uint32_t pad;
+
+	/* Fresh board: DDR/PORT are 0 after reset, no keys. */
+	gbuc_board_init(&board);
+	gbuc_keys_zero(&keys);
+	gbuc_board_set_keys(&board, &keys);
+	CHECK(ctx->io[GBUC_IO_DDRB] == 0 && ctx->io[GBUC_IO_DDRD] == 0
+		&& ctx->io[GBUC_IO_DDRC] == 0, "reset: all pins are inputs");
+	CHECK(board.pin_level[GBUC_PORT_B] == 0xFFu
+		&& board.pin_level[GBUC_PORT_D] == 0xFFu,
+		"released inputs read high (§6.3)");
+
+	/* The Gamebuino library's button setup: input + internal pull-up. */
+	gbuc_io_write(ctx, GBUC_IO_DDRB, 0x00u);
+	gbuc_io_write(ctx, GBUC_IO_PORTB, 0x03u);     /* pull-ups on PB0/PB1 */
+	CHECK((gbuc_io_read(ctx, GBUC_IO_PINB) & 0x03u) == 0x03u,
+		"pull-up released = 1");
+
+	/* Press UP (PB1): the closed switch pulls the pin to 0. */
+	gbuc_keys_zero(&keys);
+	gbuc_keys_set(&keys, GBUC_KEY_UP, 1);
+	gbuc_board_set_keys(&board, &keys);
+	CHECK((gbuc_io_read(ctx, GBUC_IO_PINB) & 0x03u) == 0x01u,
+		"pull-up pressed = 0 (UP), LEFT stays 1 (no crosstalk)");
+
+	/* Press LEFT (PB0) as well. */
+	gbuc_keys_set(&keys, GBUC_KEY_LEFT, 1);
+	gbuc_board_set_keys(&board, &keys);
+	CHECK((gbuc_io_read(ctx, GBUC_IO_PINB) & 0x03u) == 0x00u,
+		"both keys closed = 0");
+
+	/* Released again. */
+	gbuc_keys_zero(&keys);
+	gbuc_board_set_keys(&board, &keys);
+	CHECK((gbuc_io_read(ctx, GBUC_IO_PINB) & 0x03u) == 0x03u,
+		"release restores 1");
+
+	/* "Never force a level into an output pin" (§6.3): PB0 becomes an output
+	 * (the SD CS line is PB2, so this is the generic output case) high, the
+	 * LEFT key is pressed, and the readable PIN bit follows PORT, not the key. */
+	gbuc_io_write(ctx, GBUC_IO_DDRB, 0x01u);
+	gbuc_io_write(ctx, GBUC_IO_PORTB, 0x03u);
+	gbuc_keys_set(&keys, GBUC_KEY_LEFT, 1);
+	gbuc_board_set_keys(&board, &keys);
+	CHECK((gbuc_io_read(ctx, GBUC_IO_PINB) & 0x01u) == 0x01u,
+		"output high + pressed key -> PIN 1 (key never drives an output)");
+
+	/* Output low: PIN mirrors PORT (the ATmega328P reads the port back). */
+	gbuc_io_write(ctx, GBUC_IO_PORTB, 0x00u);
+	CHECK((gbuc_io_read(ctx, GBUC_IO_PINB) & 0x01u) == 0x00u,
+		"output low -> PIN 0");
+	gbuc_io_write(ctx, GBUC_IO_DDRB, 0x00u);
+	gbuc_io_write(ctx, GBUC_IO_PORTB, 0x00u);
+
+	/* Pull-up off (PORT=0, DDR=0): pressed -> 0; released -> high, the
+	 * documented §6.3 model of the floating case (the keypad is wired for
+	 * pull-ups, no Gamebuino game polls a floating keypad pin). Keys released
+	 * first — an output test above left LEFT closed, and a closed switch is what
+	 * makes this case 0. */
+	gbuc_keys_zero(&keys);
+	gbuc_board_set_keys(&board, &keys);
+	CHECK((gbuc_io_read(ctx, GBUC_IO_PINB) & 0x01u) == 0x01u,
+		"pull-up off, released -> high (documented)");
+	gbuc_keys_zero(&keys);
+	gbuc_keys_set(&keys, GBUC_KEY_LEFT, 1);
+	gbuc_board_set_keys(&board, &keys);
+	CHECK((gbuc_io_read(ctx, GBUC_IO_PINB) & 0x01u) == 0x00u,
+		"pull-up off, pressed -> 0");
+
+	/* Every key on its own pin, no crosstalk: press one, exactly that bit of
+	 * that PIN register goes 0 with the rest of the pulled group at 1. */
+	{
+		static const struct {
+			int key;
+			uint8_t pin_addr;
+			uint8_t group;      /* bits of that port the keypad uses */
+			int bit;
+			const char *name;
+		} one[] = {
+			{ GBUC_KEY_UP,    GBUC_IO_PINB, 0x03u, 1, "UP   clears PB1 only"   },
+			{ GBUC_KEY_LEFT,  GBUC_IO_PINB, 0x03u, 0, "LEFT clears PB0 only"   },
+			{ GBUC_KEY_C,     GBUC_IO_PINC, 0x08u, 3, "C    clears PC3 only"   },
+			{ GBUC_KEY_B,     GBUC_IO_PIND, 0xDCu, 2, "B    clears PD2 only"   },
+			{ GBUC_KEY_A,     GBUC_IO_PIND, 0xDCu, 4, "A    clears PD4 only"   },
+			{ GBUC_KEY_DOWN,  GBUC_IO_PIND, 0xDCu, 6, "DOWN clears PD6 only"   },
+			{ GBUC_KEY_RIGHT, GBUC_IO_PIND, 0xDCu, 7, "RIGHT clears PD7 only"  },
+		};
+		size_t i;
+
+		gbuc_io_write(ctx, GBUC_IO_DDRB, 0x00u);
+		gbuc_io_write(ctx, GBUC_IO_DDRC, 0x00u);
+		gbuc_io_write(ctx, GBUC_IO_DDRD, 0x00u);
+		gbuc_io_write(ctx, GBUC_IO_PORTB, 0x03u);
+		gbuc_io_write(ctx, GBUC_IO_PORTC, 0x08u);
+		gbuc_io_write(ctx, GBUC_IO_PORTD, 0xDCu);
+
+		for (i = 0u; i < sizeof(one) / sizeof(one[0]); i++) {
+			uint8_t v;
+
+			gbuc_keys_zero(&keys);
+			gbuc_board_set_keys(&board, &keys);
+			gbuc_keys_zero(&keys);
+			gbuc_keys_set(&keys, one[i].key, 1);
+			gbuc_board_set_keys(&board, &keys);
+			v = gbuc_io_read(ctx, one[i].pin_addr);
+			CHECK((v & one[i].group) ==
+				(uint8_t)(one[i].group & (uint8_t)~(1u << one[i].bit)),
+				one[i].name);
+		}
+	}
+
+	/* SBIC/SBIS read ctx->io[] directly in src/cpu.c, so io[PINx] must carry
+	 * the computed level, not only the read-hook value. */
+	gbuc_keys_zero(&keys);
+	gbuc_keys_set(&keys, GBUC_KEY_A, 1);
+	gbuc_board_set_keys(&board, &keys);
+	CHECK(ctx->io[GBUC_IO_PIND] == gbuc_io_read(ctx, GBUC_IO_PIND),
+		"io[PIND] == read-hook value (SBIC/SBIS path)");
+	CHECK((ctx->io[GBUC_IO_PIND] & 0x10u) == 0u, "io[PIND] shows A pressed");
+
+	/* A guest write to PINx only clears the pin-change flag on real hardware,
+	 * it does not change the readable level. */
+	gbuc_io_write(ctx, GBUC_IO_PIND, 0xFFu);
+	CHECK((gbuc_io_read(ctx, GBUC_IO_PIND) & 0x10u) == 0u,
+		"guest write to PIND is discarded (level is computed)");
+
+	/* Keys come from the pad bitmask through the §6.9 mapping. */
+	pad = (1u << GBUC_PAD_UP);
+	gbuc_keys_update(&keys, pad, 0, 0);
+	gbuc_board_set_keys(&board, &keys);
+	CHECK((gbuc_io_read(ctx, GBUC_IO_PINB) & 0x02u) == 0u,
+		"joypad UP reaches PB1 through the ioport model");
+
+	printf("  ok: §6.3 rule green (pull-ups, outputs, no crosstalk, SBIS path)\n");
+}
+
+/* ------------------------------------------------- stage 3: libretro map (§6.9) */
+static void test_input(void)
+{
+	struct gbuc_keys keys;
+	uint32_t pad;
+	int i;
+
+	/* plan.md §6.9 table: UP/DOWN/LEFT/RIGHT + A + B + X(=GB C). */
+	pad = (1u << GBUC_PAD_UP) | (1u << GBUC_PAD_DOWN) | (1u << GBUC_PAD_LEFT)
+		| (1u << GBUC_PAD_RIGHT) | (1u << GBUC_PAD_A) | (1u << GBUC_PAD_B)
+		| (1u << GBUC_PAD_X);
+	gbuc_keys_update(&keys, pad, 0, 0);
+	CHECK(gbuc_keys_pressed(&keys, GBUC_KEY_UP), "UP");
+	CHECK(gbuc_keys_pressed(&keys, GBUC_KEY_DOWN), "DOWN");
+	CHECK(gbuc_keys_pressed(&keys, GBUC_KEY_LEFT), "LEFT");
+	CHECK(gbuc_keys_pressed(&keys, GBUC_KEY_RIGHT), "RIGHT");
+	CHECK(gbuc_keys_pressed(&keys, GBUC_KEY_A), "A -> GB A");
+	CHECK(gbuc_keys_pressed(&keys, GBUC_KEY_B), "B -> GB B");
+	CHECK(gbuc_keys_pressed(&keys, GBUC_KEY_C), "X -> GB C");
+	CHECK(keys.pressed[GBUC_PORT_B] == 0x03u, "port B pressed mask = PB0|PB1");
+	CHECK(keys.pressed[GBUC_PORT_C] == 0x08u, "port C pressed mask = PC3");
+	/* PD2 (B) | PD4 (A) | PD6 (DOWN) | PD7 (RIGHT) = 0xD4. */
+	CHECK(keys.pressed[GBUC_PORT_D] == 0xD4u, "port D pressed mask = PD2|PD4|PD6|PD7");
+
+	/* No Start/Select on a Gamebuino (plan.md §2 note, turn #30), and no v1 use
+	 * for Y/L/R/L2/R2 (plan.md §6.10: no turbo binding, turn #51 unspent). */
+	gbuc_keys_update(&keys, (1u << GBUC_PAD_START) | (1u << GBUC_PAD_SELECT)
+		| (1u << GBUC_PAD_Y) | (1u << 10) | (1u << 11) | (1u << 12) | (1u << 13),
+		0, 0);
+	for (i = 0; i < GBUC_KEY_COUNT; i++) {
+		CHECK(!gbuc_keys_pressed(&keys, i), "unmapped ids press nothing");
+	}
+
+	/* Empty pad. */
+	gbuc_keys_update(&keys, 0u, 0, 0);
+	CHECK(keys.pressed[GBUC_PORT_B] == 0u && keys.pressed[GBUC_PORT_C] == 0u
+		&& keys.pressed[GBUC_PORT_D] == 0u, "released pad");
+
+	/* Left stick mirrors the dpad, 30% deadzone (plan.md §6.9). */
+	gbuc_keys_update(&keys, 0u, -32767, 0);
+	CHECK(gbuc_keys_pressed(&keys, GBUC_KEY_LEFT)
+		&& !gbuc_keys_pressed(&keys, GBUC_KEY_RIGHT), "stick left");
+	gbuc_keys_update(&keys, 0u, 32767, 0);
+	CHECK(gbuc_keys_pressed(&keys, GBUC_KEY_RIGHT)
+		&& !gbuc_keys_pressed(&keys, GBUC_KEY_LEFT), "stick right");
+	gbuc_keys_update(&keys, 0u, 0, -32767);
+	CHECK(gbuc_keys_pressed(&keys, GBUC_KEY_UP)
+		&& !gbuc_keys_pressed(&keys, GBUC_KEY_DOWN), "stick up (negative Y)");
+	gbuc_keys_update(&keys, 0u, 0, 32767);
+	CHECK(gbuc_keys_pressed(&keys, GBUC_KEY_DOWN)
+		&& !gbuc_keys_pressed(&keys, GBUC_KEY_UP), "stick down (positive Y)");
+	gbuc_keys_update(&keys, 0u, 9000, -9000);
+	CHECK(keys.pressed[GBUC_PORT_B] == 0u && keys.pressed[GBUC_PORT_D] == 0u,
+		"deadzone: 27% of full scale is centre");
+	gbuc_keys_update(&keys, 0u, -16000, 0);
+	CHECK(gbuc_keys_pressed(&keys, GBUC_KEY_LEFT), "49% left is a press");
+
+	/* dpad wins over an opposing stick direction (both feed the same mask). */
+	gbuc_keys_update(&keys, (1u << GBUC_PAD_RIGHT), -32767, 0);
+	CHECK(gbuc_keys_pressed(&keys, GBUC_KEY_LEFT)
+		&& gbuc_keys_pressed(&keys, GBUC_KEY_RIGHT), "dpad + stick merge");
+
+	printf("  ok: §6.9 mapping + stick deadzone green\n");
+}
+
+/* ------------------------------------------------- stage 4: frame budget (§5) */
+static void test_frame_budget(void)
+{
+	uint64_t ran;
+
+	gbuc_board_init(&board);      /* flash 0xFFFF... = erased; use a NOP slide */
+	memset(board.ctx.flash, 0, GBUC_FLASH_WORDS * sizeof(uint16_t));
+	gbuc_board_reset(&board);
+
+	ran = gbuc_board_run_frame(&board);
+	CHECK(ran == GBUC_CYCLES_PER_FRAME, "one frame = 266 666 AVR cycles");
+	CHECK(board.ctx.cycles == GBUC_CYCLES_PER_FRAME, "machine clock matches");
+	CHECK(board.slices_ran == 66u, "4096-cycle slices: 65 full + 1 tail (426)");
+	CHECK(board.frames_ran == 1u, "frame counter advanced");
+
+	ran = gbuc_board_run_frame(&board);
+	CHECK(ran == GBUC_CYCLES_PER_FRAME && board.ctx.cycles == 2u * GBUC_CYCLES_PER_FRAME,
+		"second frame keeps the budget exact (no drift)");
+	CHECK(gbuc_board_cycles_ran(&board) == 2u * GBUC_CYCLES_PER_FRAME,
+		"cycles_ran is the §10.2 numerator");
+
+	/* A halt stops the frame short and keeps the core alive (plan.md §9 M4):
+	 * BREAK (0x9598) is illegal on the ATmega328P. */
+	gbuc_board_init(&board);
+	memset(board.ctx.flash, 0, GBUC_FLASH_WORDS * sizeof(uint16_t));
+	gbuc_board_reset(&board);
+	board.ctx.flash[0] = 0x9598u;
+	ran = gbuc_board_run_frame(&board);
+	CHECK(ran < GBUC_CYCLES_PER_FRAME, "halted CPU stops the frame early");
+	CHECK(board.ctx.halted == 1, "halt flag set");
+	CHECK(board.frames_ran == 1u, "the frame still completes");
+	ran = gbuc_board_run_frame(&board);
+	CHECK(board.frames_ran == 2u && ran < GBUC_CYCLES_PER_FRAME,
+		"a halted core keeps producing frames (no crash, no spin)");
+
+	printf("  ok: §5 budget 266666/4096 green + graceful halt\n");
+}
+
+/* ---------------------------------------------------- stage 5: corpus (§10.4) */
+static uint8_t *read_file(const char *path, size_t *len_out)
+{
+	FILE *f = fopen(path, "rb");
+	long len;
+	uint8_t *buf;
+	size_t got;
+
+	if (!f) {
+		return NULL;
+	}
+	fseek(f, 0, SEEK_END);
+	len = ftell(f);
+	fseek(f, 0, SEEK_SET);
+	if (len <= 0) {
+		fclose(f);
+		return NULL;
+	}
+	buf = malloc((size_t)len + 1u);
+	if (!buf) {
+		fclose(f);
+		return NULL;
+	}
+	got = fread(buf, 1, (size_t)len, f);
+	fclose(f);
+	buf[got] = '\0';
+	*len_out = got;
+	return buf;
+}
+
+static int load_game(struct gbuc_board *b, const char *games_dir, const char *game)
+{
+	char path[512];
+	uint8_t *text, *image;
+	size_t len = 0;
+	struct ihex_stats st;
+
+	snprintf(path, sizeof(path), "%s/%s", games_dir, game);
+	text = read_file(path, &len);
+	if (!text) {
+		printf("  SKIP: %s not present (%s)\n", game, path);
+		return 0;
+	}
+	image = malloc(GBUC_FLASH_SIZE);
+	if (!image) {
+		free(text);
+		return 0;
+	}
+	if (ihex_load((const char *)text, len, image, GBUC_FLASH_SIZE, &st) != 0) {
+		printf("  FAIL: %s did not load (%s)\n", game, st.error);
+		g_fails++;
+		free(text);
+		free(image);
+		return 0;
+	}
+	gbuc_board_load_flash(b, image, GBUC_FLASH_SIZE);
+	free(text);
+	free(image);
+	return 1;
+}
+
+/* frames of CPU with the keypad exercised; returns 0 on a hard failure. */
+static int run_frames(struct gbuc_board *b, unsigned frames, int drive_keys)
+{
+	struct gbuc_keys keys;
+	unsigned f;
+
+	for (f = 0u; f < frames; f++) {
+		if (drive_keys) {
+			gbuc_keys_zero(&keys);
+			switch (f % 5u) {
+			case 1u: gbuc_keys_set(&keys, GBUC_KEY_UP, 1);    break;
+			case 2u: gbuc_keys_set(&keys, GBUC_KEY_DOWN, 1);  break;
+			case 3u: gbuc_keys_set(&keys, GBUC_KEY_A, 1);     break;
+			case 4u: gbuc_keys_set(&keys, GBUC_KEY_B, 1);     break;
+			default: break;
+			}
+			gbuc_board_set_keys(b, &keys);
+		}
+		gbuc_board_run_frame(b);
+	}
+	return 1;
+}
+
+static void test_corpus(const char *games_dir)
+{
+	static const char *games[] = {
+		"blocks.hex", "a2k.hex", "braverats.ino.hex",
+		"moumou.ino.hex", "abcplay.ino.hex", "sndfx.ino.hex"
+	};
+	const unsigned frames = 60u;
+	size_t g;
+
+	if (!games_dir) {
+		games_dir = "tests/games";
+	}
+
+	for (g = 0u; g < sizeof(games) / sizeof(games[0]); g++) {
+		gbuc_board_init(&board);
+		if (!load_game(&board, games_dir, games[g])) {
+			continue;
+		}
+		run_frames(&board, frames, 1);
+
+		CHECK(!board.ctx.halted, games[g]);
+		CHECK(board.ctx.illegal_count == 0, games[g]);
+		CHECK(board.frames_ran == frames, games[g]);
+		/* §5 budget, with the slice overshoot allowed for: a slice runs to the
+		 * end of the last instruction (up to a few cycles past the slice) and
+		 * the interrupt convention charges latency inside step(), so a frame
+		 * always lands in [budget, budget + 256]. */
+		CHECK(gbuc_board_cycles_ran(&board) >= (uint64_t)frames * GBUC_CYCLES_PER_FRAME
+			&& gbuc_board_cycles_ran(&board)
+			   <= (uint64_t)frames * (GBUC_CYCLES_PER_FRAME + 256u),
+			games[g]);
+		printf("  ok: %s %u frames, %llu AVR cycles, PC=%04X, halts=%llu\n",
+		       games[g], frames,
+		       (unsigned long long)gbuc_board_cycles_ran(&board),
+		       (unsigned)board.ctx.pc,
+		       (unsigned long long)board.stalls);
+	}
+}
+
+/* ------------------------------------------------- stage 6: perf report (§10.2) */
+static double now_s(void)
+{
+	struct timespec ts;
+
+	if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) {
+		return 0.0;
+	}
+	return (double)ts.tv_sec + ((double)ts.tv_nsec / 1e9);
+}
+
+static void test_perf(const char *games_dir)
+{
+	static const char *games[] = { "blocks.hex", "a2k.hex" };
+	const unsigned frames = 300u;
+	size_t g;
+
+	printf("  AVR cycles/s on this host, %u frames = %u frames x %u cycles "
+	       "(§10.2 needs >= 16 000 000; the tg5040 number is the gate, "
+	       "plan.md §10.2/§9 M1)\n", frames, frames, GBUC_CYCLES_PER_FRAME);
+
+	for (g = 0u; g < sizeof(games) / sizeof(games[0]); g++) {
+		uint64_t cycles;
+		double t0, t1, secs, rate;
+
+		gbuc_board_init(&board);
+		if (!load_game(&board, games_dir, games[g])) {
+			continue;
+		}
+		t0 = now_s();
+		run_frames(&board, frames, 0);
+		t1 = now_s();
+		cycles = gbuc_board_cycles_ran(&board);
+		secs = (t1 > t0) ? (t1 - t0) : 1e-9;
+		rate = (double)cycles / secs;
+		printf("  perf: %-18s %llu cycles in %.3f s = %.0f AVR cycles/s "
+		       "= %.1f%% of 16 MHz (%u instr-slots)\n",
+		       games[g], (unsigned long long)cycles, secs, rate,
+		       rate * 100.0 / (double)GBUC_CLOCK_HZ, frames);
+		CHECK(!board.ctx.halted, games[g]);
+	}
+}
+
+int main(int argc, char **argv)
+{
+	const char *games_dir = (argc > 1) ? argv[1] : "tests/games";
+
+	memset(&board, 0, sizeof(board));
+
+	printf("== stage 1: pin map (plan.md §2, §6.9)\n");
+	test_pinmap();
+
+	printf("== stage 2: ioport + pull-ups (plan.md §6.3, risk R5)\n");
+	test_ioport();
+
+	printf("== stage 3: libretro mapping (plan.md §6.9)\n");
+	test_input();
+
+	printf("== stage 4: frame budget (plan.md §5)\n");
+	test_frame_budget();
+
+	printf("== stage 5: corpus with keys (plan.md §10.4)\n");
+	test_corpus(games_dir);
+
+	printf("== stage 6: perf report (plan.md §10.2)\n");
+	test_perf(games_dir);
+
+	printf("board_test: %d checks, %d failures\n", g_checks, g_fails);
+	return g_fails ? 1 : 0;
+}

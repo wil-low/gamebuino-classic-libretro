@@ -62,8 +62,11 @@ void gbuc_cpu_init(void);
 int gbuc_cpu_step(struct gbuc_ctx *ctx);
 
 /* Run the CPU until the machine clock has advanced the requested number of
- * cycles. Returns the number of instructions executed. This is the entry point
- * the frame slice (plan.md §6.7) uses. */
+ * cycles. Returns the CYCLES actually charged (machine-clock delta), which can
+ * be less than requested when the machine halted, and can overshoot the request
+ * by the tail of the last instruction — src/board.c reads ctx->cycles for the
+ * authoritative per-frame count. This is the entry point the frame slice
+ * (plan.md §5, §6.7) uses. */
 uint64_t gbuc_cpu_run(struct gbuc_ctx *ctx, uint64_t cycles);
 
 /* Interrupt service (plan.md §6.2): the core sets the single pending flag and

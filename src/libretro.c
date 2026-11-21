@@ -21,8 +21,12 @@
  * M1-b (plan.md §6.2, handoff §7.5) moves flash ownership into struct gbuc_ctx
  * (ctx->flash, word-addressed) via gbuc_ctx_load_flash(); the loader API and the
  * CRC/size reporting stay byte-identical because the CRC keys the state header.
- * retro_run() still renders the M0 pattern card — M1-b does NOT call gbuc_cpu_run
- * from the frame loop (that wiring is M1-c board/smoke work).
+ * M1-c (plan.md §9 M1, §5, §6.3, §6.9) puts the machine behind board.c and runs
+ * it: retro_run() polls input once, publishes the key switches to the ioport
+ * model, then steps the CPU for the frame budget (266 666 cycles in 4096-cycle
+ * slices). Video is STILL the M0 test card: lcd.c (§6.4) owns the framebuffer in
+ * the next unit, and the frame hashes of §10.1 (tests/smoke + the golden freeze)
+ * land with it.
  */
 #include <stdint.h>
 #include <stdio.h>
@@ -30,8 +34,10 @@
 #include <string.h>
 
 #include "libretro.h"
+#include "board.h"
 #include "ctx.h"
 #include "ihex.h"
+#include "input.h"
 #include "log.h"
 #include "options.h"
 #include "pattern.h"
@@ -77,9 +83,25 @@ static int g_have_rom;
  * pack). ihex.c's CRC/size census is computed on these bytes, unchanged. */
 static uint8_t g_flash[GBUC_FLASH_SIZE];
 
-/* The one machine. M1-b: loaded + reset here, stepped by nobody yet (M1-c wires
- * retro_run -> gbuc_cpu_run; the M0 pattern card keeps rendering). */
-static struct gbuc_ctx g_ctx;
+/* The one machine, behind the plan.md §6.2 board handle: pin map, ioport model,
+ * timer wiring and the frame/step budget live in board.c, so the CPU modules
+ * stay engine-agnostic. */
+static struct gbuc_board g_board;
+static struct gbuc_keys g_keys;
+
+/* The joypad bit positions input.c hard-codes must equal the libretro ids
+ * (input.h keeps libretro out of the engine modules, so the check lives here).
+ * GBUC_PAD_X is the Gamebuino C button (plan.md §6.9, turn #30). */
+_Static_assert(RETRO_DEVICE_ID_JOYPAD_B      == GBUC_PAD_B,      "joypad id B");
+_Static_assert(RETRO_DEVICE_ID_JOYPAD_Y      == GBUC_PAD_Y,      "joypad id Y");
+_Static_assert(RETRO_DEVICE_ID_JOYPAD_SELECT == GBUC_PAD_SELECT, "joypad id SELECT");
+_Static_assert(RETRO_DEVICE_ID_JOYPAD_START  == GBUC_PAD_START,  "joypad id START");
+_Static_assert(RETRO_DEVICE_ID_JOYPAD_UP     == GBUC_PAD_UP,     "joypad id UP");
+_Static_assert(RETRO_DEVICE_ID_JOYPAD_DOWN   == GBUC_PAD_DOWN,   "joypad id DOWN");
+_Static_assert(RETRO_DEVICE_ID_JOYPAD_LEFT   == GBUC_PAD_LEFT,   "joypad id LEFT");
+_Static_assert(RETRO_DEVICE_ID_JOYPAD_RIGHT  == GBUC_PAD_RIGHT,  "joypad id RIGHT");
+_Static_assert(RETRO_DEVICE_ID_JOYPAD_A      == GBUC_PAD_A,      "joypad id A");
+_Static_assert(RETRO_DEVICE_ID_JOYPAD_X      == GBUC_PAD_X,      "joypad id X");
 
 /* Fallback surfaces for frontends that refuse 0RGB1555; allocated once. */
 static uint32_t *g_conv32; /* XRGB8888 */
@@ -285,17 +307,19 @@ void retro_init(void)
 {
 	struct retro_perf_callback perf;
 
-	LOGI("gbuc_libretro %s — M1: loader in, no CPU stepping yet (plan.md §9)",
-		GBUC_CORE_VERSION);
+	LOGI("gbuc_libretro %s — M1: CPU steps behind board.c (%u cycles/frame in %u-cycle "
+		"slices); video is still the M0 card until lcd.c (plan.md §9)",
+		GBUC_CORE_VERSION, GBUC_CYCLES_PER_FRAME, GBUC_SLICE_CYCLES);
 
 	memset(&perf, 0, sizeof(perf));
 	if (g_env(RETRO_ENVIRONMENT_GET_PERF_INTERFACE, &perf))
 		LOGI("frontend perf interface available");
 
 	/* Handoff §7.5/§7.1: the machine exists from retro_init on; device models attach
-	 * their I/O hooks after this (gbuc_bus_init lives inside gbuc_ctx_init),
-	 * and gbuc_ctx_reset() keeps them across resets. */
-	gbuc_ctx_init(&g_ctx);
+	 * their I/O hooks inside gbuc_board_init() (timer + ioport), which runs after
+	 * gbuc_ctx_init() clears the hook tables, and gbuc_ctx_reset() keeps them. */
+	gbuc_board_init(&g_board);
+	gbuc_keys_zero(&g_keys);
 }
 
 void retro_deinit(void)
@@ -309,10 +333,11 @@ void retro_deinit(void)
 
 void retro_reset(void)
 {
-	/* The CPU port owns the reset path now (plan.md §6.1: PC = 0, SP = RAMEND). */
-	gbuc_ctx_reset(&g_ctx);
+	/* The CPU port owns the reset path (plan.md §6.1: PC = 0, SP = RAMEND);
+	 * board.c reseeds the pin levels and releases the keys with it. */
+	gbuc_board_reset(&g_board);
 	g_frame = 0;
-	LOGI("reset: PC=0, SP=0x%X (M1-b: no clock stepping yet)", (unsigned)g_ctx.sp);
+	LOGI("reset: PC=0, SP=0x%X", (unsigned)g_board.ctx.sp);
 }
 
 bool retro_load_game(const struct retro_game_info *game)
@@ -352,7 +377,7 @@ bool retro_load_game(const struct retro_game_info *game)
 
 	/* handoff §7.5: pack the 32 KB image into ctx->flash (low byte at the even
 	 * word, tail padded 0xFFFF = erased flash) and reset the machine. */
-	gbuc_ctx_load_flash(&g_ctx, g_flash, GBUC_FLASH_SIZE);
+	gbuc_board_load_flash(&g_board, g_flash, GBUC_FLASH_SIZE);
 
 	LOGI("loaded %s: %u bytes of Intel HEX text -> %u bytes at 0x%04X..0x%04X, "
 		"crc32=0x%08X, %u data records", game->path ? game->path : "<memory>",
@@ -368,7 +393,7 @@ void retro_unload_game(void)
 	g_rom_crc32 = 0;
 	g_frame = 0;
 	memset(g_flash, 0xFF, sizeof(g_flash));
-	gbuc_ctx_load_flash(&g_ctx, g_flash, GBUC_FLASH_SIZE);
+	gbuc_board_load_flash(&g_board, g_flash, GBUC_FLASH_SIZE);
 }
 
 bool retro_load_game_special(unsigned type, const struct retro_game_info *info,
@@ -492,6 +517,7 @@ void retro_run(void)
 	};
 	unsigned k;
 	bool updated = false;
+	int16_t lx = 0, ly = 0;
 
 	/* One poll per frame (plan.md §6.9); MASK when the frontend offers it. */
 	if (g_input_poll)
@@ -506,7 +532,18 @@ void retro_run(void)
 				if (g_input_state(0, RETRO_DEVICE_JOYPAD, 0, ids[k]))
 					g_pad |= 1u << ids[k];
 		}
+		/* Left stick, same poll (plan.md §6.9: dpad + left stick, 30%
+		 * deadzone — the deadzone is applied in input.c). A frontend with no
+		 * analog device returns 0. */
+		lx = (int16_t)g_input_state(0, RETRO_DEVICE_ANALOG,
+			RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_X);
+		ly = (int16_t)g_input_state(0, RETRO_DEVICE_ANALOG,
+			RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_Y);
 	}
+
+	/* Keypad -> the §6.3 open-collector model (PB0/PB1/PC3/PD2/PD4/PD6/PD7). */
+	gbuc_keys_update(&g_keys, g_pad, lx, ly);
+	gbuc_board_set_keys(&g_board, &g_keys);
 
 	if (g_env(RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE, &updated) && updated) {
 		if (gbuc_options_read(g_env))
@@ -515,6 +552,13 @@ void retro_run(void)
 				gbuc_opt.contrast_ramp, gbuc_opt.rng_mode, gbuc_opt.logging);
 	}
 
+	/* The frame budget (plan.md §5): 266 666 AVR cycles in 4096-cycle slices.
+	 * LCD/audio drains hang off this loop at §6.4/§6.5; nothing to drain yet. */
+	if (g_have_rom)
+		gbuc_board_run_frame(&g_board);
+
+	/* Still the M0 test card: lcd.c (§6.4) takes the framebuffer in the next
+	 * unit, then the §10.1 frame hashes key the real picture. */
 	gbuc_pattern_render(g_fb, g_frame, gbuc_options_white_level(), g_pad);
 	emit_frame();
 

@@ -1,0 +1,94 @@
+/* GBUC — board: pin map, ioport model, frame/step budget (plan.md §6.3, §5, §2)
+ *
+ * MIT — Gamebuino Classic (GBUC) libretro core contributors, 2026.
+ * See LICENSE (MIT), NOTICE and THIRD-PARTY.md.
+ *
+ * Derived work (plan.md §4, OD-1 Option A). The keypad -> (port, pin) map is
+ * Myndale/Simbuino's (Simbuino.Emulator/Buttons.cs, MIT, Copyright (c)
+ * 2014-2015 Mark Feldman), matching the Gamebuino R2 schematics
+ * (vendor/simbuino/reference/, plan.md §2). The ioport *model* here is ours:
+ * plan.md §6.3's open-collector + pull-up rule, re-derived from the ATmega328P
+ * datasheet's port section, replacing upstream's direct pin-level drive
+ * (Buttons.cs "ReadRegister[bit] = value ? 0 : 1", which ignores DDR and the
+ * pull-up). See THIRD-PARTY.md "C# source -> C module".
+ *
+ * plan.md §6.2 puts the pin map, the LCD/SPI/audio/EEPROM wiring and the
+ * frame/step budget HERE, so that the CPU modules stay engine-agnostic and a
+ * future engine swap (turn #51 contingency) is a board.c-sized change.
+ *
+ * What is wired at this unit (plan.md §9 M1):
+ *   - PINB/PINC/PIND computed from DDRx/PORTx + the key switch masks (§6.3,
+ *     risk R5);
+ *   - the frame budget: 266 666 AVR cycles per libretro frame, stepped in
+ *     4096-cycle slices (§5);
+ *   - the timer scheduler attached (src/timer.c).
+ * What is NOT here yet: SPI -> lcd.c (§6.4, next unit), OCR2B audio (§6.5, M2),
+ * EEPROM file (§6.6, M2), the PB2/SD CS freeze watch (§6.7, M3), ADC/backlight
+ * stubs (§6.8, M4).
+ */
+#ifndef GBUC_BOARD_H
+#define GBUC_BOARD_H
+
+#include <stdint.h>
+
+#include "ctx.h"    /* struct gbuc_ctx, the GBUC_IO_* data addresses */
+#include "input.h"  /* struct gbuc_keys, GBUC_PORT_B/C/D */
+
+/* plan.md §5 frame budget: 16 MHz AVR / 60 fps = 266 666 cycles per frame,
+ * stepped in 4096-cycle slices so the LCD/audio side effects drain as they
+ * occur. No turbo multiplier: turn #51 authorises gbuc_cpu_speed/gbuc_turbo
+ * only after a measured tg5040 number below 16 M cycles/s (plan.md §10.2,
+ * risk R1) and none is recorded. */
+#define GBUC_CYCLES_PER_FRAME 266666u
+#define GBUC_SLICE_CYCLES        4096u
+
+struct gbuc_board {
+	struct gbuc_ctx ctx;      /* the machine: flash/SRAM/EEPROM/io/PC/SP/cycles */
+	struct gbuc_keys keys;    /* closed-switch masks per port (§6.3) */
+
+	/* Frame/clock counters. cycles_ran is the plan.md §10.2 perf numerator:
+	 * speed = cycles_ran / (wall_seconds * 16 000 000). */
+	uint64_t cycles_ran;
+	uint64_t frames_ran;
+	uint64_t slices_ran;
+	uint64_t stalls;          /* frames that ended on a halt (ctx->halted) */
+
+	uint8_t pin_level[3];     /* last computed PINB/PINC/PIND (§6.3) */
+	int stall_logged;         /* log the halt once, not every frame */
+};
+
+/* Build one Gamebuino Classic board: ctx_init -> timer hooks -> ioport hooks
+ * -> the initial pin levels. gbuc_ctx_init zeroes the hook tables, so the
+ * models MUST attach after it (src/ctx.c's reset note); gbuc_board_reset()
+ * keeps them. */
+void gbuc_board_init(struct gbuc_board *b);
+
+/* plan.md §6.1: pack the 32 KB image into the machine and reset (reset keeps
+ * the hooks attached here). */
+void gbuc_board_load_flash(struct gbuc_board *b, const uint8_t *image,
+	uint32_t count);
+
+/* PC = 0, SP = RAMEND, keys released, counters and pin levels re-seeded. */
+void gbuc_board_reset(struct gbuc_board *b);
+
+/* Publish this frame's key state (plan.md §6.9, one poll per frame) and
+ * recompute every PIN byte. */
+void gbuc_board_set_keys(struct gbuc_board *b, const struct gbuc_keys *keys);
+
+/* Run the CPU for exactly one libretro frame's budget (§5 loop:
+ * while (budget) { n = min(budget, 4096); cpu_run(n); }).
+ *
+ * Returns the cycles actually emulated. A slice can return 0 with a healthy
+ * machine, because src/cpu.c keeps Simbuino's Step() convention: servicing an
+ * interrupt charges the latency inside step() and returns 0, and gbuc_cpu_run
+ * breaks its loop there. Only ctx->halted means halted (plan.md §9 M4), and a
+ * halted core keeps producing frames. See stalls.
+ */
+uint64_t gbuc_board_run_frame(struct gbuc_board *b);
+
+/* Accessors: the frame loop and the M2/M3 device models take the machine here. */
+struct gbuc_ctx *gbuc_board_ctx(struct gbuc_board *b);
+uint8_t gbuc_board_pin_level(struct gbuc_board *b, int port);
+uint64_t gbuc_board_cycles_ran(const struct gbuc_board *b);
+
+#endif /* GBUC_BOARD_H */

@@ -49,6 +49,7 @@
 #define BIT_TOV0  0
 #define BIT_TOV1  0
 #define BIT_OCF1A 1
+#define BIT_OCF1B 2
 
 /* Gamebuino Classic: the library's 60 fps tick is timer 1 CTC with
  * OCR1A = 280 (AtmelProcessor.cs:1610 fires the compare on exactly that). */
@@ -205,7 +206,7 @@ void gbuc_timer_update(struct gbuc_ctx *ctx)
 			if (tcnt1 >= ocr1a) {
 				tifr1 |= (uint8_t)(1u << BIT_TOV1);
 				tifr1 |= (uint8_t)(1u << BIT_OCF1A);
-				tifr1 |= (uint8_t)(1u << BIT_OCF1A);
+				tifr1 |= (uint8_t)(1u << BIT_OCF1B);
 				if (ocr1a == GBUC_MILLIS_OCR1A) {
 					ctx->t1_ocf = 1;        /* AtmelContext.Timer1OutputCompareFlag */
 					ctx->interrupt_pending = 1;

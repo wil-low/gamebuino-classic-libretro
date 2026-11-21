@@ -1,0 +1,298 @@
+/* GBUC — board implementation: pin map + ioport model + frame budget
+ * (plan.md §6.3, §5, §2; risk R5)
+ *
+ * MIT — Gamebuino Classic (GBUC) libretro core contributors, 2026.
+ * See LICENSE (MIT), NOTICE and THIRD-PARTY.md.
+ *
+ * Derived work (plan.md §4, OD-1 Option A): the keypad -> (port, pin) map is
+ * Myndale/Simbuino's Buttons.cs (MIT, Copyright (c) 2014-2015 Mark Feldman) and
+ * the plan.md §2 pin map from the Gamebuino R2 schematics. The ioport rule
+ * below is ours (plan.md §6.3), re-derived from the ATmega328P datasheet's
+ * port description; no GPL source is involved (plan.md §4).
+ */
+#include "board.h"
+
+#include "bus.h"
+#include "cpu.h"
+#include "log.h"
+#include "timer.h"
+
+#include <stddef.h>
+#include <string.h>
+
+/* plan.md §2 pin map, ctx.h data addresses (I/O address + 0x20). Port index
+ * space is input.h's GBUC_PORT_B/C/D. */
+static const uint8_t addr_pin[3]  = { GBUC_IO_PINB, GBUC_IO_PINC, GBUC_IO_PIND };
+static const uint8_t addr_ddr[3]  = { GBUC_IO_DDRB, GBUC_IO_DDRC, GBUC_IO_DDRD };
+static const uint8_t addr_port[3] = { GBUC_IO_PORTB, GBUC_IO_PORTC, GBUC_IO_PORTD };
+
+static int port_of_addr(unsigned addr)
+{
+	int p;
+
+	for (p = 0; p < 3; p++) {
+		if (addr == addr_pin[p] || addr == addr_ddr[p] || addr == addr_port[p]) {
+			return p;
+		}
+	}
+	return -1;
+}
+
+/* THE plan.md §6.3 RULE (risk R5), per bit:
+ *
+ *   DDR=1 (output)      -> PIN mirrors PORT. A pressed key never forces a level
+ *                          into an output pin ("Never force a level into an
+ *                          output pin", §6.3).
+ *   DDR=0, PORT=1       -> internal pull-up, switch to GND: released = 1,
+ *                          pressed = 0.
+ *   DDR=0, PORT=0       -> input, pull-up off. The Gamebuino keypad is wired
+ *                          for pull-ups, so a floating input is not a state a
+ *                          real game polls; we model the released level as high
+ *                          and a closed switch as 0, i.e. the §6.3 formula
+ *                          PIN = DDR ? OUT : (PORT ? (pull && !key) : !key)
+ *                          with pull modelled present. Documented simplification
+ *                          of the (unused) floating case.
+ *
+ * The switch mask (b->keys) is the closed-switch set from input.c; the result is
+ * the PIN byte the game reads with IN, LDS, SBIC/SBIS. */
+static uint8_t pin_compute(const struct gbuc_board *b, int port)
+{
+	uint8_t ddr = b->ctx.io[addr_ddr[port]];
+	uint8_t out = b->ctx.io[addr_port[port]];
+	uint8_t key = b->keys.pressed[port];
+	uint8_t pin = 0u;
+	unsigned bit;
+
+	for (bit = 0u; bit < 8u; bit++) {
+		uint8_t m = (uint8_t)(1u << bit);
+
+		if (ddr & m) {
+			pin |= (uint8_t)(out & m);          /* output mode: PIN == PORT */
+		} else if (!(key & m)) {
+			pin |= m;                            /* released switch -> high   */
+		}
+		/* input + closed switch -> 0 (bit stays clear) */
+	}
+	return pin;
+}
+
+/* Recompute and publish one PIN byte.
+ *
+ * The store goes straight into ctx->io[] and NOT through gbuc_io_write(): the
+ * bus hook for a PINx address is this model itself, and src/ctx.c documents
+ * that a hook must not re-enter the bus with a veto (depth-1 fan-out). Direct
+ * storage is also what makes the SBIC/SBIS path correct: src/cpu.c reads
+ * ctx->io[] directly for those two opcodes, so io[PINx] must already carry the
+ * computed level, not just the hook's return value. */
+static uint8_t pin_publish(struct gbuc_board *b, int port)
+{
+	uint8_t v = pin_compute(b, port);
+
+	b->pin_level[port] = v;
+	b->ctx.io[addr_pin[port]] = v;
+	return v;
+}
+
+/* PORTx / DDRx / PINx writes. Values are already stored by gbuc_io_write when
+ * the hook runs (src/ctx.c, Simbuino's WriteRegister order), so recomputing
+ * from io[] sees the guest's new setting. A guest write to PINx is deliberately
+ * discarded: on the ATmega328P a PINx write only affects the pin-change interrupt
+ * flag, the readable value is the computed pin level. */
+static void iop_write(void *user, struct gbuc_ctx *ctx, unsigned addr,
+	uint8_t oldv, uint8_t newv)
+{
+	struct gbuc_board *b = (struct gbuc_board *)user;
+	int port = port_of_addr(addr);
+
+	(void)ctx;
+	(void)oldv;
+	(void)newv;
+
+	if (port < 0) {
+		return;
+	}
+	pin_publish(b, port);
+}
+
+/* PINx reads: recompute, so a key press that happened after the last PORT/DDR
+ * write is reflected immediately. */
+static uint8_t pin_read(void *user, struct gbuc_ctx *ctx, unsigned addr,
+	uint8_t cur)
+{
+	struct gbuc_board *b = (struct gbuc_board *)user;
+	int port = port_of_addr(addr);
+
+	(void)ctx;
+
+	if (port < 0) {
+		return cur;
+	}
+	return pin_publish(b, port);
+}
+
+/* Attach the ioport model to the three ports (9 write hooks, 3 read hooks). */
+static void iop_attach(struct gbuc_board *b)
+{
+	int p;
+
+	for (p = 0; p < 3; p++) {
+		gbuc_bus_attach_write(&b->ctx, addr_pin[p], iop_write, b);
+		gbuc_bus_attach_write(&b->ctx, addr_ddr[p], iop_write, b);
+		gbuc_bus_attach_write(&b->ctx, addr_port[p], iop_write, b);
+		gbuc_bus_attach_read(&b->ctx, addr_pin[p], pin_read, b);
+	}
+	for (p = 0; p < 3; p++) {
+		pin_publish(b, p);
+	}
+}
+
+void gbuc_board_init(struct gbuc_board *b)
+{
+	if (b == NULL) {
+		return;
+	}
+	memset(b, 0, sizeof(*b));
+
+	/* Order matters: gbuc_ctx_init() memsets the machine, which clears the bus
+	 * hook tables, so every model attaches after it (src/ctx.c §7.3 note). */
+	gbuc_ctx_init(&b->ctx);
+	gbuc_cpu_init();
+	gbuc_timer_init(&b->ctx);
+	iop_attach(b);
+}
+
+void gbuc_board_load_flash(struct gbuc_board *b, const uint8_t *image,
+	uint32_t count)
+{
+	if (b == NULL) {
+		return;
+	}
+	gbuc_ctx_load_flash(&b->ctx, image, count);   /* ends in gbuc_ctx_reset */
+	gbuc_timer_init(&b->ctx);                     /* hooks survive resets anyway */
+	gbuc_keys_zero(&b->keys);
+	iop_attach(b);
+	b->stall_logged = 0;
+}
+
+void gbuc_board_reset(struct gbuc_board *b)
+{
+	if (b == NULL) {
+		return;
+	}
+	gbuc_ctx_reset(&b->ctx);          /* keeps the hook tables (src/ctx.c) */
+	gbuc_timer_init(&b->ctx);
+	gbuc_keys_zero(&b->keys);
+	iop_attach(b);
+	b->stall_logged = 0;
+	/* Counters (cycles_ran/frames_ran/slices_ran) are deliberately cumulative:
+	 * they are the plan.md §10.2 perf numerator, not machine state, and a
+	 * savestate restore / retro_reset must not make the perf report lie. */
+}
+
+void gbuc_board_set_keys(struct gbuc_board *b, const struct gbuc_keys *keys)
+{
+	int p;
+
+	if (b == NULL || keys == NULL) {
+		return;
+	}
+	b->keys = *keys;
+	for (p = 0; p < 3; p++) {
+		pin_publish(b, p);
+	}
+	LOGD("keys: B=%02X C=%02X D=%02X -> PINB=%02X PINC=%02X PIND=%02X",
+		b->keys.pressed[GBUC_PORT_B], b->keys.pressed[GBUC_PORT_C],
+		b->keys.pressed[GBUC_PORT_D],
+		b->pin_level[GBUC_PORT_B], b->pin_level[GBUC_PORT_C],
+		b->pin_level[GBUC_PORT_D]);
+}
+
+/* plan.md §5 frame loop.
+ *
+ *   budget = 266666;                       (no turbo in v1, turn #51 unspent)
+ *   while (budget > 0) { n = min(budget, 4096); cpu_run(n); }
+ *
+ * src/cpu.c's step() returns 0 when an interrupt was serviced (cycles are
+ * charged inside step()) and when the machine halted, so a slice can return
+ * fewer cycles than asked; a slice that returns 0 ends the frame, which is the
+ * "graceful handling of reset/halt loops" path of plan.md §9 M4: the core keeps
+ * running, keeps producing video/audio frames and logs once.
+ *
+ * The drained cycle count is taken from ctx->cycles (the machine clock, the
+ * authoritative counter: step() charges every instruction, interrupt latency and
+ * timer event into it), because a slice overshoots by up to a few cycles when
+ * the last instruction crosses the slice boundary. */
+uint64_t gbuc_board_run_frame(struct gbuc_board *b)
+{
+	uint64_t budget = GBUC_CYCLES_PER_FRAME;
+	uint64_t before;
+	unsigned zero_streak = 0u;
+
+	if (b == NULL) {
+		return 0u;
+	}
+	before = b->ctx.cycles;
+
+	while (budget > 0u) {
+		uint64_t slice = (budget < GBUC_SLICE_CYCLES) ? budget : GBUC_SLICE_CYCLES;
+		uint64_t used = gbuc_cpu_run(&b->ctx, slice);
+
+		if (used == 0u) {
+			/* src/cpu.c follows Simbuino's Step() convention: servicing an
+			 * interrupt charges its latency into ctx->cycles inside step() and
+			 * returns 0, and gbuc_cpu_run breaks its loop on that. So a slice can
+			 * legitimately return 0 with a healthy machine. Only ctx->halted is a
+			 * halt (plan.md §9 M4 "graceful handling"); an interrupt at the start
+			 * of a slice just means the next slice starts after the vector. */
+			if (b->ctx.halted) {
+				break;
+			}
+			if (++zero_streak > 4096u) {
+				break;   /* spin guard: a machine making no progress at all */
+			}
+			continue;
+		}
+		zero_streak = 0u;
+		b->slices_ran++;
+		budget = (used >= budget) ? 0u : (budget - used);
+	}
+
+	b->frames_ran++;
+	b->ctx.frames = b->frames_ran;
+	b->cycles_ran += b->ctx.cycles - before;
+
+	if (b->ctx.halted) {
+		b->stalls++;
+		if (!b->stall_logged) {
+			b->stall_logged = 1;
+			LOGW("CPU halted after %llu frames: PC=0x%X opcode 0x%04X "
+				"illegal_count=%d — frames continue (plan.md §9 M4)",
+				(unsigned long long)b->frames_ran, (unsigned)b->ctx.pc,
+				(unsigned)b->ctx.illegal_opcode, b->ctx.illegal_count);
+		}
+	}
+	LOGD("frame %llu: %llu AVR cycles (budget %u), PC=0x%X",
+		(unsigned long long)b->frames_ran,
+		(unsigned long long)(b->ctx.cycles - before),
+		GBUC_CYCLES_PER_FRAME, (unsigned)b->ctx.pc);
+
+	return b->ctx.cycles - before;
+}
+
+struct gbuc_ctx *gbuc_board_ctx(struct gbuc_board *b)
+{
+	return b ? &b->ctx : NULL;
+}
+
+uint8_t gbuc_board_pin_level(struct gbuc_board *b, int port)
+{
+	if (b == NULL || port < 0 || port > 2) {
+		return 0u;
+	}
+	return b->pin_level[port];
+}
+
+uint64_t gbuc_board_cycles_ran(const struct gbuc_board *b)
+{
+	return b ? b->cycles_ran : 0u;
+}

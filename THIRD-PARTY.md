@@ -170,3 +170,23 @@ web emulator. They are sample ROMs only — the `.pakz` ships them under
 GPL sources are consulted at the level of *facts* (pin map, command semantics) and those
 facts are re-derived from the datasheets + Gamebuino library, which is MIT. No GPL code,
 header, table or translation enters `src/`.
+
+## 6. Deliberate divergences from the reference engine
+
+Every row here is a place where the port **knowingly does not copy** upstream. Each was
+found by a corpus game dying in `tests/board_test` stage 5 or by the datasheet contradicting
+upstream; each has a gate line that pins it. Frame hashes move with these fixes
+(plan.md §10.1's rule that engine fixes re-freeze the hashes).
+
+| # | Subject | Upstream (MIT, pinned commit) | This port | Why / evidence |
+|---|---|---|---|---|
+| D1 | CALL/RCALL/ICALL/interrupt/RET stack layout | `AtmelProcessor.cs` 443-445 (CALL), 661-663 (RCALL), 1048-1050 (ICALL) push high-then-low; `RET` 1061 reads `ReadRamWord(SP+1)`. `CheckInterrupts` 1486-1551 pushes the frame PC **low-first** while its `RETI` reads the CALL layout — the two halves are byte-swapped against each other | One layout everywhere: push high-then-low (decrement-first), `RET`/`RETI` read the little-endian word at `SP`, interrupt frames use the same order | The hardware convention (AVR Instruction Set Manual CALL pseudo-code, datasheet §29.9.4 `RET`). Upstream's own CALL/RET pair agrees with it; only its interrupt frame diverges. Found on `abcplay.ino.hex`: the startup `__init_array` thunk at word 0x16D returns to 0x6F into `.data` and hits `.word 0x003A` (`tests/probe_halt.c` trace) |
+| D2 | RJMP/RCALL displacement width | `AtmelProcessor.cs` 284-287 `RJMP`: `opcode & 0x000f) + ((opcode & 0x0f00)>>4)` = the 7-bit **branch** field (±127 words); `RCALL` 661-663 uses the low byte (8 bits) | `K12(w)`: bits 11..0 sign-extended, ±2048 words (AVR Instruction Set Manual "RJMP - Relative Jump") | avr-objdump on `blocks.hex` word 0x1307 = 0xC2BD is `rjmp .+1402` (+695 words); the 7-bit read gave −67 words and landed in `.data` at word 0x12C5 (`tests/board_test` stage 5) |
+| D3 | Interrupt vector addresses | `AtmelRegisters.cs` enum: ATmega2560/ATmega32U4 numbers (`TIM0_OVF 0x52`, `INT1`, `USB`), used halved as PC words. Simbuino4Web `AtmelProcessor.js:23-26` labels `TIM1_COMPA: 0x16`, `TIM0_OVF: 0x20` — a table shifted by one vector, which happens to land on the ISRs the shipped games install | ATmega328P datasheet §12.6.1 Table 12-1 numbers used **as word addresses** (INT0 0x02 … EEPROM 0x30), Table 12-2 priority order; no INT1, no USB (the 328P has neither: `GIMSK` = INT0 + PCIE0..2) | The games are the ground truth: `a2k.hex`/`blocks.hex` carry avr-libc's 26 four-byte JMP entries at words 0,2,…,50, with real ISRs at word 0x16 (Timer1 compare B) and word 0x20 (SPI). The halved 2560 table sent the tick to word 0x29 — the middle of a JMP — where `a2k.hex` executed 0x033C and halted |
+| D4 | LD/ST cycle count | `AtmelProcessor.cs` returns 1/2/3 per pointer variant, with its own comment `todo: timings need to be fixed` | 2 cycles for every LD/ST form | ATmega328P datasheet instruction summary; timing is auditable by cycle counts, so the datasheet number is the one the gates can check |
+| D5 | Pin-change interrupts | Not modelled upstream at all | `PCINT0..2` rows (flag `EIFR.PCIFn`, enable `EIMSK.PCIEn`, vectors 0x04/0x06/0x08) | plan.md §2 R5 (the button-crosstalk rule) is only testable with the pin-change path present; `tests/board_test` stage 2 exercises it |
+| D6 | Timer0 overflow enable semantics | `CheckInterrupts` gates the timer sources on the model-internal flag (`Timer0OutputCompareFlag`) and `TIMSK0`, using the 2560 flag/enable pairing (`SPCR` for the SPI flag/enable, `UCSR0B` bit 0 for the USART enables) | Datasheet pairing: SPI flag `SPSR.SPIF`/enable `SPCR.SPIE`; USART RX `UCSR0A.RXCU`/`UCSR0B.RXCIE`, UDRE `UCSR0A.UDRE`/`UCSR0B.UDRIE`; ADC `ADCSRA.ADIF`/`ADCSRA.ADIE` | The upstream pairing arms USART/SPI interrupts on the wrong enable bits (`UCSR0B` bit 0 is RXEN, not an interrupt enable), which the games' own init writes expose |
+
+Reference facts (pin map, PCD8544 commands, key definitions) that upstream shares with the
+GPL cross-checks are re-derived from the datasheets and the MIT Gamebuino library, as §5
+records; the divergences above are engine-semantics choices, not licence bookkeeping.

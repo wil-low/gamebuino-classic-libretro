@@ -155,27 +155,36 @@
 #define GBUC_FLAG_T 0x40u
 #define GBUC_FLAG_I 0x80u
 
-/* Modelled interrupt sources (plan.md §6.2). The value is the flag bit index;
- * the comment is the ATmega328P vector (word address) and reset-vector priority
- * the dispatcher uses (plan.md §2: priority order 0x00..0x2C = index 0..22).
- * Only these are raised by the M2/M4 models; the dispatcher knows them all. */
+/* Modelled interrupt sources (plan.md §6.2). The value is a bit index in
+ * ctx->interrupt_flags (the model mirror of the hardware flags); the comment is
+ * the ATmega328P vector as the datasheet's BYTE address (§12.6.1 Table 12-1:
+ * INT0 0x02 ... EEPROM 0x30) with the datasheet's priority order (Table 12-2,
+ * 1 = RESET ... 25 = EEPROM). src/cpu.c's dispatcher stores the WORD address
+ * (datasheet address >> 1) because ctx->pc is a word address.
+ *
+ * T15: the vectors this list used to name were the ATmega2560/32U4 numbers
+ * (TIM0_OVF 0x52, INT1 0x72, USB 0x74). The ATmega328P has 26 vectors ending at
+ * 0x30 and has no INT1 and no USB, so those two sources are gone entirely. */
 enum gbuc_irq {
-	GBUC_IRQ_OVF0    = 0,   /* 0x52, priority 1  Timer0 overflow */
-	GBUC_IRQ_STC0    = 1,   /* 0x54, priority 2  Timer0 compare A */
-	GBUC_IRQ_STC1B   = 2,   /* 0x56, priority 3  Timer1 compare B */
-	GBUC_IRQ_OVF1    = 3,   /* 0x58, priority 4  Timer1 overflow */
-	GBUC_IRQ_STC1A   = 4,   /* 0x5A, priority 5  Timer1 compare A */
-	GBUC_IRQ_STC2A   = 12,  /* 0x66, priority 11 Timer2 compare A */
-	GBUC_IRQ_STC2B   = 11,  /* 0x68, priority 12 Timer2 compare B */
-	GBUC_IRQ_OVF2    = 10,  /* 0x6A, priority 13 Timer2 overflow */
-	GBUC_IRQ_INT1    = 16,  /* 0x72, priority 14 External 1 */
-	GBUC_IRQ_INT0    = 5,   /* 0x62, priority 11 External 0 */
-	GBUC_IRQ_USB     = 6,   /* 0x74, priority 15 USB */
-	GBUC_IRQ_SPDR    = 7,   /* 0x7C, priority 17 SPI transfer done */
-	GBUC_IRQ_UDR     = 8,   /* 0x84, priority 19 USART RX complete */
-	GBUC_IRQ_TXC     = 9,   /* 0x86, priority 20 USART TX complete */
-	GBUC_IRQ_TOC1    = 15,  /* 0x92, priority 21 Timer1 capture */
-	GBUC_IRQ_EEREADY = 13   /* 0x96, priority 23 EEPROM ready */
+	GBUC_IRQ_OVF0    = 0,   /* 0x1E, priority 16  Timer0 overflow            */
+	GBUC_IRQ_STC0    = 1,   /* 0x1A, priority 14  Timer0 compare A           */
+	GBUC_IRQ_STC1B   = 2,   /* 0x16, priority 12  Timer1 compare B           */
+	GBUC_IRQ_OVF1    = 3,   /* 0x18, priority 13  Timer1 overflow            */
+	GBUC_IRQ_STC1A   = 4,   /* 0x14, priority 11  Timer1 compare A (millis) */
+	GBUC_IRQ_INT0    = 5,   /* 0x02, priority 2   External interrupt 0      */
+	GBUC_IRQ_OVF2    = 10,  /* 0x10, priority 9   Timer2 overflow            */
+	GBUC_IRQ_STC2A   = 12,  /* 0x0C, priority 7   Timer2 compare A           */
+	GBUC_IRQ_STC2B   = 11,  /* 0x0E, priority 8   Timer2 compare B (audio)  */
+	GBUC_IRQ_TOC1    = 15,  /* 0x12, priority 10  Timer1 capture            */
+	GBUC_IRQ_EEREADY = 13,  /* 0x30, priority 25  EEPROM ready              */
+	GBUC_IRQ_SPDR    = 7,   /* 0x20, priority 17  SPI transfer complete      */
+	GBUC_IRQ_UDR     = 8,   /* 0x22, priority 18  USART RX complete          */
+	GBUC_IRQ_STCU    = 20,  /* 0x24, priority 19  USART data register empty  */
+	GBUC_IRQ_TXC     = 9,   /* 0x26, priority 20  USART TX complete          */
+	GBUC_IRQ_ADC     = 21,  /* 0x28, priority 21  ADC conversion complete    */
+	GBUC_IRQ_PCINT0  = 17,  /* 0x04, priority 3   Pin change 0 (port B)      */
+	GBUC_IRQ_PCINT1  = 18,  /* 0x06, priority 4   Pin change 1 (port C)      */
+	GBUC_IRQ_PCINT2  = 19   /* 0x08, priority 5   Pin change 2 (port D)      */
 };
 
 /* plan.md §6.1: this struct is the save-state payload together with the state

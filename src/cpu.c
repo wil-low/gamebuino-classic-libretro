@@ -605,6 +605,12 @@ const char *gbuc_cpu_table_mnemonic(uint16_t w)
  * when x & 0x40, i.e. x - 2*(x & 0x40) in pure arithmetic. */
 #define K7(w)    ((int)(((w) >> 3) & 0x7Fu) - 2 * (int)(((w) >> 3) & 0x40u))
 #define K8(w)    ((int)(signed char)(uint8_t)((w) & 0xFFu))
+/* RJMP/RCALL carry a 12-bit signed displacement: the opcode is 1100 kkkk kkkk
+ * kkkk, so k = bits 11..0 sign-extended, ±2048 words (AVR Instruction Set Manual
+ * "RJMP - Relative Jump", and avr-objdump on the corpus: blocks.hex word 0x1307
+ * = 0xC2BD is "rjmp .+1402" = +695 words, which the 8-bit cut read as -67 words
+ * and landed in the .data at word 0x12C5, tests/board_test.c stage 5, T15). */
+#define K12(w)   ((int)((w) & 0xFFFu) - 2 * (int)((w) & 0x800u))
 /* IN/OUT 6-bit I/O address and SBI/CBI/SBIC/SBIS 5-bit port address. Derived
  * from binutils over the full operand range (all 64 IN/OUT addresses and all
  * 32 ports assemble and disassemble back with zero mismatches):
@@ -722,16 +728,28 @@ static void gbuc_pair_set(struct gbuc_ctx *ctx, uint8_t lo, int v)
 /* Stack: SP decrements before the write and after the read (upstream's
  * RAM[SP.Value--] and RAM[++SP.Value] idiom; 12-bit wrap, plan.md §6.2).
  * The pushed value is PC in WORD addresses, self-consistent with the
- * word-addressed PC: RET/RETI return to the interrupted word. */
+ * word-addressed PC: RET/RETI return to the interrupted word.
+ *
+ * SP IS A DATA ADDRESS (plan.md §2: SRAM is 0x100..0x8FF, SP resets to RAMEND =
+ * 0x8FF, and SPL/SPH are the 12-bit SP's two halves). So a stack byte lives at
+ * data address SP, exactly like upstream's flat RAM array indexed by SP.Value.
+ * DO NOT add GBUC_SRAM_BASE here: ctx->sram[] is only the 2 KB SRAM, so the
+ * first cut's "GBUC_SRAM_BASE + SP" mapped the stack 256 bytes above RAMEND and
+ * gbuc_mem_read/write's 2 KB wrap (ctx.c) folded it into SRAM 0x100..0x1FF -
+ * inside the games' .data. blocks.hex/a2k.hex survived because push/pop are
+ * symmetric, so a round trip through the wrong bytes still returns; braverats,
+ * abcplay and sndfx (tests/board_test.c stage 5) read a global that aliased a
+ * saved return address and returned into the .data, where the next word is a
+ * .word 0x003A (T15, plan.md §10.1 hash note: frame hashes move with engine fixes). */
 static void gbuc_push8(struct gbuc_ctx *ctx, uint8_t v)
 {
 	uint32_t sp = (ctx->sp - 1u) & 0xFFFu;
-	gbuc_mem_write(ctx, (uint16_t)(GBUC_SRAM_BASE + sp), v);
+	gbuc_mem_write(ctx, (uint16_t)sp, v);
 	gbuc_sp_set(ctx, sp);
 }
 static uint8_t gbuc_pop8(struct gbuc_ctx *ctx)
 {
-	uint8_t v = gbuc_mem_read(ctx, (uint16_t)(GBUC_SRAM_BASE + (ctx->sp & 0xFFFu)));
+	uint8_t v = gbuc_mem_read(ctx, (uint16_t)(ctx->sp & 0xFFFu));
 	gbuc_sp_set(ctx, (ctx->sp + 1u) & 0xFFFu);
 	return v;
 }
@@ -1149,23 +1167,24 @@ mul_done:
 		return 1;
 	}
 
-	/* --- jumps and calls. RJMP/RCALL: k = sign8(w & 0xFF), target = PC+k+1
-	 * (upstream). CALL/RCALL/ICALL push the return PC low then high (upstream
-	 * "RAM[SP] = nextPC >> 8; RAM[SP-1] = nextPC; SP -= 2" = our two push8s;
+	/* --- jumps and calls. RJMP/RCALL: k = K12(w) (12-bit signed, ±2048 words),
+	 * target = PC+k+1 (upstream). CALL/RCALL/ICALL push the return address HIGH
+	 * "RAM[SP] = nextPC >> 8; RAM[SP-1] = nextPC; SP -= 2" = our two push8s in the
+	 * same high-first order (see the RET comment for the stack layout, T15);
 	 * 12-bit SP wrap). JMP/CALL target = second word (the k bits of word 1
 	 * are above 32 KB on this device and land in the rows that carry the k16
 	 * bit; the 16 KB word flash wraps them). */
 	case GBUC_OP_RJMP:
-		ctx->pc = (uint32_t)(((int)ctx->pc + 1 + K8(w)) % GBUC_FLASH_WORDS);
+		ctx->pc = (uint32_t)(((int)ctx->pc + 1 + K12(w)) % GBUC_FLASH_WORDS);
 		*mod_pc = 1;
 		return 2;
 	case GBUC_OP_RCALL:
 		{
 			uint16_t next = (uint16_t)((ctx->pc + 1u) % GBUC_FLASH_WORDS);
 
-			gbuc_push8(ctx, (uint8_t)(next & 0xFFu));
 			gbuc_push8(ctx, (uint8_t)(next >> 8));
-			ctx->pc = (uint32_t)(((int)ctx->pc + 1 + K8(w)) % GBUC_FLASH_WORDS);
+			gbuc_push8(ctx, (uint8_t)(next & 0xFFu));
+			ctx->pc = (uint32_t)(((int)ctx->pc + 1 + K12(w)) % GBUC_FLASH_WORDS);
 		}
 		*mod_pc = 1;
 		return 3;
@@ -1179,8 +1198,8 @@ mul_done:
 			uint16_t target = (uint16_t)((unsigned)gbuc_peek_word(ctx) %
 			                             GBUC_FLASH_WORDS);
 
-			gbuc_push8(ctx, (uint8_t)(next & 0xFFu));
 			gbuc_push8(ctx, (uint8_t)(next >> 8));
+			gbuc_push8(ctx, (uint8_t)(next & 0xFFu));
 			ctx->pc = target;
 		}
 		*mod_pc = 1;
@@ -1193,29 +1212,49 @@ mul_done:
 		{
 			uint16_t next = (uint16_t)((ctx->pc + 1u) % GBUC_FLASH_WORDS);
 
-			gbuc_push8(ctx, (uint8_t)(next & 0xFFu));
 			gbuc_push8(ctx, (uint8_t)(next >> 8));
+			gbuc_push8(ctx, (uint8_t)(next & 0xFFu));
 			ctx->pc = PTR_GET(ctx, GBUC_PTR_Z) % GBUC_FLASH_WORDS;
 		}
 		*mod_pc = 1;
 		return 3;
 
-	/* --- returns: PC = stack(SP+1) | stack(SP+2) << 8, SP += 2 (upstream
-	 * OpCode_RET's ReadRamWord(SP + 1), which is also the real 328P layout:
-	 * with the decrement-first push, the return LOW byte sits at SP+1 and
-	 * the HIGH byte at SP+2). The first cut popped at SP/SP+1, which read
-	 * the return byte-SWAPPED and sent "call" + "ret" into erased flash -
-	 * caught by the blocks.hex corpus run (T12). Upstream's own RETI reads
-	 * its interrupt-frame layout at SP+1/SP+2 too; upstream's two push
-	 * orders differ by one byte from each other, while the port keeps ONE
-	 * hardware layout for everything. RETI additionally sets SREG.I. */
+	/* --- returns: the return address is the little-endian word AT SP, SP += 2.
+	 *
+	 * THE STACK LAYOUT (turn #T15, plan.md §10.1's "engine fixes move the frame
+	 * hashes" rule). Our push8 decrements first (the ATmega328P behaviour), so a
+	 * 2-byte push occupies SP and SP+1 and the byte pushed LAST ends at SP. The
+	 * AVR Instruction Set Manual's CALL pseudo-code pushes the HIGH byte first
+	 * ("SP <- SP-1, (SP) <- (PC)+2 15-8" then "SP <- SP-1, (SP) <- (PC)+2 7-0"), so
+	 * the hardware layout is LOW at SP, HIGH at SP+1, and RET reads the word at SP.
+	 * Upstream agrees on that order: AtmelProcessor.cs 443-445 (CALL), 661-663
+	 * (RCALL) and 1048-1050 (ICALL) write RAM[SP] = nextPC >> 8 BEFORE
+	 * RAM[SP-1] = nextPC (its SP indexes the free cell; mapped into our
+	 * decrement-first SP that is the same high-first order), and RET (line 1061)
+	 * reads ReadRamWord(SP + 1) with ReadRamWord = RAM[a] | RAM[a+1] << 8 (line 88)
+	 * = the little-endian word at its own first free cell.
+	 *
+	 * Two earlier cuts of this port were self-inconsistent: the M1-b first cut
+	 * popped at SP/SP+1 with a LOW-first push (byte-swapped return, caught by the
+	 * blocks.hex corpus run, T12), and the second kept the low-first push but read
+	 * SP+1/SP+2 - one byte PAST the pushed pair, so the high byte came from
+	 * untouched SRAM above a fresh stack. tests/probe_halt.c on abcplay.ino.hex
+	 * showed it: the startup __init_array thunk's CALL at word 0x16D pushes return
+	 * 0x16F, the constructor body at word 0xCA8 returns, and the old read gave
+	 * PC = 0x6F (low byte 0x6F, high byte 0x00) into the .data, where the next word
+	 * is .word 0x003A -> illegal. braverats, abcplay and sndfx all died on this one
+	 * path (tests/board_test.c stage 5); blocks.hex and a2k.hex survived because a
+	 * PUSH/POP pair read one byte high is symmetric. The interrupt frame below uses
+	 * the same layout, which upstream does NOT: AtmelProcessor.cs 1486-1551 push
+	 * the PC LOW first in the CheckInterrupts frames while its RETI reads its
+	 * layout at SP+1/SP+2, i.e. byte-swapped. The port keeps ONE layout for
+	 * CALL/RCALL/ICALL/interrupt/RET/RETI - a documented deliberate divergence,
+	 * recorded in THIRD-PARTY.md and progress.txt. RETI additionally sets SREG.I. */
 	case GBUC_OP_RET:
 	case GBUC_OP_RETI:
 		{
-			uint8_t lo = gbuc_mem_read(ctx, (uint16_t)(GBUC_SRAM_BASE +
-			    ((ctx->sp + 1u) & 0xFFFu)));
-			uint8_t hi = gbuc_mem_read(ctx, (uint16_t)(GBUC_SRAM_BASE +
-			    ((ctx->sp + 2u) & 0xFFFu)));
+			uint8_t lo = gbuc_mem_read(ctx, (uint16_t)(ctx->sp & 0xFFFu));
+			uint8_t hi = gbuc_mem_read(ctx, (uint16_t)((ctx->sp + 1u) & 0xFFFu));
 
 			gbuc_sp_set(ctx, (ctx->sp + 2u) & 0xFFFu);
 			ctx->pc = (uint32_t)(((unsigned)lo | ((unsigned)hi << 8)) %
@@ -1407,24 +1446,53 @@ struct gbuc_irq_ent {
 
 #define GBUC_IRQ_NONE 0xFFu
 
+/* ATmega328P interrupt table (datasheet §12.6.1 Table 12-1 "Interrupt Vector
+ * Summary" + Table 12-2 priority order; iom328p.h for the register bits).
+ *
+ * THE Vectors (T15, the part that matters): the ATmega328P has 26 vectors and
+ * avr-libc puts a 4-byte JMP entry at WORD address 2*(N-1) for vector number N
+ * (avr-libc's interrupt.h "__vector_N" symbols, iom328p.h vector numbers). The
+ * datasheet's Table 12-1 numbers (RESET 0x00 ... EEPROM 0x30) are exactly those
+ * word addresses, so vector = the datasheet number, NOT it halved. Ground truth
+ * in the corpus: a2k.hex has 26 four-byte JMP entries at words 0,2,...,50 and
+ * its real ISRs sit at word 0x16 (Timer1 compare B) and word 0x20 (SPI); the
+ * halved table sent the tick to word 0x0B, which is the *second word* of an
+ * entry - the middle of a JMP - and a2k halted on the .word there.
+ *
+ * Priority = the datasheet's table order (RESET 1, INT0 2 ... EEPROM 25), lower
+ * number = higher priority.
+ *
+ * T15: this table's vectors were the ATmega2560/ATmega32U4 numbers (TIM0_OVF at
+ * byte 0x52 -> word 0x29, INT1 and USB rows), which on a 328P point into the
+ * games' .text: a2k.hex took the millis tick to word 0x29 (byte 0x52, inside its
+ * startup code), executed .word 0x033C and halted (tests/board_test.c stage 5).
+ * The ATmega328P has NO INT1 and NO USB interrupt (GIMSK = INT0 + PCIE0..2 + PCE,
+ * iom328p.h), so those two rows are gone: EIMSK bit 1 is PCIE0, and the old INT1
+ * row read it as an enable bit, so a game enabling pin-change interrupts on port B
+ * armed a vector that does not exist on this chip. Rows for sources the M2-M4
+ * models never raise are harmless (the flag bit is never set) and keep the
+ * priority order complete. */
 static const struct gbuc_irq_ent gbuc_irq_table[] = {
-	/* flag_index, prio, flag reg, bit, en reg, bit, internal, vector */
-	{ GBUC_IRQ_OVF0,   1,  GBUC_IO_TIFR0,  0, GBUC_IO_TIMSK0, 0, 1, 0x0029 },
-	{ GBUC_IRQ_STC0,   2,  GBUC_IO_TIFR0,  1, GBUC_IO_TIMSK0, 1, 0, 0x002A },
-	{ GBUC_IRQ_STC1B,  3,  GBUC_IO_TIFR1,  2, GBUC_IO_TIMSK1, 2, 0, 0x002B },
-	{ GBUC_IRQ_OVF1,   4,  GBUC_IO_TIFR1,  0, GBUC_IO_TIMSK1, 0, 3, 0x002C },
-	{ GBUC_IRQ_STC1A,  5,  GBUC_IO_TIFR1,  1, GBUC_IO_TIMSK1, 1, 2, 0x002D },
-	{ GBUC_IRQ_INT0,  11,  GBUC_IO_EIFR,   0, GBUC_IO_EIMSK,  0, 0, 0x0031 },
-	{ GBUC_IRQ_STC2A, 11,  GBUC_IO_TIFR2,  1, GBUC_IO_TIMSK2, 1, 0, 0x0033 },
-	{ GBUC_IRQ_STC2B, 12,  GBUC_IO_TIFR2,  2, GBUC_IO_TIMSK2, 2, 0, 0x0034 },
-	{ GBUC_IRQ_OVF2,  13,  GBUC_IO_TIFR2,  0, GBUC_IO_TIMSK2, 0, 0, 0x0035 },
-	{ GBUC_IRQ_INT1,  14,  GBUC_IO_EIFR,   1, GBUC_IO_EIMSK,  1, 0, 0x0039 },
-	{ GBUC_IRQ_USB,   15,  GBUC_IO_EIFR,   7, GBUC_IO_EIMSK,  7, 0, 0x003A },
-	{ GBUC_IRQ_SPDR,  17,  GBUC_IO_SPCR,   7, GBUC_IO_SPCR,   6, 0, 0x003E },
-	{ GBUC_IRQ_UDR,   19,  GBUC_IO_UCSR0A, 7, GBUC_IO_UCSR0B, 0, 0, 0x0042 },
-	{ GBUC_IRQ_TXC,   20,  GBUC_IO_UCSR0A, 6, GBUC_IO_UCSR0B, 6, 0, 0x0043 },
-	{ GBUC_IRQ_TOC1,  21,  GBUC_IO_TIFR1,  3, GBUC_IO_TIMSK1, 3, 0, 0x0049 },
-	{ GBUC_IRQ_EEREADY, 23, GBUC_IO_EECR,   2, GBUC_IO_EECR,   2, 0, 0x004B },
+	/* flag_index, prio, flag reg, bit, en reg, bit, internal, vector (word) */
+	{ GBUC_IRQ_INT0,   2,  GBUC_IO_EIFR,   0, GBUC_IO_EIMSK,  0, 0, 0x0002 },
+	{ GBUC_IRQ_PCINT0, 3,  GBUC_IO_EIFR,   4, GBUC_IO_EIMSK,  1, 0, 0x0004 },
+	{ GBUC_IRQ_PCINT1, 4,  GBUC_IO_EIFR,   5, GBUC_IO_EIMSK,  2, 0, 0x0006 },
+	{ GBUC_IRQ_PCINT2, 5,  GBUC_IO_EIFR,   6, GBUC_IO_EIMSK,  3, 0, 0x0008 },
+	{ GBUC_IRQ_STC2A,  7,  GBUC_IO_TIFR2,  1, GBUC_IO_TIMSK2, 1, 0, 0x000C },
+	{ GBUC_IRQ_STC2B,  8,  GBUC_IO_TIFR2,  2, GBUC_IO_TIMSK2, 2, 0, 0x000E },
+	{ GBUC_IRQ_OVF2,   9,  GBUC_IO_TIFR2,  0, GBUC_IO_TIMSK2, 0, 0, 0x0010 },
+	{ GBUC_IRQ_TOC1,  10,  GBUC_IO_TIFR1,  3, GBUC_IO_TIMSK1, 3, 0, 0x0012 },
+	{ GBUC_IRQ_STC1A, 11,  GBUC_IO_TIFR1,  1, GBUC_IO_TIMSK1, 1, 0, 0x0014 },
+	{ GBUC_IRQ_STC1B, 12,  GBUC_IO_TIFR1,  2, GBUC_IO_TIMSK1, 2, 2, 0x0016 },
+	{ GBUC_IRQ_OVF1,  13,  GBUC_IO_TIFR1,  0, GBUC_IO_TIMSK1, 0, 3, 0x0018 },
+	{ GBUC_IRQ_STC0,  14,  GBUC_IO_TIFR0,  1, GBUC_IO_TIMSK0, 1, 0, 0x001A },
+	{ GBUC_IRQ_OVF0,  16,  GBUC_IO_TIFR0,  0, GBUC_IO_TIMSK0, 0, 1, 0x001E },
+	{ GBUC_IRQ_SPDR,  17,  GBUC_IO_SPSR,   7, GBUC_IO_SPCR,   7, 0, 0x0020 },
+	{ GBUC_IRQ_UDR,   18,  GBUC_IO_UCSR0A, 7, GBUC_IO_UCSR0B, 7, 0, 0x0022 },
+	{ GBUC_IRQ_STCU,  19,  GBUC_IO_UCSR0A, 5, GBUC_IO_UCSR0B, 5, 0, 0x0024 },
+	{ GBUC_IRQ_TXC,   20,  GBUC_IO_UCSR0A, 6, GBUC_IO_UCSR0B, 6, 0, 0x0026 },
+	{ GBUC_IRQ_ADC,   21,  GBUC_IO_ADCSRA, 4, GBUC_IO_ADCSRA, 3, 0, 0x0028 },
+	{ GBUC_IRQ_EEREADY, 25, GBUC_IO_EECR,   2, GBUC_IO_EECR,   2, 0, 0x0030 },
 };
 #define GBUC_IRQ_ROWS ((int)(sizeof(gbuc_irq_table) / sizeof(gbuc_irq_table[0])))
 
@@ -1468,13 +1536,15 @@ int gbuc_cpu_check_interrupts(struct gbuc_ctx *ctx)
 		uint32_t sp;
 		uint16_t pcw = (uint16_t)(ctx->pc % GBUC_FLASH_WORDS);
 
-		/* push PC low then high, 12-bit SP wrap at RAMEND+1 (upstream's array
-		 * wrap; SP decrements before each write, upstream's SP.Value--) */
+		/* push PC high then low (at SP+1, then at SP): the layout the
+		 * CALL/RCALL/ICALL pushes and the RET/RETI reads above agree with, see the
+		 * stack-layout note. 12-bit SP wrap, SP decrements before each write
+		 * (upstream's SP.Value-- array wrap). */
 		sp = (ctx->sp - 1u) & 0xFFFu;
-		gbuc_mem_write(ctx, (uint16_t)(GBUC_SRAM_BASE + sp), (uint8_t)(pcw & 0xFFu));
+		gbuc_mem_write(ctx, (uint16_t)sp, (uint8_t)(pcw >> 8));
 		gbuc_sp_set(ctx, sp);
 		sp = (sp - 1u) & 0xFFFu;
-		gbuc_mem_write(ctx, (uint16_t)(GBUC_SRAM_BASE + sp), (uint8_t)(pcw >> 8));
+		gbuc_mem_write(ctx, (uint16_t)sp, (uint8_t)(pcw & 0xFFu));
 		gbuc_sp_set(ctx, sp);
 
 		ctx->pc = e->vector;
