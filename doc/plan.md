@@ -446,6 +446,15 @@ M1 aarch64 perf spike shows tg5040 cannot sustain 16 MHz — turn #51 authorises
 `gbuc_cpu_speed` (10/25/50/75/100 %) and `gbuc_turbo` (bound to L2) in that case only.
 Until the spike says otherwise, the four options above are the whole menu. See risk **R1**.
 
+**Frontend contract (measured on device, 2026-11-21):** minarch.elf (tg5040) requires
+`struct retro_core_options_v2.categories` to be **non-NULL**; `OptionList_v2_init`
+dereferences `categories[0].key` at function entry with no NULL test, so `categories =
+NULL` segfaults the frontend (every ROM closes back to the game list). The encoding of
+"no categories" that both RetroArch and minarch accept is a non-NULL array terminated by
+`{ NULL, NULL, NULL }` — the shipping ZXS core sends exactly that. Registered option
+count is verified on host by `tests/run-tests.sh` stage 2b against a minarch-parity
+handler in `tests/hostview.c` (versions 2, 1, 0).
+
 RNG note: the Classic library seeds `random_register()` from ADC noise; with ADC
 stubbed, seeds would repeat every run. The `gbuc_rng_seed` option supplies the seed
 (deriving it from the first `retro_input_state` transition timestamps when set to

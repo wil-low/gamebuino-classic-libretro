@@ -1,0 +1,101 @@
+[INFO] rom_path: /mnt/SDCARD/Roms/Gamebuino Classic (GBUC)/sndfx.ino.hex
+current_mode 1280x720
+SDL_UDEV_DEVICEADDED 2 /dev/input/event1
+SDL_UDEV_DEVICEADDED 8 /dev/audio
+SDL_UDEV_DEVICEADDED 8 /dev/dsp
+SDL_UDEV_DEVICEADDED 2 /dev/input/event2
+SDL_UDEV_DEVICEADDED 8 /dev/mixer
+SDL_UDEV_DEVICEADDED 8 /dev/snd/pcmC0D0c
+SDL_UDEV_DEVICEADDED 8 /dev/snd/pcmC0D0p
+SDL_UDEV_DEVICEADDED 8 /dev/snd/controlC0
+SDL_UDEV_DEVICEADDED 2 /dev/input/event0
+SDL_UDEV_DEVICEADDED 4 /dev/input/event3
+SDL_UDEV_DEVICEADDED 4 /dev/input/js0
+SDL_UDEV_DEVICEADDED 8 /dev/snd/seq
+SDL_UDEV_DEVICEADDED 8 /dev/sequencer
+SDL_UDEV_DEVICEADDED 8 /dev/sequencer2
+SDL_UDEV_DEVICEADDED 8 /dev/snd/timer
+MALI_CreateWindow:0x5c526e0 done.
+[INFO] Current render driver: opengles2
+[INFO] Supported texture formats:
+[INFO] - SDL_PIXELFORMAT_ABGR8888
+[INFO] - SDL_PIXELFORMAT_ARGB8888
+[INFO] - SDL_PIXELFORMAT_RGB888
+[INFO] - SDL_PIXELFORMAT_BGR888
+[INFO] - SDL_PIXELFORMAT_YV12
+[INFO] - SDL_PIXELFORMAT_IYUV
+[INFO] - SDL_PIXELFORMAT_NV12
+[INFO] - SDL_PIXELFORMAT_NV21
+date: invalid option -- 'k'
+BusyBox v1.36.1 (2024-04-01 11:40:20 AWST) multi-call binary.
+
+Usage: date [OPTIONS] [+FMT] [[-s] TIME]
+
+Display time (using +FMT), or set time
+
+	-u		Work in UTC (don't convert to local time)
+	[-s] TIME	Set time to TIME
+	-d TIME		Display TIME, not 'now'
+	-D FMT		FMT (strptime format) for -s/-d TIME conversion
+	-r FILE		Display last modification time of FILE
+	-R		Output RFC-2822 date
+	-I[SPEC]	Output ISO-8601 date
+			SPEC=date (default), hours, minutes, seconds or ns
+
+Recognized TIME formats:
+	@seconds_since_1970
+	hh:mm[:ss]
+	[YYYY.]MM.DD-hh:mm[:ss]
+	YYYY-MM-DD hh:mm[:ss]
+	[[[[[YY]YY]MM]DD]hh]mm[.ss]
+	'date TIME' form accepts MMDDhhmm[[YY]YY][.ss] instead
+[WARN] LEDS_applyRules called before PWR_init
+[WARN] LEDS_applyRules called before InitSettings
+[INFO] load shader from file /mnt/SDCARD/.system/tg5040/shaders/default.glsl
+[INFO] load shader from file /mnt/SDCARD/.system/tg5040/shaders/default.glsl
+[INFO] Loaded shader program from cache: default.glsl
+[INFO] Shader Program Linking Success default.glsl shader ID is 3
+[INFO] load shader from file /mnt/SDCARD/.system/tg5040/shaders/overlay.glsl
+[INFO] load shader from file /mnt/SDCARD/.system/tg5040/shaders/overlay.glsl
+[INFO] Loaded shader program from cache: overlay.glsl
+[INFO] Shader Program Linking Success overlay.glsl shader ID is 6
+[INFO] load shader from file /mnt/SDCARD/.system/tg5040/shaders/noshader.glsl
+[INFO] load shader from file /mnt/SDCARD/.system/tg5040/shaders/noshader.glsl
+[INFO] Loaded shader program from cache: noshader.glsl
+[INFO] Shader Program Linking Success noshader.glsl shader ID is 9
+[INFO] default shaders loaded, 3
+
+SDL_UDEV_DEVICEADDED 2 /dev/input/event1
+SDL_UDEV_DEVICEADDED 8 /dev/audio
+SDL_UDEV_DEVICEADDED 8 /dev/dsp
+SDL_UDEV_DEVICEADDED 2 /dev/input/event2
+SDL_UDEV_DEVICEADDED 8 /dev/mixer
+SDL_UDEV_DEVICEADDED 8 /dev/snd/pcmC0D0c
+SDL_UDEV_DEVICEADDED 8 /dev/snd/pcmC0D0p
+SDL_UDEV_DEVICEADDED 8 /dev/snd/controlC0
+SDL_UDEV_DEVICEADDED 2 /dev/input/event0
+SDL_UDEV_DEVICEADDED 4 /dev/input/event3
+SDL_UDEV_DEVICEADDED 4 /dev/input/js0
+SDL_UDEV_DEVICEADDED 8 /dev/snd/seq
+SDL_UDEV_DEVICEADDED 8 /dev/sequencer
+SDL_UDEV_DEVICEADDED 8 /dev/sequencer2
+SDL_UDEV_DEVICEADDED 8 /dev/snd/timer
+[INFO] Opening joystick 0: Xbox 360 Controller
+[WARN] LEDS_applyRules called before PWR_init
+[WARN] LEDS_applyRules called before InitSettings
+[WARN] LEDS_applyRules called before InitSettings
+[INFO] PWR_init complete
+[INFO] Core_open
+[INFO] Block Extract: 0
+[INFO] core: gbuc version: gbuc (0.1.0-m1) tag: GBUC (valid_extensions: hex need_fullpath: 0)
+[WARN] LEDS_applyRules called before InitSettings
+[INFO] Requested pixel format by core: 0
+[INFO] Format not supported, defaulting to RGB565
+[INFO] Requested pixel format by core: 1
+[INFO] Format supported: RETRO_PIXEL_FORMAT_XRGB8888
+gbuc: pixel format: XRGB8888
+gbuc: save dir: /mnt/SDCARD/Saves/GBUC
+gbuc: system dir: /mnt/SDCARD/Bios/GBUC
+[INFO] core options version: 2[INFO] OptionList_v2_init
+cut: standard output: Broken pipe
+Segmentation fault

@@ -169,12 +169,21 @@ void gbuc_board_init(struct gbuc_board *b)
 	}
 	memset(b, 0, sizeof(*b));
 
+	/* Startup breadcrumbs: src/log.c mirrors these to stderr flushed, so a device
+	 * crash inside engine init names the stage that was running (see the TRACE
+	 * macro comment in src/libretro.c). */
+	LOGI("trace: gbuc_board_init: enter");
+
 	/* Order matters: gbuc_ctx_init() memsets the machine, which clears the bus
 	 * hook tables, so every model attaches after it (src/ctx.c §7.3 note). */
 	gbuc_ctx_init(&b->ctx);
+	LOGI("trace: gbuc_board_init: ctx_init done");
 	gbuc_cpu_init();
+	LOGI("trace: gbuc_board_init: cpu_init done (opcode table built)");
 	gbuc_timer_init(&b->ctx);
+	LOGI("trace: gbuc_board_init: timer_init done");
 	models_attach(b);
+	LOGI("trace: gbuc_board_init: models_attach done");
 }
 
 void gbuc_board_load_flash(struct gbuc_board *b, const uint8_t *image,
@@ -183,11 +192,14 @@ void gbuc_board_load_flash(struct gbuc_board *b, const uint8_t *image,
 	if (b == NULL) {
 		return;
 	}
+	LOGI("trace: gbuc_board_load_flash: enter (%u bytes)", (unsigned)count);
 	gbuc_ctx_load_flash(&b->ctx, image, count);   /* ends in gbuc_ctx_reset */
 	gbuc_timer_init(&b->ctx);                     /* hooks survive resets anyway */
 	gbuc_keys_zero(&b->keys);
 	models_attach(b);
 	b->stall_logged = 0;
+	LOGI("trace: gbuc_board_load_flash: done (pc=0x%X sp=0x%X)",
+		(unsigned)b->ctx.pc, (unsigned)b->ctx.sp);
 }
 
 void gbuc_board_reset(struct gbuc_board *b)

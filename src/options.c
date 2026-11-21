@@ -17,6 +17,23 @@ static char vol_label[VOL_STEPS][4];
 static struct retro_core_option_value vol_values[VOL_STEPS + 1];
 
 static struct retro_core_option_v2_definition defs[7]; /* 6 options + terminator */
+
+/* categories must NOT be NULL. minarch.elf (tg5040, .system/tg5040/bin/minarch.elf,
+ * OptionList_v2_init @0x464040) dereferences it unconditionally at function entry:
+ *
+ *   464064: ldp x22, x0, [x19]   ; x22 = v2->categories, x0 = v2->definitions
+ *   46406c: ldr x0, [x22]        ; categories[0].key  <- no NULL test on x22
+ *
+ * so `categories = NULL` (what an earlier cut of this file sent) is a SIGSEGV in the
+ * frontend, one instruction after its own "OptionList_v2_init" log line - which is
+ * exactly the device symptom (every ROM: black screen, back to the game list, shell
+ * reports "Segmentation fault"). RetroArch tolerates NULL, minarch does not; the
+ * encoding minarch supports for "no categories" is a NON-NULL array whose first key
+ * is NULL (its +0x448 path: categories[0].key == NULL -> zero categories, options kept).
+ * The shipping ZXS core sends exactly that (core_option_categories[] in
+ * /home/willow/prj/nextui/zxspectrum/build/src/fuse-libretro/src/libretro.c:582).
+ * One zeroed entry is therefore both the RetroArch and the minarch encoding. */
+static struct retro_core_option_v2_category cats[1];
 static struct retro_core_options_v2 options_v2;
 
 /* The same six options in the two older wire formats, so the register handshake
@@ -156,7 +173,8 @@ void gbuc_options_register(retro_environment_t env)
 		return;
 
 	build_defs();
-	options_v2.categories = NULL;
+	memset(cats, 0, sizeof(cats));      /* { NULL, NULL, NULL } = "no categories" */
+	options_v2.categories = cats;       /* never NULL: see the cats[] comment above */
 	options_v2.definitions = defs;
 	registered = 1;
 
@@ -169,14 +187,31 @@ void gbuc_options_register(retro_environment_t env)
 	 * does not implement the version query answers 0 and takes the v0 path. */
 	env(RETRO_ENVIRONMENT_GET_CORE_OPTIONS_VERSION, &ver);
 
-	if (ver >= 2 && env(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_V2, &options_v2)) {
-		LOGI("core options registered: SET_CORE_OPTIONS_V2 (version %u), 6 options", ver);
-		return;
+	/* Logged BEFORE each registration call, and flushed (src/log.c mirrors every line
+	 * to stderr, which launch.sh redirects into $LOGS_PATH/GBUC.txt): if the frontend
+	 * dies inside one of these calls, the call it died in is the last line in the file. */
+	if (ver >= 2) {
+		LOGI("core options: calling SET_CORE_OPTIONS_V2 (version %u, 6 options, "
+			"categories=%p [key=%s] definitions=%p [key=%s])", ver,
+			(void *)options_v2.categories,
+			cats[0].key ? cats[0].key : "NULL",
+			(void *)options_v2.definitions,
+			defs[0].key ? defs[0].key : "NULL");
+		if (env(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_V2, &options_v2)) {
+			LOGI("core options registered: SET_CORE_OPTIONS_V2 (version %u), 6 options", ver);
+			return;
+		}
+		LOGW("core options: SET_CORE_OPTIONS_V2 refused by the frontend");
 	}
-	if (ver >= 1 && env(RETRO_ENVIRONMENT_SET_CORE_OPTIONS, defs_v1)) {
-		LOGI("core options registered: SET_CORE_OPTIONS (version %u), 6 options", ver);
-		return;
+	if (ver >= 1) {
+		LOGI("core options: calling SET_CORE_OPTIONS (version %u, 6 options)", ver);
+		if (env(RETRO_ENVIRONMENT_SET_CORE_OPTIONS, defs_v1)) {
+			LOGI("core options registered: SET_CORE_OPTIONS (version %u), 6 options", ver);
+			return;
+		}
+		LOGW("core options: SET_CORE_OPTIONS (v1 array) refused by the frontend");
 	}
+	LOGI("core options: calling SET_VARIABLES (version %u, 6 options)", ver);
 	if (env(RETRO_ENVIRONMENT_SET_VARIABLES, (void *)vars)) {
 		LOGI("core options registered: SET_VARIABLES (version %u), 6 options", ver);
 		return;

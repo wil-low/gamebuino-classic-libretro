@@ -62,6 +62,17 @@ sed -n '/^<!-- BEGIN INSTALL -->$/,/^<!-- END INSTALL -->$/p' "$HERE/README.md" 
 	| grep -v '^<!--' > "$DIST/$PAK/README.txt"
 [ -s "$DIST/$PAK/README.txt" ] || { echo "README.md install section is empty" >&2; exit 1; }
 
+# --- gate: the pak carries exactly the plan.md §7 contract, nothing else.
+# A device log copied next to the core for inspection used to ride along into the
+# .pakz (2026-11-21: dist/.../GBUC.pak/GBUC.txt, 4 KB of minarch log, shipped to the
+# user's SD card). Anything not on this list is deleted from the staging dir.
+for f in "$DIST/$PAK"/*; do
+	case "$(basename "$f")" in
+		launch.sh|default.cfg|${EXE}_libretro.so|README.txt) ;;
+		*) echo "removing non-contract pak file: $f" >&2; rm -rf "$f" ;;
+	esac
+done
+
 # --- pack (zip keeps the unix exec bit; -X drops extra attributes)
 mkdir -p "$OUT"
 rm -f "$OUT/$NAME.pakz"

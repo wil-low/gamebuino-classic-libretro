@@ -206,6 +206,24 @@ static bool env_cb(unsigned cmd, void *data)
 		const struct retro_core_options_v2 *o = data;
 		int i;
 
+		/* minarch.elf parity check (tg5040 .system/tg5040/bin/minarch.elf,
+		 * OptionList_v2_init @0x464040):
+		 *   464064: ldp x22, x0, [x19]  ; categories, definitions
+		 *   46406c: ldr x0, [x22]       ; categories[0].key, NO NULL test
+		 * so a core that sends categories == NULL segfaults the frontend on the
+		 * device (that is the 2026-11-21 "every ROM closes back to the game list +
+		 * Segmentation fault" report). This harness is the only place a host run can
+		 * prove the payload is device-safe, so it refuses the payload loudly instead
+		 * of silently accepting what the real frontend cannot. */
+		if (!o->categories) {
+			printf("  !! SET_CORE_OPTIONS_V2 with categories == NULL: minarch.elf "
+				"dereferences categories at OptionList_v2_init+0x2c and SEGFAULTS. "
+				"Send a non-NULL array terminated by { NULL, NULL, NULL }.\n");
+			return false;
+		}
+		for (i = 0; o->categories[i].key; i++)
+			printf("  category %s\n", o->categories[i].key);
+
 		for (i = 0; o->definitions[i].key; i++) {
 			const struct retro_core_option_v2_definition *d = &o->definitions[i];
 			int k;

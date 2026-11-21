@@ -5,6 +5,15 @@
 #    checkout into gitignored tests/games/ (third-party binaries, never committed).
 # 2. §4 purity: no simavr/gbsim/AVR headers in src/; the built core links/needs only
 #    libc+libm (DT_NEEDED whitelist + per-symbol check against libc/libm).
+# 2b. §6.10 core-options wire format, tested against a minarch-parity frontend: the
+#     core runs under tests/hostview with the frontend core-options version served as
+#     2, 1 and 0, and must register exactly 6 options every time. hostview reproduces
+#     minarch.elf's SET_CORE_OPTIONS_V2 strictness (OptionList_v2_init dereferences
+#     `categories` unconditionally at +0x2c, so categories == NULL crashes the real
+#     frontend) and refuses that payload - that is exactly the 2026-11-21 device
+#     segfault (every ROM closed back to the game list, "Segmentation fault").
+#     Sending a v2 struct to the v1 call (zero options registered on device) is the
+#     other failure this stage catches.
 # 3. §6.1 Intel HEX loader unit test (tests/ihex_test): CRC32 self-test, the §6.1
 #    record-type / flash-window / reset-vector rules, the refusal messages §9 M4
 #    requires, and a census + reproducible CRC32 over the §10.4 corpus.
@@ -100,6 +109,35 @@ if [ -f "$CORE" ]; then
 	fi
 else
 	echo "  SKIP: $CORE not built yet"
+fi
+
+# ----------------------------------- 2b. core options wire format (§6.10, §8)
+echo "== core options wire format (plan.md §6.10, minarch parity)"
+if [ -f "$HERE/tests/hostview.c" ] && [ -f "$CORE" ]; then
+	[ -x "$HERE/tests/hostview" ] || make -s hostview >/dev/null 2>&1 \
+		|| fail "tests/hostview not buildable (make hostview)"
+	OPT_TMP="$(mktemp -d)"
+	for v in 2 1 0; do
+		OUT="$("$HERE/tests/hostview" "$CORE" "$HERE/tests/games/blocks.hex" 5 "$OPT_TMP" 1 \
+			--core-options "$v" 2>&1 || true)"
+		if echo "$OUT" | grep -q "categories == NULL"; then
+			rm -rf "$OPT_TMP"
+			fail "SET_CORE_OPTIONS_V2 sent categories == NULL: minarch dereferences it and SEGFAULTS"
+		fi
+		N="$(echo "$OUT" | sed -n 's/^core options seen: //p' | head -1)"
+		if [ "$N" != "6" ]; then
+			rm -rf "$OPT_TMP"
+			fail "frontend core options version $v registered ${N:-0} options (want 6)"
+		fi
+		if ! echo "$OUT" | grep -q "core options registered: "; then
+			rm -rf "$OPT_TMP"
+			fail "frontend core options version $v: core logged no registration line"
+		fi
+		echo "  ok: version $v -> 6 options registered, payload minarch-safe"
+	done
+	rm -rf "$OPT_TMP"
+else
+	echo "  SKIP: tests/hostview.c or $CORE not built yet"
 fi
 
 # --------------------------------------------------- 3. Intel HEX loader (§6.1)

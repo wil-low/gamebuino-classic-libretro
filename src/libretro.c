@@ -60,6 +60,22 @@
  * (gbuc_logging, plan.md §6.10). INFO, so it is visible with logging off. */
 #define GBUC_PERF_LOG_FRAMES 60u
 
+/* Startup breadcrumbs (device debugging).
+ *
+ * Every libretro entry point a frontend calls in sequence, plus each stage of
+ * load/startup, logs one INFO "trace:" line. src/log.c mirrors every line to
+ * stderr flushed, and launch.sh redirects stderr into $LOGS_PATH/GBUC.txt, so the
+ * LAST line in that file is the last thing the core did before it died - which is
+ * how a device-side segfault (inside the frontend, in a callback, in a hook) gets
+ * localised without a debugger. Lines stop after the first frames (g_trace) so the
+ * steady-state log stays the one-per-second perf line. */
+static int g_trace = 1;
+#define TRACE(...)                                   \
+	do {                                         \
+		if (g_trace)                         \
+			gbuc_log(RETRO_LOG_INFO, "trace: " __VA_ARGS__); \
+	} while (0)
+
 /* Save-state header, plan.md §6.11. The body (CPU/SRAM/flash/EEPROM/IO/LCD/audio)
  * lands with state.c; M0 reports the header alone so the size we advertise is a
  * size we can actually fill. */
@@ -217,6 +233,7 @@ static void pick_pixel_format(void)
 
 unsigned retro_api_version(void)
 {
+	TRACE("retro_api_version");
 	return RETRO_API_VERSION;
 }
 
@@ -241,8 +258,11 @@ void retro_set_environment(retro_environment_t cb)
 	if (!cb)
 		return;
 
+	TRACE("retro_set_environment: enter");
+
 	/* 0RGB1555 first: minarch's native format (plan.md §6.12). */
 	pick_pixel_format();
+	TRACE("retro_set_environment: SET_PIXEL_FORMAT done -> %d", (int)g_pixfmt);
 
 	/* Paths: EEPROM and saves go under $SAVES_PATH/GBUC (plan.md §6.6).
 	 * launch.sh creates both $SAVES_PATH/GBUC and $BIOS_PATH/GBUC. */
@@ -250,25 +270,36 @@ void retro_set_environment(retro_environment_t cb)
 		LOGI("save dir: %s", g_save_dir);
 	if (cb(RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY, &g_system_dir) && g_system_dir)
 		LOGI("system dir: %s", g_system_dir);
+	TRACE("retro_set_environment: dirs done (save=%s system=%s)",
+		g_save_dir ? g_save_dir : "none", g_system_dir ? g_system_dir : "none");
 
 	memset(&log_cb, 0, sizeof(log_cb));
 	if (cb(RETRO_ENVIRONMENT_GET_LOG_INTERFACE, &log_cb))
 		gbuc_log_set_interface(&log_cb);
+	TRACE("retro_set_environment: GET_LOG_INTERFACE %s (log=%s)",
+		log_cb.log ? "installed" : "not provided", log_cb.log ? "set" : "NULL");
 
 	if (cb(RETRO_ENVIRONMENT_GET_INPUT_BITMASKS, &bitmasks) && bitmasks)
 		g_have_bitmasks = 1;
+	TRACE("retro_set_environment: GET_INPUT_BITMASKS -> %d", g_have_bitmasks);
 
 	ver = 0;
 	if (cb(RETRO_ENVIRONMENT_GET_CORE_OPTIONS_VERSION, &ver))
 		LOGI("core options version: %d", ver);
+	TRACE("retro_set_environment: GET_CORE_OPTIONS_VERSION -> %d", ver);
 
 	gbuc_options_set_defaults();
+	TRACE("retro_set_environment: calling gbuc_options_register");
 	gbuc_options_register(cb);
+	TRACE("retro_set_environment: gbuc_options_register returned");
 
 	cb(RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS, (void *)inputs);
+	TRACE("retro_set_environment: SET_INPUT_DESCRIPTORS done");
 	cb(RETRO_ENVIRONMENT_SET_SUPPORT_NO_GAME, (void *)&no_game);
+	TRACE("retro_set_environment: SET_SUPPORT_NO_GAME done");
 
 	gbuc_options_read(cb);
+	TRACE("retro_set_environment: gbuc_options_read done");
 	LOGI("options: audio=%d vol=%d gray=%d contrast=%d rng=%d logging=%d",
 		gbuc_opt.audio_enabled, gbuc_opt.audio_volume, gbuc_opt.gray_blend,
 		gbuc_opt.contrast_ramp, gbuc_opt.rng_mode, gbuc_opt.logging);
@@ -307,6 +338,9 @@ void retro_get_system_info(struct retro_system_info *info)
 	info->valid_extensions = "hex";     /* plan.md §6.12, turn #12 */
 	info->need_fullpath = false;
 	info->block_extract = false;
+	TRACE("retro_get_system_info: %s %s ext=%s need_fullpath=%d",
+		info->library_name, info->library_version, info->valid_extensions,
+		(int)info->need_fullpath);
 }
 
 void retro_get_system_av_info(struct retro_system_av_info *info)
@@ -319,10 +353,15 @@ void retro_get_system_av_info(struct retro_system_av_info *info)
 	info->geometry.aspect_ratio = (float)GBUC_W / (float)GBUC_H; /* 7:4 */
 	info->timing.fps            = GBUC_FPS;
 	info->timing.sample_rate    = GBUC_SAMPLE_RATE;
+	TRACE("retro_get_system_av_info: %ux%u max %ux%u fps=%.2f sr=%.0f",
+		(unsigned)info->geometry.base_width, (unsigned)info->geometry.base_height,
+		(unsigned)info->geometry.max_width, (unsigned)info->geometry.max_height,
+		(double)info->timing.fps, (double)info->timing.sample_rate);
 }
 
 void retro_set_controller_port_device(unsigned port, unsigned device)
 {
+	TRACE("retro_set_controller_port_device: port=%u device=%u", port, device);
 	if (device != RETRO_DEVICE_JOYPAD)
 		LOGI("port %u: GBUC exposes the Gamebuino keypad as JOYPAD only", port);
 }
@@ -343,16 +382,22 @@ void retro_init(void)
 	} else {
 		LOGI("no frontend perf interface: the speed line uses libc clock()");
 	}
+	TRACE("retro_init: perf interface done (get_time_usec=%s)",
+		g_perf.get_time_usec ? "set" : "NULL");
 
 	/* Handoff §7.5/§7.1: the machine exists from retro_init on; device models attach
 	 * their I/O hooks inside gbuc_board_init() (timer + ioport), which runs after
 	 * gbuc_ctx_init() clears the hook tables, and gbuc_ctx_reset() keeps them. */
+	TRACE("retro_init: calling gbuc_board_init");
 	gbuc_board_init(&g_board);
 	gbuc_keys_zero(&g_keys);
+	TRACE("retro_init: done (pc=0x%X sp=0x%X)", (unsigned)g_board.ctx.pc,
+		(unsigned)g_board.ctx.sp);
 }
 
 void retro_deinit(void)
 {
+	TRACE("retro_deinit");
 	LOGI("unloading (EEPROM flush lands with eeprom.c, plan.md §6.6)");
 	free(g_conv32);
 	free(g_conv16);
@@ -362,6 +407,7 @@ void retro_deinit(void)
 
 void retro_reset(void)
 {
+	TRACE("retro_reset");
 	/* The CPU port owns the reset path (plan.md §6.1: PC = 0, SP = RAMEND);
 	 * board.c reseeds the pin levels and releases the keys with it. */
 	gbuc_board_reset(&g_board);
@@ -372,6 +418,11 @@ void retro_reset(void)
 bool retro_load_game(const struct retro_game_info *game)
 {
 	struct ihex_stats st;
+
+	TRACE("retro_load_game: enter (data=%p size=%lld path=%s)",
+		(void *)(game ? game->data : NULL),
+		game ? (long long)game->size : -1LL,
+		(game && game->path) ? game->path : "none");
 
 	if (!game || !game->data || game->size <= 0) {
 		LOGE("GBUC: no .hex data in the content file");
@@ -389,6 +440,8 @@ bool retro_load_game(const struct retro_game_info *game)
 	}
 	if (st.warning[0])
 		LOGW("GBUC: %s", st.warning);
+	TRACE("retro_load_game: ihex_load ok (%u bytes, crc 0x%08X)",
+		(unsigned)st.bytes_written, (unsigned)st.crc32);
 	if (st.bytes_dropped_boot)
 		LOGI("GBUC: dropped %u bytes of the appended bootloader at 0x%X "
 			"(no bootloader emulation, plan.md §6.1)",
@@ -407,12 +460,15 @@ bool retro_load_game(const struct retro_game_info *game)
 	/* handoff §7.5: pack the 32 KB image into ctx->flash (low byte at the even
 	 * word, tail padded 0xFFFF = erased flash) and reset the machine. */
 	gbuc_board_load_flash(&g_board, g_flash, GBUC_FLASH_SIZE);
+	TRACE("retro_load_game: gbuc_board_load_flash done (pc=0x%X sp=0x%X halted=%d)",
+		(unsigned)g_board.ctx.pc, (unsigned)g_board.ctx.sp, (int)g_board.ctx.halted);
 
 	/* A new game is a new measurement: restart the speed window and the stub
 	 * counters so a log line can be read as "this game did this". */
 	gbuc_diag_reset(gbuc_board_diag(&g_board));
 	g_perf_t_base = 0.0;
 	g_perf_c_base = gbuc_board_cycles_ran(&g_board);
+	TRACE("retro_load_game: diag+perf window reset, done");
 
 	LOGI("loaded %s: %u bytes of Intel HEX text -> %u bytes at 0x%04X..0x%04X, "
 		"crc32=0x%08X, %u data records", game->path ? game->path : "<memory>",
@@ -423,6 +479,7 @@ bool retro_load_game(const struct retro_game_info *game)
 
 void retro_unload_game(void)
 {
+	TRACE("retro_unload_game");
 	g_have_rom = 0;
 	g_rom_size = 0;
 	g_rom_crc32 = 0;
@@ -487,6 +544,7 @@ static uint32_t get32(const uint8_t *p)
 
 size_t retro_serialize_size(void)
 {
+	TRACE("retro_serialize_size -> %u", (unsigned)GBUC_STATE_HEADER_SIZE);
 	return GBUC_STATE_HEADER_SIZE;
 }
 
@@ -494,6 +552,7 @@ bool retro_serialize(void *data, size_t size)
 {
 	uint8_t *p = data;
 
+	TRACE("retro_serialize: enter (size=%u)", (unsigned)size);
 	if (!p || size < GBUC_STATE_HEADER_SIZE)
 		return false;
 	memcpy(p, "GBUC", 4);
@@ -507,6 +566,7 @@ bool retro_unserialize(const void *data, size_t size)
 {
 	const uint8_t *p = data;
 
+	TRACE("retro_unserialize: enter (size=%u)", (unsigned)size);
 	if (!p || size < GBUC_STATE_HEADER_SIZE)
 		return false;
 	if (memcmp(p, "GBUC", 4) != 0) {
@@ -534,6 +594,7 @@ bool retro_unserialize(const void *data, size_t size)
 	}
 	g_rom_crc32 = get32(p + 8);
 	/* M0 ships the header only; the state body lands with state.c (plan.md §6.11). */
+	TRACE("retro_unserialize: accepted (header only)");
 	return true;
 }
 
@@ -553,6 +614,9 @@ void retro_run(void)
 	unsigned k;
 	bool updated = false;
 	int16_t lx = 0, ly = 0;
+
+	TRACE("retro_run: enter (frame %u, rom=%d, pixfmt=%d, have_rom=%d)",
+		(unsigned)g_frame, (int)g_have_rom, (int)g_pixfmt, (int)g_have_rom);
 
 	/* One poll per frame (plan.md §6.9); MASK when the frontend offers it. */
 	if (g_input_poll)
@@ -679,4 +743,9 @@ void retro_run(void)
 			LOGI("panel refresh resumed: PC=0x%X", (unsigned)g_board.ctx.pc);
 		}
 	}
+
+	/* Startup trace window closed: from here on the log is the one-per-second perf
+	 * line plus whatever WARN/halt lines appear (see the TRACE macro comment). */
+	if (g_frame >= 4u)
+		g_trace = 0;
 }

@@ -37,18 +37,32 @@ void gbuc_log(enum retro_log_level level, const char *fmt, ...)
 		return;
 
 	va_start(ap, fmt);
+	/* Always format into our own buffer first: the frontend's callback is variadic
+	 * and takes the format string, so a mismatch dies inside the frontend and takes
+	 * the whole process with it (that is how the core dies when minarch crashes). */
+	char buf[512];
+	vsnprintf(buf, sizeof(buf), fmt, ap);
+	va_end(ap);
+
+	/* Mirror EVERY line to stderr, flushed, before touching the frontend callback.
+	 * Two reasons, both learned from a device crash investigation:
+	 *  - launch.sh redirects minarch's stdout/stderr into $LOGS_PATH/GBUC.txt, so
+	 *    stderr is the only sink the core controls. The frontend's own sink is
+	 *    stdio-buffered: when the frontend segfaults, everything the core logged
+	 *    through its callback is lost, and a log that ends mid-startup tells you
+	 *    nothing. This mirror is what makes "the last line is the last thing we
+	 *    did before the crash" true.
+	 *  - plan.md §6.12 asks for the log to mirror $LOGS_PATH/GBUC.txt anyway.
+	 * Lines therefore appear twice when the frontend also prints them: accepted, a
+	 * diagnosable device log is worth the duplication. */
+	fputs("gbuc: ", stderr);
+	fputs(buf, stderr);
+	fputc('\n', stderr);
+	fflush(stderr);
+
 	if (g_have_iface) {
 		/* The frontend's own sink (minarch: its log + UI). The API has no
-		 * vprintf variant, so format first, then hand over one line. */
-		char buf[512];
-		vsnprintf(buf, sizeof(buf), fmt, ap);
+		 * vprintf variant, so hand over one already-formatted line. */
 		g_cb.log(level, "%s", buf);
-	} else {
-		/* Host, and tg5040 via launch.sh's `> $LOGS_PATH/GBUC.txt 2>&1`. */
-		fputs("gbuc: ", stderr);
-		vfprintf(stderr, fmt, ap);
-		fputc('\n', stderr);
-		fflush(stderr);
 	}
-	va_end(ap);
 }
