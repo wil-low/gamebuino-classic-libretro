@@ -206,7 +206,11 @@ void gbuc_timer_update(struct gbuc_ctx *ctx)
 			if (tcnt1 >= ocr1a) {
 				tifr1 |= (uint8_t)(1u << BIT_TOV1);
 				tifr1 |= (uint8_t)(1u << BIT_OCF1A);
-				tifr1 |= (uint8_t)(1u << BIT_OCF1B);
+				/* T16: no OCF1B here. CTC on OCR1A sets OCF1A only (iom328p.h
+				 * WGM12: "Compare Match A"), and the frame tick is the TIMER1_COMPA
+				 * vector (__vector_11, TIMSK1.OCIE1A) - see src/cpu.c's dispatcher
+				 * table. Setting OCF1B here armed the compare-B row for a match that
+				 * never happened. */
 				if (ocr1a == GBUC_MILLIS_OCR1A) {
 					ctx->t1_ocf = 1;        /* AtmelContext.Timer1OutputCompareFlag */
 					ctx->interrupt_pending = 1;

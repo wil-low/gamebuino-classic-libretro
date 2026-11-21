@@ -21,10 +21,12 @@
  *     risk R5);
  *   - the frame budget: 266 666 AVR cycles per libretro frame, stepped in
  *     4096-cycle slices (§5);
- *   - the timer scheduler attached (src/timer.c).
- * What is NOT here yet: SPI -> lcd.c (§6.4, next unit), OCR2B audio (§6.5, M2),
- * EEPROM file (§6.6, M2), the PB2/SD CS freeze watch (§6.7, M3), ADC/backlight
- * stubs (§6.8, M4).
+ *   - the timer scheduler attached (src/timer.c);
+ *   - the PCD8544 panel: SPI MOSI bytes + the PC0/PC1/PC2 control lines (§6.4).
+ *     src/bus.c keeps one hook slot per address and the ioport model owns the
+ *     PORTC slot, so board.c is the fan-out point that feeds both models.
+ * What is NOT here yet: OCR2B audio (§6.5, M2), EEPROM file (§6.6, M2),
+ * the PB2/SD CS freeze watch (§6.7, M3), ADC/backlight stubs (§6.8, M4).
  */
 #ifndef GBUC_BOARD_H
 #define GBUC_BOARD_H
@@ -33,6 +35,7 @@
 
 #include "ctx.h"    /* struct gbuc_ctx, the GBUC_IO_* data addresses */
 #include "input.h"  /* struct gbuc_keys, GBUC_PORT_B/C/D */
+#include "lcd.h"    /* struct gbuc_lcd, the PCD8544 model (plan.md §6.4) */
 
 /* plan.md §5 frame budget: 16 MHz AVR / 60 fps = 266 666 cycles per frame,
  * stepped in 4096-cycle slices so the LCD/audio side effects drain as they
@@ -45,6 +48,7 @@
 struct gbuc_board {
 	struct gbuc_ctx ctx;      /* the machine: flash/SRAM/EEPROM/io/PC/SP/cycles */
 	struct gbuc_keys keys;    /* closed-switch masks per port (§6.3) */
+	struct gbuc_lcd lcd;      /* the PCD8544 panel (plan.md §6.4) */
 
 	/* Frame/clock counters. cycles_ran is the plan.md §10.2 perf numerator:
 	 * speed = cycles_ran / (wall_seconds * 16 000 000). */
@@ -58,7 +62,8 @@ struct gbuc_board {
 };
 
 /* Build one Gamebuino Classic board: ctx_init -> timer hooks -> ioport hooks
- * -> the initial pin levels. gbuc_ctx_init zeroes the hook tables, so the
+ * -> the LCD/SPI hooks -> the initial pin levels. gbuc_ctx_init zeroes the hook
+ * tables, so the
  * models MUST attach after it (src/ctx.c's reset note); gbuc_board_reset()
  * keeps them. */
 void gbuc_board_init(struct gbuc_board *b);
@@ -90,5 +95,10 @@ uint64_t gbuc_board_run_frame(struct gbuc_board *b);
 struct gbuc_ctx *gbuc_board_ctx(struct gbuc_board *b);
 uint8_t gbuc_board_pin_level(struct gbuc_board *b, int port);
 uint64_t gbuc_board_cycles_ran(const struct gbuc_board *b);
+
+/* plan.md §6.4: the panel model, and the per-frame paint of the 1-bit stream
+ * into an 84x48 0RGB1555 buffer (`white` = gbuc_options_white_level()). */
+struct gbuc_lcd *gbuc_board_lcd(struct gbuc_board *b);
+void gbuc_board_compose(struct gbuc_board *b, uint16_t *fb, int white);
 
 #endif /* GBUC_BOARD_H */

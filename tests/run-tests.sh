@@ -14,6 +14,16 @@
 #     open-collector + pull-up rule (risk R5), the §6.9 joypad/stick mapping, the
 #     266 666-cycle frame budget, a corpus run with keys, and the §10.2 AVR
 #     cycles/s report (informational on host: the §10.2 gate is the tg5040 number).
+# 3d. §6.4 panel (tests/lcd_test): the PCD8544 command table, page/column
+#     addressing, the PC0/PC1/PC2 (RST/CE/DC) gating on the §2 pins, the SPI/SPDR
+#     delivery rule + SPIF, the 1-bit -> 0RGB1555 composition with the
+#     invert/all-on/blank modes, the Gamebuino library's begin()/update() sequence
+#     driven through the real hooks, and the §9 M1 "1-bit picture" bar on the five
+#     corpus titles that drive the plan.md §2 LCD pins (blocks, braverats, moumou,
+#     abcplay, sndfx). a2k.hex is census only: it drives its LCD lines on
+#     PC3/PC4/PC5 (pre-R2 wiring), which plan.md §2 assigns to BTN C / SDA / SCL,
+#     so under the frozen pin map its MOSI bytes are ignored (plan.md §10.4
+#     substitution candidate, recorded in progress.txt and README).
 # 4. §10.1 frame hashes: run tests/smoke over the corpus and diff against
 #    tests/golden/hashes.txt. Golden hashes are self-generated after eyeball
 #    approval (§10.1), so an unfrozen golden is a FAILURE once tests/smoke exists.
@@ -120,6 +130,16 @@ if [ -f "$HERE/tests/board_test.c" ]; then
 	echo "  ok: pin map + pull-up rule + joypad mapping + 266666-cycle frame + corpus frames"
 else
 	echo "  SKIP: tests/board_test.c not present"
+fi
+
+# ------------------------------------------------------- 3d. panel (§6.4)
+echo "== PCD8544 panel (plan.md §6.4 + §2 control lines + §9 M1 1-bit picture)"
+if [ -f "$HERE/tests/lcd_test.c" ]; then
+	[ -x "$HERE/tests/lcd_test" ] || fail "tests/lcd_test not built (run make)"
+	"$HERE/tests/lcd_test" "$HERE/tests/games" || fail "PCD8544 panel test failed"
+	echo "  ok: command table + addressing + RST/CE/DC + SPI delivery + compose + library frame"
+else
+	echo "  SKIP: tests/lcd_test.c not present"
 fi
 
 # ------------------------------------------------------- 4. frame hashes

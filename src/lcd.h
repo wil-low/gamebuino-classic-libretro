@@ -1,0 +1,122 @@
+/* GBUC — PCD8544 / Nokia 5110 display (plan.md §6.4)
+ *
+ * MIT — Gamebuino Classic (GBUC) libretro core contributors, 2026.
+ * See LICENSE (MIT), NOTICE and THIRD-PARTY.md.
+ *
+ * Derived work (plan.md §4, OD-1 Option A) of Myndale/Simbuino's
+ * Simbuino.Emulator/LcdDevice.cs (MIT, Copyright (c) 2014-2015 Mark Feldman)
+ * — see THIRD-PARTY.md "C# source -> C module". What is taken from upstream:
+ * the 84x48 panel size, the PC0/PC1/PC2 (RST/CE/DC) control lines, the byte
+ * decode order (data, function set, then the H==0 page/column commands), the
+ * horizontal auto-increment rule (x wraps at 84 and advances the page), the
+ * RST-edge reset rule and the "CE high -> ignore the byte" gate.
+ * What plan.md §6.4 adds on top of upstream (which decodes commands only and
+ * keeps no shift RAM): the 84x6 page RAM itself, the display-control modes
+ * (normal / inverted / all-on / blank), the TD and PD bits of Function Set, the
+ * extended instruction set (Set VOP / temp / bias) and the RGB1555 composition.
+ * Those are re-derived from the PCD8544 command table in
+ * vendor/simbuino/reference/Nokia5110.pdf and the PCD8544_* constants of the
+ * Gamebuino library's utility/Display.h (plan.md §6.4 cites both); no GPL
+ * library code is included, translated or copied (plan.md §4).
+ */
+#ifndef GBUC_LCD_INCLUDED
+#define GBUC_LCD_INCLUDED
+
+#include <stdint.h>
+
+/* Forward declaration only: gbuc_lcd_attach() takes the machine, and ctx.h
+ * includes bus.h, which forward-declares the same tag (same pattern as bus.h).
+ * src/lcd.c includes ctx.h for the real definition. */
+struct gbuc_ctx;
+
+#define GBUC_LCD_W     84
+#define GBUC_LCD_H     48
+#define GBUC_LCD_PAGES 6            /* 84 x 6 bytes of shift RAM = 84 x 48 pixels */
+
+/* Control lines, plan.md §2 pin map (the library's Display::begin pins). */
+#define GBUC_LCD_BIT_RST 0x01u      /* PC0 (A0) */
+#define GBUC_LCD_BIT_CE  0x02u      /* PC1 (A1) */
+#define GBUC_LCD_BIT_DC  0x04u      /* PC2 (A2) */
+
+/* PCD8544 command groups, plan.md §6.4. */
+#define GBUC_LCD_CMD_FUNCTIONSET  0x20u   /* bit2 TD, bit1 PD, bit0 V/V (extended) */
+#define GBUC_LCD_CMD_SETYADDR     0x40u   /* page address, H==0 */
+#define GBUC_LCD_CMD_SETXADDR     0x80u   /* column address, H==0 */
+#define GBUC_LCD_CMD_SETVOP       0x80u   /* contrast, H==1 (7 bits) */
+
+/* Display-control modes (the low 3 bits), plan.md §6.4's table, == the
+ * PCD8544_DISPLAY* constants of the Gamebuino library's Display.h. */
+#define GBUC_LCD_MODE_NORMAL   0x04u
+#define GBUC_LCD_MODE_INVERTED 0x05u
+#define GBUC_LCD_MODE_ALLON    0x01u
+#define GBUC_LCD_MODE_BLANK    0x00u
+
+struct gbuc_lcd {
+	/* plan.md §6.11 "lcd" block: page RAM, x, y, extended, powerdown,
+	 * invert/blank mode, vop, dc, ce, rst — all of it lives here. */
+	uint8_t ram[GBUC_LCD_PAGES][GBUC_LCD_W];
+	uint8_t x;                  /* column address 0..83 */
+	uint8_t y;                  /* page address 0..5    */
+	int extended;               /* V/V: H==1 instruction set */
+	int powerdown;              /* PD: accepted, panel content kept (§6.4 note) */
+	int allon;                 /* TD / display-control all-on */
+	int blank;                  /* display off */
+	int invert;                 /* inverted display */
+	int vertical;               /* vertical addressing mode */
+	uint8_t vop;                /* contrast, 7 bits, extended set */
+	uint8_t temp;               /* extended set: temperature/OCP record */
+	uint8_t bias;               /* extended set: bias record */
+
+	int rst, ce, dc;            /* last observed control-line levels */
+	int in_reset;               /* RST line is low now: MOSI is ignored */
+
+	uint64_t bytes_data;        /* MOSI bytes taken as display data */
+	uint64_t bytes_cmd;         /* MOSI bytes taken as commands */
+	uint64_t bytes_ignored;     /* MOSI bytes with CE high (chip not selected) */
+	uint64_t frames_sent;       /* Display::update() signatures seen (§6.4) */
+	uint64_t data_since_frame;  /* data bytes since the last frame signature */
+};
+
+/* Clear the shift RAM and the addressing state. plan.md §6.4: "RST(PC0) low =
+ * reset"; src/lcd.c also resets on the RST rising edge, which is the edge
+ * Simbuino's LcdDevice_OnResetChanged acts on and the edge the Gamebuino
+ * library's begin() pulse ends with. */
+void gbuc_lcd_reset(struct gbuc_lcd *l);
+
+/* Zero everything, then gbuc_lcd_reset(). */
+void gbuc_lcd_init(struct gbuc_lcd *l);
+
+/* Attach the SPI (SPDR) write + read hooks (plan.md §6.4 "bytes from SPI MOSI").
+ * The PORTC fan-out comes from src/board.c, which owns the single hook slot per
+ * address (src/bus.c is one slot per address, so the ioport model and this model
+ * share one hook and board.c dispatches it). Call after gbuc_ctx_init(), which
+ * clears the hook tables. */
+void gbuc_lcd_attach(struct gbuc_lcd *l, struct gbuc_ctx *ctx);
+
+/* A PORTC write happened (PC0 RST, PC1 CE, PC2 DC). Called from board.c's
+ * PORTC hook with the value the guest just wrote. */
+void gbuc_lcd_port_write(struct gbuc_lcd *l, uint8_t portc);
+
+/* Deliver one MOSI byte, gated on the current CE/DC/RST lines. Used by the SPDR
+ * hook and directly by tests. */
+void gbuc_lcd_mosi(struct gbuc_lcd *l, uint8_t data);
+
+/* One command byte (D/C low) and one data byte (D/C high), no line gating —
+ * the two halves of gbuc_lcd_mosi(). */
+void gbuc_lcd_command(struct gbuc_lcd *l, uint8_t b);
+void gbuc_lcd_data(struct gbuc_lcd *l, uint8_t b);
+
+/* Paint the panel into an 84x48 0RGB1555 buffer (plan.md §6.4: black 0x0000 for
+ * a lit segment, white = the contrast-ramp level for the background), honouring
+ * the inverted / all-on / blank modes. `white` is 0..31 per channel from
+ * gbuc_options_white_level(). The 1-bit stream is rendered exactly: the 4-level
+ * appearance of §6.4 is the M2 temporal blend, and gbuc_lcd_gray_blend stays at
+ * "off" semantics until then. */
+void gbuc_lcd_compose(const struct gbuc_lcd *l, uint16_t *fb, int white);
+
+/* Lit-segment count of the current page RAM + current display mode as a short
+ * string: used by tests and by the log line that reports a frame as rendered. */
+unsigned gbuc_lcd_lit_pixels(const struct gbuc_lcd *l);
+const char *gbuc_lcd_mode_name(const struct gbuc_lcd *l);
+
+#endif /* GBUC_LCD_H */

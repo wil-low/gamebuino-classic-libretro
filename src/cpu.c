@@ -1424,8 +1424,24 @@ uint64_t gbuc_cpu_run(struct gbuc_ctx *ctx, uint64_t cycles)
  * timer sources (Timer0OutputCompareFlag / Timer1OutputCompareFlag /
  * Timer1OverflowFlag, set by timer.c's translated UpdateTimers).
  *
- * Vectors are WORD addresses (ctx->pc is word-addressed, plan.md §2): the
- * datasheet lists byte addresses, vector word = byte / 2.
+ * Vectors are WORD addresses (ctx->pc is word-addressed, plan.md §2). THE
+ * GROUND TRUTH IS THE COMPILED GAMES: avr-libc places __vector_N at word
+ * address 2*N (iom328p.h's `_VECTOR(n) = n*2`, and the ATmega328P gives every
+ * vector a 4-byte slot, which is why the corpus games carry 4-byte JMPs at
+ * words 0, 2, 4, ... 0x32). The datasheet's Table 12-1 numbers are its own
+ * compressed numbering (no INT1 row, EEPROM last at 0x30); using them as word
+ * addresses shifts every source from PCINT0 upward by one slot.
+ * T16 evidence, tests/games/blocks.hex, the two slots it installs handlers in:
+ *   word 0x16 = jmp 0x24C0 -> avr-libc __vector_11 = TIMER1_COMPA, which is the
+ *     vector the Gamebuino library's own ISR uses (utility/Sound.cpp sets
+ *     TIMSK1 |= (1 << OCIE1A) and OCR1A = 280);
+ *   word 0x20 = jmp 0x242C -> avr-libc __vector_16 = TIMER0_OVF, the Arduino
+ *     core's millis() ISR, enabled by the sketch's TIMSK0 = (1 << TOIE0).
+ * With the datasheet numbers the Timer0 tick landed on word 0x1E = __vector_15
+ * = __bad_interrupt = `jmp 0`, so the game restarted itself: the startup .bss
+ * clear loop (blocks.hex words 0x27F-0x28B, `st X+, r0` walks) ran ~4 times per
+ * frame and Display::begin() never reached SPI.transfer (found by the plan.md
+ * §6.4 corpus gate, tests/lcd_test.c stage 8).
  *
  * `flag_index` is the gbuc_irq bit the raising model mirrors into
  * ctx->interrupt_flags (cpu.h contract, plan.md §6.2); clearing it here keeps
@@ -1450,49 +1466,56 @@ struct gbuc_irq_ent {
  * Summary" + Table 12-2 priority order; iom328p.h for the register bits).
  *
  * THE Vectors (T15, the part that matters): the ATmega328P has 26 vectors and
- * avr-libc puts a 4-byte JMP entry at WORD address 2*(N-1) for vector number N
+ * avr-libc puts a 4-byte JMP entry at WORD address 2*N for vector number N
  * (avr-libc's interrupt.h "__vector_N" symbols, iom328p.h vector numbers). The
  * datasheet's Table 12-1 numbers (RESET 0x00 ... EEPROM 0x30) are exactly those
  * word addresses, so vector = the datasheet number, NOT it halved. Ground truth
  * in the corpus: a2k.hex has 26 four-byte JMP entries at words 0,2,...,50 and
- * its real ISRs sit at word 0x16 (Timer1 compare B) and word 0x20 (SPI); the
- * halved table sent the tick to word 0x0B, which is the *second word* of an
- * entry - the middle of a JMP - and a2k halted on the .word there.
+ * its real ISRs sit at word 0x16 (__vector_11, Timer1 compare A) and word 0x20
+ * (__vector_16, Timer0 overflow); the datasheet-number table sent the millis tick
+ * to word 0x1E = __vector_15 = __bad_interrupt, and the halved table sent it to
+ * word 0x0B, which is the *second word* of an entry - the middle of a JMP - and a2k
+ * halted on the .word there.
  *
  * Priority = the datasheet's table order (RESET 1, INT0 2 ... EEPROM 25), lower
  * number = higher priority.
  *
- * T15: this table's vectors were the ATmega2560/ATmega32U4 numbers (TIM0_OVF at
- * byte 0x52 -> word 0x29, INT1 and USB rows), which on a 328P point into the
- * games' .text: a2k.hex took the millis tick to word 0x29 (byte 0x52, inside its
- * startup code), executed .word 0x033C and halted (tests/board_test.c stage 5).
- * The ATmega328P has NO INT1 and NO USB interrupt (GIMSK = INT0 + PCIE0..2 + PCE,
+ * T15: the first table used the ATmega2560/ATmega32U4 numbers (TIM0_OVF at byte
+ * 0x52 -> word 0x29, INT1 and USB rows), which on a 328P point into the games'
+ * .text: a2k.hex took the millis tick to word 0x29 (byte 0x52, inside its startup
+ * code), executed .word 0x033C and halted (tests/board_test.c stage 5). The
+ * ATmega328P has NO INT1 and NO USB interrupt (GIMSK = INT0 + PCIE0..2 + PCE,
  * iom328p.h), so those two rows are gone: EIMSK bit 1 is PCIE0, and the old INT1
  * row read it as an enable bit, so a game enabling pin-change interrupts on port B
- * armed a vector that does not exist on this chip. Rows for sources the M2-M4
- * models never raise are harmless (the flag bit is never set) and keep the
- * priority order complete. */
+ * armed a vector that does not exist on this chip. T16: the datasheet Table 12-1
+ * numbers ("vector = the datasheet number, not halved") are the second guess, and
+ * the paragraph above shows why it is wrong too. Rows for sources the M2-M4 models
+ * never raise are harmless (the flag bit is never set) and keep the priority order
+ * complete. */
 static const struct gbuc_irq_ent gbuc_irq_table[] = {
 	/* flag_index, prio, flag reg, bit, en reg, bit, internal, vector (word) */
 	{ GBUC_IRQ_INT0,   2,  GBUC_IO_EIFR,   0, GBUC_IO_EIMSK,  0, 0, 0x0002 },
-	{ GBUC_IRQ_PCINT0, 3,  GBUC_IO_EIFR,   4, GBUC_IO_EIMSK,  1, 0, 0x0004 },
-	{ GBUC_IRQ_PCINT1, 4,  GBUC_IO_EIFR,   5, GBUC_IO_EIMSK,  2, 0, 0x0006 },
-	{ GBUC_IRQ_PCINT2, 5,  GBUC_IO_EIFR,   6, GBUC_IO_EIMSK,  3, 0, 0x0008 },
-	{ GBUC_IRQ_STC2A,  7,  GBUC_IO_TIFR2,  1, GBUC_IO_TIMSK2, 1, 0, 0x000C },
-	{ GBUC_IRQ_STC2B,  8,  GBUC_IO_TIFR2,  2, GBUC_IO_TIMSK2, 2, 0, 0x000E },
-	{ GBUC_IRQ_OVF2,   9,  GBUC_IO_TIFR2,  0, GBUC_IO_TIMSK2, 0, 0, 0x0010 },
-	{ GBUC_IRQ_TOC1,  10,  GBUC_IO_TIFR1,  3, GBUC_IO_TIMSK1, 3, 0, 0x0012 },
-	{ GBUC_IRQ_STC1A, 11,  GBUC_IO_TIFR1,  1, GBUC_IO_TIMSK1, 1, 0, 0x0014 },
-	{ GBUC_IRQ_STC1B, 12,  GBUC_IO_TIFR1,  2, GBUC_IO_TIMSK1, 2, 2, 0x0016 },
-	{ GBUC_IRQ_OVF1,  13,  GBUC_IO_TIFR1,  0, GBUC_IO_TIMSK1, 0, 3, 0x0018 },
-	{ GBUC_IRQ_STC0,  14,  GBUC_IO_TIFR0,  1, GBUC_IO_TIMSK0, 1, 0, 0x001A },
-	{ GBUC_IRQ_OVF0,  16,  GBUC_IO_TIFR0,  0, GBUC_IO_TIMSK0, 0, 1, 0x001E },
-	{ GBUC_IRQ_SPDR,  17,  GBUC_IO_SPSR,   7, GBUC_IO_SPCR,   7, 0, 0x0020 },
-	{ GBUC_IRQ_UDR,   18,  GBUC_IO_UCSR0A, 7, GBUC_IO_UCSR0B, 7, 0, 0x0022 },
-	{ GBUC_IRQ_STCU,  19,  GBUC_IO_UCSR0A, 5, GBUC_IO_UCSR0B, 5, 0, 0x0024 },
-	{ GBUC_IRQ_TXC,   20,  GBUC_IO_UCSR0A, 6, GBUC_IO_UCSR0B, 6, 0, 0x0026 },
-	{ GBUC_IRQ_ADC,   21,  GBUC_IO_ADCSRA, 4, GBUC_IO_ADCSRA, 3, 0, 0x0028 },
-	{ GBUC_IRQ_EEREADY, 25, GBUC_IO_EECR,   2, GBUC_IO_EECR,   2, 0, 0x0030 },
+	{ GBUC_IRQ_PCINT0, 3,  GBUC_IO_EIFR,   4, GBUC_IO_EIMSK,  1, 0, 0x0006 },
+	{ GBUC_IRQ_PCINT1, 4,  GBUC_IO_EIFR,   5, GBUC_IO_EIMSK,  2, 0, 0x0008 },
+	{ GBUC_IRQ_PCINT2, 5,  GBUC_IO_EIFR,   6, GBUC_IO_EIMSK,  3, 0, 0x000A },
+	{ GBUC_IRQ_STC2A,  7,  GBUC_IO_TIFR2,  1, GBUC_IO_TIMSK2, 1, 0, 0x000E },
+	{ GBUC_IRQ_STC2B,  8,  GBUC_IO_TIFR2,  2, GBUC_IO_TIMSK2, 2, 0, 0x0010 },
+	{ GBUC_IRQ_OVF2,   9,  GBUC_IO_TIFR2,  0, GBUC_IO_TIMSK2, 0, 0, 0x0012 },
+	{ GBUC_IRQ_TOC1,  10,  GBUC_IO_TIFR1,  3, GBUC_IO_TIMSK1, 3, 0, 0x0014 },
+	/* The Gamebuino frame/sound tick: TIMER1_COMPA (avr-libc __vector_11, word
+	 * 0x16), enabled by the library as TIMSK1 |= (1 << OCIE1A) with OCR1A = 280,
+	 * and gated by upstream's Timer1OutputCompareFlag (t1_ocf). plan.md §6.2. */
+	{ GBUC_IRQ_STC1A, 11,  GBUC_IO_TIFR1,  1, GBUC_IO_TIMSK1, 1, 2, 0x0016 },
+	{ GBUC_IRQ_STC1B, 12,  GBUC_IO_TIFR1,  2, GBUC_IO_TIMSK1, 2, 0, 0x0018 },
+	{ GBUC_IRQ_OVF1,  13,  GBUC_IO_TIFR1,  0, GBUC_IO_TIMSK1, 0, 3, 0x001A },
+	{ GBUC_IRQ_STC0,  14,  GBUC_IO_TIFR0,  1, GBUC_IO_TIMSK0, 1, 0, 0x001C },
+	{ GBUC_IRQ_OVF0,  16,  GBUC_IO_TIFR0,  0, GBUC_IO_TIMSK0, 0, 1, 0x0020 },
+	{ GBUC_IRQ_SPDR,  17,  GBUC_IO_SPSR,   7, GBUC_IO_SPCR,   7, 0, 0x0022 },
+	{ GBUC_IRQ_UDR,   18,  GBUC_IO_UCSR0A, 7, GBUC_IO_UCSR0B, 7, 0, 0x0024 },
+	{ GBUC_IRQ_STCU,  19,  GBUC_IO_UCSR0A, 5, GBUC_IO_UCSR0B, 5, 0, 0x0026 },
+	{ GBUC_IRQ_TXC,   20,  GBUC_IO_UCSR0A, 6, GBUC_IO_UCSR0B, 6, 0, 0x0028 },
+	{ GBUC_IRQ_ADC,   21,  GBUC_IO_ADCSRA, 4, GBUC_IO_ADCSRA, 3, 0, 0x002A },
+	{ GBUC_IRQ_EEREADY, 25, GBUC_IO_EECR,   2, GBUC_IO_EECR,   2, 0, 0x002C },
 };
 #define GBUC_IRQ_ROWS ((int)(sizeof(gbuc_irq_table) / sizeof(gbuc_irq_table[0])))
 

@@ -166,25 +166,25 @@
  * (TIM0_OVF 0x52, INT1 0x72, USB 0x74). The ATmega328P has 26 vectors ending at
  * 0x30 and has no INT1 and no USB, so those two sources are gone entirely. */
 enum gbuc_irq {
-	GBUC_IRQ_OVF0    = 0,   /* 0x1E, priority 16  Timer0 overflow            */
-	GBUC_IRQ_STC0    = 1,   /* 0x1A, priority 14  Timer0 compare A           */
-	GBUC_IRQ_STC1B   = 2,   /* 0x16, priority 12  Timer1 compare B           */
-	GBUC_IRQ_OVF1    = 3,   /* 0x18, priority 13  Timer1 overflow            */
-	GBUC_IRQ_STC1A   = 4,   /* 0x14, priority 11  Timer1 compare A (millis) */
-	GBUC_IRQ_INT0    = 5,   /* 0x02, priority 2   External interrupt 0      */
-	GBUC_IRQ_OVF2    = 10,  /* 0x10, priority 9   Timer2 overflow            */
-	GBUC_IRQ_STC2A   = 12,  /* 0x0C, priority 7   Timer2 compare A           */
-	GBUC_IRQ_STC2B   = 11,  /* 0x0E, priority 8   Timer2 compare B (audio)  */
-	GBUC_IRQ_TOC1    = 15,  /* 0x12, priority 10  Timer1 capture            */
-	GBUC_IRQ_EEREADY = 13,  /* 0x30, priority 25  EEPROM ready              */
-	GBUC_IRQ_SPDR    = 7,   /* 0x20, priority 17  SPI transfer complete      */
-	GBUC_IRQ_UDR     = 8,   /* 0x22, priority 18  USART RX complete          */
-	GBUC_IRQ_STCU    = 20,  /* 0x24, priority 19  USART data register empty  */
-	GBUC_IRQ_TXC     = 9,   /* 0x26, priority 20  USART TX complete          */
-	GBUC_IRQ_ADC     = 21,  /* 0x28, priority 21  ADC conversion complete    */
-	GBUC_IRQ_PCINT0  = 17,  /* 0x04, priority 3   Pin change 0 (port B)      */
-	GBUC_IRQ_PCINT1  = 18,  /* 0x06, priority 4   Pin change 1 (port C)      */
-	GBUC_IRQ_PCINT2  = 19   /* 0x08, priority 5   Pin change 2 (port D)      */
+	GBUC_IRQ_OVF0    = 0,   /* __vector_16, word 0x20, priority 16 Timer0 overflow           */
+	GBUC_IRQ_STC0    = 1,   /* __vector_14, word 0x1C, priority 14 Timer0 compare A          */
+	GBUC_IRQ_STC1B   = 2,   /* __vector_12, word 0x18, priority 12 Timer1 compare B          */
+	GBUC_IRQ_OVF1    = 3,   /* __vector_13, word 0x1A, priority 13 Timer1 overflow           */
+	GBUC_IRQ_STC1A   = 4,   /* __vector_11, word 0x16, priority 11 Timer1 compare A: the Gamebuino frame/sound tick (TIMSK1.OCIE1A + OCR1A = 280) */
+	GBUC_IRQ_INT0    = 5,   /* __vector_1,  word 0x02, priority 2  External interrupt 0     */
+	GBUC_IRQ_OVF2    = 10,  /* __vector_9,  word 0x12, priority 9  Timer2 overflow          */
+	GBUC_IRQ_STC2A   = 12,  /* __vector_7,  word 0x0E, priority 7  Timer2 compare A         */
+	GBUC_IRQ_STC2B   = 11,  /* __vector_8,  word 0x10, priority 8  Timer2 compare B (audio) */
+	GBUC_IRQ_TOC1    = 15,  /* __vector_10, word 0x14, priority 10 Timer1 capture           */
+	GBUC_IRQ_EEREADY = 13,  /* __vector_22, word 0x2C, priority 22 EEPROM ready             */
+	GBUC_IRQ_SPDR    = 7,   /* __vector_17, word 0x22, priority 17 SPI transfer complete    */
+	GBUC_IRQ_UDR     = 8,   /* __vector_18, word 0x24, priority 18 USART RX complete        */
+	GBUC_IRQ_STCU    = 20,  /* __vector_19, word 0x26, priority 19 USART data register empty*/
+	GBUC_IRQ_TXC     = 9,   /* __vector_20, word 0x28, priority 20 USART TX complete        */
+	GBUC_IRQ_ADC     = 21,  /* __vector_21, word 0x2A, priority 21 ADC conversion complete  */
+	GBUC_IRQ_PCINT0  = 17,  /* __vector_3,  word 0x06, priority 3  Pin change 0 (port B)    */
+	GBUC_IRQ_PCINT1  = 18,  /* __vector_4,  word 0x08, priority 4  Pin change 1 (port C)    */
+	GBUC_IRQ_PCINT2  = 19   /* __vector_5,  word 0x0A, priority 5  Pin change 2 (port D)    */
 };
 
 /* plan.md §6.1: this struct is the save-state payload together with the state

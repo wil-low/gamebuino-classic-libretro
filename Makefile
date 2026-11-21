@@ -83,6 +83,16 @@ tests/board_test: tests/board_test.c $(filter-out $(OBJDIR)/libretro.o,$(OBJS)) 
 	    $(filter-out $(OBJDIR)/libretro.o,$(OBJS)) $(LDLIBS)
 endif
 
+# PCD8544 panel self-check (plan.md §6.4 command/addressing/composition, the §2
+# RST/CE/DC lines, the §6.2 SPI wiring through board.c and the §9 M1 "1-bit
+# picture" bar on the corpus). Whole engine minus the libretro glue.
+ifneq ($(wildcard tests/lcd_test.c),)
+all: tests/lcd_test
+tests/lcd_test: tests/lcd_test.c $(filter-out $(OBJDIR)/libretro.o,$(OBJS)) | $(BUILDDIR)
+	$(CC) $(CFLAGS) -o $@ tests/lcd_test.c \
+	    $(filter-out $(OBJDIR)/libretro.o,$(OBJS)) $(LDLIBS)
+endif
+
 # Dev-only halt trace probe (NOT part of `all`, never a gate): runs the board on
 # one .hex and prints the last N steps (PC/opcode/SP/SREG), register and timer
 # state, or a full trace (`trace` as argv[4]) / state dumps at given PCs. This is
@@ -114,7 +124,7 @@ tg5040:
 
 clean:
 	rm -rf $(BUILDDIR) tests/smoke tests/ihex_test tests/cpu_test tests/board_test \
-	       tests/hostview tests/probe_halt
+	       tests/lcd_test tests/hostview tests/probe_halt
 
 distclean: clean
 	rm -rf out tests/games

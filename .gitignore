@@ -50,3 +50,6 @@ tools/enc/__pycache__/
 # trace probe (Makefile `tests/probe_halt`, outside `all`, never a gate)
 tests/board_test
 tests/probe_halt
+
+# M1-c PCD8544 panel self-check binary (plan.md §6.4 gate)
+tests/lcd_test

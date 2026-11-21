@@ -1,0 +1,486 @@
+/*
+ * This file is part of the NextUI Gamebuino Classic libretro core.
+ * SPDX-FileCopyrightText: Copyright 2026 the NextUI emulator authors
+ * SPDX-License-Identifier: MIT
+ * See LICENSE at the root of this repository for the full licence text.
+ *
+ * M1-c unit gate for the PCD8544 panel (plan.md §6.4, acceptance §9 M1 "1-bit
+ * picture on NextUI", verification §10.2). Compiled directly against the engine
+ * sources (no libretro symbol needed).
+ *
+ * Stages:
+ *   1 panel state machine: reset, Function Set, the Display Control group,
+ *     extended-set VOP/bias/temp, page/column addressing, DC/CE/RST gating,
+ *     the Display::update() frame signature
+ *   2 composition: 1-bit page RAM -> 84x48 0RGB1555, the four display-control
+ *     modes, the contrast-ramp white level (plan.md §6.4/§6.10)
+ *   3 the SPI link through a real board: SPDR write -> MOSI byte, PORTC ->
+ *     RST/CE/DC, SPDR read, SPSR.SPIF
+ *   4 the library's real byte stream, transcribed from the pinned reference
+ *     vendor/simbuino/Gamebuino/Gamebuino.cpp (Display::begin) and
+ *     Gamebuino_Display.cpp (writeMemory/flush) - MIT, upstream Simbuino
+ *   5 corpus: the pinned tests/games hex files through the board, census printed,
+ *     the two MVP titles asserted (plan.md §9 M1's bar)
+ *
+ * A failing check exits non-zero and names itself.
+ */
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "../src/board.h"
+#include "../src/bus.h"
+#include "../src/ctx.h"
+#include "../src/ihex.h"
+#include "../src/input.h"
+#include "../src/lcd.h"
+
+static int g_fails;
+
+#define CHECK(cond, name)                                                    \
+	do {                                                                   \
+		if (!(cond)) {                                                     \
+			printf("  FAIL: %s (%s:%d)\n", (name), __FILE__, __LINE__);   \
+			g_fails++;                                                   \
+		}                                                                  \
+	} while (0)
+
+#define CHECK_EQ(actual, want, name)                                         \
+	do {                                                                   \
+		if ((long long)(actual) != (long long)(want)) {                      \
+			printf("  FAIL: %s: got %lld want %lld (%s:%d)\n", (name),   \
+			       (long long)(actual), (long long)(want), __FILE__,     \
+			       __LINE__);                                            \
+			g_fails++;                                                   \
+		}                                                                  \
+	} while (0)
+
+/* ------------------------------------------------------------------ */
+/* 1: panel state machine (plan.md §6.4)                                  */
+/* ------------------------------------------------------------------ */
+static void stage_panel_state(void)
+{
+	struct gbuc_lcd l;
+	int i;
+
+	gbuc_lcd_init(&l);
+	CHECK_EQ(l.in_reset, 1u, "panel starts in reset (RST line low)");
+	for (i = 0; i < 8; i++)
+		gbuc_lcd_mosi(&l, (uint8_t)i);
+	CHECK_EQ(l.bytes_ignored, 8u, "reset: MOSI is ignored and counted");
+	CHECK_EQ(gbuc_lcd_lit_pixels(&l), 0u, "reset: the page RAM is clear");
+
+	/* The control lines come from PORTC (plan.md §2: PC0 RST, PC1 CE, PC2 DC). */
+	gbuc_lcd_port_write(&l, GBUC_LCD_BIT_RST);            /* RST high, CE low, DC low */
+	CHECK_EQ(l.in_reset, 0u, "RST(PC0) high leaves reset");
+	gbuc_lcd_port_write(&l, 0u);                          /* RST low */
+	CHECK_EQ(l.in_reset, 1u, "RST(PC0) low = reset (plan.md §6.4)");
+	gbuc_lcd_port_write(&l, GBUC_LCD_BIT_RST);            /* rising edge ends it */
+	CHECK_EQ(l.in_reset, 0u, "the RST rising edge ends the reset");
+
+	/* CE(PC1) high = chip not selected: the byte never reaches the panel. */
+	gbuc_lcd_port_write(&l, GBUC_LCD_BIT_RST | GBUC_LCD_BIT_CE);
+	gbuc_lcd_mosi(&l, 0x21u);
+	CHECK_EQ(l.extended, 0u, "CE high: the byte is not for the panel");
+	gbuc_lcd_port_write(&l, GBUC_LCD_BIT_RST);
+	gbuc_lcd_mosi(&l, 0x21u);
+	CHECK_EQ(l.extended, 1u, "CE low window: the command is taken");
+
+	/* Function Set (plan.md §6.4): bit0 V/V, bit1 PD, bit2 TD. */
+	gbuc_lcd_command(&l, 0x20u);
+	CHECK_EQ(l.extended, 0u, "Function Set 0x20 leaves the extended set");
+	CHECK_EQ(l.powerdown, 0u, "Function Set 0x20: PD = 0");
+	CHECK_EQ(l.allon, 0u, "Function Set 0x20: TD = 0");
+	gbuc_lcd_command(&l, 0x21u);
+	CHECK_EQ(l.extended, 1u, "Function Set 0x21 enters the extended set");
+	gbuc_lcd_command(&l, 0x22u);
+	CHECK_EQ(l.powerdown, 1u, "Function Set PD bit is recorded");
+	gbuc_lcd_command(&l, 0x24u);
+	CHECK_EQ(l.allon, 1u, "Function Set TD bit = all pixels on");
+	gbuc_lcd_command(&l, 0x20u);
+
+	/* Display Control group, the 0x0X range with the library's 0x08 base bit
+	 * (the library sends DISPLAYCONTROL|DISPLAYCONTROL_POWERON = 0x0C). */
+	gbuc_lcd_command(&l, 0x0Cu);
+	CHECK_EQ(l.blank, 0u, "0x0C: display on");
+	CHECK_EQ(l.invert, 0u, "0x0C: not inverted");
+	gbuc_lcd_command(&l, 0x0Du);
+	CHECK_EQ(l.invert, 1u, "0x0D: the low 3 bits decode as inverted");
+	gbuc_lcd_command(&l, 0x08u);
+	CHECK_EQ(l.blank, 1u, "0x08: display blank");
+	gbuc_lcd_command(&l, 0x05u);
+	CHECK_EQ(l.invert, 1u, "0x05: inverted");
+	gbuc_lcd_command(&l, 0x01u);
+	CHECK_EQ(l.allon, 1u, "0x01: all segments on");
+	gbuc_lcd_command(&l, 0x04u);
+	CHECK_EQ(l.blank, 0u, "0x04: normal");
+	CHECK_EQ(l.invert, 0u, "0x04: normal is not inverted");
+	CHECK_EQ(l.allon, 0u, "0x04: normal is not all-on");
+
+	/* Extended instruction set: Set VOP, Set bias, temp control. */
+	gbuc_lcd_command(&l, 0x21u);
+	gbuc_lcd_command(&l, (uint8_t)(0x80u | 60u));
+	CHECK_EQ(l.vop, 60u, "Set VOP 0x80|60 carries the contrast in the command");
+	gbuc_lcd_command(&l, 0xE0u);
+	CHECK_EQ(l.vop, 96u, "0xE0 is in plan.md §6.4's 0x81-0xFF Set VOP range");
+	gbuc_lcd_command(&l, 7u);
+	CHECK_EQ(l.vop, 96u, "the library's trailing operand byte changes nothing");
+	gbuc_lcd_command(&l, 0x14u);
+	CHECK_EQ(l.bias, 4u, "Set bias 0x14 (the library's value) is recorded");
+	gbuc_lcd_command(&l, 0x04u);
+	CHECK_EQ(l.temp, 4u, "temp control 0x04 is recorded as sent");
+	gbuc_lcd_command(&l, 0x06u);
+	CHECK_EQ(l.temp, 6u, "temp control 0x06 is recorded as sent");
+	gbuc_lcd_command(&l, 0x20u);
+	CHECK_EQ(l.extended, 0u, "Function Set 0x20 leaves the extended set");
+	/* The library's frame-counter command (Display.h DISPLAYCONTROL_
+	 * FRAMECOUNTERCLOCK 0x13) is outside plan.md §6.4's list: it is counted as a
+	 * command and recorded in the bias field of the extended set. */
+
+	/* DC(PC2) separates display data from commands. */
+	gbuc_lcd_data(&l, 0xFFu);
+	CHECK_EQ(l.ram[0][0], 0xFFu, "data byte writes the page RAM at x,y");
+	gbuc_lcd_command(&l, 0x40u);
+	CHECK_EQ(l.ram[0][0], 0xFFu, "a command byte never writes the page RAM");
+
+	/* Horizontal addressing: x advances, wraps at 84 and advances the page
+	 * (plan.md §6.4, upstream's rule). */
+	gbuc_lcd_command(&l, 0x40u | 2u);
+	gbuc_lcd_command(&l, 0x80u | 83u);
+	CHECK_EQ(l.y, 2u, "SETYADDR 0x40|2 sets the page");
+	CHECK_EQ(l.x, 83u, "SETXADDR 0x80|83 sets the column");
+	gbuc_lcd_data(&l, 0x01u);
+	CHECK_EQ(l.ram[2][83], 0x01u, "the byte at the last column lands in its page");
+	CHECK_EQ(l.x, 0u, "the column wraps at 84");
+	CHECK_EQ(l.y, 3u, "a wrapped column advances the page");
+	gbuc_lcd_data(&l, 0x02u);
+	CHECK_EQ(l.ram[3][0], 0x02u, "the next byte lands in the next page");
+
+	/* Vertical addressing mode (plan.md §6.4): a state the model carries. No
+	 * command in plan.md §6.4 enters it (the Gamebuino library drives the panel
+	 * in horizontal mode), so the model keeps the field and the page/column
+	 * counters usable. */
+	CHECK_EQ(l.vertical, 0u, "reset state is horizontal addressing");
+	l.vertical = 1;
+	gbuc_lcd_command(&l, 0x40u | 5u);
+	gbuc_lcd_command(&l, 0x80u | 3u);
+	for (i = 0; i < 7; i++)
+		gbuc_lcd_data(&l, 0x55u);
+	CHECK_EQ(l.ram[0][4], 0x55u,
+	       "vertical mode advances the page counter, then the column");
+	l.vertical = 0;
+
+	/* Display::update() frame signature: a trailing SETYADDR after at least
+	 * five pages of data closes a frame (plan.md §6.4). */
+	for (i = 0; i < 5; i++) {
+		int c;
+
+		for (c = 0; c < GBUC_LCD_W; c++)
+			gbuc_lcd_data(&l, 0x01u);
+	}
+	gbuc_lcd_command(&l, 0x40u);
+	CHECK_EQ(l.frames_sent, 1u, "trailing SETYADDR after 5 pages = one frame");
+	CHECK_EQ(l.data_since_frame, 0u, "the frame signature resets its counter");
+	gbuc_lcd_command(&l, 0x40u);
+	CHECK_EQ(l.frames_sent, 1u, "a SETYADDR with no data behind it is not a frame");
+}
+
+/* ------------------------------------------------------------------ */
+/* 2: composition (plan.md §6.4 colour contract, §6.10 white level)      */
+/* ------------------------------------------------------------------ */
+static uint16_t fb[GBUC_LCD_W * GBUC_LCD_H];
+
+static int count_pixels(uint16_t black, uint16_t white_level)
+{
+	uint32_t want = (uint32_t)(white_level & 31);
+	uint16_t w = (uint16_t)(want | (want << 5) | (want << 10));
+	int n = 0, i;
+
+	for (i = 0; i < GBUC_LCD_W * GBUC_LCD_H; i++)
+		n += fb[i] == (uint16_t)(black ? 0u : w) ? 1 : 0;
+	return n;
+}
+
+static void stage_compose(void)
+{
+	struct gbuc_lcd l;
+	int i;
+
+	gbuc_lcd_init(&l);
+	gbuc_lcd_port_write(&l, GBUC_LCD_BIT_RST);
+	gbuc_lcd_command(&l, 0x0Cu);
+	memset(l.ram, 0, sizeof(l.ram));
+	l.ram[0][0] = 0x01u;                 /* pixel (0,0) is a black segment */
+	l.ram[1][40] = 0x80u;                /* pixel (40,15) */
+	gbuc_lcd_compose(&l, fb, 31);
+	CHECK_EQ(fb[0], 0x0000u, "a set bit composes as black 0x0000 (plan.md §6.4)");
+	CHECK_EQ(fb[15 * GBUC_LCD_W + 40], 0x0000u,
+	       "the page/column mapping lands the bit on the right pixel");
+	CHECK_EQ(fb[1], 0x7FFFu, "an unset bit composes as the white level (5-6-5)");
+	CHECK_EQ(count_pixels(1, 31), 2, "the census of composed black pixels");
+
+	gbuc_lcd_command(&l, 0x05u);         /* inverted */
+	gbuc_lcd_compose(&l, fb, 31);
+	CHECK_EQ(fb[0], 0x7FFFu, "inverted mode: a set bit is white");
+	CHECK_EQ(fb[1], 0x0000u, "inverted mode: an unset bit is black");
+	gbuc_lcd_command(&l, 0x00u);         /* blank */
+	gbuc_lcd_compose(&l, fb, 31);
+	CHECK_EQ(count_pixels(1, 31), 0, "blank: no black pixel on the panel");
+	gbuc_lcd_command(&l, 0x01u);         /* all-on */
+	gbuc_lcd_compose(&l, fb, 31);
+	CHECK_EQ(count_pixels(1, 31), GBUC_LCD_W * GBUC_LCD_H,
+	       "all-on: every segment is drawn");
+	gbuc_lcd_command(&l, 0x0Cu);
+	gbuc_lcd_compose(&l, fb, 4);         /* plan.md §6.10 white level = 4 */
+	CHECK_EQ(count_pixels(1, 4) + count_pixels(0, 4), GBUC_LCD_W * GBUC_LCD_H,
+	       "white level 4 fills the frame with the ramp colour");
+
+	(void)i;
+}
+
+/* ------------------------------------------------------------------ */
+/* 3: the SPI link through a real board (plan.md §6.2, §6.4, §6.7)        */
+/* ------------------------------------------------------------------ */
+static void stage_spi(void)
+{
+	struct gbuc_board b;
+	struct gbuc_ctx *ctx;
+	struct gbuc_lcd *l;
+
+	gbuc_board_init(&b);
+	ctx = gbuc_board_ctx(&b);
+	l = gbuc_board_lcd(&b);
+
+	/* PORTC: the panel follows the line levels through board.c's fan-out. */
+	gbuc_io_write(ctx, GBUC_IO_PORTC, 0x00u);
+	CHECK_EQ(l->in_reset, 1u, "PORTC PC0 low resets the panel");
+	gbuc_io_write(ctx, GBUC_IO_PORTC, GBUC_LCD_BIT_RST);
+	CHECK_EQ(l->in_reset, 0u, "PORTC PC0 high leaves reset");
+
+	/* SPDR is a plain register while SPI is disabled (SPCR.SPE = 0). */
+	gbuc_io_write(ctx, GBUC_IO_SPCR, 0x00u);
+	gbuc_io_write(ctx, GBUC_IO_SPDR, 0x21u);
+	CHECK_EQ(l->extended, 0u, "SPDR write with SPE = 0 is not a panel byte");
+
+	/* SPI enabled: a SPDR write is a MOSI byte, DC from PC2, and the transfer
+	 * completes so avr-libc's SPI_transfer() poll terminates (plan.md §6.7). */
+	gbuc_io_write(ctx, GBUC_IO_SPCR, 0x40u);
+	ctx->io[GBUC_IO_SPSR] = 0x00u;
+	/* D/C is the 5110's convention: PC2 high = display data, low = command. */
+	gbuc_io_write(ctx, GBUC_IO_PORTC, GBUC_LCD_BIT_RST);
+	gbuc_io_write(ctx, GBUC_IO_SPDR, 0x21u);
+	CHECK_EQ(l->extended, 1u, "SPDR write with D/C low is a panel command");
+	gbuc_io_write(ctx, GBUC_IO_PORTC, GBUC_LCD_BIT_RST | GBUC_LCD_BIT_DC);
+	gbuc_io_write(ctx, GBUC_IO_SPDR, 0xA5u);
+	CHECK_EQ(l->ram[0][0], 0xA5u, "SPDR write with D/C high is panel data");
+	CHECK_EQ(ctx->io[GBUC_IO_SPSR] & 0x80u, 0x80u,
+	       "a SPDR write sets SPSR.SPIF (the driver's transfer poll)");
+	CHECK_EQ(gbuc_io_read(ctx, GBUC_IO_SPDR), 0xFFu,
+	       "SPDR reads 0xFF: no device drives MISO (plan.md §6.7)");
+	gbuc_io_write(ctx, GBUC_IO_PORTC, GBUC_LCD_BIT_RST | GBUC_LCD_BIT_CE);
+	gbuc_io_write(ctx, GBUC_IO_SPDR, 0x5Au);
+	CHECK_EQ(l->bytes_ignored >= 1u, 1u,
+	       "CE high: an SPDR write is counted as ignored");
+}
+
+/* ------------------------------------------------------------------ */
+/* 4: the library's own byte stream (pinned reference, MIT, Simbuino)     */
+/* ------------------------------------------------------------------ */
+static void stage_library(void)
+{
+	struct gbuc_lcd l;
+	/* Display::begin()'s command stream, transcribed from
+	 * vendor/simbuino/Gamebuino/Gamebuino.cpp (Power Control pair, then
+	 * DISPLAYCONTROL|BIASMODEON 0x06, temp 0x12, frame-counter clock 0x13,
+	 * ExtentFunctionSet 0x21, ContrastSet 0x81 + 0x50, 0x13, power on 0x0C). */
+	static const uint8_t begin_seq[] = {
+		0x00u, 0x00u, 0x08u, 0x06u, 0x12u, 0x13u, 0x21u, 0x81u, 0x50u, 0x13u,
+		0x0Cu
+	};
+	unsigned i;
+	uint64_t cmd0, data0;
+
+	gbuc_lcd_init(&l);
+	gbuc_lcd_port_write(&l, GBUC_LCD_BIT_RST);     /* begin() ends its RST pulse */
+	cmd0 = l.bytes_cmd;
+	data0 = l.bytes_data;
+	for (i = 0; i < sizeof(begin_seq); i++)
+		gbuc_lcd_mosi(&l, begin_seq[i]);
+	(void)cmd0;
+	(void)data0;
+	CHECK_EQ(l.in_reset, 0u, "6402: begin() leaves the panel out of reset");
+	CHECK_EQ(l.extended, 1u, "6402: begin() ends in the extended set (0x21)");
+	CHECK_EQ(l.vop, 1u, "6402: the library's 0x81 is the plan.md §6.4 Set VOP form (value in the command byte)");
+	CHECK_EQ(l.bias, 0x03u, "6402: begin()'s 0x13 lands in the extended bias group");
+	gbuc_lcd_mosi(&l, 0x20u);                      /* setContrast's Function Set */
+	gbuc_lcd_mosi(&l, 0x0Cu);                      /* power on */
+	CHECK_EQ(l.blank, 0u, "6402: begin() ends with the display on");
+	CHECK_EQ(l.extended, 0u, "6402: setContrast leaves the extended set");
+
+	/* The frame flush: 6 pages of data, then the trailing SETYADDR that ends
+	 * Display::update() (Gamebuino_Display.cpp). */
+	gbuc_lcd_port_write(&l, GBUC_LCD_BIT_RST | GBUC_LCD_BIT_DC);
+	for (i = 0; i < 6u * GBUC_LCD_W; i++)
+		gbuc_lcd_mosi(&l, 0x55u);
+	gbuc_lcd_port_write(&l, GBUC_LCD_BIT_RST);
+	gbuc_lcd_mosi(&l, 0x40u);
+	CHECK_EQ(l.frames_sent, 1u, "6402: Display::update() shows as one frame");
+	CHECK_EQ(gbuc_lcd_lit_pixels(&l), 84u * 6u * 4u,
+	       "6402: the flush paints the whole panel");
+}
+
+/* ------------------------------------------------------------------ */
+/* 5: corpus (plan.md §9 M1 "1-bit picture on NextUI", §10.4)             */
+/* ------------------------------------------------------------------ */
+static uint8_t *read_file(const char *path, size_t *len_out)
+{
+	FILE *f = fopen(path, "rb");
+	long n;
+	uint8_t *buf;
+
+	if (!f)
+		return NULL;
+	fseek(f, 0, SEEK_END);
+	n = ftell(f);
+	fseek(f, 0, SEEK_SET);
+	if (n <= 0) {
+		fclose(f);
+		return NULL;
+	}
+	buf = malloc((size_t)n + 1u);
+	if (!buf) {
+		fclose(f);
+		return NULL;
+	}
+	if (fread(buf, 1u, (size_t)n, f) != (size_t)n) {
+		free(buf);
+		fclose(f);
+		return NULL;
+	}
+	fclose(f);
+	buf[n] = 0u;
+	*len_out = (size_t)n;
+	return buf;
+}
+
+/* plan.md §9 M1's bar ("1-bit picture on NextUI") on the pinned corpus, plus
+ * plan.md §6.4's boundary claim ("the byte stream reaches the panel from
+ * SPI.transfer").
+ *
+ * ASSERTED (the five titles that drive the plan.md §2 pin map: PC0 RST, PC1 CE,
+ * PC2 D/C): every one of them must run without halting, deliver MOSI bytes and
+ * light a picture.
+ *
+ * CENSUS ONLY: a2k.hex. Its PORTC stream is 0x18, 0x1A, 0x1C, 0x3A, 0x3B, 0x3F,
+ * i.e. it drives PC3/PC4/PC5 as its RST/CE/D/C lines - the pre-R2 Gamebuino
+ * wiring. plan.md §2 (frozen, R2 schematics) assigns PC3 = BTN C, PC4 = SDA,
+ * PC5 = SCL, so under the plan's pin map a2k holds the panel in reset (PC0 low)
+ * and its 522 MOSI bytes are ignored. That is a corpus/hardware-generation
+ * mismatch, not a panel-model finding: it is recorded in progress.txt against
+ * plan.md §2 + §10.4 (the §10.4 substitution mechanism) and in the README
+ * compatibility table. The check below pins the behaviour the §2 map produces,
+ * so a silent change of it shows up.
+ */
+static void stage_corpus(void)
+{
+	static const char *titles[] = {
+		"blocks.hex", "braverats.ino.hex", "moumou.ino.hex", "abcplay.ino.hex",
+		"sndfx.ino.hex", "a2k.hex"
+	};
+	int t;
+
+	for (t = 0; t < (int)(sizeof(titles) / sizeof(titles[0])); t++) {
+		struct gbuc_board b;
+		struct gbuc_ctx *ctx;
+		struct gbuc_lcd *l;
+		char path[256];
+		uint8_t *text, *image;
+		size_t len = 0;
+		struct ihex_stats st;
+		unsigned f;
+		int pre_r2 = strcmp(titles[t], "a2k.hex") == 0;
+
+		snprintf(path, sizeof(path), "tests/games/%s", titles[t]);
+		text = read_file(path, &len);
+		if (!text) {
+			printf("  SKIP: %s not present\n", titles[t]);
+			continue;
+		}
+		image = malloc(GBUC_FLASH_SIZE);
+		if (!image) {
+			free(text);
+			return;
+		}
+		gbuc_board_init(&b);
+		if (ihex_load((const char *)text, len, image, GBUC_FLASH_SIZE, &st) != 0) {
+			printf("  FAIL: %s did not load (%s)\n", titles[t], st.error);
+			g_fails++;
+			free(text);
+			free(image);
+			continue;
+		}
+		gbuc_board_load_flash(&b, image, GBUC_FLASH_SIZE);
+		free(text);
+		free(image);
+
+		for (f = 0u; f < 20u && !gbuc_board_ctx(&b)->halted; f++)
+			gbuc_board_run_frame(&b);
+
+		ctx = gbuc_board_ctx(&b);
+		l = gbuc_board_lcd(&b);
+		printf("  %-20s halt=%u cycles=%llu pc=0x%04X data=%llu cmd=%llu "
+		       "ignored=%llu frames=%llu lit=%u mode=%s vop=%u y=%u x=%u "
+		       "lines rst=%d ce=%d dc=%d in_reset=%d\n",
+		       titles[t], (unsigned)ctx->halted,
+		       (unsigned long long)b.cycles_ran, (unsigned)ctx->pc,
+		       (unsigned long long)l->bytes_data,
+		       (unsigned long long)l->bytes_cmd,
+		       (unsigned long long)l->bytes_ignored,
+		       (unsigned long long)l->frames_sent,
+		       gbuc_lcd_lit_pixels(l), gbuc_lcd_mode_name(l),
+		       (unsigned)l->vop, (unsigned)l->y, (unsigned)l->x,
+		       l->rst, l->ce, l->dc, l->in_reset);
+		if (pre_r2) {
+			/* The panel is released from reset at a2k's last PORTC value (PC0 of
+			 * that byte is high), but every MOSI byte was delivered while a2k's
+			 * own RST line (its PC3) held the panel: under plan.md §2, PC0 was low
+			 * for the whole transfer window. Census only. */
+			CHECK_EQ(ctx->halted, 0u,
+			       "6500: the pre-R2 title runs without halting");
+			CHECK(l->bytes_ignored > 0u,
+			      "6500: a2k's MOSI stream is counted (ignored), not lost");
+			CHECK_EQ(l->bytes_data, 0u,
+			       "6500: the §2 map gives a2k no panel data (documented, plan.md §2)");
+			CHECK_EQ(l->bytes_cmd, 0u,
+			       "6500: the §2 map gives a2k no panel commands (documented, plan.md §2)");
+			printf("       census only: a2k.hex drives its LCD lines on PC3/PC4/PC5 "
+			       "(pre-R2 wiring); plan.md §2 = PC3 BTN C, PC4 SDA, PC5 SCL -> "
+			       "plan.md §10.4 substitution candidate\n");
+			continue;
+		}
+		CHECK_EQ(ctx->halted, 0u, "6500: the title runs without halting");
+		CHECK(l->bytes_data > 0u,
+		      "6500: SPI.transfer bytes reach the panel (plan.md §6.4)");
+		CHECK(l->frames_sent > 0u,
+		      "6500: Display::update() frame signatures are seen (plan.md §6.4)");
+		CHECK(gbuc_lcd_lit_pixels(l) > 0u,
+		      "6500: the title paints a 1-bit picture (plan.md §9 M1)");
+	}
+}
+
+int main(void)
+{
+	stage_panel_state();
+	stage_compose();
+	stage_spi();
+	stage_library();
+	stage_corpus();
+
+	if (g_fails != 0) {
+		printf("lcd_test: %d check(s) failed\n", g_fails);
+		return 1;
+	}
+	printf("lcd_test: all checks passed\n");
+	return 0;
+}

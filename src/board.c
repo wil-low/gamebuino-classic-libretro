@@ -97,7 +97,12 @@ static uint8_t pin_publish(struct gbuc_board *b, int port)
  * the hook runs (src/ctx.c, Simbuino's WriteRegister order), so recomputing
  * from io[] sees the guest's new setting. A guest write to PINx is deliberately
  * discarded: on the ATmega328P a PINx write only affects the pin-change interrupt
- * flag, the readable value is the computed pin level. */
+ * flag, the readable value is the computed pin level.
+ *
+ * PORTC is the fan-out point (plan.md §6.4): src/bus.c keeps one hook slot per
+ * address, the ioport model owns PORTC, and the LCD's RST/CE/DC lines hang off
+ * the same byte (PC0/PC1/PC2, plan.md §2), so this hook feeds gbuc_lcd_port_write
+ * as well. */
 static void iop_write(void *user, struct gbuc_ctx *ctx, unsigned addr,
 	uint8_t oldv, uint8_t newv)
 {
@@ -106,10 +111,12 @@ static void iop_write(void *user, struct gbuc_ctx *ctx, unsigned addr,
 
 	(void)ctx;
 	(void)oldv;
-	(void)newv;
 
 	if (port < 0) {
 		return;
+	}
+	if (addr == addr_port[GBUC_PORT_C]) {
+		gbuc_lcd_port_write(&b->lcd, newv);
 	}
 	pin_publish(b, port);
 }
@@ -130,8 +137,10 @@ static uint8_t pin_read(void *user, struct gbuc_ctx *ctx, unsigned addr,
 	return pin_publish(b, port);
 }
 
-/* Attach the ioport model to the three ports (9 write hooks, 3 read hooks). */
-static void iop_attach(struct gbuc_board *b)
+/* Attach the ioport model to the three ports (9 write hooks, 3 read hooks) and
+ * the PCD8544 model to SPDR (plan.md §6.4). Order: after gbuc_ctx_init(), which
+ * clears the hook tables. */
+static void models_attach(struct gbuc_board *b)
 {
 	int p;
 
@@ -141,6 +150,8 @@ static void iop_attach(struct gbuc_board *b)
 		gbuc_bus_attach_write(&b->ctx, addr_port[p], iop_write, b);
 		gbuc_bus_attach_read(&b->ctx, addr_pin[p], pin_read, b);
 	}
+	gbuc_lcd_init(&b->lcd);
+	gbuc_lcd_attach(&b->lcd, &b->ctx);
 	for (p = 0; p < 3; p++) {
 		pin_publish(b, p);
 	}
@@ -158,7 +169,7 @@ void gbuc_board_init(struct gbuc_board *b)
 	gbuc_ctx_init(&b->ctx);
 	gbuc_cpu_init();
 	gbuc_timer_init(&b->ctx);
-	iop_attach(b);
+	models_attach(b);
 }
 
 void gbuc_board_load_flash(struct gbuc_board *b, const uint8_t *image,
@@ -170,7 +181,7 @@ void gbuc_board_load_flash(struct gbuc_board *b, const uint8_t *image,
 	gbuc_ctx_load_flash(&b->ctx, image, count);   /* ends in gbuc_ctx_reset */
 	gbuc_timer_init(&b->ctx);                     /* hooks survive resets anyway */
 	gbuc_keys_zero(&b->keys);
-	iop_attach(b);
+	models_attach(b);
 	b->stall_logged = 0;
 }
 
@@ -182,7 +193,7 @@ void gbuc_board_reset(struct gbuc_board *b)
 	gbuc_ctx_reset(&b->ctx);          /* keeps the hook tables (src/ctx.c) */
 	gbuc_timer_init(&b->ctx);
 	gbuc_keys_zero(&b->keys);
-	iop_attach(b);
+	models_attach(b);
 	b->stall_logged = 0;
 	/* Counters (cycles_ran/frames_ran/slices_ran) are deliberately cumulative:
 	 * they are the plan.md §10.2 perf numerator, not machine state, and a
@@ -224,26 +235,35 @@ void gbuc_board_set_keys(struct gbuc_board *b, const struct gbuc_keys *keys)
  * the last instruction crosses the slice boundary. */
 uint64_t gbuc_board_run_frame(struct gbuc_board *b)
 {
-	uint64_t budget = GBUC_CYCLES_PER_FRAME;
-	uint64_t before;
+	uint64_t frame_start;
 	unsigned zero_streak = 0u;
 
 	if (b == NULL) {
 		return 0u;
 	}
-	before = b->ctx.cycles;
+	frame_start = b->ctx.cycles;
 
-	while (budget > 0u) {
-		uint64_t slice = (budget < GBUC_SLICE_CYCLES) ? budget : GBUC_SLICE_CYCLES;
+	/* plan.md §5: exactly one frame's budget, sliced. The loop is driven by the
+	 * machine clock, not by what gbuc_cpu_run() reports: src/cpu.c follows
+	 * Simbuino's Step() convention (servicing an interrupt charges the 4-cycle
+	 * latency into ctx->cycles inside step() and returns 0, and gbuc_cpu_run()
+	 * breaks its loop there), so the returned count omits the latency it charged.
+	 * T16 measured the consequence: with the Gamebuino's Timer1 tick every 281
+	 * cycles and Timer0 overflow every 2048, a frame accumulated 270 594 cycles
+	 * against a 266 666 budget - 1.4 % too fast, because ~950 latencies per frame
+	 * were never subtracted. ctx->cycles is the only complete account.
+	 *
+	 * Only ctx->halted means halted (plan.md §9 M4), and a halted core keeps
+	 * producing frames. See stalls. */
+	while ((b->ctx.cycles - frame_start) < GBUC_CYCLES_PER_FRAME) {
+		uint64_t remaining = GBUC_CYCLES_PER_FRAME - (b->ctx.cycles - frame_start);
+		uint64_t slice = (remaining < GBUC_SLICE_CYCLES) ? remaining
+		                                                 : GBUC_SLICE_CYCLES;
 		uint64_t used = gbuc_cpu_run(&b->ctx, slice);
 
 		if (used == 0u) {
-			/* src/cpu.c follows Simbuino's Step() convention: servicing an
-			 * interrupt charges its latency into ctx->cycles inside step() and
-			 * returns 0, and gbuc_cpu_run breaks its loop on that. So a slice can
-			 * legitimately return 0 with a healthy machine. Only ctx->halted is a
-			 * halt (plan.md §9 M4 "graceful handling"); an interrupt at the start
-			 * of a slice just means the next slice starts after the vector. */
+			/* A slice can legitimately return 0 with a healthy machine: the
+			 * slice ended on an interrupt vector. The next slice starts after it. */
 			if (b->ctx.halted) {
 				break;
 			}
@@ -254,12 +274,11 @@ uint64_t gbuc_board_run_frame(struct gbuc_board *b)
 		}
 		zero_streak = 0u;
 		b->slices_ran++;
-		budget = (used >= budget) ? 0u : (budget - used);
 	}
 
 	b->frames_ran++;
 	b->ctx.frames = b->frames_ran;
-	b->cycles_ran += b->ctx.cycles - before;
+	b->cycles_ran += b->ctx.cycles - frame_start;
 
 	if (b->ctx.halted) {
 		b->stalls++;
@@ -273,10 +292,10 @@ uint64_t gbuc_board_run_frame(struct gbuc_board *b)
 	}
 	LOGD("frame %llu: %llu AVR cycles (budget %u), PC=0x%X",
 		(unsigned long long)b->frames_ran,
-		(unsigned long long)(b->ctx.cycles - before),
+		(unsigned long long)(b->ctx.cycles - frame_start),
 		GBUC_CYCLES_PER_FRAME, (unsigned)b->ctx.pc);
 
-	return b->ctx.cycles - before;
+	return b->ctx.cycles - frame_start;
 }
 
 struct gbuc_ctx *gbuc_board_ctx(struct gbuc_board *b)
@@ -295,4 +314,20 @@ uint8_t gbuc_board_pin_level(struct gbuc_board *b, int port)
 uint64_t gbuc_board_cycles_ran(const struct gbuc_board *b)
 {
 	return b ? b->cycles_ran : 0u;
+}
+
+struct gbuc_lcd *gbuc_board_lcd(struct gbuc_board *b)
+{
+	return b ? &b->lcd : NULL;
+}
+
+/* plan.md §6.4: paint the panel. The 1-bit stream is composed every libretro
+ * frame, which is that section's wall-clock fallback for games that stream
+ * custom data; the §6.4 temporal blend is the M2 unit. */
+void gbuc_board_compose(struct gbuc_board *b, uint16_t *fb, int white)
+{
+	if (b == NULL) {
+		return;
+	}
+	gbuc_lcd_compose(&b->lcd, fb, white);
 }

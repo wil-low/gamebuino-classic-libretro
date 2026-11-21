@@ -37,8 +37,8 @@ watchdog/sleep/power management, no external interrupts, no I2C, minimal `spm`, 
 | `OpCode.cs` | `src/cpu.c` (opcode constants, pattern mask table) | §6.2 | **ported** (M1-b) |
 | timer event scheduling inside `AtmelProcessor.cs` (`UpdateTimers`, `NextTimerEvent`) | `src/timer.c` | §6.2 | **ported** (M1-b) |
 | `HexDecoder.cs` (record decode + `Packet()`), `RecordType.cs` | `src/ihex.c` (§6.1 loader; `mk_record()` in `tests/ihex_test.c` is the `Packet()` translation) | §6.1 | **ported** |
-| `LcdDevice.cs` (+ `Simbuino.UI/Lcd/*` for display mapping) | `src/lcd.c` | §6.4 | planned |
-| `SPI.cs` | `src/board.c` (SPI master wiring) + `src/lcd.c` | §6.4 | planned |
+| `LcdDevice.cs` (+ `Simbuino.UI/Lcd/*` for display mapping) | `src/lcd.c` | §6.4 | **ported** (M1-c) |
+| `SPI.cs` | `src/board.c` (SPDR write/read fan-out) + `src/lcd.c` (MOSI bytes, `SPSR.SPIF`) | §6.4 | **ported** (M1-c) |
 | `EEPROM.cs` | `src/eeprom.c` | §6.6 | planned |
 | `SdDevice.cs` | `src/sd_stub.c` (CS detection → freeze; **no** command emulation) | §6.7 | planned |
 | `ADC.cs` | `src/board.c` (battery 0x308 / light 0 stub) | §6.8 | planned |
@@ -112,6 +112,46 @@ M1-b translation notes (the engine modules above, recorded in the same commit as
     `{1,8,64,256,1024,1,1}` x `2^CLKPR` — the first cut's ATmega8 table, the shifted
     wgm decode, the delta-cycles-as-clock and the missing `Timer0/1 += cycles`
     accumulators all stopped or slowed the Gamebuino OCR1A == 280 millis tick.
+* M1-c, `src/lcd.c` (from `LcdDevice.cs` + `SPI.cs`): taken upstream — the 84x48 panel, the
+  PC0/PC1/PC2 (RST/CE/DC) control lines, the command decode order (Function Set first,
+  then the H==0 page/column commands), the horizontal auto-increment rule (`x` wraps at 84
+  and advances the page, page wraps at 6), the RST-edge reset rule and the "CE high ->
+  ignore the MOSI byte" gate. plan.md §6.4's additions (ours, re-derived from the PCD8544
+  command table + the library's constants, no code taken): the 84x6 page RAM, the four
+  display-control modes, the extended instruction set, the `Display::update()` frame
+  signature (a trailing `SETYADDR` after >= 5 pages) and the 0RGB1555 composition.
+  Divergences from the PCD8544 datasheet, all recorded:
+  - D7a **bias/temp are records, not analogue state**: `temp` and `bias` store what the
+    extended-set commands (0x04/0x06, 0x10-0x1F) sent; plan.md §6.4 lists them as state,
+    the panel content does not depend on them, and `vop` is only written by plan.md §6.4's
+    "0x81-0xFF Set VOP" form (value in the command byte, so the library's `0xE0`+operand
+    pair reads as `vop = 0x60` with the operand ignored).
+  - D7b **the library's frame-counter commands (0x12, 0x13) are counted, not executed**:
+    plan.md §6.4 does not list them; they land in the extended-set groups and are visible in
+    the `bytes_cmd` census, and the panel content is unaffected.
+  - D7c **vertical addressing is a state field only**: plan.md §6.4 lists it as state and
+    lists no command that enters it, so no command sets `vertical`; the page/column counters
+    stay usable in it (the Gamebuino library drives the panel in horizontal mode).
+  - D7d **display-control decode is the plan's 4-value table on the low 3 bits**, with any
+    other value logged and read as normal; the PCD8544's Power Control/Temperature/Voltage
+    subgroup (which the library's 0x06, 0x0D, 0x12, 0x13 also belong to) is not modelled as
+    an analogue bias/temperature effect.
+  - D7e the panel is write-only: SPDR reads return 0xFF (no device drives MISO on this
+    board, plan.md §6.7's rule for the absent SD card), and a SPDR write sets `SPSR.SPIF`
+    so avr-libc's `SPI_transfer()` poll terminates.
+* M1-c engine fix, found by the §6.4 corpus gate (`tests/lcd_test.c` stage 5): the
+  interrupt **vector table** in `src/cpu.c`. The ATmega328P gives every vector a 4-byte
+  slot, and avr-libc places `__vector_N` at word address `2*N`; the corpus games carry
+  exactly 26 four-byte JMP entries at words 0, 2, 4, ... 0x32. The datasheet's Table 12-1
+  numbers (used as word addresses) shift every source from PCINT0 up by one slot, which
+  sent the Gamebuino's Timer0 millis tick to `__bad_interrupt` (`jmp 0`) - the games
+  restarted themselves, `Display::begin()` never reached `SPI.transfer`, and no game drew
+  anything. Ground truth: `blocks.hex` installs handlers at word 0x16 (`__vector_11`,
+  Timer1 compare A - the library's `OCIE1A`/OCR1A = 280 tick) and word 0x20
+  (`__vector_16`, Timer0 overflow - the Arduino core's `millis()` ISR), enabled by its
+  `TIMSK1 = (1 << OCIE1A)` and `TIMSK0 = (1 << TOIE0)`. Related: the CTC path in
+  `src/timer.c` now sets `OCF1A` only (CTC on OCR1A does not set `OCF1B`), and the frame
+  tick is gated on the Timer1 compare A row.
 * `tools/enc/` is host-side verification tooling (binutils oracle, plan.md §6.2/§9). It is
   never built, never shipped, never linked, never copied into `src/`, and not a licence
   exception; the fact set it produces (encodings) is Atmel documentation-derived. The

@@ -24,9 +24,10 @@
  * M1-c (plan.md §9 M1, §5, §6.3, §6.9) puts the machine behind board.c and runs
  * it: retro_run() polls input once, publishes the key switches to the ioport
  * model, then steps the CPU for the frame budget (266 666 cycles in 4096-cycle
- * slices). Video is STILL the M0 test card: lcd.c (§6.4) owns the framebuffer in
- * the next unit, and the frame hashes of §10.1 (tests/smoke + the golden freeze)
- * land with it.
+ * slices). With a ROM loaded the picture is the PCD8544 panel (plan.md §6.4,
+ * 1-bit stream -> 84x48 0RGB1555, contrast ramp honoured, invert/all-on/blank
+ * honoured); the M0 test card stays as the no-content screen so the M0 device
+ * checklist remains runnable. The §10.1 frame hashes key on that panel.
  */
 #include <stdint.h>
 #include <stdio.h>
@@ -38,6 +39,7 @@
 #include "ctx.h"
 #include "ihex.h"
 #include "input.h"
+#include "lcd.h"
 #include "log.h"
 #include "options.h"
 #include "pattern.h"
@@ -308,7 +310,8 @@ void retro_init(void)
 	struct retro_perf_callback perf;
 
 	LOGI("gbuc_libretro %s — M1: CPU steps behind board.c (%u cycles/frame in %u-cycle "
-		"slices); video is still the M0 card until lcd.c (plan.md §9)",
+		"slices), picture = the plan.md §6.4 PCD8544 panel; the M0 card stays as the "
+		"no-content screen",
 		GBUC_CORE_VERSION, GBUC_CYCLES_PER_FRAME, GBUC_SLICE_CYCLES);
 
 	memset(&perf, 0, sizeof(perf));
@@ -553,13 +556,32 @@ void retro_run(void)
 	}
 
 	/* The frame budget (plan.md §5): 266 666 AVR cycles in 4096-cycle slices.
-	 * LCD/audio drains hang off this loop at §6.4/§6.5; nothing to drain yet. */
-	if (g_have_rom)
+	 * The PCD8544 panel drains inside that loop through the SPDR/PORTC hooks
+	 * board.c attaches (plan.md §6.4), so there is nothing to post-process.
+	 * Audio drains hang off the same loop at §6.5 (M2): nothing to drain yet. */
+	if (g_have_rom) {
 		gbuc_board_run_frame(&g_board);
 
-	/* Still the M0 test card: lcd.c (§6.4) takes the framebuffer in the next
-	 * unit, then the §10.1 frame hashes key the real picture. */
-	gbuc_pattern_render(g_fb, g_frame, gbuc_options_white_level(), g_pad);
+		/* plan.md §6.4: the 1-bit panel stream -> 84x48 0RGB1555, white level from
+		 * the contrast-ramp option. The §6.4 temporal blend is the M2 unit, so
+		 * gbuc_lcd_gray_blend has no effect until then. */
+		gbuc_board_compose(&g_board, g_fb, gbuc_options_white_level());
+		LOGD("frame %u: lcd %s, %u lit, vop=%u, x=%u y=%u, %llu data bytes, "
+			"%llu frames sent, %llu ignored", (unsigned)g_frame,
+			gbuc_lcd_mode_name(gbuc_board_lcd(&g_board)),
+			gbuc_lcd_lit_pixels(gbuc_board_lcd(&g_board)),
+			(unsigned)gbuc_board_lcd(&g_board)->vop,
+			(unsigned)gbuc_board_lcd(&g_board)->x,
+			(unsigned)gbuc_board_lcd(&g_board)->y,
+			(unsigned long long)gbuc_board_lcd(&g_board)->bytes_data,
+			(unsigned long long)gbuc_board_lcd(&g_board)->frames_sent,
+			(unsigned long long)gbuc_board_lcd(&g_board)->bytes_ignored);
+	} else {
+		/* No content: the M0 packaging test card (plan.md §9 M0). minarch always
+		 * starts this core with a .hex, so this is the diagnostic screen a core
+		 * launched without a game shows; the M0 device checklist uses it. */
+		gbuc_pattern_render(g_fb, g_frame, gbuc_options_white_level(), g_pad);
+	}
 	emit_frame();
 
 	/* Silent 735-sample frame: the OCR2B DSP lands in M2 (plan.md §6.5).
