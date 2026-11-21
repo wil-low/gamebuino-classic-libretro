@@ -250,7 +250,7 @@ gamebuino-classic-libretro/
     run-tests.sh
   dist/
     Emus/tg5040/GBUC.pak/{launch.sh, gbuc_libretro.so, default.cfg}
-    "Roms/Gamebuino Classic (GBUC)/"   # 6 sample games
+    "Roms/Gamebuino Classic (GBUC)/"   # the 5 corpus titles as samples
   doc/
     plan.md                # this file
 ```
@@ -511,8 +511,11 @@ minarch.elf "$CORES_PATH/${EMU_EXE}_libretro.so" "$ROM" > "$LOGS_PATH/$EMU_TAG.t
 Emus/tg5040/GBUC.pak/launch.sh                      (0755)
 Emus/tg5040/GBUC.pak/gbuc_libretro.so
 Emus/tg5040/GBUC.pak/default.cfg
-Roms/Gamebuino Classic (GBUC)/blocks.hex            (sample set)
-Roms/Gamebuino Classic (GBUC)/a2k.hex
+Roms/Gamebuino Classic (GBUC)/blocks.hex            (sample set = the §10.4 corpus,
+Roms/Gamebuino Classic (GBUC)/a2k.hex                5 titles: minus the one that is
+Roms/Gamebuino Classic (GBUC)/braverats.ino.hex      not a working app, 2026-11-21)
+Roms/Gamebuino Classic (GBUC)/moumou.ino.hex
+Roms/Gamebuino Classic (GBUC)/sndfx.ino.hex
 Bios/GBUC/            (empty dir, created by launch.sh)
 ```
 
@@ -587,7 +590,7 @@ the measured shortfall in the README.
 **M2 — gray + audio + EEPROM (2-3 days)**
 Temporal blend + contrast ramp, OCR2B audio path, EEPROM file persistence.
 *Acceptance:* gray/appearance matches the real Gamebuino on a gray demo,
-`sndfx.ino.hex` + `abcplay.ino.hex` audible and recognisable, EEPROM survives
+`sndfx.ino.hex` audible and recognisable, EEPROM survives
 reboot (high score kept).
 
 **M3 — SD policy + full corpus (1-2 days)**
@@ -637,7 +640,7 @@ EEPROM value survives reboot, log file readable, no brightness/volume side effec
 
 **10.4 Corpus and SD audit**
 Corpus: `blocks.hex`, `a2k.hex`, `braverats.ino.hex`, `moumou.ino.hex`,
-`abcplay.ino.hex`, `sndfx.ino.hex` (turn #14, copied from
+`sndfx.ino.hex` (turn #14, copied from
 `/home/willow/Arduino/Simbuino4Web-patched/hex`).
 SD audit method: instrument the PB2 (SD CS) line in the core; log any active-CS
 event during a 120 s scripted run per game; anything that touches SD is
