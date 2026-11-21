@@ -298,22 +298,33 @@ static size_t audio_batch_cb(const int16_t *data, size_t frames)
 	return frames;
 }
 
-/* Scripted sequence so the M0 key indicators light up one at a time:
- * UP DOWN LEFT RIGHT A B C, KEY_DWELL frames each, then release. A full cycle
- * is 8 * KEY_DWELL frames, so the run needs that many frames to show all 7. */
-#define KEY_DWELL 20u
+/* Scripted keypad: A first (the title-screen start press), a release slot so the
+ * game's transition runs, then UP DOWN LEFT RIGHT A B C - the M0 card's 7 key
+ * indicators - and a final release. KEY_DWELL frames per slot, so the presses are
+ * 0.2 s apart at the core's 60 fps (GBUC fps = 60, plan.md §5: 266 666 cycles per
+ * frame). A full cycle is KEY_SLOTS * KEY_DWELL frames; -n must cover that to
+ * show every key. */
+#define KEY_DWELL 12u
+#define KEY_SLOTS 10u
+#define KEY_NONE  0xFFFFu
 static void input_poll_cb(void)
 {
-	static const unsigned order[7] = {
-		RETRO_DEVICE_ID_JOYPAD_UP, RETRO_DEVICE_ID_JOYPAD_DOWN,
-		RETRO_DEVICE_ID_JOYPAD_LEFT, RETRO_DEVICE_ID_JOYPAD_RIGHT,
-		RETRO_DEVICE_ID_JOYPAD_A, RETRO_DEVICE_ID_JOYPAD_B,
-		RETRO_DEVICE_ID_JOYPAD_X,
+	static const unsigned seq[KEY_SLOTS] = {
+		RETRO_DEVICE_ID_JOYPAD_A,   /* start the game from the title screen */
+		KEY_NONE,                   /* release: the start transition runs */
+		RETRO_DEVICE_ID_JOYPAD_UP,
+		RETRO_DEVICE_ID_JOYPAD_DOWN,
+		RETRO_DEVICE_ID_JOYPAD_LEFT,
+		RETRO_DEVICE_ID_JOYPAD_RIGHT,
+		RETRO_DEVICE_ID_JOYPAD_A,
+		RETRO_DEVICE_ID_JOYPAD_B,
+		RETRO_DEVICE_ID_JOYPAD_X,   /* the Gamebuino C key (plan.md §6.9) */
+		KEY_NONE                    /* all released */
 	};
 	static uint32_t frame;
-	unsigned slot = (frame / KEY_DWELL) % 8u;
+	unsigned slot = (frame / KEY_DWELL) % KEY_SLOTS;
 
-	pad_mask = (slot < 7u) ? (1u << order[slot]) : 0u;
+	pad_mask = (seq[slot] == KEY_NONE) ? 0u : (1u << seq[slot]);
 	frame++;
 }
 
@@ -513,8 +524,9 @@ int main(int argc, char **argv)
 		t1 - t0, (double)frames / (t1 - t0 > 0 ? t1 - t0 : 1.0), av.timing.fps);
 	printf("audio: %.0f batches, mean RMS %.1f\n", audio_frames,
 		audio_frames > 0 ? audio_rms / audio_frames : 0.0);
-	printf("input: scripted, %u frames per key, full cycle %u frames (UP DOWN LEFT "
-		"RIGHT A B C then release)\n", KEY_DWELL, 8u * KEY_DWELL);
+	printf("input: scripted, %u frames (0.2 s) per press: A (start), release, then UP "
+		"DOWN LEFT RIGHT A B C, then release; full cycle %u frames\n",
+		KEY_DWELL, KEY_DWELL * KEY_SLOTS);
 	printf("pixel format accepted: %s\n",
 		fmt == RETRO_PIXEL_FORMAT_0RGB1555 ? "0RGB1555"
 		: (fmt == RETRO_PIXEL_FORMAT_XRGB8888 ? "XRGB8888" : "RGB565"));

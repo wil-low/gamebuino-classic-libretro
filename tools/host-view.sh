@@ -46,9 +46,10 @@ usage: tools/host-view.sh [-n frames] [-r rom.hex] [-s scale] [--gif] [--play]
   --opts/--opts2  core option sets; --opts2 is applied at --switch-frame N, which
                   exercises the SET_CORE_OPTIONS / GET_VARIABLE(_UPDATE) path
 
-The card's 7 key indicators are driven by a scripted sequence of 20 frames per
-key, so a full cycle needs 240 frames: a 1-2 s clip only shows the first few
-boxes, that is the clip length, not a core bug. Your player's control bar also
+The card's 7 key indicators are driven by a scripted sequence of 12 frames (0.2 s) per
+key (A first, to start the game, then UP DOWN LEFT RIGHT A B C), so a full cycle is
+120 frames = 2 s at the core's 60 fps: -n 240 covers it twice, and a shorter clip
+only shows the first few boxes - that is the clip length, not a core bug. Your player's control bar also
 sits exactly on the indicator row - move the mouse off the picture to read it.
 EOF
 		exit 0 ;;
