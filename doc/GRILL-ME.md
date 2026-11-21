@@ -198,7 +198,7 @@ Design interview complete: 51 recorded turns. Gamebuino Classic (GBUC) libretro 
 
 **Status:** resolved
 
-**Notes:** blocks.hex, a2k.hex, braverats.ino.hex, moumou.ino.hex, abcplay.ino.hex, sndfx.ino.hex.
+**Notes:** blocks.hex, a2k.hex, braverats.ino.hex, moumou.ino.hex, sndfx.ino.hex. (2026-11-21: one turn #14 title left the corpus — not a working app.)
 
 ### 20. Can you test on a NextUI device while I build?
 
@@ -324,7 +324,7 @@ Design interview complete: 51 recorded turns. Gamebuino Classic (GBUC) libretro 
 
 **Status:** resolved
 
-**Notes:** blocks, a2k, braverats, moumou, abcplay, sndfx. SD-dependent features may report no card.
+**Notes:** blocks, a2k, braverats, moumou, sndfx. SD-dependent features may report no card.
 
 ### 33. Add a host-side harness for iteration?
 
@@ -394,17 +394,17 @@ Design interview complete: 51 recorded turns. Gamebuino Classic (GBUC) libretro 
 
 **Status:** resolved
 
-**Notes:** Policy: first SD access pauses the core and draws 'SD not emulated' on the LCD + logs it. Early in the build, check SD usage of blocks/a2k/braverats/moumou/abcplay/sndfx and substitute any SD-dependent title so 6 playable games remain.
+**Notes:** Policy: first SD access pauses the core and draws 'SD not emulated' on the LCD + logs it. Early in the build, check SD usage of blocks/a2k/braverats/moumou/sndfx and substitute any SD-dependent title so the playable corpus stays full.
 
 ### 40. CONFLICT: MVP defers audio but MVP acceptance games included the sndfx sound test.
 
-**Recommended answer:** MVP = blocks + a2k (no audio); sndfx/abcplay validate audio later.
+**Recommended answer:** MVP = blocks + a2k (no audio); sndfx validates audio later.
 
-**User answer:** MVP = blocks + a2k (no audio); sndfx/abcplay validate audio later (Recommended)
+**User answer:** MVP = blocks + a2k (no audio); sndfx validates audio later (Recommended). 2026-11-21: the second audio-validated title was dropped from the corpus — not a working app.
 
 **Status:** resolved
 
-**Notes:** Milestone 1 = 1-bit picture + input + full speed on device. Milestone 2 = gray + audio (sndfx, abcplay) + EEPROM persistence.
+**Notes:** Milestone 1 = 1-bit picture + input + full speed on device. Milestone 2 = gray + audio (sndfx) + EEPROM persistence.
 
 ### 41. How strict is 'clean-room'?
 
@@ -527,7 +527,7 @@ Design interview complete: 51 recorded turns. Gamebuino Classic (GBUC) libretro 
 - SD policy: first active CS on PB2 pauses the core, draws 'SD not emulated / press Menu to return', logs one line; M1 audits the corpus for SD usage and substitutes SD-dependent titles so 6 playable acceptance games remain.
 - Core options: gbuc_audio_enabled/volume, gbuc_lcd_gray_blend/contrast_ramp, gbuc_rng_seed, gbuc_logging. No frameskip. CPU % + turbo only via the turn #51 contingency (added only if the M1 aarch64 perf spike shows tg5040 cannot sustain 16 MHz).
 - Input: GB A=JOYPAD_A(East), B=JOYPAD_B(South), C=JOYPAD_X(North), dpad+left stick; explicit default.cfg binds; Menu button (front overlay) exits via minarch.
-- Milestones M0-M5 with acceptance bars: M0 packaging/GLIBC_2.17/NEEDED audits + GBUC-gbuc options dir proof; M1 MVP = blocks.hex + a2k.hex at full speed on device (1-bit + input) plus a perf spike; M2 gray + audio (sndfx, abcplay) + EEPROM; M3 SD policy + full corpus; M4 options/robustness; M5 release .pakz + README. Verification: host x86_64 build + headless frame-hash smoke test with self-generated golden snapshots, perf gate (AVR cycles/s >= 16 M on tg5040), device checklist, SD audit, real-Gamebuino calibration.
+- Milestones M0-M5 with acceptance bars: M0 packaging/GLIBC_2.17/NEEDED audits + GBUC-gbuc options dir proof; M1 MVP = blocks.hex + a2k.hex at full speed on device (1-bit + input) plus a perf spike; M2 gray + audio (sndfx) + EEPROM; M3 SD policy + full corpus; M4 options/robustness; M5 release .pakz + README. Verification: host x86_64 build + headless frame-hash smoke test with self-generated golden snapshots, perf gate (AVR cycles/s >= 16 M on tg5040), device checklist, SD audit, real-Gamebuino calibration.
 - Build: host make + docker ghcr.io/loveretro/tg5040-toolchain:latest, libc+libm only, max GLIBC_2.17, no libelf/SDL/pthreads; repo ships core source + build-tg5040.sh + make-pakz.sh + README.
 
 ## Open Risks

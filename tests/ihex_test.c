@@ -150,10 +150,13 @@ static void stage_crc(void)
 
 /* ------------------------------------------------------------- stage 2: corpus */
 
-static const char *const g_games[6] = {
+/* plan.md §10.4 corpus, minus one turn #14 title that is out of it (2026-11-21,
+ * user): it is not a working app, so it is no gate subject and no sample ROM. */
+static const char *const g_games[] = {
 	"blocks.hex", "a2k.hex", "braverats.ino.hex",
-	"moumou.ino.hex", "abcplay.ino.hex", "sndfx.ino.hex"
+	"moumou.ino.hex", "sndfx.ino.hex"
 };
+#define GBUC_GAMES ((int)(sizeof(g_games) / sizeof(g_games[0])))
 
 static char *read_file(const char *path, size_t *out_len)
 {
@@ -195,7 +198,7 @@ static void stage_corpus(const char *dir)
 	printf("== stage 2: corpus %s (plan.md §10.4)\n", dir);
 	printf("  game                 lines  recs  bytes      min      max    "
 		"  size   crc32\n");
-	for (i = 0; i < 6; i++) {
+	for (i = 0; i < GBUC_GAMES; i++) {
 		char *text;
 		size_t len = 0;
 

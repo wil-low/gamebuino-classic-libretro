@@ -368,7 +368,7 @@ static uint8_t *read_file(const char *path, size_t *len_out)
  * plan.md §6.4's boundary claim ("the byte stream reaches the panel from
  * SPI.transfer").
  *
- * ASSERTED (the five titles that drive the plan.md §2 pin map: PC0 RST, PC1 CE,
+ * ASSERTED (the four titles that drive the plan.md §2 pin map: PC0 RST, PC1 CE,
  * PC2 D/C): every one of them must run without halting, deliver MOSI bytes and
  * light a picture.
  *
@@ -385,7 +385,7 @@ static uint8_t *read_file(const char *path, size_t *len_out)
 static void stage_corpus(void)
 {
 	static const char *titles[] = {
-		"blocks.hex", "braverats.ino.hex", "moumou.ino.hex", "abcplay.ino.hex",
+		"blocks.hex", "braverats.ino.hex", "moumou.ino.hex",
 		"sndfx.ino.hex", "a2k.hex"
 	};
 	int t;

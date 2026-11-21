@@ -415,7 +415,7 @@ static void test_corpus(const char *games_dir)
 {
 	static const char *games[] = {
 		"blocks.hex", "a2k.hex", "braverats.ino.hex",
-		"moumou.ino.hex", "abcplay.ino.hex", "sndfx.ino.hex"
+		"moumou.ino.hex", "sndfx.ino.hex"
 	};
 	const unsigned frames = 60u;
 	size_t g;

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Test loop for the Gamebuino Classic (GBUC) libretro core. plan.md §10.
 #
-# 1. §10.4 corpus: copy the 6 test .hex games from the local Simbuino4Web-patched
+# 1. §10.4 corpus: copy the test .hex games from the local Simbuino4Web-patched
 #    checkout into gitignored tests/games/ (third-party binaries, never committed).
 # 2. §4 purity: no simavr/gbsim/AVR headers in src/; the built core links/needs only
 #    libc+libm (DT_NEEDED whitelist + per-symbol check against libc/libm).
@@ -18,9 +18,9 @@
 #     addressing, the PC0/PC1/PC2 (RST/CE/DC) gating on the §2 pins, the SPI/SPDR
 #     delivery rule + SPIF, the 1-bit -> 0RGB1555 composition with the
 #     invert/all-on/blank modes, the Gamebuino library's begin()/update() sequence
-#     driven through the real hooks, and the §9 M1 "1-bit picture" bar on the five
+#     driven through the real hooks, and the §9 M1 "1-bit picture" bar on the four
 #     corpus titles that drive the plan.md §2 LCD pins (blocks, braverats, moumou,
-#     abcplay, sndfx). a2k.hex is census only: it drives its LCD lines on
+#     sndfx). a2k.hex is census only: it drives its LCD lines on
 #     PC3/PC4/PC5 (pre-R2 wiring), which plan.md §2 assigns to BTN C / SDA / SCL,
 #     so under the frozen pin map its MOSI bytes are ignored (plan.md §10.4
 #     substitution candidate, recorded in progress.txt and README).
@@ -37,7 +37,7 @@ HERE="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$HERE"
 
 GAMES_SRC="${GBUC_HEX_SRC:-/home/willow/Arduino/Simbuino4Web-patched/hex}"
-GAMES="blocks.hex a2k.hex braverats.ino.hex moumou.ino.hex abcplay.ino.hex sndfx.ino.hex"
+GAMES="blocks.hex a2k.hex braverats.ino.hex moumou.ino.hex sndfx.ino.hex"
 FRAMES="${GBUC_FRAMES:-600}"
 GOLDEN="$HERE/tests/golden/hashes.txt"
 SMOKE="$HERE/tests/smoke"
@@ -61,7 +61,7 @@ for g in $GAMES; do
 	cp -f "$GAMES_SRC/$g" "$HERE/tests/games/$g"
 	[ -s "$HERE/tests/games/$g" ] || fail "empty test game $g"
 done
-echo "ok: copied 6 games from $GAMES_SRC -> tests/games/"
+echo "ok: copied the §10.4 corpus ($GAMES) from $GAMES_SRC -> tests/games/"
 
 # ---------------------------------------------------------------- 2. purity
 echo "== purity (plan.md §4 / §8)"

@@ -737,8 +737,8 @@ static void gbuc_pair_set(struct gbuc_ctx *ctx, uint8_t lo, int v)
  * first cut's "GBUC_SRAM_BASE + SP" mapped the stack 256 bytes above RAMEND and
  * gbuc_mem_read/write's 2 KB wrap (ctx.c) folded it into SRAM 0x100..0x1FF -
  * inside the games' .data. blocks.hex/a2k.hex survived because push/pop are
- * symmetric, so a round trip through the wrong bytes still returns; braverats,
- * abcplay and sndfx (tests/board_test.c stage 5) read a global that aliased a
+ * symmetric, so a round trip through the wrong bytes still returns; braverats
+ * and sndfx (tests/board_test.c stage 5) read a global that aliased a
  * saved return address and returned into the .data, where the next word is a
  * .word 0x003A (T15, plan.md §10.1 hash note: frame hashes move with engine fixes). */
 static void gbuc_push8(struct gbuc_ctx *ctx, uint8_t v)
@@ -1238,11 +1238,11 @@ mul_done:
 	 * popped at SP/SP+1 with a LOW-first push (byte-swapped return, caught by the
 	 * blocks.hex corpus run, T12), and the second kept the low-first push but read
 	 * SP+1/SP+2 - one byte PAST the pushed pair, so the high byte came from
-	 * untouched SRAM above a fresh stack. tests/probe_halt.c on abcplay.ino.hex
+	 * untouched SRAM above a fresh stack. tests/probe_halt.c on a corpus title
 	 * showed it: the startup __init_array thunk's CALL at word 0x16D pushes return
 	 * 0x16F, the constructor body at word 0xCA8 returns, and the old read gave
 	 * PC = 0x6F (low byte 0x6F, high byte 0x00) into the .data, where the next word
-	 * is .word 0x003A -> illegal. braverats, abcplay and sndfx all died on this one
+	 * is .word 0x003A -> illegal. braverats and sndfx died on this one
 	 * path (tests/board_test.c stage 5); blocks.hex and a2k.hex survived because a
 	 * PUSH/POP pair read one byte high is symmetric. The interrupt frame below uses
 	 * the same layout, which upstream does NOT: AtmelProcessor.cs 1486-1551 push
