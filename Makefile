@@ -105,6 +105,15 @@ tests/probe_halt: tests/probe_halt.c $(filter-out $(OBJDIR)/libretro.o,$(OBJS)) 
 	    $(filter-out $(OBJDIR)/libretro.o,$(OBJS)) $(LDLIBS)
 endif
 
+# Dev-only stall probe (tests/probe_stall.c): finds a guest busy-wait the same way
+# probe_halt found the stack-layout bug, for the freeze shape (panel frozen, CPU
+# healthy) that src/diag.c reports from a device log. Outside `all`, never a gate.
+ifneq ($(wildcard tests/probe_stall.c),)
+tests/probe_stall: tests/probe_stall.c $(filter-out $(OBJDIR)/libretro.o,$(OBJS)) | $(BUILDDIR)
+	$(CC) $(CFLAGS) -o $@ tests/probe_stall.c \
+	    $(filter-out $(OBJDIR)/libretro.o,$(OBJS)) $(LDLIBS)
+endif
+
 # Dev-only host preview harness: dlopen the core, render the M0 test card to PPM
 # frames, then tools/host-view.sh turns them into an MP4/GIF. NOT part of `all`
 # (the default gate surface stays host build + test loop + audits); dlopen-only,
@@ -124,7 +133,7 @@ tg5040:
 
 clean:
 	rm -rf $(BUILDDIR) tests/smoke tests/ihex_test tests/cpu_test tests/board_test \
-	       tests/lcd_test tests/hostview tests/probe_halt
+	       tests/lcd_test tests/hostview tests/probe_halt tests/probe_stall
 
 distclean: clean
 	rm -rf out tests/games

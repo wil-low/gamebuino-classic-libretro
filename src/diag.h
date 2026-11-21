@@ -1,0 +1,88 @@
+/* GBUC — diagnostics: stub-touch counters + the progress watch
+ *
+ * MIT — Gamebuino Classic (GBUC) libretro core contributors, 2026.
+ * See LICENSE (MIT), NOTICE and THIRD-PARTY.md.
+ *
+ * Why this exists: plan.md §6.6 (EEPROM), §6.7 (SD CS) and §6.8 (ADC, backlight,
+ * I2C, USART) are M2-M4 work, so in the M1 build a game that touches those
+ * registers talks to nothing. The failure mode is a guest busy-wait: avr-libc's
+ * eeprom_write()/analogRead() poll EECR.EEWE / ADCSRA.ADSC until the hardware
+ * clears the bit, and no model clears it, so the game spins forever with a
+ * perfectly healthy CPU - no halt, nothing in the log. That is the shape of the
+ * braverats "hangs after the 1st turn" device report (progress.txt 2026-11-21),
+ * and it needs specific inputs, so it cannot be reproduced with hostview's
+ * scripted presses.
+ *
+ * This module counts those touches (and the reads that poll them) and watches for
+ * a panel that stops changing, so a device log says WHERE a game is stuck
+ * without turning on the per-frame DEBUG firehose. It is a counter, not a model:
+ * it never clears a bit, never synthesises a value, never vetoes a write, so it
+ * cannot change what a game sees (plan.md §6.6/§6.7/§6.8 stay the modules that
+ * do the modelling).
+ */
+#ifndef GBUC_DIAG_H
+#define GBUC_DIAG_H
+
+#include <stdint.h>
+#include <stddef.h>
+
+struct gbuc_ctx;
+
+struct gbuc_diag {
+	/* EEPROM (§6.6): writes to EECR/EEDR/EEARL/EEARH and the EECR polls.
+	 * A huge eeprom_r with eewe_stuck != 0 is the busy-wait signature. */
+	uint64_t eeprom_w, eeprom_r, eewe_set, eemwe_set, eepe_set;
+	uint8_t  eecr_last, eearl_last, eearh_last, eedr_last;
+	int      eewe_stuck;      /* last EECR write set EEWE; never cleared */
+	uint32_t eeprom_pc;       /* PC (word address) of the first EEPROM touch */
+
+	/* ADC (§6.8): writes to ADCSRA/ADMUX and the ADSC polls. */
+	uint64_t adc_w, adc_r, adsc_set;
+	uint8_t  adcsra_last, admux_last;
+	int      adsc_stuck;
+	uint32_t adc_pc;
+
+	/* SD card enable, PB2 (§6.7 + §2 pin map): CS driven active while PB2 is
+	 * an output. Counted; the M3 freeze policy will act on it. */
+	uint64_t sd_cs_w, sd_cs_active;
+	uint8_t  ddrb_last, portb_last;
+	int      sd_seen;
+	uint32_t sd_pc;
+
+	/* USART TX (§6.8): bytes the game printed. */
+	uint64_t usart_tx;
+	uint16_t usart_last;
+
+	/* Progress watch, fed once per watched frame with the panel counters.
+	 * "progress" = panel refresh bytes advanced (see diag.c: a menu that draws
+	 * the same picture every frame still advances them, so it is not a stall). */
+	uint64_t last_sent, last_lit;
+	uint32_t stuck_frames;    /* consecutive watches with no panel traffic */
+	int      stuck;           /* 1 once a stall was announced */
+	int      announced;       /* log each transition once */
+};
+
+/* Attach the diagnostic hooks to one machine. Call after gbuc_ctx_init() (which
+ * clears the hook tables) and after the models that own addresses (ioport owns
+ * PINx/PORTx/DDRx, lcd owns SPDR); diag takes only unowned addresses, and the
+ * PB2 watch is fed from board.c's ioport hook via gbuc_diag_port_write(). */
+void gbuc_diag_attach(struct gbuc_diag *d, struct gbuc_ctx *ctx);
+
+/* Feed the PB2/SD CS watch from board.c's PORTB/DDRB hook. */
+void gbuc_diag_port_write(struct gbuc_diag *d, struct gbuc_ctx *ctx,
+	unsigned addr, uint8_t newv);
+
+/* One-line summary for the log: "eeprom w=.. r=.. EEWE=1 pc=0x.. | adc ... |
+ * sd ... | usart ...". Returns buf for chaining. */
+void gbuc_diag_summary(const struct gbuc_diag *d, char *buf, size_t len);
+
+/* Called once per watched frame (every 60 frames from libretro.c).
+ * `sent` = panel refresh bytes (lcd.bytes_data), `lit` = lit pixels, context only.
+ * Returns 0 = progressing/nothing to say, 1 = stall newly detected (3 watches,
+ * ~3 s, with no panel refresh at all), 2 = panel refresh resumed after a stall. */
+int gbuc_diag_watch(struct gbuc_diag *d, uint64_t sent, uint64_t lit);
+
+/* Reset the counters (new content / reset). Hooks are not touched. */
+void gbuc_diag_reset(struct gbuc_diag *d);
+
+#endif /* GBUC_DIAG_H */

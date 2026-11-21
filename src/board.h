@@ -34,6 +34,7 @@
 #include <stdint.h>
 
 #include "ctx.h"    /* struct gbuc_ctx, the GBUC_IO_* data addresses */
+#include "diag.h"   /* struct gbuc_diag, the stub-touch counters (see diag.h) */
 #include "input.h"  /* struct gbuc_keys, GBUC_PORT_B/C/D */
 #include "lcd.h"    /* struct gbuc_lcd, the PCD8544 model (plan.md §6.4) */
 
@@ -49,6 +50,7 @@ struct gbuc_board {
 	struct gbuc_ctx ctx;      /* the machine: flash/SRAM/EEPROM/io/PC/SP/cycles */
 	struct gbuc_keys keys;    /* closed-switch masks per port (§6.3) */
 	struct gbuc_lcd lcd;      /* the PCD8544 panel (plan.md §6.4) */
+	struct gbuc_diag diag;    /* counters only: EEPROM/ADC/SD CS/USART touches */
 
 	/* Frame/clock counters. cycles_ran is the plan.md §10.2 perf numerator:
 	 * speed = cycles_ran / (wall_seconds * 16 000 000). */
@@ -100,5 +102,9 @@ uint64_t gbuc_board_cycles_ran(const struct gbuc_board *b);
  * into an 84x48 0RGB1555 buffer (`white` = gbuc_options_white_level()). */
 struct gbuc_lcd *gbuc_board_lcd(struct gbuc_board *b);
 void gbuc_board_compose(struct gbuc_board *b, uint16_t *fb, int white);
+
+/* The stub-touch counters (diag.h). Counters only - they never change what the
+ * guest sees, so adding them cannot mask or cause a game bug. */
+struct gbuc_diag *gbuc_board_diag(struct gbuc_board *b);
 
 #endif /* GBUC_BOARD_H */

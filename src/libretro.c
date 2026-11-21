@@ -33,6 +33,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include "libretro.h"
 #include "board.h"
@@ -51,6 +52,13 @@
 #define GBUC_FPS             60.0
 #define GBUC_SAMPLE_RATE     44100.0
 #define GBUC_SAMPLES_PER_FRAME 735 /* 44100 / 60 (plan.md §5) */
+
+/* plan.md §10.2 wants "AVR cycles/s on tg5040" as a recorded number, and a hang
+ * report needs the same line. One INFO line per second of gameplay (60 frames)
+ * carries it, plus the panel census and the stub-touch counters from diag.c, so
+ * a device run is diagnosable from GBUC.txt without the per-frame DEBUG firehose
+ * (gbuc_logging, plan.md §6.10). INFO, so it is visible with logging off. */
+#define GBUC_PERF_LOG_FRAMES 60u
 
 /* Save-state header, plan.md §6.11. The body (CPU/SRAM/flash/EEPROM/IO/LCD/audio)
  * lands with state.c; M0 reports the header alone so the size we advertise is a
@@ -90,6 +98,20 @@ static uint8_t g_flash[GBUC_FLASH_SIZE];
  * stay engine-agnostic. */
 static struct gbuc_board g_board;
 static struct gbuc_keys g_keys;
+
+/* plan.md §10.2 wall clock: the frontend's perf interface when it has one, and
+ * libc clock() as the fallback (CPU time of a single-threaded core tracks wall
+ * closely enough for a speed percentage; no threads are started, plan.md §8). */
+static struct retro_perf_callback g_perf;
+static double g_perf_t_base;
+static uint64_t g_perf_c_base;
+
+static double wall_seconds(void)
+{
+	if (g_perf.get_time_usec)
+		return (double)g_perf.get_time_usec() / 1000000.0;
+	return (double)clock() / (double)CLOCKS_PER_SEC;
+}
 
 /* The joypad bit positions input.c hard-codes must equal the libretro ids
  * (input.h keeps libretro out of the engine modules, so the check lives here).
@@ -315,8 +337,12 @@ void retro_init(void)
 		GBUC_CORE_VERSION, GBUC_CYCLES_PER_FRAME, GBUC_SLICE_CYCLES);
 
 	memset(&perf, 0, sizeof(perf));
-	if (g_env(RETRO_ENVIRONMENT_GET_PERF_INTERFACE, &perf))
-		LOGI("frontend perf interface available");
+	if (g_env(RETRO_ENVIRONMENT_GET_PERF_INTERFACE, &perf)) {
+		g_perf = perf;   /* wall clock for the §10.2 speed line */
+		LOGI("frontend perf interface available (wall clock for the speed line)");
+	} else {
+		LOGI("no frontend perf interface: the speed line uses libc clock()");
+	}
 
 	/* Handoff §7.5/§7.1: the machine exists from retro_init on; device models attach
 	 * their I/O hooks inside gbuc_board_init() (timer + ioport), which runs after
@@ -381,6 +407,12 @@ bool retro_load_game(const struct retro_game_info *game)
 	/* handoff §7.5: pack the 32 KB image into ctx->flash (low byte at the even
 	 * word, tail padded 0xFFFF = erased flash) and reset the machine. */
 	gbuc_board_load_flash(&g_board, g_flash, GBUC_FLASH_SIZE);
+
+	/* A new game is a new measurement: restart the speed window and the stub
+	 * counters so a log line can be read as "this game did this". */
+	gbuc_diag_reset(gbuc_board_diag(&g_board));
+	g_perf_t_base = 0.0;
+	g_perf_c_base = gbuc_board_cycles_ran(&g_board);
 
 	LOGI("loaded %s: %u bytes of Intel HEX text -> %u bytes at 0x%04X..0x%04X, "
 		"crc32=0x%08X, %u data records", game->path ? game->path : "<memory>",
@@ -590,4 +622,61 @@ void retro_run(void)
 		g_audio_batch(g_silence, GBUC_SAMPLES_PER_FRAME);
 
 	g_frame++;
+
+	/* One line per second of gameplay: the plan.md §10.2 numerator (AVR cycles/s
+	 * against the 16 MHz target), where the CPU is, what the panel is doing, and
+	 * the stub-touch counters. On tg5040 this is what turns "the app hung" into a
+	 * number + a PC + a named stub, and it is INFO: readable with gbuc_logging
+	 * off. The watch fires a WARN when the panel stops changing while the CPU
+	 * keeps burning cycles - the shape of a guest busy-wait on a register no
+	 * model answers yet (plan.md §6.6/§6.7/§6.8). */
+	if (g_have_rom && (g_frame % GBUC_PERF_LOG_FRAMES) == 0u) {
+		struct gbuc_lcd *l = gbuc_board_lcd(&g_board);
+		struct gbuc_diag *d = gbuc_board_diag(&g_board);
+		char sum[320];
+		const uint64_t cycles = gbuc_board_cycles_ran(&g_board);
+		const double t = wall_seconds();
+		double mcs = 0.0;
+		int watch;
+
+		if (g_perf_t_base > 0.0 && t > g_perf_t_base)
+			mcs = (double)(cycles - g_perf_c_base) / (t - g_perf_t_base) / 1000000.0;
+		g_perf_t_base = t;
+		g_perf_c_base = cycles;
+
+		gbuc_diag_summary(d, sum, sizeof(sum));
+		LOGI("perf: %.2f M AVR cycles/s = %.0f%% of 16 MHz | frame %llu PC=0x%X "
+			"halted=%d stalls=%llu pad=0x%04X | lcd %s lit=%u sent=%llu | %s",
+			mcs, mcs * 6.25, (unsigned long long)g_board.frames_ran,
+			(unsigned)g_board.ctx.pc, (int)g_board.ctx.halted,
+			(unsigned long long)g_board.stalls, g_pad,
+			gbuc_lcd_mode_name(l), (unsigned)gbuc_lcd_lit_pixels(l),
+			(unsigned long long)l->bytes_data, sum);
+
+		watch = gbuc_diag_watch(d, l->bytes_data, (uint64_t)gbuc_lcd_lit_pixels(l));
+		if (watch == 1) {
+			/* A notice, not a verdict. No panel refresh for ~3 s is what a hang
+			 * looks like, and it is also what the library's heavy drawing looks
+			 * like: with ENABLE_GRAYSCALE one on-screen pixel costs 4 dithered
+			 * drawPixel() passes, and the picture only reaches the panel at
+			 * Display::update(). A title screen waiting for a key press is
+			 * neither, because that loop keeps refreshing the panel, so `sent`
+			 * climbs with a pixel-identical picture and this never fires.
+			 * Disambiguate with PC (a drawing sequence wanders through the
+			 * library's drawing code; a busy-wait sits on one small range) and
+			 * with the stub counters (millions of EECR/ADCSRA reads = a poll). */
+			LOGW("no panel refresh for ~3 s (Display::update() sent nothing, "
+				"lit=%u): PC=0x%X halted=%d pad=0x%04X. Could be a hang, could be "
+				"the library's grayscale drawing (4 dithered passes per pixel "
+				"between updates). Check the counters after the bar: eeprom r= "
+				"millions = stuck polling EECR (§6.6 model not written), adc r= "
+				"millions = stuck polling ADCSRA.ADSC (§6.8), sd active=yes = the "
+				"game enabled the card (§6.7). A menu waiting for a key press is "
+				"NOT this - a menu keeps refreshing the panel",
+				(unsigned)gbuc_lcd_lit_pixels(l), (unsigned)g_board.ctx.pc,
+				(int)g_board.ctx.halted, g_pad);
+		} else if (watch == 2) {
+			LOGI("panel refresh resumed: PC=0x%X", (unsigned)g_board.ctx.pc);
+		}
+	}
 }

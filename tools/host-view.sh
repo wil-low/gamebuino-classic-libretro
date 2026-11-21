@@ -26,6 +26,7 @@ PLAY=0
 OPTS1=""
 OPTS2=""
 SWITCH=""
+COREOPTS=""
 
 while [ $# -gt 0 ]; do
 	case "$1" in
@@ -37,6 +38,7 @@ while [ $# -gt 0 ]; do
 	--opts) OPTS1="$2"; shift 2 ;;
 	--opts2) OPTS2="$2"; shift 2 ;;
 	--switch-frame) SWITCH="$2"; shift 2 ;;
+	--core-options) COREOPTS="$2"; shift 2 ;;
 	-h|--help)
 		cat <<'EOF'
 usage: tools/host-view.sh [-n frames] [-r rom.hex] [-s scale] [--gif] [--play]

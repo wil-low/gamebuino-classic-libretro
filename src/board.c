@@ -118,6 +118,10 @@ static void iop_write(void *user, struct gbuc_ctx *ctx, unsigned addr,
 	if (addr == addr_port[GBUC_PORT_C]) {
 		gbuc_lcd_port_write(&b->lcd, newv);
 	}
+	/* PB2 = SD CARD ENABLE: the §6.7 freeze watch is not written yet, so the
+	 * counter in diag.c is what names a card-probing game in the log. Counters
+	 * only, fed from the byte the guest just wrote. */
+	gbuc_diag_port_write(&b->diag, ctx, addr, newv);
 	pin_publish(b, port);
 }
 
@@ -152,6 +156,7 @@ static void models_attach(struct gbuc_board *b)
 	}
 	gbuc_lcd_init(&b->lcd);
 	gbuc_lcd_attach(&b->lcd, &b->ctx);
+	gbuc_diag_attach(&b->diag, &b->ctx);   /* unowned addresses only (diag.h) */
 	for (p = 0; p < 3; p++) {
 		pin_publish(b, p);
 	}
@@ -319,6 +324,11 @@ uint64_t gbuc_board_cycles_ran(const struct gbuc_board *b)
 struct gbuc_lcd *gbuc_board_lcd(struct gbuc_board *b)
 {
 	return b ? &b->lcd : NULL;
+}
+
+struct gbuc_diag *gbuc_board_diag(struct gbuc_board *b)
+{
+	return b ? &b->diag : NULL;
 }
 
 /* plan.md §6.4: paint the panel. The 1-bit stream is composed every libretro

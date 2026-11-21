@@ -417,7 +417,11 @@ static void test_corpus(const char *games_dir)
 		"blocks.hex", "a2k.hex", "braverats.ino.hex",
 		"moumou.ino.hex", "sndfx.ino.hex"
 	};
-	const unsigned frames = 60u;
+	/* 600 frames = 10 s of game time, not 1 s: the 60-frame version of this gate
+	 * passed every title while the same games halt (blocks, moumou) or stop
+	 * refreshing the panel (braverats) a few seconds in. A corpus gate that only
+	 * samples the boot sequence cannot see those, so it samples 10 s. */
+	const unsigned frames = 600u;
 	size_t g;
 
 	if (!games_dir) {
@@ -493,6 +497,170 @@ static void test_perf(const char *games_dir)
 	}
 }
 
+/* ---------------------------------- stage 7: stub-touch diagnostics (diag.c)
+ *
+ * The M1 build has no EEPROM (§6.6), ADC (§6.8) or SD (§6.7) model, so a game
+ * that touches those registers spins in its own busy-wait with a healthy CPU.
+ * diag.c counts the touches so a device log can name the stub. This stage runs a
+ * synthetic program that touches each one and asserts the counters name it - the
+ * counters must fire, must record where, and must not change what the guest
+ * sees (no halt, no illegal opcode, no vetoed write).
+ *
+ * Words are written straight into flash (no loader). Encoding follows src/cpu.c's
+ * own field macros (A6(w) = ((w>>5)&0x30)|(w&0xF), R_D(w) = (w>>4)&0x1F), so IN
+ * and OUT carry the register in bits 8..4 - the (w>>3)&0x1F field is A5_P, the
+ * ADIW/SBIW port field, NOT the IN/OUT register (an early cut of this stage used
+ * it and silently wrote the wrong register, which is how it failed):
+ *   IN  A,r = 0xB000 | ((A&0x30)<<5) | ((r&0x1F)<<4) | (A&0xF)
+ *   OUT A,r = 0xB800 | ((A&0x30)<<5) | ((r&0x1F)<<4) | (A&0xF)
+ * Verified word-for-word against binutils (avr-as -mmcu=atmega328p + avr-objdump):
+ *   ldi r18,0xFF = ef2f   out 0x1f,r18 = 2fbb   sts 0x007A,r18 = 20 93 7a 00
+ *   out 0x04,r18 = 24b9   out 0x05,r1  = 15b8   lds r19,0x007A = 20 91 7a 00
+ *   in r18,0x1f  = 2fb3   rjmp k       = 0xC000 | (k & 0xFFF)   (words)
+ * ADCSRA (data 0x7A) and ADMUX are _SFR_MEM8 registers: they live in the extended
+ * I/O space, so IN/OUT cannot reach them at all - only LDS/STS/... do (an early
+ * cut of this stage wrote "out 0x0a" and hit GPIOR2, which is how it failed).
+ * I/O addresses (not data addresses): EECR 0x1F; DDRB 0x04, PORTB 0x05
+ * (avr/iom328p.h; cpu.c adds the 0x20 for IN/OUT). */
+static void test_diag(void)
+{
+	uint16_t prog[10];
+	char sum[320];
+	unsigned i;
+
+	gbuc_board_init(&board);
+
+	prog[0] = 0xEF2Fu;   /* ldi r18, 0xFF                          -> ef 2f */
+	prog[1] = 0xBB2Fu;   /* out EECR, r18  (I/O 0x1F: EERE|EEWE|EEMWE|EERIE) -> 2f bb */
+	prog[2] = 0x9320u;   /* sts ADCSRA(0x007A), r18  (ADSC set)    -> 20 93 */
+	prog[3] = 0x007Au;
+	prog[4] = 0xB924u;   /* out DDRB, r18  (PB2 becomes an output) -> 24 b9 */
+	prog[5] = 0xB815u;   /* out PORTB, r1  (PB2 low = CS active)   -> 15 b8 */
+	prog[6] = 0xB32Fu;   /* in  r18, EECR   (poll, never clears)   -> 2f b3 */
+	prog[7] = 0x9120u;   /* lds r19, ADCSRA (poll, ADSC never clears) -> 20 91 */
+	prog[8] = 0x007Au;
+	prog[9] = 0xCFFCu;   /* rjmp -4 -> word 6: poll both forever */
+
+	for (i = 0u; i < sizeof(prog) / sizeof(prog[0]); i++) {
+		board.ctx.flash[i] = prog[i];
+	}
+	board.ctx.pc = 0u;
+
+	run_frames(&board, 60u, 0);
+
+	/* EEPROM: written with EEWE, and the loop below polls EECR forever. */
+	CHECK(board.diag.eeprom_w >= 1u, "eeprom writes counted");
+	CHECK(board.diag.eewe_set >= 1u, "EEWE write seen");
+	CHECK(board.diag.eewe_stuck == 1, "EEWE never cleared (no §6.6 model)");
+	CHECK(board.diag.eeprom_r > 1000u, "EECR poll loop counted");
+	CHECK(board.diag.eeprom_pc != 0u, "first EEPROM touch PC recorded");
+	CHECK(board.ctx.io[GBUC_IO_EECR] == 0xFFu, "guest write reaches io[]");
+
+	/* ADC: ADSC set by the program and never cleared (no §6.8 model). */
+	CHECK(board.diag.adc_w >= 1u, "adc writes counted");
+	CHECK(board.diag.adsc_set >= 1u, "ADSC write seen");
+	CHECK(board.diag.adsc_stuck == 1, "ADSC never cleared (no §6.8 model)");
+
+	/* SD CS: DDRB=0xFF makes PB2 an output, PORTB=0 drives it low -> active. */
+	CHECK(board.diag.sd_cs_active >= 1u, "SD CS (PB2) driven active seen");
+	CHECK(board.diag.sd_seen == 1, "first SD touch flagged + PC recorded");
+	CHECK(board.diag.sd_pc != 0u, "first SD touch PC recorded");
+
+	/* The counters are counters: the machine stayed healthy. */
+	CHECK(!board.ctx.halted, "no halt with diag hooks attached");
+	CHECK(board.ctx.illegal_count == 0, "no illegal opcode from diag hooks");
+
+	gbuc_diag_summary(&board.diag, sum, sizeof(sum));
+	CHECK(strstr(sum, "EEWE=1") != NULL, "summary names the stuck EEWE");
+	CHECK(strstr(sum, "active=yes") != NULL, "summary names the active SD CS");
+	printf("  diag: %s\n", sum);
+
+	/* Watch: each call is one second of gameplay. The first call is the baseline
+	 * (it sees progress from 0 to `sent`), so the announcement lands on the
+	 * fourth: 3 watches with nothing new. A refresh anywhere clears it. */
+	gbuc_diag_reset(&board.diag);
+	CHECK(gbuc_diag_watch(&board.diag, 100u, 10u) == 0, "watch: baseline is quiet");
+	CHECK(gbuc_diag_watch(&board.diag, 100u, 10u) == 0, "watch: 1 s of nothing");
+	CHECK(gbuc_diag_watch(&board.diag, 100u, 99u) == 0, "watch: 2 s, lit change is not progress");
+	CHECK(gbuc_diag_watch(&board.diag, 100u, 99u) == 1, "watch: 3 s announces");
+	CHECK(gbuc_diag_watch(&board.diag, 101u, 99u) == 2, "watch: refresh resumes");
+	/* A menu is not a stall: bytes advance with a pixel-identical picture. */
+	gbuc_diag_reset(&board.diag);
+	CHECK(gbuc_diag_watch(&board.diag, 1u, 7u) == 0, "menu: watch quiet 1");
+	CHECK(gbuc_diag_watch(&board.diag, 2u, 7u) == 0, "menu: identical picture, refreshing");
+	CHECK(gbuc_diag_watch(&board.diag, 3u, 7u) == 0, "menu: still not a stall");
+
+	printf("  ok: eeprom w=%llu r=%llu, adc w=%llu r=%llu, sd active=%llu\n",
+	       (unsigned long long)board.diag.eeprom_w, (unsigned long long)board.diag.eeprom_r,
+	       (unsigned long long)board.diag.adc_w, (unsigned long long)board.diag.adc_r,
+	       (unsigned long long)board.diag.sd_cs_active);
+}
+
+/* ------------------------------ stage 8: corpus + the hostview key sequence
+ *
+ * Stage 5 cycles one key per 4 frames; that passes all five titles at 600 frames.
+ * tests/hostview's sequence (A first to start the game, then a release slot, then
+ * UP DOWN LEFT RIGHT A B X, 12 frames each) reaches deeper states - and there
+ * blocks.hex and moumou.ino.hex HALT (progress.txt 2026-11-21: PC=0x3FFE, i.e. the
+ * erased flash past the app, the region §6.1 drops). The device report is the
+ * same shape: it works for a while, then the picture freezes. Key timing is
+ * game-visible, so a corpus gate that only presses one key at a time cannot see
+ * it. This stage is deliberately strict: it fails while the halts are real.
+ */
+static void test_corpus_keyseq(const char *games_dir)
+{
+	static const char *games[] = {
+		"blocks.hex", "a2k.hex", "braverats.ino.hex",
+		"moumou.ino.hex", "sndfx.ino.hex"
+	};
+	static const int slots[10] = {
+		GBUC_KEY_A, -1,             /* start the game, then release */
+		GBUC_KEY_UP, GBUC_KEY_DOWN, GBUC_KEY_LEFT, GBUC_KEY_RIGHT,
+		GBUC_KEY_A, GBUC_KEY_B, GBUC_KEY_C, -1
+	};
+	const unsigned frames = 600u, dwell = 12u;
+	size_t g;
+
+	if (!games_dir) {
+		games_dir = "tests/games";
+	}
+
+	for (g = 0u; g < sizeof(games) / sizeof(games[0]); g++) {
+		struct gbuc_keys keys;
+		unsigned f;
+
+		gbuc_board_init(&board);
+		if (!load_game(&board, games_dir, games[g])) {
+			continue;
+		}
+		for (f = 0u; f < frames; f++) {
+			const int key = slots[(f / dwell) % 10u];
+
+			gbuc_keys_zero(&keys);
+			if (key >= 0) {
+				gbuc_keys_set(&keys, key, 1);
+			}
+			gbuc_board_set_keys(&board, &keys);
+			gbuc_board_run_frame(&board);
+		}
+
+		if (board.ctx.halted) {
+			printf("  FAIL: %s HALTED at frame %llu PC=0x%X (word) opcode=0x%04X "
+			       "illegal=%d - stalls=%llu\n", games[g],
+			       (unsigned long long)board.frames_ran, (unsigned)board.ctx.pc,
+			       (unsigned)board.ctx.illegal_opcode, board.ctx.illegal_count,
+			       (unsigned long long)board.stalls);
+			g_fails++;
+		} else {
+			char sum[320];
+			gbuc_diag_summary(&board.diag, sum, sizeof(sum));
+			printf("  ok: %s %u frames no halt, panel bytes=%llu, %s\n", games[g],
+			       frames, (unsigned long long)board.lcd.bytes_data, sum);
+		}
+		g_checks++;
+	}
+}
+
 int main(int argc, char **argv)
 {
 	const char *games_dir = (argc > 1) ? argv[1] : "tests/games";
@@ -516,6 +684,12 @@ int main(int argc, char **argv)
 
 	printf("== stage 6: perf report (plan.md §10.2)\n");
 	test_perf(games_dir);
+
+	printf("== stage 7: stub-touch diagnostics (diag.c, plan.md §6.6-§6.8)\n");
+	test_diag();
+
+	printf("== stage 8: corpus + hostview key sequence (§10.4, input-visible states)\n");
+	test_corpus_keyseq(games_dir);
 
 	printf("board_test: %d checks, %d failures\n", g_checks, g_fails);
 	return g_fails ? 1 : 0;
