@@ -18,7 +18,25 @@ static struct retro_core_option_value vol_values[VOL_STEPS + 1];
 
 static struct retro_core_option_v2_definition defs[7]; /* 6 options + terminator */
 static struct retro_core_options_v2 options_v2;
+
+/* The same six options in the two older wire formats, so the register handshake
+ * works on every frontend. The API-version call decides which one is sent:
+ *   version >= 2 -> RETRO_ENVIRONMENT_SET_CORE_OPTIONS_V2 (67) with options_v2
+ *   version == 1 -> RETRO_ENVIRONMENT_SET_CORE_OPTIONS    (53) with defs_v1[]
+ *   version == 0 -> RETRO_ENVIRONMENT_SET_VARIABLES       (16) with vars[]
+ * Passing a v2 struct to 53 (as an earlier cut of this file did) is not a
+ * version mismatch the frontend can detect: 53 reads a retro_core_option_
+ * definition[] and our v2 struct begins with `categories`, which we set to NULL,
+ * so the frontend sees key == NULL at element 0 and registers ZERO options
+ * ("This core has no options" in minarch) while the env call still returns true.
+ * The env handler in tests/hostview used to read a v2 struct in the v1 case for
+ * exactly this reason, which is why the host harness never caught it. */
+static struct retro_core_option_definition defs_v1[7];
+static struct retro_variable vars[7];
+static char var_str[7][256];
 static int registered;
+
+static void build_legacy_tables(void);
 
 static void set_opt(int idx, const char *key, const char *desc, const char *info,
     const char *v0, const char *v1, const char *v2, const char *v3,
@@ -77,6 +95,46 @@ static void build_defs(void)
 	set_opt(5, "gbuc_logging", "Debug logging",
 		"Write verbose lines to the log file ($LOGS_PATH/GBUC.txt).",
 		"enabled", "disabled", NULL, NULL, NULL, "disabled");
+
+	build_legacy_tables();
+}
+
+/* defs[] (v2) is the single source of truth; these two are derived from it so a
+ * new option is written once. v0 string format, per libretro.h's retro_variable:
+ * "<title> ; <default>|<rest...>", first value = default, so the default moves
+ * to the front and the rest keep their menu order. */
+static void build_legacy_tables(void)
+{
+	int i, k;
+
+	for (i = 0; i < 6; i++) {
+		size_t n;
+
+		memset(&defs_v1[i], 0, sizeof(defs_v1[i]));
+		defs_v1[i].key           = defs[i].key;
+		defs_v1[i].desc          = defs[i].desc;
+		defs_v1[i].info          = defs[i].info;
+		defs_v1[i].default_value = defs[i].default_value;
+		for (k = 0; k < RETRO_NUM_CORE_OPTION_VALUES_MAX && defs[i].values[k].value; k++)
+			defs_v1[i].values[k].value = defs[i].values[k].value;
+
+		n = (size_t)snprintf(var_str[i], sizeof(var_str[i]), "%s ; %s",
+			defs[i].desc, defs[i].default_value);
+		for (k = 0; k < RETRO_NUM_CORE_OPTION_VALUES_MAX && defs[i].values[k].value; k++) {
+			if (strcmp(defs[i].values[k].value, defs[i].default_value) == 0)
+				continue;
+			snprintf(var_str[i] + n, sizeof(var_str[i]) - n, "|%s",
+				defs[i].values[k].value);
+			n = strlen(var_str[i]);
+		}
+		vars[i].key   = defs[i].key;
+		vars[i].value = var_str[i];
+	}
+
+	/* Terminators: v1 ends on a zeroed definition (all fields zero, so key and
+	 * values[0].value are both NULL), v0 ends on a zeroed retro_variable. */
+	memset(&defs_v1[6], 0, sizeof(defs_v1[6]));
+	memset(&vars[6], 0, sizeof(vars[6]));
 }
 
 void gbuc_options_set_defaults(void)
@@ -92,6 +150,8 @@ void gbuc_options_set_defaults(void)
 
 void gbuc_options_register(retro_environment_t env)
 {
+	unsigned ver = 0;
+
 	if (registered)
 		return;
 
@@ -100,10 +160,28 @@ void gbuc_options_register(retro_environment_t env)
 	options_v2.definitions = defs;
 	registered = 1;
 
-	if (env && env(RETRO_ENVIRONMENT_SET_CORE_OPTIONS, &options_v2))
-		LOGI("core options registered (plan.md §6.10)");
-	else
-		LOGW("frontend rejected SET_CORE_OPTIONS; using defaults");
+	if (!env) {
+		LOGW("no environment callback; using defaults");
+		return;
+	}
+
+	/* Ask before sending: the answer selects the wire format. A frontend that
+	 * does not implement the version query answers 0 and takes the v0 path. */
+	env(RETRO_ENVIRONMENT_GET_CORE_OPTIONS_VERSION, &ver);
+
+	if (ver >= 2 && env(RETRO_ENVIRONMENT_SET_CORE_OPTIONS_V2, &options_v2)) {
+		LOGI("core options registered: SET_CORE_OPTIONS_V2 (version %u), 6 options", ver);
+		return;
+	}
+	if (ver >= 1 && env(RETRO_ENVIRONMENT_SET_CORE_OPTIONS, defs_v1)) {
+		LOGI("core options registered: SET_CORE_OPTIONS (version %u), 6 options", ver);
+		return;
+	}
+	if (env(RETRO_ENVIRONMENT_SET_VARIABLES, (void *)vars)) {
+		LOGI("core options registered: SET_VARIABLES (version %u), 6 options", ver);
+		return;
+	}
+	LOGW("frontend accepted no core options API (version %u); using defaults", ver);
 }
 
 /* Returns the INDEX of the selected value in vals[] (menu order), or fallback.

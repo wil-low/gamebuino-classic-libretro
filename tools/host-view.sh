@@ -12,6 +12,7 @@
 #
 # usage: tools/host-view.sh [-n frames] [-r rom.hex] [-s scale] [--gif] [--play]
 #                           [--opts k=v;k=v] [--opts2 k=v;k=v] [--switch-frame N]
+#                           [--core-options 2|1|0]
 set -eu
 export LC_ALL=C
 
@@ -40,11 +41,16 @@ while [ $# -gt 0 ]; do
 		cat <<'EOF'
 usage: tools/host-view.sh [-n frames] [-r rom.hex] [-s scale] [--gif] [--play]
                           [--opts k=v;k=v] [--opts2 k=v;k=v] [--switch-frame N]
+                          [--core-options 2|1|0]
   -n  frames to render (default 240)      -r  ROM (default tests/games/blocks.hex)
   -s  pixel scale for the output (default 8)
   --gif  also write out/hostview/gbuc.gif  --play  open the MP4 with ffplay
   --opts/--opts2  core option sets; --opts2 is applied at --switch-frame N, which
                   exercises the SET_CORE_OPTIONS / GET_VARIABLE(_UPDATE) path
+  --core-options  core options API version the frontend reports (default 2).
+                  Use 1 and 0 to exercise the SET_CORE_OPTIONS / SET_VARIABLES
+                  registration paths a real frontend picks; hostview prints the
+                  option list and complains when the core registers none
 
 The card's 7 key indicators are driven by a scripted sequence of 12 frames (0.2 s) per
 key (A first, to start the game, then UP DOWN LEFT RIGHT A B C), so a full cycle is
@@ -71,6 +77,7 @@ ARGS=""
 [ -n "$OPTS1" ] && ARGS="--opts $OPTS1"
 [ -n "$OPTS2" ] && ARGS="$ARGS --opts2 $OPTS2"
 [ -n "$SWITCH" ] && ARGS="$ARGS --switch-frame $SWITCH"
+[ -n "$COREOPTS" ] && ARGS="$ARGS --core-options $COREOPTS"
 
 # shellcheck disable=SC2086
 ./tests/hostview build/gbuc_libretro.so "$ROM" "$FRAMES" "$OUT/frames" "$SCALE" $ARGS

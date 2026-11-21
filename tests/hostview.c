@@ -81,6 +81,7 @@ static char *opts_a = (char *)"gbuc_logging=enabled";
 static char *opts_b = (char *)"gbuc_lcd_contrast_ramp=low";
 static int switch_frame = -1;
 static int stage;
+static int core_opts_version = 2;   /* --core-options N: 2, 1 or 0 */
 
 static enum retro_pixel_format fmt = RETRO_PIXEL_FORMAT_0RGB1555;
 static uint8_t *rgb;          /* w*h*3, RGB8 mirror of what the core drew */
@@ -192,25 +193,72 @@ static bool env_cb(unsigned cmd, void *data)
 		return true;
 	}
 	case RETRO_ENVIRONMENT_GET_CORE_OPTIONS_VERSION: {
-		int *out = data;
-		*out = 2;
+		unsigned *out = data;
+
+		*out = (unsigned)core_opts_version;
 		return true;
 	}
-	case RETRO_ENVIRONMENT_SET_CORE_OPTIONS: {
+	/* Core options, all three wire formats (the core picks one from the version it
+	 * is told above). Reading a v2 struct in the v1 case is the bug that hid the
+	 * "This core has no options" report on device, so each format is parsed
+	 * exactly as libretro.h defines it and the count is printed for eyeballing. */
+	case RETRO_ENVIRONMENT_SET_CORE_OPTIONS_V2: {
 		const struct retro_core_options_v2 *o = data;
 		int i;
 
 		for (i = 0; o->definitions[i].key; i++) {
 			const struct retro_core_option_v2_definition *d = &o->definitions[i];
 			int k;
+
 			ncore_opts++;
-			printf("  option %-24s default=%-8s values=", d->key,
-				d->default_value ? d->default_value : "?");
+			printf("  option %-24s default=%-8s values=", d->key, d->default_value ? d->default_value : "?");
 			for (k = 0; k < RETRO_NUM_CORE_OPTION_VALUES_MAX && d->values[k].value; k++)
 				printf("%s%s", k ? "/" : "", d->values[k].value);
 			printf("\n");
 			if (!opt_get(d->key))
 				opt_set(d->key, d->default_value);
+		}
+		return true;
+	}
+	case RETRO_ENVIRONMENT_SET_CORE_OPTIONS: {
+		const struct retro_core_option_definition *d = data;
+		int i;
+
+		for (i = 0; d[i].key; i++) {
+			int k;
+
+			ncore_opts++;
+			printf("  option %-24s default=%-8s values=", d[i].key,
+				d[i].default_value ? d[i].default_value : "?");
+			for (k = 0; k < RETRO_NUM_CORE_OPTION_VALUES_MAX && d[i].values[k].value; k++)
+				printf("%s%s", k ? "/" : "", d[i].values[k].value);
+			printf("\n");
+			if (!opt_get(d[i].key))
+				opt_set(d[i].key, d[i].default_value);
+		}
+		return true;
+	}
+	case RETRO_ENVIRONMENT_SET_VARIABLES: {
+		const struct retro_variable *v = data;
+		int i;
+
+		for (i = 0; v[i].key; i++) {
+			const char *sep = strchr(v[i].value, ';');
+			const char *def = sep ? sep + 1 : v[i].value;
+			char first[40];
+			size_t n;
+
+			while (*def == ' ')
+				def++;
+			n = strcspn(def, "|");
+			if (n >= sizeof(first))
+				n = sizeof(first) - 1;
+			memcpy(first, def, n);
+			first[n] = '\0';
+			ncore_opts++;
+			printf("  option %-24s default=%-8s values=%s\n", v[i].key, first, v[i].value);
+			if (!opt_get(v[i].key))
+				opt_set(v[i].key, first);
 		}
 		return true;
 	}
@@ -403,7 +451,8 @@ int main(int argc, char **argv)
 	if (argc < 5) {
 		fprintf(stderr,
 			"usage: %s <core.so> <rom.hex> <frames> <out-dir> [scale]"
-			" [--opts k=v;k=v] [--opts2 k=v;k=v] [--switch-frame N]\n", argv[0]);
+			" [--opts k=v;k=v] [--opts2 k=v;k=v] [--switch-frame N]"
+			" [--core-options 2|1|0]\n", argv[0]);
 		return 2;
 	}
 	corepath = argv[1];
@@ -424,6 +473,8 @@ int main(int argc, char **argv)
 			opts_b = argv[i + 1u];
 		else if (strcmp(argv[i], "--switch-frame") == 0 && (size_t)(i + 1) < (size_t)argc)
 			switch_frame = atoi(argv[i + 1u]);
+		else if (strcmp(argv[i], "--core-options") == 0 && (size_t)(i + 1) < (size_t)argc)
+			core_opts_version = atoi(argv[i + 1u]);
 	}
 
 	rf = fopen(rompath, "rb");
@@ -464,8 +515,12 @@ int main(int argc, char **argv)
 
 	printf("== hostview: %s + %s\n", corepath, rompath);
 	opt_load(opts_a);
+	printf("frontend core options version served: %d\n", core_opts_version);
 	core.set_environment(env_cb);
 	printf("core options seen: %d\n", ncore_opts);
+	if (ncore_opts == 0)
+		fprintf(stderr, "hostview: core registered NO options (this is the "
+			"'This core has no options' state)\n");
 	core.set_video(video_cb);
 	core.set_audio_batch(audio_batch_cb);
 	core.set_input_poll(input_poll_cb);
