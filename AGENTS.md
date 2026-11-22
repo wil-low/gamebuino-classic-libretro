@@ -9,6 +9,11 @@
   investigation: the crash chain, measurements, the ruled-out list with the command that killed each
   hypothesis, and the leads.
 - **`doc/device-logs/*.txt`** — real-device evidence; only the first key press in a log matters.
+- **`doc/source_comparison.md`** — the host's Gamebuino sources: which library tree is which version,
+  the whole A/B/C delta, the binary fingerprint that dates each corpus `.hex`, and the standing rule
+  that nothing under `~/Arduino` is deleted, moved or pruned (its 75 source-less app `.hex` make
+  deletion provenance roulette). The corpus build root is `~/Arduino/libraries/Gamebuino`
+  = `Rodot/Gamebuino @ 599123a` (2015-07-29), 0.5.1 generation.
 - Gates: `make -j8` then `tests/run-tests.sh`. Corpus: `tests/games/*.hex` (read-only).
 - Code map: `src/*.c` engine · `src/libretro.c` thin glue · `tests/*.c` dev probes (never linked into
   the library) · `tools/packdev` host tar · `tools/tg5040` device pack · `build/` objects and `out/`

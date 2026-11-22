@@ -77,12 +77,15 @@ repo, cross-checked against Simbuino `Buttons.cs`/`LcdDevice.cs`/`SdDevice.cs` a
 Note: the legacy wiki says "arrows + A B C" with no Start/Select — the core exposes **no**
 Start/Select to libretro.
 
-**One control-line map, measured 2026-11-21.** The panel's RST/CE/DC lines are PC0/PC1/PC2 in
-every source we can check: the R2 schematics (above), *both* Gamebuino libraries' `settings.c`
-(`/home/willow/Arduino/libraries/Gamebuino/`, pre-R2, LGPL, and `Gamebuino-Classic/` 0.5.2:
-`SCR_RST A0`, `SCR_CS A1`, `SCR_DC A2`), and Simbuino's own model (`LcdDevice.cs` / `Lcd.js`
-hardcode `RESET_BIT 0`, `SCE_BIT 1`, `DC_BIT 2` on port C with **no fallback** for any other
-wiring; its only `PORTD` use is the backlight `& 0x20`). So the core models one map and ships no
+**One control-line map, measured 2026-11-21, cross-checked 2026-11-22.** The panel's RST/CE/DC lines
+are PC0/PC1/PC2 in every source we can check: the R2 schematics (above), **all three** Gamebuino
+library trees' `settings.c` (`/home/willow/Arduino/libraries/Gamebuino/` = `Rodot/Gamebuino` commit
+`599123a` (2015-07-29), 0.5.1 generation + 2 local flags — the corpus build root;
+`/home/willow/Arduino/Gamebuino-Classic/` = 0.5.2; `/home/willow/Arduino/Gamebuino-master/` = the
+`599123a` tree itself; the panel lines are byte-identical in all three, LGPL in all three:
+`SCR_RST A0`, `SCR_CS A1`, `SCR_DC A2`; `doc/source_comparison.md` §3), and Simbuino's own model
+(`LcdDevice.cs` / `Lcd.js` hardcode `RESET_BIT 0`, `SCE_BIT 1`, `DC_BIT 2` on port C with **no
+fallback** for any other wiring; its only `PORTD` use is the backlight `& 0x20`). So the core models one map and ships no
 pin-map core option (§6.10). A binary that drives none of these lines is a **build** problem, not
 a core-option problem: the 2015 `a2k` binary holds `PORTC = 0x18` for the whole transfer window
 (PC0 low => panel in reset; PC2 low => every MOSI byte a command) and paints nothing in our core
@@ -740,10 +743,33 @@ Local material
   `presets/minarch.*.cfg` (core-option file format), `out/nextui.zxs.tg5040.pakz`.
 - `/home/willow/prj/nextui/NextUI-20261013-0-all/` — shipped tags
   (`GBUC` free), `Emus/<platform>/`, `Roms/<Name> (TAG)/`, `Overlays/`, `Shaders/`.
-- `/home/willow/Arduino/Gamebuino-Classic/` (library 0.5.2) — `utility/Display.h`
+- `/home/willow/Arduino/Gamebuino-Classic/` (library **0.5.2**, git `Gamebuino/Gamebuino-Classic`,
+  LGPL-3.0) — `utility/Display.h`
   (PCD8544 constants, 84x48), `utility/Display.cpp:176` (`update()` sends 6 pages),
   `utility/Sound.cpp:62` (Timer2, pin 3), `ENABLE_GRAYSCALE` dither code,
-  `Gamebuino.cpp:160` (`update()` frame pacing), ADC/battery.
+  `Gamebuino.cpp:160` (`update()` frame pacing), ADC/battery. Those line numbers are 0.5.2-layout
+  specific; the same facts exist in the corpus build root's generation (the three trees' `Display.cpp`
+  have an identical whitespace-stripped token stream — `doc/source_comparison.md` §2).
+- `/home/willow/Arduino/libraries/Gamebuino/` — **the corpus build root**: the library that
+  `arduino-cli --libraries "$HOME/Arduino/libraries"` compiles `braverats.ino.hex` and the rebuilt
+  `a2k.hex` against (§10.4). Identified 2026-11-22 as `Rodot/Gamebuino` commit **`599123a`
+  (2015-07-29)** = the **0.5.1 generation, pre-split** (not 0.5.2), LGPL-3.0: 13 of 16 library
+  files byte-identical to that tree, `settings.c` carries two **local** flags
+  (`ENABLE_BATTERY 0`, `ENABLE_BACKLIGHT 0` — battery code is compiled out of games built with it,
+  so our battery model is unexercised by `braverats`/`a2k`), `Display.cpp` differs from upstream in
+  layout only. Evidence + the A/B/C delta: `doc/source_comparison.md` §2-§3.
+- `/home/willow/Arduino/Gamebuino-master/` — `Rodot/Gamebuino` @ `599123a` (the tree above) plus
+  `hardware/` (the 2015 `gamebuino` Arduino board definition + `gamebuino_boot` bootloader source
+  and `.hex`) and `hex/` (`LOADER.HEX`, `SETTINGS.HEX`, byte-identical to
+  `libraries/LOADER.HEX`/`libraries/SETTINGS.HEX`). Facts only, read-only.
+- `/home/willow/Arduino/hex/` — 49 Gamebuino game exports, **binaries with no source anywhere on
+  this host**; `tests/games/blocks.hex` is byte-identical to `hex/BLOCKS.HEX` (md5 `c6aa52ab…`),
+  which is why `blocks.hex`'s build recipe is unknown and unknowable here
+  (`doc/source_comparison.md` §7).
+- Decision 2026-11-22: **no library/source tree under `~/Arduino` is deleted, moved, pruned or
+  vendored** — 75 of the 95 app `.hex` there have no source, so deletion is provenance roulette;
+  the single source of truth is the build recipe (the `libraries/Gamebuino` tree above) plus
+  cite-by-path discipline. `doc/source_comparison.md` §8.
 - `/home/willow/Arduino/Simbuino4Web-patched/` — JS engine + 6 test `.hex` games.
 - `/home/willow/Downloads/simavr/simavr-master` + gbsim clone
   `/tmp/pi-github-repos/.../240f0644...` (gbsim README, `main.c:40-46` keydefs,

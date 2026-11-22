@@ -220,15 +220,20 @@ web emulator. They are sample ROMs only — the `.pakz` ships them under
 | `reference/Nokia5110.pdf` (PCD8544) | `vendor/simbuino/reference/` | MIT (in Simbuino repo) | LCD command set, §6.4 |
 | `reference/ATMega328p_data_sheet.pdf`, `Atmel_8-bit-AVR_*.pdf` | `vendor/simbuino/reference/` | MIT (in Simbuino repo) | CPU/peripheral semantics |
 | `reference/SDCardStandardv1.9.pdf` | `vendor/simbuino/reference/` | MIT (in Simbuino repo) | SD audit background (§6.7) |
-| `/home/willow/Arduino/Gamebuino-Classic/` (library 0.5.2) | local | MIT | frame pacing, PCD8544 constants, dithered gray, Timer2 audio facts (§6.4, §6.5) |
-| `/home/willow/Arduino/libraries/Gamebuino/` (the pre-R2 library, Aurélien Rodot 2014) | local | **LGPL-3.0** | NOT USED as a source. Facts only: `settings.c` SCR_RST=A0/SCR_CS=A1/SCR_DC=A2 + SCR_CLK 13/SCR_DIN 11, `Display.cpp` begin()/command()/data() line order (the D8 evidence), and the build recipe of the rebuilt `a2k` corpus title (§4) |
+| `/home/willow/Arduino/Gamebuino-Classic/` (library **0.5.2**, git `Gamebuino/Gamebuino-Classic`) | local | **LGPL-3.0** (the tree ships `lgpl-3.0.txt`; `library.properties` 0.5.2) | frame pacing, PCD8544 constants, dithered gray, Timer2 audio facts (§6.4, §6.5). Facts only, read-only; NOT compiled, NOT linked |
+| `/home/willow/Arduino/libraries/Gamebuino/` — **the corpus build root**, identified 2026-11-22 as `Rodot/Gamebuino` commit `599123a` (2015-07-29) = **0.5.1 generation, pre-split**, with 2 local `settings.c` flags (`ENABLE_BATTERY 0`, `ENABLE_BACKLIGHT 0`) | local | **LGPL-3.0** | NOT USED as a source of code. Facts only: `settings.c` SCR_RST=A0/SCR_CS=A1/SCR_DC=A2 + SCR_CLK 13/SCR_DIN 11, `Display.cpp` begin()/command()/data() line order (the D8 evidence), and the build recipe of the rebuilt `a2k` corpus title (§4) — the `.hex` files are *compiled from* this library, so the compiled programs are the library's users, not a link of it |
+| `/home/willow/Arduino/Gamebuino-master/` (`Rodot/Gamebuino` @ `599123a` + `hardware/` + `hex/`) | local | **LGPL-3.0** (library + bootloader), MIT (bundled SdFat/petit_fatfs) | NOT USED. Facts only: the 0.5.1 `settings.c`, the 2015 `gamebuino` board definition and the `gamebuino_boot` bootloader layout behind the §6.1 loader rules |
+| `/home/willow/Arduino/hex/` (49 Gamebuino game exports, no sources) | local | authors' works, distribution copies | corpus ancestry evidence only: `tests/games/blocks.hex` is byte-identical to `hex/BLOCKS.HEX` (md5 `c6aa52ab…`) → `blocks.hex` has no source on this host; never a build input |
 | Simbuino `LcdDevice.cs` / Simbuino4Web `Lcd.js` pin wiring | `vendor/simbuino/`, `/home/willow/Arduino/Simbuino4Web-patched/` | MIT | Fact: the panel lines are hardcoded `const` bits `RESET_BIT 0`, `SCE_BIT 1`, `DC_BIT 2` on `AtmelContext.C` in both, with **no fallback for any other mapping** (the only `PORTD` use is the backlight, `& 0x20`). That is why one control-line map exists in `src/lcd.c` and why no pin-map core option is shipped |
 | simavr (buserror/simavr) | `/home/willow/Downloads/simavr/simavr-master` | **GPLv2+/GPLv3** | NOT USED as a source. Cross-check of pin map / ioport pull-up quirk only (§6.3, risk R5) |
 | gbsim (33d/gbsim) | local clone | **GPLv3** | NOT USED as a source. Cross-check of PCD8544 command model + keydefs only (§6.4, §2) |
 
 GPL sources are consulted at the level of *facts* (pin map, command semantics) and those
-facts are re-derived from the datasheets + Gamebuino library, which is MIT. No GPL code,
-header, table or translation enters `src/`.
+facts are re-derived from the datasheets + the Simbuino engine (MIT). No GPL code,
+header, table or translation enters `src/`. The Gamebuino **library** trees above are LGPL and
+are read-only reference: no library source, header, table or translation enters `src/` either —
+the library appears in this project only compiled into the sample `.hex` files (§4). Library-tree
+comparison and the keep-as-is decision: [`doc/source_comparison.md`](doc/source_comparison.md) §1-§3, §8.
 
 ## 6. Deliberate divergences from the reference engine
 
