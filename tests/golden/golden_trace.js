@@ -105,14 +105,50 @@ const traceFrom = process.argv[6] !== undefined ? +process.argv[6] : -1;
 const traceTo = process.argv[7] !== undefined ? +process.argv[7] : -1;
 let lastSP = AtmelContext.SP.get(), nSpLog = 0;
 
+/* PC watch list (the golden twin of probe_restart --watchpc): registers that
+ * drive the stack plus the top-of-stack bytes, at every execution of a word. */
+const watchPc = (process.argv[8] || '').split(',').map(s => parseInt(s, 16)).filter(n => !isNaN(n));
+let nPcLog = 0;
+const sram = (a) => (a >= 0x100 && a < 0x100 + AtmelContext.RAMSize) ? AtmelContext.RAM[a - 0x100].get() : -1;
+const reg = (r) => AtmelContext.R[r].get();
+const watchAt = (pc) => {
+	if (!watchPc.includes(pc) || nPcLog >= 300) return;
+	nPcLog++;
+	const sp = AtmelContext.SP.get();
+	const stack = [];
+	for (let i = 0; i < 8; i++) stack.push(hexOf(sram(sp + i)).padStart(2, '0'));
+	console.log(`   watch PC=0x${hexOf(pc).padStart(4, '0')} SP=${hexOf(sp).padStart(4, '0')} ` +
+		`X=${hexOf(reg(0x1A) | (reg(0x1B) << 8)).padStart(4, '0')} ` +
+		`Y=${hexOf(reg(0x1C) | (reg(0x1D) << 8)).padStart(4, '0')} ` +
+		`Z=${hexOf(reg(0x1E) | (reg(0x1F) << 8)).padStart(4, '0')} ` +
+		`r24:r29=${reg(0x18)}:${reg(0x19)}:${reg(0x1A)}:${reg(0x1B)}:${reg(0x1C)}:${reg(0x1D)} ` +
+		`stack=${stack.join(' ')}`);
+};
+
 for (let f = 0; f < frames; f++) {
 	if (f === pressAt) Buttons.A().set(true);
 	if (f === releaseAt) Buttons.A().set(false);
 	const tracing = f >= traceFrom && f <= traceTo;
 	if (tracing) {
 		const stop = AtmelContext.Clock + CPF;
+		let prevPc = AtmelContext.PC;
 		while (AtmelContext.Clock < stop) {
+			watchAt(AtmelContext.PC);
+			const pcBefore = AtmelContext.PC;
+			const op = AtmelContext.Flash[pcBefore];
 			AtmelProcessor.RunTo(AtmelContext.Clock + 1);
+			/* Event stream (the golden twin of probe_restart --events): interrupts,
+			 * calls, returns, jumps and every SP move, one normalized line each. */
+			if (AtmelContext.PC !== prevPc) {
+				const sp = hexOf(AtmelContext.SP.get()).padStart(4, '0');
+				const H = (n) => hexOf(n).padStart(4, '0');
+				if (AtmelContext.PC < 0x40) console.log(`E VT ${H(AtmelContext.PC)} @${H(pcBefore)} SP=${sp}`);
+				else if (op === 0x940E) console.log(`E CALL ${H(AtmelContext.PC)} @${H(pcBefore)} SP=${sp}`);
+				else if (op === 0x940C) console.log(`E JMP ${H(AtmelContext.PC)} @${H(pcBefore)} SP=${sp}`);
+				else if (op === 0x9508 || op === 0x9509) console.log(`E ${op === 0x9508 ? 'RET' : 'RETI'} @${H(pcBefore)} SP=${sp}`);
+				else if (op === 0x9401) console.log(`E IJMP @${H(pcBefore)} SP=${sp} target=${H(AtmelContext.PC)}`);
+				prevPc = AtmelContext.PC;
+			}
 			const sp = AtmelContext.SP.get();
 			if (sp !== lastSP && nSpLog < 4000) {
 				nSpLog++;

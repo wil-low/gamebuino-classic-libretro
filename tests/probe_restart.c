@@ -58,6 +58,18 @@ static unsigned sp_logs;
 static unsigned sp_watch_frame = 0xFFFFFFFFu;
 static unsigned sp_min_seen = 0xFFFu;
 
+/* Deep-stack watch (plan.md §10.4, blocks.hex frame 27): log the instructions
+ * that take SP below this level, plus how deep the stack is at interrupt entry. */
+#define DEEP_MAX 64u
+static unsigned deep_watch = 0x700u;
+static unsigned n_deep;
+static unsigned irq_sp_min = 0xFFFu, irq_sp_min_pc;
+static unsigned irq_deep;
+
+/* Event stream (--stream=from,to): interrupts, calls, returns, jumps and ijmps,
+ * normalized to one line each - the twin of tests/golden/golden_trace.js. */
+static unsigned stream_from = 0xFFFFFFFFu, stream_to = 0xFFFFFFFFu;
+
 /* Optional PC watch list: print every execution of these word addresses with the
  * registers that drive the stack (X = the size a trampoline allocates, Z = its
  * target / the size it frees). */
@@ -243,6 +255,19 @@ int main(int argc, char **argv)
 			continue;
 		}
 		if (!strncmp(argv[i], "--ywatch", 8)) { y_watch = 1; continue; }
+		if (!strncmp(argv[i], "--stream=", 9)) {
+			if (sscanf(argv[i] + 9, "%u,%u", &stream_from, &stream_to) != 2) {
+				fprintf(stderr, "bad --stream (want from,to)\n");
+				return 2;
+			}
+			printf("(event stream for frames %u..%u)\n", stream_from, stream_to);
+			continue;
+		}
+		if (!strncmp(argv[i], "--deep=", 7)) {
+			deep_watch = (unsigned)strtoul(argv[i] + 7, NULL, 0);
+			printf("(deep-stack watch below 0x%X)\n", deep_watch);
+			continue;
+		}
 		if (!strncmp(argv[i], "--watchframe=", 13)) {
 			sp_watch_frame = (unsigned)atoi(argv[i] + 13);
 			printf("(logging every guest SPL/SPH write in frame %u)\n", sp_watch_frame);
@@ -299,6 +324,30 @@ int main(int argc, char **argv)
 			if (irq) {
 				irq_frame++;
 				if (b.ctx.pc < 40u) vec[b.ctx.pc]++;
+				/* Nesting probe: how deep is the stack when an interrupt is taken?
+				 * A real frame ISR entry sits just below the main-loop SP; a run
+				 * that keeps taking interrupts with a falling SP is nesting. */
+				if ((unsigned)b.ctx.sp < irq_sp_min) {
+					irq_sp_min = (unsigned)b.ctx.sp;
+					irq_sp_min_pc = before;
+				}
+				if ((unsigned)b.ctx.sp < 0x700u) irq_deep++;
+			}
+			if (f >= stream_from && f <= stream_to) {
+				uint16_t ev = (uint16_t)(b.ctx.pc % GBUC_FLASH_WORDS);
+
+				if (irq)
+					printf("E VT %04X @%04X SP=%04X\n", ev, before, (unsigned)b.ctx.sp);
+				else if (op == 0x940Cu)
+					printf("E JMP %04X @%04X SP=%04X\n", ev, before, (unsigned)b.ctx.sp);
+				else if (op == 0x940Eu)
+					printf("E CALL %04X @%04X SP=%04X\n", ev, before, (unsigned)b.ctx.sp);
+				else if (op == 0x9508u || op == 0x9501u)
+					printf("E %s @%04X SP=%04X\n", op == 0x9508u ? "RET" : "RETI",
+					       before, (unsigned)b.ctx.sp);
+				else if (op == 0x9401u)
+					printf("E IJMP @%04X SP=%04X target=%04X\n", before,
+					       (unsigned)b.ctx.sp, ev);
 			}
 			if (op == 0x940Cu) n_jmp++;
 			else if (op == 0x940Eu) n_call++;
@@ -338,6 +387,15 @@ int main(int argc, char **argv)
 					printf("   (Y-out-of-SRAM log capped at 12 entries)\n");
 			}
 			if ((b.ctx.sp & 0xFFFu) < sp_min) sp_min = (unsigned)b.ctx.sp;
+			/* Where does the stack go deep? Log the instruction that takes SP
+			 * below the watch level, so the deep code region is named. */
+			if ((unsigned)b.ctx.sp < deep_watch && n_deep < DEEP_MAX) {
+				n_deep++;
+				if (n_deep <= 24u)
+					printf("   deep f=%u PC=0x%04X %04X %-9s SP=%04X X=%04X Y=%04X Z=%04X\n",
+					       f, before, op, gbuc_cpu_table_mnemonic(op),
+					       (unsigned)b.ctx.sp, GBUC_X(&b.ctx), GBUC_Y(&b.ctx), GBUC_Z(&b.ctx));
+			}
 			if ((b.ctx.sp & 0xFFFu) > sp_max) sp_max = (unsigned)b.ctx.sp;
 			if ((b.ctx.sp & 0xFFFu) < fsp_min) fsp_min = (unsigned)b.ctx.sp;
 			if ((b.ctx.sp & 0xFFFu) > fsp_max) fsp_max = (unsigned)b.ctx.sp;
