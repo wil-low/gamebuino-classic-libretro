@@ -5,10 +5,6 @@
   once they are written there.
 - **`progress.txt`** — the working journal (gitignored, never committed): date-ordered entries with
   the commands and measured numbers behind the current state; newest at the end.
-- **`doc/handoff-blocks-a-press.md`** — handoff for the open blocks.hex "press A → console restarts"
-  investigation: the crash chain, measurements, the ruled-out list with the command that killed each
-  hypothesis, and the leads.
-- **`doc/device-logs/*.txt`** — real-device evidence; only the first key press in a log matters.
 - **`doc/source_comparison.md`** — the host's Gamebuino sources: which library tree is which version,
   the whole A/B/C delta, the binary fingerprint that dates each corpus `.hex`, and the standing rule
   that nothing under `~/Arduino` is deleted, moved or pruned (its 75 source-less app `.hex` make
@@ -54,7 +50,7 @@ zero negative displacements). Record what a hypothesis is **not**, with the comm
 on both sides. Its init order is part of the model: decode the Bootloader .hex **before** the app
 .hex, and it decodes its own .hex files (the app's `.bin` is not its input).
 
-**Device logs.** Only the **first** key press in a log matters; the rest are presses to leave the
+**Device logs.** Multiple last key presses are presses to leave the
 emulator. A log line is evidence about a device run, not about the host repro; when the two
 disagree, find the state divergence — real hardware is the tiebreaker, it runs the same code.
 
