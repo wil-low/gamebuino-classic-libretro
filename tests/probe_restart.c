@@ -313,11 +313,23 @@ int main(int argc, char **argv)
 
 			ring_push(&b.ctx, 0);
 			if (n_pc_watch && pc_watched(before) && pc_watch_prints < 300u) {
+				char stack[40];
+
+				for (int k = 0; k < 8; k++) {
+					uint16_t a = (uint16_t)(b.ctx.sp + k);
+
+					sprintf(&stack[k * 3], k ? " %02X" : "%02X",
+					        a < GBUC_SRAM_BASE + GBUC_SRAM_SIZE ?
+					        gbuc_mem_read(&b.ctx, a) : 0xFFu);
+				}
+				stack[sizeof(stack) - 1] = 0;
+				printf("   watch PC=0x%04X %04X %-8s SP=%04X X=%04X Y=%04X Z=%04X "
+				       "r14:r17=%02X:%02X:%02X:%02X stack=%s\n",
+				       before, op, gbuc_cpu_table_mnemonic(op),
+				       (unsigned)b.ctx.sp, GBUC_X(&b.ctx), GBUC_Y(&b.ctx), GBUC_Z(&b.ctx),
+				       GBUC_R(&b.ctx, 14), GBUC_R(&b.ctx, 15),
+				       GBUC_R(&b.ctx, 16), GBUC_R(&b.ctx, 17), stack);
 				pc_watch_prints++;
-				printf("   watch f=%u PC=0x%04X %04X %-8s SP=%04X X=%04X Y=%04X Z=%04X\n",
-				       f, before, op, gbuc_cpu_table_mnemonic(op),
-				       (unsigned)b.ctx.sp, GBUC_X(&b.ctx), GBUC_Y(&b.ctx),
-				       GBUC_Z(&b.ctx));
 			}
 			used = gbuc_cpu_step(&b.ctx);
 			irq = (used == 0u) && !b.ctx.halted;

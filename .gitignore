@@ -71,3 +71,6 @@ tests/probe_lpm
 
 # pi session exports dropped in the tree by the harness; never committed
 pi-session-*.html
+
+# dev probe binary (Makefile target outside `all`, never a gate)
+tests/probe_restart
