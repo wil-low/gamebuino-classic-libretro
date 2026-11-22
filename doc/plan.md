@@ -780,10 +780,25 @@ Local material
   `hardware/` (the 2015 `gamebuino` Arduino board definition + `gamebuino_boot` bootloader source
   and `.hex`) and `hex/` (`LOADER.HEX`, `SETTINGS.HEX`, byte-identical to
   `libraries/LOADER.HEX`/`libraries/SETTINGS.HEX`). Facts only, read-only.
-- `/home/willow/Arduino/hex/` — 49 Gamebuino game exports, **binaries with no source anywhere on
-  this host**; `tests/games/blocks.hex` is byte-identical to `hex/BLOCKS.HEX` (md5 `c6aa52ab…`),
-  which is why `blocks.hex`'s build recipe is unknown and unknowable here
-  (`doc/source_comparison.md` §7).
+- `/home/willow/Arduino/hex/` — 49 Gamebuino game exports, **binaries with no source in their own
+  directory tree**; `tests/games/blocks.hex` is byte-identical to `hex/BLOCKS.HEX` (md5
+  `c6aa52ab479191dceff3d841831d65f8`).
+- **blocks.hex provenance CLOSED 2026-11-22** (it is *not* source-less): the app source is
+  `/home/willow/Arduino/gb/BlocksBuino` (git `436ae7e` "UPDATE (animation), clean code", 2014-09-11;
+  `BlocksBuino.ino rotation.ino sounds.ino sprites.ino`), and the corpus binary rebuilds
+  **byte-for-byte identical** from it with the corpus build root (§10.4):
+  `cp ~/Arduino/gb/BlocksBuino/*.ino /tmp/gb/src/BlocksBuino/ && arduino-cli compile --fqbn arduino:avr:uno`
+  `--libraries "$HOME/Arduino/libraries" --build-path /tmp/gb/build --output-dir /tmp/gb/out <sketch>`
+  → 20 078 decoded bytes; the `.hex` files are md5-identical (`/tmp/gb/out/BlocksBuino.ino.hex` =
+  `c6aa52ab479191dceff3d841831d65f8` = `tests/games/blocks.hex` = `hex/BLOCKS.HEX`; measured 2026-11-22).
+  Consequences: `blocks.hex` has **named symbols** (`avr-nm` on the rebuild `.elf`: word `0x22EA` =
+  byte `0x45D4` = `__epilogue_restores__+44`, word `0x22EE` = byte `0x45DC` = the `ret` in the same
+  libgcc block, byte `0x4170` = `malloc+96` (not `__fpcmp_parts_flt_cmp`), byte `0x242C` =
+  `__vector_16` = the Timer0-overflow/millis ISR), a source-level reading of the crash chain
+  (`doc/simulation-flaws.md` F1/F3), and the ability to build instrumented variants in `/tmp`.
+  The tree also ships a **newer, different** build: `gb/BlocksBuino/bin/BLOCKSBUINO.HEX` (md5
+  `035f2a07887178eb4dab0a5b0e0c4537`, 28 192 decoded bytes) — **not** the corpus binary.
+  `/tmp` build dirs only; nothing under `~/Arduino` is modified.
 - Decision 2026-11-22: **no library/source tree under `~/Arduino` is deleted, moved, pruned or
   vendored** — 75 of the 95 app `.hex` there have no source, so deletion is provenance roulette;
   the single source of truth is the build recipe (the `libraries/Gamebuino` tree above) plus

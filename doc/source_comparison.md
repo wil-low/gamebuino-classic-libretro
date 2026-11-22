@@ -199,9 +199,43 @@ for f in tests/games/*.hex; do m=$(md5sum "$f" | cut -d' ' -f1)
 | `a2k.hex` (rebuild) | none (it is our 2026-11-21 build output); its 2015 ancestor `a2k.hex.legacy-2015-pre-r2` = `~/Arduino/hex/A2K.HEX` = `~/Arduino/libraries/A2K.HEX` (md5 `267759f2…`) |
 | `braverats.ino.hex`, `moumou.ino.hex`, `sndfx.ino.hex` | only `~/Arduino/Simbuino4Web-patched/hex/` (the other 2015 exports do not contain them) |
 
-So `blocks.hex`'s oldest local ancestor is the **binary-only export `~/Arduino/hex/BLOCKS.HEX`** —
-there is no source tree for it anywhere on this host, which is exactly the state §4's fingerprint
-deal with, and exactly why pruning is not free.
+So `blocks.hex`'s oldest local ancestor is the **binary-only export `~/Arduino/hex/BLOCKS.HEX`**.
+
+**Update 2026-11-22 (measured): `blocks.hex` is NOT source-less, and its recipe is known.**
+`~/Arduino/gb/BlocksBuino` (git `436ae7e`, 2014-09-11) builds **byte-for-byte identical** to it:
+
+```sh
+mkdir -p /tmp/gb/src/BlocksBuino && cp ~/Arduino/gb/BlocksBuino/*.ino /tmp/gb/src/BlocksBuino/
+arduino-cli compile --fqbn arduino:avr:uno --libraries "$HOME/Arduino/libraries" \
+  --build-path /tmp/gb/build --output-dir /tmp/gb/out /tmp/gb/src/BlocksBuino
+# "Sketch uses 20078 bytes"; avr-objcopy -I ihex -O binary on both -> cmp clean (20 078 B); md5 of the .hex files is identical:
+# c6aa52ab479191dceff3d841831d65f8  /tmp/gb/out/BlocksBuino.ino.hex  == tests/games/blocks.hex
+```
+
+The build used the arduino AVR core 1.8.7 (`arduino:avr:uno` = atmega328p / 16 MHz / arduino core /
+standard variant, which is exactly what `~/Arduino/hardware/gamebuino/boards.txt` declares) and the
+corpus build root `~/Arduino/libraries` (Gamebuino 0.5.1 @ `599123a`). The same tree also ships a
+**newer, different** build — `gb/BlocksBuino/bin/BLOCKSBUINO.HEX` (md5 `035f2a07887178eb4dab0a5b0e0c4537`,
+28 192 decoded bytes) — which is *not* the corpus binary, and it carries its own `.elf`
+(`bin/blocksBuino.cpp.elf`, `.text 0x6D64`). The §7 census counts (75 of 95 source-less) are
+unchanged: they count sources *in each `.hex`'s own directory tree*, and `~/Arduino/hex/BLOCKS.HEX`
+sits in a binary-only export dir. This closes the "unknowable recipe" note in plan.md §13.
+
+Corpus `.hex` identities (the files the gates run, md5 of the `.hex` text file, decoded size from
+`avr-objcopy -I ihex -O binary`, last decoded byte address):
+
+| file | md5 | decoded | top addr | twin copies |
+|---|---|---|---|---|
+| `tests/games/blocks.hex` | `c6aa52ab479191dceff3d841831d65f8` | 20 078 B (words 0x2737) | `0x4E6D` | `~/Arduino/hex/BLOCKS.HEX`, `~/Arduino/Simbuino4Web-patched/hex/blocks.hex`, rebuild of `~/Arduino/gb/BlocksBuino @ 436ae7e` |
+| `tests/games/a2k.hex` | `b341a3e245fae4eb81f7e2024da1e98a` | 11 266 B (words 0x1601) | `0x2BA5` | `~/Arduino/Simbuino4Web-patched/hex/a2k.hex` only (2015 twin = md5 `267759f2…`) |
+| `tests/games/braverats.ino.hex` | `e984eacd501bb037863d5f0381146aa4` | 17 270 B (words 0x21BB) | `0x4356` | `~/Arduino/Simbuino4Web-patched/hex/braverats.ino.hex` |
+| `tests/games/moumou.ino.hex` | `5754c87c2ab9aa0ef75c94f76ee1f890` | 17 960 B (words 0x2314) | `0x4628` | `~/Arduino/Simbuino4Web-patched/hex/moumou.ino.hex` |
+| `tests/games/sndfx.ino.hex` | `120116e6dad33fa5b32fa42b2c355085` | 6 872 B (words 0x0D6C) | `0x1ACB` | `~/Arduino/Simbuino4Web-patched/hex/sndfx.ino.hex` |
+| `LOADER.HEX` | `09cfd2fbb4c12dafe0f9fc3ef43c5b90` | 32 768 B | — | `~/Arduino/libraries/LOADER.HEX` == `~/Arduino/Gamebuino-master/hex/LOADER.HEX` |
+| `SETTINGS.HEX` | `b89260bbb563e348511ee08af8e803f2` | — | — | `~/Arduino/libraries/SETTINGS.HEX` == `~/Arduino/Gamebuino-master/hex/SETTINGS.HEX` |
+
+Source trees that exist for corpus titles (provenance *unverified* except blocks): `~/Arduino/A2K`
+(2015 Atmel Studio project, `Release/A2K.elf`), `~/Arduino/moumou/moumou.ino`, `~/Arduino/gb/*`.
 
 ## 8. Decision 2026-11-22: keep every tree exactly as it is
 
