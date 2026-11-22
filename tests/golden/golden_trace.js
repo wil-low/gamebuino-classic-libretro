@@ -110,7 +110,7 @@ let lastSP = AtmelContext.SP.get(), nSpLog = 0;
 const watchPc = (process.argv[8] || '').split(',').map(s => parseInt(s, 16)).filter(n => !isNaN(n));
 let nPcLog = 0;
 const sram = (a) => (a >= 0x100 && a < 0x100 + AtmelContext.RAMSize) ? AtmelContext.RAM[a - 0x100].get() : -1;
-const reg = (r) => AtmelContext.R[r].get();
+const reg = (r) => AtmelContext.RAM[r].get();   /* RAM[0..31] = the mapped R registers */
 const watchAt = (pc) => {
 	if (!watchPc.includes(pc) || nPcLog >= 300) return;
 	nPcLog++;
