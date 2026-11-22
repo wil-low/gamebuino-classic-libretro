@@ -95,6 +95,7 @@ const CPF = Math.floor(AtmelProcessor.ClockSpeed / 60);
 
 /* Count interrupts taken: the vector table's jmp targets the CPU lands on. */
 const vecSeen = new Map();
+const frameVec = new Map();
 const hexOf = (n) => n.toString(16).toUpperCase();
 const litCount = () => Lcd.Pixels.reduce((a, b) => a + (b ? 1 : 0), 0);
 
@@ -163,8 +164,13 @@ for (let f = 0; f < frames; f++) {
 	}
 	const pc = AtmelContext.PC, sp = AtmelContext.SP.get();
 	vecSeen.set(pc, (vecSeen.get(pc) || 0) + 1);
+	frameVec.clear();
+	frameVec.set(pc, 1);
+	/* Per-frame interrupt landings: the golden twin of probe_restart's w22/w32
+	 * counters (0x16 = Timer1 COMPA, 0x20 = ADC). */
 	console.log(`frame ${f}: PC=${hexOf(pc)} SP=${hexOf(sp)} ` +
-		`x=${Lcd.CurrentX} y=${Lcd.CurrentY} lit=${litCount()}`);
+		`x=${Lcd.CurrentX} y=${Lcd.CurrentY} lit=${litCount()} ` +
+		`v16=${frameVec.get(0x16) || 0} v20=${frameVec.get(0x20) || 0}`);
 }
 console.log('landing PC histogram: ' +
 	[...vecSeen.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8)

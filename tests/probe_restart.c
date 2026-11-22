@@ -73,7 +73,7 @@ static unsigned stream_from = 0xFFFFFFFFu, stream_to = 0xFFFFFFFFu;
 /* Optional PC watch list: print every execution of these word addresses with the
  * registers that drive the stack (X = the size a trampoline allocates, Z = its
  * target / the size it frees). */
-#define PC_WATCH_MAX 8u
+#define PC_WATCH_MAX 32u
 static uint16_t pc_watch[PC_WATCH_MAX];
 static unsigned n_pc_watch, pc_watch_prints;
 

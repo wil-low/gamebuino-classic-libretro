@@ -758,6 +758,10 @@ Local material
   instruction set, Nokia5110, **Gamebuino R2 schematics** = the pin map source,
   SD card spec).
 
+  
+Rules
+ - only commit files related to the recent change, never use `git add -A`
+
 Web
 - NextUI pak guide <https://nextui.loveretro.games/paks/making-paks/>
 - NextUI supported emulators <https://nextui.loveretro.games/getting-started/emulators/>
