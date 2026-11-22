@@ -22,7 +22,7 @@
 #define EECR_EERE   0u
 #define EECR_EEWE   1u
 #define EECR_EEMWE  2u
-#define ADCSRA_ADSC 0u
+#define ADCSRA_ADSC 6u   /* avr/iom328p.h: ADCSRA = ADEN7 ADSC6 ADATE5 ADIF4 ADIE3 */
 #define PORTB_CS    2u   /* PB2 = SD CARD ENABLE (CS), plan.md §2 */
 
 #define BIT_(v, b) (((v) >> (b)) & 1u)
@@ -85,12 +85,38 @@ static void adc_write(void *user, struct gbuc_ctx *ctx, unsigned addr,
 	if (d->adc_pc == 0u)
 		d->adc_pc = at(ctx);
 
-	if (addr == GBUC_IO_ADCSRA) {
-		d->adcsra_last = newv;
-		if (BIT_(newv, ADCSRA_ADSC)) { d->adsc_set++; d->adsc_stuck = 1; }
-	} else if (addr == GBUC_IO_ADMUX) {
+	if (addr == GBUC_IO_ADMUX) {
 		d->admux_last = newv;
 	}
+	/* ADCSRA belongs to the adc.c model (one hook slot per address, src/bus.c),
+	 * which reports its touches through gbuc_diag_adc_write() below. */
+}
+
+/* Fed by the adc.c model: every guest ADCSRA write, and every conversion the
+ * model completed. */
+void gbuc_diag_adc_write(struct gbuc_diag *d, uint8_t adcsra)
+{
+	if (d == NULL) {
+		return;
+	}
+	d->adc_w++;
+	d->adcsra_last = adcsra;
+	if (BIT_(adcsra, ADCSRA_ADSC)) {
+		d->adsc_set++;
+		/* The pre-§6.8 build never cleared ADSC, which is the busy-wait
+		 * signature; the model self-clears it, so a stuck bit here means the
+		 * model did not answer (ADEN off). */
+		d->adsc_stuck = 1;
+	}
+}
+
+void gbuc_diag_adc_conv(struct gbuc_diag *d)
+{
+	if (d == NULL) {
+		return;
+	}
+	d->adc_conv++;
+	d->adsc_stuck = 0;   /* the conversion completed: the poll exits */
 }
 
 static uint8_t adc_read(void *user, struct gbuc_ctx *ctx, unsigned addr,
@@ -158,7 +184,6 @@ void gbuc_diag_attach(struct gbuc_diag *d, struct gbuc_ctx *ctx)
 	gbuc_bus_attach_write(ctx, GBUC_IO_EEARH, eeprom_write, d);
 	gbuc_bus_attach_read (ctx, GBUC_IO_EECR,  eeprom_read,  d);
 
-	gbuc_bus_attach_write(ctx, GBUC_IO_ADCSRA, adc_write, d);
 	gbuc_bus_attach_write(ctx, GBUC_IO_ADMUX,  adc_write, d);
 	gbuc_bus_attach_read (ctx, GBUC_IO_ADCSRA, adc_read,  d);
 
@@ -174,14 +199,15 @@ void gbuc_diag_summary(const struct gbuc_diag *d, char *buf, size_t len)
 
 	snprintf(buf, len,
 		"eeprom w=%llu r=%llu EEWE=%d EEMWE=%d addr=0x%02X%02X pc=0x%X"
-		" | adc w=%llu r=%llu ADSC=%d mux=0x%02X pc=0x%X"
+		" | adc w=%llu r=%llu ADSC=%d conv=%llu mux=0x%02X pc=0x%X"
 		" | sd cs=%llu active=%s pc=0x%X"
 		" | usart tx=%llu",
 		(unsigned long long)d->eeprom_w, (unsigned long long)d->eeprom_r,
 		d->eewe_stuck, (int)d->eemwe_set,
 		(unsigned)d->eearh_last, (unsigned)d->eearl_last, (unsigned)d->eeprom_pc,
 		(unsigned long long)d->adc_w, (unsigned long long)d->adc_r,
-		d->adsc_stuck, (unsigned)d->admux_last, (unsigned)d->adc_pc,
+		d->adsc_stuck, (unsigned long long)d->adc_conv,
+		(unsigned)d->admux_last, (unsigned)d->adc_pc,
 		(unsigned long long)d->sd_cs_w, d->sd_cs_active ? "yes" : "no", (unsigned)d->sd_pc,
 		(unsigned long long)d->usart_tx);
 }

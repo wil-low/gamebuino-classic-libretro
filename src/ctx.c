@@ -138,8 +138,24 @@ void gbuc_io_write(struct gbuc_ctx *ctx, uint8_t addr, uint8_t value)
 
 /* Data space (plan.md §2, handoff §6 alias rule): <0x20 is the register file,
  * 0x20..0xFF is I/O + extended I/O and goes through gbuc_io_read/write so every
- * IN/OUT, LDS/STS and LDD/STD touch reaches the attached models, >=0x100 is SRAM
- * with plan.md §6.2's 2 KB wrap (0x100 + ((addr - 0x100) & 0x7FF)). */
+ * IN/OUT, LDS/STS and LDD/STD touch reaches the attached models, 0x100..0x8FF is
+ * the 2 KB SRAM, and ABOVE RAMEND there is no memory: the address decode
+ * selects nothing, so a read returns 0x00 and a write lands nowhere
+ * (GBUC_SRAM_WRAP=1 keeps the old 2 KB mirror, 0x100 + ((addr - 0x100) & 0x7FF),
+ * for measuring what the wrap is worth).
+ *
+ * Why this matters (blocks.hex "press A -> console restarts", measured
+ * progress.txt 2026-11-22): avr-libc's _epilogue_nalloc (blocks.hex word 0x22D4)
+ * restores 18 registers from Y+1..Y+18, and the app carries a wild Y out of
+ * _tramp_nalloc's `movw r28, r26` (measured Y = 0x9482 with a healthy SP).
+ * With the wrap, those 18 reads alias the middle of the games' .data, the
+ * epilogue then writes SP = Y + 18 = 0x4AC-like values from garbage, and its
+ * `ret` pops 0x0000 -> PC = 0 -> setup() runs again (the device log's RST cycle).
+ * The chip has nothing to read there, so its registers get 0x00. */
+#ifndef GBUC_SRAM_WRAP
+#define GBUC_SRAM_WRAP 0
+#endif
+
 uint8_t gbuc_mem_read(struct gbuc_ctx *ctx, uint16_t addr)
 {
 	if (addr < 0x20u) {
@@ -148,7 +164,14 @@ uint8_t gbuc_mem_read(struct gbuc_ctx *ctx, uint16_t addr)
 	if (addr < GBUC_SRAM_BASE) {
 		return gbuc_io_read(ctx, (uint8_t)addr);
 	}
+#if GBUC_SRAM_WRAP
 	return ctx->sram[(addr - GBUC_SRAM_BASE) & (GBUC_SRAM_SIZE - 1u)];
+#else
+	if (addr > GBUC_SRAM_TOP) {
+		return 0x00u;   /* above RAMEND: no device is selected */
+	}
+	return ctx->sram[addr - GBUC_SRAM_BASE];
+#endif
 }
 
 void gbuc_mem_write(struct gbuc_ctx *ctx, uint16_t addr, uint8_t value)
@@ -161,7 +184,15 @@ void gbuc_mem_write(struct gbuc_ctx *ctx, uint16_t addr, uint8_t value)
 		gbuc_io_write(ctx, (uint8_t)addr, value);
 		return;
 	}
+#if GBUC_SRAM_WRAP
 	ctx->sram[(addr - GBUC_SRAM_BASE) & (GBUC_SRAM_SIZE - 1u)] = value;
+	return;
+#else
+	if (addr > GBUC_SRAM_TOP) {
+		return;   /* above RAMEND: no device is selected, the write is lost */
+	}
+	ctx->sram[addr - GBUC_SRAM_BASE] = value;
+#endif
 }
 
 /* Full init of one machine: zero everything, clear the bus slots, reset. Calling

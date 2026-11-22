@@ -23,6 +23,9 @@
  *   pressbits = joypad bit id (B=0 A=8 UP=4 DOWN=5 LEFT=6 RIGHT=7 X=9, §6.9);
  *   "30=8" presses A from frame 30, "42=0" releases it. With no masks, the
  *   default script presses A at frame 30 (the reported case).
+ * Flags: --watchpc=<word list> --watchframe=<n> --deep=<addr> --stream=from,to
+ *   --ywatch --dumpwild (print the execution tail when a watched PC runs with
+ *   Y outside SRAM).
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -76,6 +79,14 @@ static unsigned stream_from = 0xFFFFFFFFu, stream_to = 0xFFFFFFFFu;
 #define PC_WATCH_MAX 32u
 static uint16_t pc_watch[PC_WATCH_MAX];
 static unsigned n_pc_watch, pc_watch_prints;
+
+/* --dumpwild: when a watched PC executes with its frame pointer (Y) outside
+ * SRAM, print the execution tail. The epilogue's ldd Y+k sequence is where a
+ * wild Y becomes a wild SP, so the 70 instructions before that entry are the
+ * ones that produced the pointer. */
+static int dump_wild;
+static unsigned wild_dumps;
+#define WILD_DUMP_MAX 4u
 
 static int pc_watched(uint16_t word)
 {
@@ -225,7 +236,7 @@ int main(int argc, char **argv)
 	uint16_t event_pc = 0u;
 	unsigned n_jmp = 0u, n_call = 0u, n_ret = 0u, n_reti = 0u, n_ijmp = 0u, n_icall = 0u;
 	unsigned sp_out_events = 0u, sp_out_frame = 0u;
-	unsigned y_bad_events = 0u;
+	unsigned y_bad_events = 0u, y_bad_total = 0u;
 	int y_watch = 0;
 
 	if (argc < 2) { fprintf(stderr, "usage: probe_restart game.hex [frames] [frame=bits...]\n"); return 2; }
@@ -255,6 +266,7 @@ int main(int argc, char **argv)
 			continue;
 		}
 		if (!strncmp(argv[i], "--ywatch", 8)) { y_watch = 1; continue; }
+		if (!strncmp(argv[i], "--dumpwild", 10)) { dump_wild = 1; continue; }
 		if (!strncmp(argv[i], "--stream=", 9)) {
 			if (sscanf(argv[i] + 9, "%u,%u", &stream_from, &stream_to) != 2) {
 				fprintf(stderr, "bad --stream (want from,to)\n");
@@ -312,6 +324,14 @@ int main(int argc, char **argv)
 			int irq;
 
 			ring_push(&b.ctx, 0);
+			if (dump_wild && n_pc_watch && pc_watched(before) && GBUC_Y(&b.ctx) > 0x8FFu
+			    && wild_dumps < WILD_DUMP_MAX) {
+				wild_dumps++;
+				printf("\n** frame %u: PC=0x%04X executes with Y=0x%04X (> RAMEND)\n",
+				       f, before, GBUC_Y(&b.ctx));
+				dump_tail(ring_n > TAIL ? ring_n - TAIL : 0u, ring_n);
+				dump_stack(&b.ctx, "state at this wild-Y entry");
+			}
 			if (n_pc_watch && pc_watched(before) && pc_watch_prints < 300u) {
 				char stack[40];
 
@@ -388,15 +408,20 @@ int main(int argc, char **argv)
 
 			/* The frame pointer (GCC AVR uses Y) must live in SRAM. A Y above
 			 * RAMEND means the frame pointer itself is garbage, and every
-			 * ldd/std/push-pair around it then reads/writes the wrong bytes. */
-			if (y_watch && GBUC_Y(&b.ctx) > 0x8FFu && y_bad_events < 12u) {
-				y_bad_events++;
-				printf("!! frame %u: Y (frame pointer) = 0x%04X (was 0x%04X) after PC=0x%04X "
-				       "%04X %s: SP=0x%04X X=%04X Z=%04X\n", f, GBUC_Y(&b.ctx), y_before,
-				       before, op, gbuc_cpu_table_mnemonic(op), (unsigned)b.ctx.sp,
-				       GBUC_X(&b.ctx), GBUC_Z(&b.ctx));
-				if (y_bad_events == 12u)
-					printf("   (Y-out-of-SRAM log capped at 12 entries)\n");
+			 * ldd/std/push-pair around it then reads/writes the wrong bytes.
+			 * One line per frame (the first transition into the wild), capped, so a
+			 * long run shows when the wild Y starts instead of the 12 first ones. */
+			if (y_watch && GBUC_Y(&b.ctx) > 0x8FFu && y_before <= 0x8FFu) {
+				y_bad_total++;
+				if (y_bad_events < 40u) {
+					y_bad_events++;
+					printf("!! frame %u: Y (frame pointer) = 0x%04X (was 0x%04X) after PC=0x%04X "
+					       "%04X %s: SP=0x%04X X=%04X Z=%04X\n", f, GBUC_Y(&b.ctx), y_before,
+					       before, op, gbuc_cpu_table_mnemonic(op), (unsigned)b.ctx.sp,
+					       GBUC_X(&b.ctx), GBUC_Z(&b.ctx));
+					if (y_bad_events == 40u)
+						printf("   (Y-out-of-SRAM log capped at 40 entries)\n");
+				}
 			}
 			if ((b.ctx.sp & 0xFFFu) < sp_min) sp_min = (unsigned)b.ctx.sp;
 			/* Where does the stack go deep? Log the instruction that takes SP
@@ -448,6 +473,7 @@ int main(int argc, char **argv)
 		printf("   SP left SRAM %u time(s), first in frame %u\n", sp_out_events, sp_out_frame);
 	printf("computed transfers: JMP=%u CALL=%u RET=%u RETI=%u IJMP=%u ICALL=%u\n",
 	       n_jmp, n_call, n_ret, n_reti, n_ijmp, n_icall);
+	printf("Y-out-of-SRAM transitions: %u\n", y_bad_total);
 	{
 		char sum[320];
 		gbuc_diag_summary(&b.diag, sum, sizeof(sum));

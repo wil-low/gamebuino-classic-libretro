@@ -36,8 +36,12 @@ struct gbuc_diag {
 	int      eewe_stuck;      /* last EECR write set EEWE; never cleared */
 	uint32_t eeprom_pc;       /* PC (word address) of the first EEPROM touch */
 
-	/* ADC (§6.8): writes to ADCSRA/ADMUX and the ADSC polls. */
-	uint64_t adc_w, adc_r, adsc_set;
+	/* ADC (§6.8): writes to ADCSRA/ADMUX, the ADSC polls and the conversions the
+	 * adc.c model completed. adsc_stuck stayed 1 in the pre-§6.8 build (the
+	 * busy-wait signature); with the model attached ADSC self-clears, so a big
+	 * adsc_set with adc_conv == 0 is the signature of an app that starts
+	 * conversions with ADEN off. */
+	uint64_t adc_w, adc_r, adsc_set, adc_conv;
 	uint8_t  adcsra_last, admux_last;
 	int      adsc_stuck;
 	uint32_t adc_pc;
@@ -71,6 +75,11 @@ void gbuc_diag_attach(struct gbuc_diag *d, struct gbuc_ctx *ctx);
 /* Feed the PB2/SD CS watch from board.c's PORTB/DDRB hook. */
 void gbuc_diag_port_write(struct gbuc_diag *d, struct gbuc_ctx *ctx,
 	unsigned addr, uint8_t newv);
+
+/* Feed the ADC watch from the adc.c model (it owns ADCSRA, so diag has no hook
+ * there): one call per guest ADCSRA write, one per completed conversion. */
+void gbuc_diag_adc_write(struct gbuc_diag *d, uint8_t adcsra);
+void gbuc_diag_adc_conv(struct gbuc_diag *d);
 
 /* One-line summary for the log: "eeprom w=.. r=.. EEWE=1 pc=0x.. | adc ... |
  * sd ... | usart ...". Returns buf for chaining. */

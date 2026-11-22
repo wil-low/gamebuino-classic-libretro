@@ -27,6 +27,9 @@
  *          blocks.hex + a2k.hex. Informational: the §10.2 gate is the tg5040
  *          number, which is a device hand-off (progress.txt), so no threshold
  *          is asserted here and no gate is weakened by printing it.
+ * stage 10 the ADC model (§6.8, src/adc.c): a conversion start with ADEN on
+ *          self-clears ADSC and sets ADIF, channel 6 answers 0x308 and channel 7
+ *          answers 0, split per ADLAR; ADEN off starts nothing.
  *
  * Exit code: 0 = all good, 1 = any failure.
  */
@@ -35,6 +38,7 @@
 #include <string.h>
 #include <time.h>
 
+#include "../src/adc.h"
 #include "../src/board.h"
 #include "../src/bus.h"
 #include "../src/ctx.h"
@@ -556,10 +560,11 @@ static void test_diag(void)
 	CHECK(board.diag.eeprom_pc != 0u, "first EEPROM touch PC recorded");
 	CHECK(board.ctx.io[GBUC_IO_EECR] == 0xFFu, "guest write reaches io[]");
 
-	/* ADC: ADSC set by the program and never cleared (no §6.8 model). */
+	/* ADC: the §6.8 model answers conversions, so the ADSC busy-wait is gone. */
 	CHECK(board.diag.adc_w >= 1u, "adc writes counted");
 	CHECK(board.diag.adsc_set >= 1u, "ADSC write seen");
-	CHECK(board.diag.adsc_stuck == 1, "ADSC never cleared (no §6.8 model)");
+	CHECK(board.diag.adc_conv >= 1u, "§6.8 model completed the conversion");
+	CHECK((board.ctx.io[GBUC_IO_ADCSRA] & (1u << 6)) == 0u, "ADSC self-cleared");
 
 	/* SD CS: DDRB=0xFF makes PB2 an output, PORTB=0 drives it low -> active. */
 	CHECK(board.diag.sd_cs_active >= 1u, "SD CS (PB2) driven active seen");
@@ -715,6 +720,54 @@ static void test_lcd_pins(void)
 		"PD6 released with pull-up reads 1 (§6.3)");
 }
 
+/* ------------------------------ stage 10: the ADC model (§6.8, src/adc.c)
+ *
+ * The contract adc.h states, checked on the bus directly (no CPU):
+ * a conversion started with ADEN on completes on the spot (ADSC self-clears,
+ * ADIF set, the dispatcher woken), the selected channel answers the fixed code
+ * (channel 6 = 0x308 battery, channel 7 = 0 ambient, others 0) split per ADLAR,
+ * and with ADEN off the hardware starts nothing, so ADSC stays set. */
+static void test_adc(void)
+{
+	static struct gbuc_ctx ctx;
+	struct gbuc_diag d;
+	const unsigned adsc = 6u, adif = 4u;   /* avr/iom328p.h ADCSRA bits */
+	const unsigned adlar = 5u;             /* ADMUX.ADLAR */
+
+	memset(&d, 0, sizeof(d));
+	gbuc_ctx_init(&ctx);
+	gbuc_adc_attach(&ctx, &d);
+
+	/* REFS1|REFS0|MUX=6 (the battery pin), right adjusted. */
+	gbuc_io_write(&ctx, GBUC_IO_ADMUX, (uint8_t)(0xC0u | 6u));
+	gbuc_io_write(&ctx, GBUC_IO_ADCSRA, (uint8_t)(0x80u | (1u << adsc) | 0x07u));
+	CHECK((ctx.io[GBUC_IO_ADCSRA] & (1u << adsc)) == 0u, "ADSC self-clears");
+	CHECK((ctx.io[GBUC_IO_ADCSRA] & (1u << adif)) != 0u, "ADIF set by the conversion");
+	CHECK(ctx.interrupt_pending == 1u, "dispatcher woken (ADIE gates the vector)");
+	CHECK(gbuc_io_read(&ctx, GBUC_IO_ADCH) == 0x03u, "battery 0x308: ADCH right adjusted");
+	CHECK(gbuc_io_read(&ctx, GBUC_IO_ADCL) == 0x08u, "battery 0x308: ADCL right adjusted");
+	CHECK(d.adc_conv == 1u, "conversion counted for the §6.8 watch");
+
+	/* Left adjusted: ADCH = 0x308 >> 2, ADCL = the two low bits at the top. */
+	gbuc_io_write(&ctx, GBUC_IO_ADMUX, (uint8_t)(0xC0u | (1u << adlar) | 6u));
+	CHECK(gbuc_io_read(&ctx, GBUC_IO_ADCH) == 0xC2u, "battery 0x308: ADCH left adjusted");
+	CHECK(gbuc_io_read(&ctx, GBUC_IO_ADCL) == 0x00u, "battery 0x308: ADCL left adjusted");
+
+	/* Channel 7 = the ambient light sensor = 0, channel 0 = 0 (no device). */
+	gbuc_io_write(&ctx, GBUC_IO_ADMUX, (uint8_t)(0xC0u | 7u));
+	CHECK(gbuc_io_read(&ctx, GBUC_IO_ADCH) == 0u, "ambient channel 7 reads 0");
+	gbuc_io_write(&ctx, GBUC_IO_ADMUX, (uint8_t)(0xC0u | 0u));
+	CHECK(gbuc_io_read(&ctx, GBUC_IO_ADCL) == 0u, "unmodelled channel reads 0");
+
+	/* ADEN off: the ADC is powered down, so a conversion start stays unset. */
+	gbuc_io_write(&ctx, GBUC_IO_ADCSRA, (uint8_t)((1u << adsc) | 0x07u));
+	CHECK((ctx.io[GBUC_IO_ADCSRA] & (1u << adsc)) != 0u, "ADEN off starts no conversion");
+	CHECK(d.adc_conv == 1u, "the powered-down start completed nothing");
+
+	printf("  ok: adc conv=%llu, ADSC self-clears, channel 6 = 0x308\n",
+	       (unsigned long long)d.adc_conv);
+}
+
 int main(int argc, char **argv)
 {
 	const char *games_dir = (argc > 1) ? argv[1] : "tests/games";
@@ -747,6 +800,9 @@ int main(int argc, char **argv)
 
 	printf("== stage 9: panel control lines from PORTC only (plan.md §2/§6.4)\n");
 	test_lcd_pins();
+
+	printf("== stage 10: ADC model (plan.md §6.8, src/adc.c)\n");
+	test_adc();
 
 	printf("board_test: %d checks, %d failures\n", g_checks, g_fails);
 	return g_fails ? 1 : 0;

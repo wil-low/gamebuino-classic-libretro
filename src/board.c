@@ -12,6 +12,7 @@
  */
 #include "board.h"
 
+#include "adc.h"
 #include "bus.h"
 #include "cpu.h"
 #include "log.h"
@@ -156,6 +157,7 @@ static void models_attach(struct gbuc_board *b)
 	}
 	gbuc_lcd_init(&b->lcd);
 	gbuc_lcd_attach(&b->lcd, &b->ctx);
+	gbuc_adc_attach(&b->ctx, &b->diag);     /* §6.8: ADCSRA + ADCL/ADCH */
 	gbuc_diag_attach(&b->diag, &b->ctx);   /* unowned addresses only (diag.h) */
 	for (p = 0; p < 3; p++) {
 		pin_publish(b, p);

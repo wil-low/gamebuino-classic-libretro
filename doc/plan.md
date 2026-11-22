@@ -327,6 +327,15 @@ permitted (§4); the C is ours, the behaviour and opcode semantics are Simbuino'
     `port_hook[3]` for `PINx`/`PORTx`/`DDRx` writes (so §6.3 pull-up semantics work).
   - `timer.c`: port of Simbuino's `NextTimerEvent` scheduling (Timer0/Timer1
     cycle-accurate, single next-event link) and the OCR2B write hook used by §6.5.
+- Data space above RAMEND (`ctx.c:gbuc_mem_read/write`, turn #53): the ATmega328P decodes
+  SRAM at `0x0100..0x08FF` and nothing above it, so an access to `0x0900..0xFFFF` reads `0x00`
+  and writes nowhere. Simbuino4Web's sparse JS array returns `undefined` there and this core used
+  to *wrap* (`0x100 + ((addr - 0x100) & 0x7FF)`), which fed the games' own `.data` back to them:
+  avr-libc's `__epilogue_restores__` (blocks.hex word `0x22D4`) restores 18 registers from
+  `Y+1..Y+18`, and a wild `Y` (the app's own, measured `Y = 0x9482` with a healthy `SP = 0x892`)
+  then read the middle of `.data` instead of zeros. `-DGBUC_SRAM_WRAP=1` keeps the old mirror for
+  A/B measurement. Measured: gates unchanged (rc=1, the three §10.4 `PC=0x3FFE` halts),
+  `blocks.hex`'s press-A restart unchanged — this is fidelity, not the crash fix.
 - Dispatch: priority-ordered bit-pattern table (as Simbuino does) built at
   `cpu_init` into a flat `opcode_fn[]` array — no strings, no reflection, no boxing.
 - `board.c` (not the CPU) owns the pin map, LCD/SPI/audio/EEPROM wiring, and the
@@ -415,9 +424,18 @@ permitted (§4); the C is ours, the behaviour and opcode semantics are Simbuino'
   acceptance bar can substitute SD-dependent titles (turn #31).
 
 ### 6.8 ADC / backlight / I2C / USART stubs
-- ADC: answer channel 6 with a fixed battery code (`0x308`, Simbuino's value) and
-  channel 7 with `0`; conversions complete immediately (`ADSC` self-clears). Out of
-  v1 scope, so battery-reading games must not hang.
+- ADC (**implemented 2026-11-22, `src/adc.c` + `tests/board_test.c` stage 10**): answer channel 6
+  with the fixed battery code (`0x308` = Simbuino `ADC.js` `BatteryLevel` = 5001 mV at
+  `Battery.cpp:35`, i.e. the user's "battery probe = max, no sampling"), channel 7 with `0`
+  (ambient), any other channel `0`; a conversion start (`ADCSRA.ADSC` written with `ADEN` on)
+  completes immediately — `ADSC` self-clears, `ADIF` is set, the dispatcher is woken (it raises the
+  conversion vector only when `ADIE` is set, so polling games stay quiet), `ADEN` off starts
+  nothing. No sampling = no added cycles, which is the tg5040 rule. Corpus measurement
+  (`tests/probe_restart tests/games/blocks.hex 120 8=256 20=0`, `diag: adc w=8 r=8 conv=0`):
+  none of the five titles ever sets `ADSC` — the eight `ADCSRA` writes are Arduino's
+  `ADEN`/`ADPS` startup writes — so the model changes no corpus frame today; it removes the
+  `ADSC` busy-wait hang risk §6.8 was written for. `diag.c` reported `ADSC=1` for every title
+  because its bit number was 0 (`ADPS0`); `ADSC` is bit 6 (`avr/iom328p.h`), fixed with the model.
 - Backlight (PD5/OC0B): accept and ignore PWM writes (no brightness API needed,
   NextUI owns brightness).
 - I2C (PC4/PC5) and USART (PD0/PD1): pin writes accepted, no device attached;
@@ -770,6 +788,31 @@ Local material
   vendored** — 75 of the 95 app `.hex` there have no source, so deletion is provenance roulette;
   the single source of truth is the build recipe (the `libraries/Gamebuino` tree above) plus
   cite-by-path discipline. `doc/source_comparison.md` §8.
+- Measured 2026-11-22 (blocks.hex "press A → console restarts", `doc/handoff-blocks-a-press.md`):
+  the fatal instruction is `out SPH, r29` at word `0x22EA` (byte `0x45D4`, inside libgcc's
+  `__epilogue_restores__`) with `r29 = 0x94` → `SP = 0x0494`; the next instruction, `ret` at word
+  `0x22EE`, pops `0x0000` → `PC = 0` → `setup()`/`Display::begin()` runs again = the device log's
+  RST + `Set VOP = 60` + title. Repro:
+  `tests/probe_restart tests/games/blocks.hex 120 8=256 20=0 --watchpc=0x22B8,0x22D4,0x22E6,0x22EA --dumpwild`.
+  Both handoff leads died to one measurement each: (A) there is no phantom USART RX — `grep -n
+  "RXC\|GBUC_IRQ_UDR\|USART" src/*.c` shows no source raises RXC, blocks.hex has **no** USART RX
+  handler (the landing word `0x24` is `jmp 0x536`, the default bad-ISR), and the 16/frame landing at
+  word `0x20` is the **Timer0 overflow** row (`cpu.c` `GBUC_IRQ_OVF0`) whose app handler at byte
+  `0x242C` is Arduino's `millis` ISR (32-bit counter at SRAM `0x0287..0x028B`, `cpi 0x7D` tick
+  correction, ends in `reti` at `0x24B2`) — it never reaches the trampoline; (B) `r15`/`r31` at the
+  exit stub is irrelevant — the epilogue frees the frame with `add r28, r30` + `adc r29, r1`, so
+  only `r30` is used. What the chain really depends on: `__prologue_saves__` (blocks.hex word
+  `0x22B8` = byte `0x4570`, pushes `r2..r17, r28, r29`, `Y = SP − X` with `X` = frame size, then
+  allocates by writing `SPL/SPH`) is paired with `__epilogue_restores__` (word `0x22D4` = byte
+  `0x45A8`, restores `r2..r17` from `Y+18..Y+3` and `r26/r27` from `Y+2/Y+1`, `movw r28, r26`), and
+  the app calls it with `X = framesize` (`ldi r26,0x0B` at byte `0x48B4`, `X = 0x0E`-style exit
+  stubs), so the restore area sits one byte above the pushed bytes: `r26/r27` = `(saved r17, saved
+  r28)` and the caller's `Y` comes back as `(saved r17, saved r28)` — measured `Y = 0x9482` with a
+  healthy `SP = 0x892`. A wild `Y` is routine app behaviour in this title (2432 `Y > RAMEND`
+  transitions in 120 frames, starting in frame 0 — `--ywatch`); it becomes fatal only when an exit
+  stub turns it into `SP = Y + 18`. Also measured: an 11-bit `SP` mask (`GBUC_SP_MASK 0x7FF`,
+  `GBUC_SPH_MASK 0x07`) does not fix it and makes it worse (`SP` range `0x075..0x496`, into the
+  register file), so the 12-bit default stays.
 - `/home/willow/Arduino/Simbuino4Web-patched/` — JS engine + 6 test `.hex` games.
 - `/home/willow/Downloads/simavr/simavr-master` + gbsim clone
   `/tmp/pi-github-repos/.../240f0644...` (gbsim README, `main.c:40-46` keydefs,
