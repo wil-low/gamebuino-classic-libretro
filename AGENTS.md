@@ -1,4 +1,25 @@
-Only commit files related to the recent task, never use `git add -A`
+# Routing — read in this order
+
+- **`doc/plan.md`** — the single source of truth: scope, corpus, hardware facts, toolchain, numbered
+  decisions, and the dated record (§13). Cite it as `plan.md §N`; decisions made in chat count only
+  once they are written there.
+- **`progress.txt`** — the working journal (gitignored, never committed): date-ordered entries with
+  the commands and measured numbers behind the current state; newest at the end.
+- **`doc/handoff-blocks-a-press.md`** — handoff for the open blocks.hex "press A → console restarts"
+  investigation: the crash chain, measurements, the ruled-out list with the command that killed each
+  hypothesis, and the leads.
+- **`doc/device-logs/*.txt`** — real-device evidence; only the first key press in a log matters.
+- Gates: `make -j8` then `tests/run-tests.sh`. Corpus: `tests/games/*.hex` (read-only).
+- Code map: `src/*.c` engine · `src/libretro.c` thin glue · `tests/*.c` dev probes (never linked into
+  the library) · `tools/packdev` host tar · `tools/tg5040` device pack · `build/` objects and `out/`
+  packs (both never committed).
+- Reference engines are **read-only, never copy code** (plan.md §4): Simbuino4Web JS at
+  `/home/willow/Arduino/Simbuino4Web-patched/Index_files/`, driven by `tests/golden/golden_trace.js`;
+  Simbuino C# + datasheet PDFs at `~/prj/simbuino`.
+- What the corpus means: the Gamebuino library at `~/Arduino/libraries/Gamebuino` (`settings.c` pin
+  map, `battery.cpp`, `Gamebuino.cpp`) — the corpus .hex files are compiled from it.
+- Device toolchain: `no_std/no_std.h` and `examples/hello_world` (pack format) on the device; the
+  cross compiler/binutils live under `~/deploy` and `~/tools` on the build host.
 
 ## Working rules earned by measurement on this project
 
