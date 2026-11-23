@@ -26,7 +26,9 @@
  *   default script presses A at frame 30 (the reported case).
  * Flags: --watchpc=<word list> --watchframe=<n> --deep=<addr> --stream=from,to
  *   --ywatch --dumpwild (print the execution tail when a watched PC runs with
- *   Y outside SRAM).
+ *   Y outside SRAM) --savedir=<dir> (plan.md §6.6 EEPROM file: open
+ *   <dir>/<rom basename>.eeprom at start, tick the ~10 s flush per frame, save at
+ *   the end — the A/B of the GBUC_EE_FILE knob and of "the save comes back").
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -37,6 +39,7 @@
 #include "../src/cpu.h"
 #include "../src/ctx.h"
 #include "../src/diag.h"
+#include "../src/eeprom.h"
 #include "../src/ihex.h"
 #include "../src/input.h"
 #include "../src/lcd.h"
@@ -239,6 +242,7 @@ int main(int argc, char **argv)
 	unsigned sp_out_events = 0u, sp_out_frame = 0u;
 	unsigned y_bad_events = 0u, y_bad_total = 0u;
 	int y_watch = 0;
+	const char *save_dir = NULL;   /* --savedir=: the plan.md §6.6 EEPROM file A/B */
 
 	if (argc < 2) { fprintf(stderr, "usage: probe_restart game.hex [frames] [frame=bits...]\n"); return 2; }
 	text = read_file(argv[1], &len);
@@ -267,6 +271,7 @@ int main(int argc, char **argv)
 			continue;
 		}
 		if (!strncmp(argv[i], "--ywatch", 8)) { y_watch = 1; continue; }
+	if (!strncmp(argv[i], "--savedir=", 10)) { save_dir = argv[i] + 10; continue; }
 		if (!strncmp(argv[i], "--dumpwild", 10)) { dump_wild = 1; continue; }
 		if (!strncmp(argv[i], "--stream=", 9)) {
 			if (sscanf(argv[i] + 9, "%u,%u", &stream_from, &stream_to) != 2) {
@@ -300,6 +305,7 @@ int main(int argc, char **argv)
 
 	gbuc_board_init(&b);
 	gbuc_board_load_flash(&b, image, GBUC_FLASH_SIZE);
+	(void)gbuc_eeprom_file_open(gbuc_board_eeprom(&b), &b.ctx, save_dir, argv[1]);
 	gbuc_bus_attach_write(&b.ctx, GBUC_SPL, sp_write, NULL);
 	gbuc_bus_attach_write(&b.ctx, GBUC_SPH, sp_write, NULL);
 	gbuc_cpu_census_reset();   /* plan2-port §3 P0.5: the census covers the run below only */
@@ -452,6 +458,7 @@ int main(int argc, char **argv)
 			}
 		}
 		b.frames_ran++;
+		(void)gbuc_eeprom_maybe_flush(gbuc_board_eeprom(&b), &b.ctx);   /* the ~10 s tick */
 
 		if (f < 40u || (f % 30u) == 0u) {
 			printf("   frame %3u: IRQ=%3u", f, irq_frame);
@@ -476,6 +483,26 @@ int main(int argc, char **argv)
 	printf("computed transfers: JMP=%u CALL=%u RET=%u RETI=%u IJMP=%u ICALL=%u\n",
 	       n_jmp, n_call, n_ret, n_reti, n_ijmp, n_icall);
 	printf("Y-out-of-SRAM transitions: %u\n", y_bad_total);
+	/* plan2-port §4 P2 unit 2: the EEPROM file of this run. The save at the end is the
+	 * retro_unload_game flush; re-running the same command with the same --savedir is
+	 * the "the saved array comes back" leg (and with GBUC_EE_FILE=0 it must not).
+	 *   tests/probe_restart tests/games/moumou.ino.hex 600 8=256 20=0 --savedir=/tmp/gbuc-ee
+	 */
+	(void)gbuc_eeprom_file_save(gbuc_board_eeprom(&b));
+	{
+		const struct gbuc_eeprom *e = gbuc_board_eeprom(&b);
+
+		printf("eeprom file: GBUC_EE_FILE=%d path=%s load ok=%llu missing=%llu reject=%llu "
+		       "save ok=%llu fail=%llu tick=%llu skip=%llu bytes=%llu fnv=0x%08X "
+		       "dirty=%llu (writes this run=%llu)\n",
+		       GBUC_EE_FILE, e->path[0] ? e->path : "<none>",
+		       (unsigned long long)e->load_ok, (unsigned long long)e->load_missing,
+		       (unsigned long long)e->load_reject, (unsigned long long)e->save_ok,
+		       (unsigned long long)e->save_fail, (unsigned long long)e->flush_tick,
+		       (unsigned long long)e->skip_clean, (unsigned long long)e->bytes_written,
+		       (unsigned)e->fingerprint, (unsigned long long)e->dirty,
+		       (unsigned long long)e->write_ok);
+	}
 	{
 		char sum[GBUC_DIAG_SUMMARY_LEN];
 		char bus[96];

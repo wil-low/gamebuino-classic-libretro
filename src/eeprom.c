@@ -15,6 +15,13 @@
  */
 #include "eeprom.h"
 
+#include <stddef.h>
+#include <stdio.h>
+#include <string.h>
+
+#include <errno.h>
+#include <sys/stat.h>
+
 #include "bus.h"
 #include "ctx.h"
 #include "diag.h"
@@ -54,6 +61,8 @@ void gbuc_eeprom_flush(struct gbuc_eeprom *e, struct gbuc_ctx *ctx)
 		}
 		e->writing = 0u;
 		e->write_ok++;
+		e->dirty++;
+		e->ever_dirty++;   /* plan.md §6.6: the file is created on the first write */
 		/* "EEPE is cleared by hardware when the write is completed" (the EEPE row) -
 		 * and this is the last place the bit is standing, so the clearing has to
 		 * happen here: the guest's poll is `sbic EECR,EEPE`, which src/cpu.c
@@ -118,6 +127,8 @@ static void eeprom_eecr_write(void *user, struct gbuc_ctx *ctx, unsigned addr,
 		if (a < GBUC_EEPROM_SIZE) {
 			ctx->eeprom[a] = ctx->io[GBUC_IO_EEDR];
 			e->write_ok++;
+			e->dirty++;
+			e->ever_dirty++;
 			if (e->diag != NULL) {
 				gbuc_diag_eeprom_commit(e->diag);
 			}
@@ -179,6 +190,8 @@ static void eeprom_eecr_write(void *user, struct gbuc_ctx *ctx, unsigned addr,
 					ctx->eeprom[e->latch_addr] = e->latch_data;
 				}
 				e->write_ok++;
+				e->dirty++;
+				e->ever_dirty++;
 				if (e->diag != NULL) {
 					gbuc_diag_eeprom_commit(e->diag);
 				}
@@ -305,6 +318,7 @@ void gbuc_eeprom_attach(struct gbuc_eeprom *e, struct gbuc_ctx *ctx,
 	}
 
 	e->diag = diag;
+	e->ctx = ctx;
 	e->writing = 0u;
 	e->armed = 0u;
 	e->commit_cycle = 0u;
@@ -321,6 +335,11 @@ void gbuc_eeprom_attach(struct gbuc_eeprom *e, struct gbuc_ctx *ctx,
 	e->held = 0u;
 	e->eecr_r = 0u;
 	e->eecr_w = 0u;
+	/* The plan.md §6.6 persistence block is deliberately NOT reset here: attach runs
+	 * on EVERY reset (src/board.c's models_attach), and a reset must not forget the
+	 * file it is supposed to restore the array from — that is what "the high score
+	 * survives reboot" (plan.md §9 M2) means. gbuc_eeprom_file_open() owns these
+	 * fields. */
 
 	/* EECR resets to 0x00 (Register Summary "Initial Value" row); the golden
 	 * side's reset byte is its ClearRAM value, which is also 0x00. A plain
@@ -332,4 +351,245 @@ void gbuc_eeprom_attach(struct gbuc_eeprom *e, struct gbuc_ctx *ctx,
 #if GBUC_EE_GOLDEN
 	gbuc_bus_attach_read (ctx, GBUC_IO_EEDR, eeprom_eedr_read, e);
 #endif
+}
+
+/* ================================================ plan.md §6.6 persistence
+ *
+ * NOT a Simbuino port: EEPROM.cs has no file at all — its array lives exactly as
+ * long as the process. The authority for everything below is plan.md §6.6 alone
+ * (turn #29): path `$SAVES_PATH/GBUC/<rom basename>.eeprom`, "Create on first
+ * write", "0xFF-initialised if absent", flush "on retro_unload_context, on
+ * retro_serialize, and every ~10 s of gameplay", "write via temp file + rename".
+ * libc only (plan.md §8): fopen/fwrite/fclose/rename/remove/mkdir/strerror.
+ */
+
+static uint32_t ee_fnv1a(const uint8_t *p, size_t n)
+{
+	uint32_t h = 2166136261u;   /* FNV-1a 32-bit offset basis + prime */
+	size_t i;
+
+	for (i = 0u; i < n; i++) {
+		h = (h ^ (uint32_t)p[i]) * 16777619u;
+	}
+	return h;
+}
+
+/* The one directory level above the file. plan.md §7 has launch.sh creating
+ * $SAVES_PATH/GBUC; if that did not happen (host run, pak edited by hand), the
+ * first save creates it and the retry is what makes the save land. */
+static int ee_mkdir_for(const char *path)
+{
+	char dir[GBUC_EE_PATH_MAX];
+	const char *slash = strrchr(path, '/');   /* the LAST separator: the file's directory */
+	size_t n;
+
+	if (slash == NULL || slash == path) {
+		return -1;   /* no directory part (or the root, which exists) */
+	}
+	n = (size_t)(slash - path);
+	if (n + 1u >= sizeof(dir)) {
+		return -1;
+	}
+	memcpy(dir, path, n);
+	dir[n] = '\0';
+	if (mkdir(dir, 0775) == 0) {
+		return 0;
+	}
+	return -1;   /* EEXIST included: the directory is there and fopen still failed */
+}
+
+size_t gbuc_eeprom_path(char *out, size_t n, const char *dir, const char *rom_path)
+{
+	const char *p = rom_path;
+	const char *base = rom_path;
+	char name[96];
+	size_t kept = 0u;
+
+	if (out == NULL || n == 0u) {
+		return 0u;
+	}
+	out[0] = '\0';
+	if (dir == NULL || dir[0] == '\0') {
+		return 0u;   /* no save directory: the array is not persisted */
+	}
+	if (p == NULL || p[0] == '\0') {
+		base = "game";
+	} else {
+		for (p = rom_path; *p != '\0'; p++) {
+			if (*p == '/' || *p == '\\') {
+				base = p + 1;   /* basename = everything after the LAST separator */
+			}
+		}
+	}
+	p = base;
+	while (*p != '\0' && kept + 1u < sizeof(name)) {
+		const char c = (*p >= 'a' && *p <= 'z') ? *p
+			: ((*p >= 'A' && *p <= 'Z') || (*p >= '0' && *p <= '9')
+			   || *p == '_' || *p == '-' || *p == '.') ? *p : '_';
+
+		if (c == '.' && kept == 0u) {
+			p++;   /* no leading dots: ".hidden" and "../x.hex" cannot escape the dir */
+			continue;
+		}
+		name[kept++] = c;
+		p++;
+	}
+	name[kept] = '\0';
+	while (kept > 0u && name[kept - 1u] == '.') {
+		name[--kept] = '\0';   /* a trailing dot is not part of a name */
+	}
+	if (kept > 0u) {
+		char *dot = strrchr(name, '.');
+
+		if (dot != NULL && dot != name) {
+			*dot = '\0';   /* "<rom basename>.eeprom": drop the last extension only */
+		}
+	}
+	if (name[0] == '\0') {
+		snprintf(name, sizeof(name), "game");
+	}
+	snprintf(out, n, "%s/%s.eeprom", dir, name);
+	return strlen(out);
+}
+
+int gbuc_eeprom_file_open(struct gbuc_eeprom *e, struct gbuc_ctx *ctx,
+	const char *dir, const char *rom_path)
+{
+	uint8_t buf[GBUC_EEPROM_SIZE + 1u];   /* +1 so a file longer than 1 KB is DETECTED */
+	size_t got;
+	FILE *f;
+
+	if (e == NULL || ctx == NULL) {
+		return -1;
+	}
+
+	e->ctx = ctx;
+	e->last_flush_cycle = ctx->cycles;
+	e->dirty = 0u;
+	e->ever_dirty = 0u;
+	e->load_ok = 0u;
+	e->load_missing = 0u;
+	e->load_reject = 0u;
+	e->save_ok = 0u;
+	e->save_fail = 0u;
+	e->flush_tick = 0u;
+	e->skip_clean = 0u;
+	e->bytes_written = 0u;
+	e->fingerprint = 0u;
+
+	if (gbuc_eeprom_path(e->path, sizeof(e->path), dir, rom_path) == 0u) {
+		e->path[0] = '\0';
+		LOGW("eeprom: no save directory — the 1 KB array is NOT persisted (plan.md §6.6)");
+		return -1;
+	}
+
+#if !GBUC_EE_FILE
+	LOGI("eeprom: GBUC_EE_FILE=0 — no file is opened, read or written (path would be %s)",
+		e->path);
+	return 0;
+#endif
+
+	f = fopen(e->path, "rb");
+	if (f == NULL) {
+		e->load_missing++;
+		LOGI("eeprom: no file at %s — the array keeps the reset fill (erased 0xFF)",
+			e->path);
+		return 0;
+	}
+	got = fread(buf, 1u, sizeof(buf), f);
+	(void)fclose(f);
+	if (got != GBUC_EEPROM_SIZE) {
+		e->load_reject++;
+		LOGW("eeprom: %s holds %u byte(s), want %u — refused, the array keeps the "
+			"reset fill (plan.md §6.6)", e->path, (unsigned)got,
+			(unsigned)GBUC_EEPROM_SIZE);
+		return 0;
+	}
+	memcpy(ctx->eeprom, buf, GBUC_EEPROM_SIZE);
+	e->load_ok++;
+	e->fingerprint = ee_fnv1a(buf, GBUC_EEPROM_SIZE);
+	LOGI("eeprom: loaded %u B from %s (fnv1a 0x%08X)", (unsigned)GBUC_EEPROM_SIZE,
+		e->path, (unsigned)e->fingerprint);
+	return 1;
+}
+
+int gbuc_eeprom_file_save(struct gbuc_eeprom *e)
+{
+	char tmp[GBUC_EE_PATH_MAX + 8u];
+	FILE *f;
+
+	if (e == NULL || e->ctx == NULL) {
+		return -1;
+	}
+#if !GBUC_EE_FILE
+	return 0;   /* knob 0: no file I/O at all, plan2-port §4 P2 unit 2's A/B side */
+#endif
+	if (e->path[0] == '\0') {
+		return 0;   /* no target: no save directory */
+	}
+	if (e->ever_dirty == 0u || e->dirty == 0u) {
+		e->skip_clean++;
+		return 0;   /* plan.md §6.6: "Create on first write", then only on a change */
+	}
+
+	/* plan.md §6.6: "write via temp file + rename" — a save that dies half way
+	 * leaves the previous file intact, which is the whole point of the temp name. */
+	snprintf(tmp, sizeof(tmp), "%s.tmp", e->path);
+	f = fopen(tmp, "wb");
+	if (f == NULL && ee_mkdir_for(e->path) == 0) {
+		f = fopen(tmp, "wb");
+	}
+	if (f == NULL) {
+		e->save_fail++;
+		LOGW("eeprom: cannot open %s for writing: %s", tmp, strerror(errno));
+		return -1;
+	}
+	if (fwrite(e->ctx->eeprom, 1u, GBUC_EEPROM_SIZE, f) != GBUC_EEPROM_SIZE) {
+		(void)fclose(f);
+		(void)remove(tmp);
+		e->save_fail++;
+		LOGW("eeprom: short write to %s", tmp);
+		return -1;
+	}
+	if (fclose(f) != 0) {
+		(void)remove(tmp);
+		e->save_fail++;
+		LOGW("eeprom: close of %s failed: %s", tmp, strerror(errno));
+		return -1;
+	}
+	if (rename(tmp, e->path) != 0) {
+		(void)remove(tmp);
+		e->save_fail++;
+		LOGW("eeprom: rename(%s -> %s) failed: %s", tmp, e->path, strerror(errno));
+		return -1;
+	}
+
+	e->save_ok++;
+	e->bytes_written += (uint64_t)GBUC_EEPROM_SIZE;
+	e->dirty = 0u;
+	e->fingerprint = ee_fnv1a(e->ctx->eeprom, GBUC_EEPROM_SIZE);
+	e->last_flush_cycle = e->ctx->cycles;
+	LOGI("eeprom: saved %u B to %s (fnv1a 0x%08X, %llu write(s) since the last save)",
+		(unsigned)GBUC_EEPROM_SIZE, e->path, (unsigned)e->fingerprint,
+		(unsigned long long)e->ever_dirty);
+	return 1;
+}
+
+int gbuc_eeprom_maybe_flush(struct gbuc_eeprom *e, struct gbuc_ctx *ctx)
+{
+	if (e == NULL || ctx == NULL) {
+		return -1;
+	}
+	if (ctx->cycles < e->last_flush_cycle) {
+		/* The machine clock went backwards: a reset. The file stays where it is,
+		 * the ~10 s window starts over from this cycle. */
+		e->last_flush_cycle = ctx->cycles;
+		return 0;
+	}
+	if ((ctx->cycles - e->last_flush_cycle) < (uint64_t)GBUC_EE_FLUSH_CYCLES) {
+		return 0;
+	}
+	e->flush_tick++;
+	e->last_flush_cycle = ctx->cycles;   /* the tick is spent whether it wrote or not */
+	return gbuc_eeprom_file_save(e);
 }

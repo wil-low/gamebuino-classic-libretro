@@ -117,15 +117,31 @@
  * completed access, so a guest that sets EERIE gets one vector per EEPROM access
  * instead of a continuous stream.
  *
- * plan.md §6.6 file persistence ($SAVES_PATH/GBUC/<rom>.eeprom, flush on unload /
- * serialize / every ~10 s, temp+rename) is NOT in this module yet: it needs the
- * host glue (retro_get_memory / retro_unload_context) and the §6.11 state body
- * (plan2-port §4 P5), so it lands as P2's second unit. The array stays in
- * struct gbuc_ctx (ctx.h) and gbuc_ctx_reset()'s fill is the only load path today.
+ * plan.md §6.6 file persistence is the SECOND unit (plan2-port §4 P2, 2026-11-25):
+ * gbuc_eeprom_file_open() / gbuc_eeprom_file_save() / gbuc_eeprom_maybe_flush()
+ * below. It is NOT a Simbuino port — EEPROM.cs has no file at all (its EEPROM array
+ * lives only as long as the process), so the authority for this part is plan.md
+ * §6.6 alone: path `$SAVES_PATH/GBUC/<rom basename>.eeprom`, "create on first
+ * write", "0xFF-initialised if absent", flush "on retro_unload_context, on
+ * retro_serialize, and every ~10 s of gameplay", "write via temp file + rename".
+ * The array itself stays in struct gbuc_ctx (ctx.h); the file functions read and
+ * write it in place, so a load after a reset is one call.
+ *
+ *   GBUC_EE_FILE (default 1) — 1: persistence on. 0: no file is opened, read or
+ *     written at all; the path is still derived and logged, so a build with the
+ *     knob off prints the path it deliberately does not touch. This is the axis the
+ *     corpus A/B measures: with 0 a second run of the same ROM starts from the
+ *     erased array, with 1 it starts from the saved array (progress.txt).
+ *   GBUC_EE_FLUSH_CYCLES (default 160 000 000 = 10 s of gameplay at 16 MHz) — the
+ *     ~10 s of plan.md §6.6 counted on the machine clock (ctx->cycles), not on
+ *     wall time: 600 frames x 266 666 cycles = 160 000 000, i.e. one tick per
+ *     600-frame corpus run. A tick only saves when the array is dirty, and the
+ *     unload/serialize flushes are forced by the caller.
  */
 #ifndef GBUC_EEPROM_H
 #define GBUC_EEPROM_H
 
+#include <stddef.h>   /* size_t, for gbuc_eeprom_path() */
 #include <stdint.h>
 
 #include "ctx.h"   /* GBUC_EEPROM_SIZE, GBUC_EE_RESET_ZERO */
@@ -150,6 +166,20 @@ struct gbuc_diag;
 #define GBUC_EE_EERIE 0
 #endif
 
+/* plan.md §6.6 persistence: 1 (default) = the file is opened/created/flushed, 0 =
+ * no file I/O at all (the array lives only in the machine). Both values measured. */
+#ifndef GBUC_EE_FILE
+#define GBUC_EE_FILE 1
+#endif
+
+/* The "~10 s of gameplay" of plan.md §6.6, in CPU cycles: 10 s at 16 MHz. */
+#ifndef GBUC_EE_FLUSH_CYCLES
+#define GBUC_EE_FLUSH_CYCLES 160000000u
+#endif
+
+/* Path buffer: <save dir>/<sanitized rom basename>.eeprom. */
+#define GBUC_EE_PATH_MAX 192
+
 /* Register bit numbers, per the datasheet Register Summary and avr/iom328p.h
  * (both number EECR from the LSB: EERE 0, EEPE 1, EEMPE 2, EERIE 3). */
 #define GBUC_EE_EERE   0u
@@ -170,6 +200,16 @@ struct gbuc_diag;
  * part of the plan.md §6.11 payload with the io[] bytes (plan2-port §4 P5). */
 struct gbuc_eeprom {
 	struct gbuc_diag *diag;
+	struct gbuc_ctx *ctx;         /* set by attach: the file functions write the array in place */
+
+	/* plan.md §6.6 persistence state (plan2-port §4 P2 unit 2). Not machine state:
+	 * the file is the host side of the model, so none of this is in the §6.11
+	 * payload, and a savestate restore re-reads the file (P5's job). */
+	char path[GBUC_EE_PATH_MAX];  /* empty = no file target (no dir, or GBUC_EE_FILE=0) */
+	uint64_t ever_dirty;          /* a write landed on the array since the last open/load */
+	uint64_t dirty;               /* writes since the LAST save (the create-on-write rule) */
+	uint64_t last_flush_cycle;    /* ctx->cycles at the last save/open (the ~10 s tick) */
+	uint32_t fingerprint;         /* FNV-1a over the 1024 bytes at the last load/save */
 
 	uint8_t writing;        /* a write is in flight: EEPE is set in the byte */
 	uint8_t armed;          /* EEMPE is standing inside its 4-cycle window */
@@ -186,6 +226,17 @@ struct gbuc_eeprom {
 	uint64_t eardy;         /* EERDY raised: one per completed access */
 	uint64_t held;          /* side effects ctx->active refused (plan2-port P0.2/D11) */
 	uint64_t eecr_r, eecr_w;
+
+	/* plan.md §6.6 census (printed by tests/board_test stage 15 and
+	 * tests/probe_restart's `eeprom file:` line). */
+	uint64_t load_ok;         /* array replaced by a file of exactly 1024 bytes */
+	uint64_t load_missing;    /* no file at the path: the array keeps the reset fill */
+	uint64_t load_reject;     /* a file was there and was refused (size/open) */
+	uint64_t save_ok;         /* temp+rename completed */
+	uint64_t save_fail;       /* open/write/rename failed (path named in the WARN) */
+	uint64_t flush_tick;      /* ~10 s ticks that elapsed with a dirty array */
+	uint64_t skip_clean;      /* flush calls that found nothing to write */
+	uint64_t bytes_written;   /* bytes written by successful saves */
 };
 
 /* Attach the model to one machine: the three addresses EEPROM.cs subscribes to
@@ -202,5 +253,34 @@ void gbuc_eeprom_attach(struct gbuc_eeprom *e, struct gbuc_ctx *ctx,
  * register that is current as of ctx->cycles. Exported for the unit stage,
  * which measures a busy window without touching the register. */
 void gbuc_eeprom_flush(struct gbuc_eeprom *e, struct gbuc_ctx *ctx);
+
+/* ----------------------------------------------------- plan.md §6.6 persistence */
+
+/* The path rule of plan.md §6.6, spelled out so the unit stage can test it
+ * directly: <dir>/<sanitized basename of rom_path with its last extension
+ * dropped>.eeprom. The basename is everything after the last '/' or '\\'; every
+ * character outside [A-Za-z0-9._-] becomes '_', and leading '.' are dropped, so a
+ * ROM path can never escape the save directory ("../evil.hex" -> "evil.eeprom").
+ * A NULL/empty dir yields an empty string (no persistence target), a NULL
+ * rom_path yields "game". Returns the length written, 0 for "no target". */
+size_t gbuc_eeprom_path(char *out, size_t n, const char *dir, const char *rom_path);
+
+/* Point the model at its file and load it. Call AFTER the machine was (re)set —
+ * gbuc_board_load_flash()/gbuc_board_reset() erase the array, the file restores it.
+ * Returns 1 when the array came from a file, 0 when it stays at the reset fill
+ * (no file, refused, GBUC_EE_FILE=0), -1 when there is no target at all. */
+int gbuc_eeprom_file_open(struct gbuc_eeprom *e, struct gbuc_ctx *ctx,
+	const char *dir, const char *rom_path);
+
+/* Write the array to the path: <path>.tmp then rename(2). Writes only what a
+ * write to the array earned (plan.md §6.6 "Create on first write") and only when
+ * the array changed since the last save. 1 = saved, 0 = nothing to do,
+ * -1 = failed (the WARN names the path). */
+int gbuc_eeprom_file_save(struct gbuc_eeprom *e);
+
+/* The ~10 s tick of plan.md §6.6, driven by ctx->cycles. Saves when a full
+ * interval has elapsed AND the array is dirty; counts the tick and the skips.
+ * Returns what gbuc_eeprom_file_save() returned, or 0 when no interval elapsed. */
+int gbuc_eeprom_maybe_flush(struct gbuc_eeprom *e, struct gbuc_ctx *ctx);
 
 #endif /* GBUC_EEPROM_H */

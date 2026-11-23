@@ -38,6 +38,7 @@
 #include "libretro.h"
 #include "board.h"
 #include "ctx.h"
+#include "eeprom.h"
 #include "ihex.h"
 #include "input.h"
 #include "lcd.h"
@@ -102,6 +103,9 @@ static uint32_t g_pad;
 static uint32_t g_rom_crc32;  /* CRC32 of the loaded flash image (ihex.c, §6.1) */
 static uint32_t g_rom_size;   /* loaded image size = max_addr + 1             */
 static int g_have_rom;
+/* plan.md §6.6 (plan2-port §4 P2 unit 2): the EEPROM file is named after the ROM,
+ * so the path minarch handed us is kept for the whole session. */
+static char g_rom_path[512];
 
 /* The 32 KB flash image, byte addressed (plan.md §2). libretro.c keeps it only as
  * the ihex.c staging buffer; the address spaces the CPU sees live in g_ctx
@@ -305,6 +309,44 @@ void retro_set_environment(retro_environment_t cb)
 		gbuc_opt.contrast_ramp, gbuc_opt.rng_mode, gbuc_opt.logging);
 }
 
+/* -------------------------------------------------- EEPROM file (plan.md §6.6) */
+
+/* minarch serves $SAVES_PATH/GBUC as the save directory (measured on tg5040:
+ * "save dir: /mnt/SDCARD/Saves/GBUC", doc/device-logs/GBUC-blocks.txt), and
+ * launch.sh creates it (plan.md §7), so the file is <that>/<rom basename>.eeprom.
+ * A frontend that serves no save directory falls back to the system directory; a
+ * frontend that serves neither gets the "not persisted" WARN and nothing else. */
+static const char *eeprom_dir(void)
+{
+	if (g_save_dir && g_save_dir[0])
+		return g_save_dir;
+	if (g_system_dir && g_system_dir[0])
+		return g_system_dir;
+	return NULL;
+}
+
+/* Load the saved array into the machine. Call after every (re)load/reset: the
+ * machine reset erases the array (src/ctx.c's reset fill), the file restores it —
+ * that is plan.md §9 M2's "high score survives reboot" on the core's own path. */
+static void eeprom_file_open(void)
+{
+	struct gbuc_eeprom *e = gbuc_board_eeprom(&g_board);
+	const char *dir = eeprom_dir();
+	int r = gbuc_eeprom_file_open(e, &g_board.ctx, dir, g_have_rom ? g_rom_path : NULL);
+
+	LOGI("eeprom file: %s (dir=%s, GBUC_EE_FILE=%d, path=%s)",
+		r == 1 ? "loaded" : (r == 0 ? "no file, array stays erased" : "no target"),
+		dir ? dir : "none", GBUC_EE_FILE, e->path[0] ? e->path : "<none>");
+}
+
+/* The forced flushes of plan.md §6.6 (unload, serialize). The ~10 s tick is the
+ * model's own gate, so retro_run calls gbuc_eeprom_maybe_flush() per frame. */
+static void eeprom_file_flush(const char *why)
+{
+	if (gbuc_eeprom_file_save(gbuc_board_eeprom(&g_board)) < 0)
+		LOGW("eeprom: flush on %s failed (plan.md §6.6)", why);
+}
+
 void retro_set_video_refresh(retro_video_refresh_t cb)
 {
 	g_video = cb;
@@ -398,8 +440,14 @@ void retro_init(void)
 void retro_deinit(void)
 {
 	TRACE("retro_deinit");
-	LOGI("unloading (the EEPROM array flush to $SAVES_PATH/GBUC/<rom>.eeprom lands "
-		"with plan2-port §4 P2's second unit, plan.md §6.6)");
+	/* plan.md §6.6: "flush on retro_unload_context" — a frontend may call deinit with no
+	 * preceding unload, so both paths flush (the model costs nothing when nothing is
+	 * dirty, so a second call is a counted skip, never a second write). */
+	if (g_have_rom)
+		eeprom_file_flush("deinit");
+	LOGI("unloading (the EEPROM file flush is the plan.md §6.6 rule, wired into "
+		"retro_unload_game / retro_serialize / the ~10 s tick of retro_run — plan2-port "
+		"§4 P2 unit 2)");
 	free(g_conv32);
 	free(g_conv16);
 	g_conv32 = NULL;
@@ -410,8 +458,14 @@ void retro_reset(void)
 {
 	TRACE("retro_reset");
 	/* The CPU port owns the reset path (plan.md §6.1: PC = 0, SP = RAMEND);
-	 * board.c reseeds the pin levels and releases the keys with it. */
+	 * board.c reseeds the pin levels and releases the keys with it.
+	 *
+	 * plan.md §6.6 + §9 M2, plan2-port §4 P2 unit 2: the machine reset ERASES the
+	 * EEPROM array (src/ctx.c's reset fill), so the file is flushed before the reset
+	 * and read back after it. That is the core's own "high score survives reboot". */
+	eeprom_file_flush("reset");
 	gbuc_board_reset(&g_board);
+	eeprom_file_open();
 	g_frame = 0;
 	LOGI("reset: PC=0, SP=0x%X", (unsigned)g_board.ctx.sp);
 }
@@ -419,6 +473,12 @@ void retro_reset(void)
 bool retro_load_game(const struct retro_game_info *game)
 {
 	struct ihex_stats st;
+
+	/* A game switch without an unload must not lose the outgoing game's writes:
+	 * the model's path is still the previous ROM's here, so the flush lands where it
+	 * belongs (plan.md §6.6). */
+	if (g_have_rom)
+		eeprom_file_flush("game switch");
 
 	TRACE("retro_load_game: enter (data=%p size=%lld path=%s)",
 		(void *)(game ? game->data : NULL),
@@ -457,12 +517,17 @@ bool retro_load_game(const struct retro_game_info *game)
 	g_rom_crc32 = st.crc32;
 	g_have_rom = 1;
 	g_frame = 0;
+	snprintf(g_rom_path, sizeof(g_rom_path), "%s", game->path ? game->path : "");
 
 	/* handoff §7.5: pack the 32 KB image into ctx->flash (low byte at the even
 	 * word, tail padded 0xFFFF = erased flash) and reset the machine. */
 	gbuc_board_load_flash(&g_board, g_flash, GBUC_FLASH_SIZE);
 	TRACE("retro_load_game: gbuc_board_load_flash done (pc=0x%X sp=0x%X halted=%d)",
 		(unsigned)g_board.ctx.pc, (unsigned)g_board.ctx.sp, (int)g_board.ctx.halted);
+
+	/* plan.md §6.6: the saved EEPROM array comes back AFTER the reset the flash load
+	 * just did (the reset erases it), and BEFORE the first retro_run. */
+	eeprom_file_open();
 
 	/* A new game is a new measurement: restart the speed window and the stub
 	 * counters so a log line can be read as "this game did this". */
@@ -481,6 +546,8 @@ bool retro_load_game(const struct retro_game_info *game)
 void retro_unload_game(void)
 {
 	TRACE("retro_unload_game");
+	if (g_have_rom)
+		eeprom_file_flush("unload");   /* plan.md §6.6, before the machine is wiped */
 	g_have_rom = 0;
 	g_rom_size = 0;
 	g_rom_crc32 = 0;
@@ -556,6 +623,7 @@ bool retro_serialize(void *data, size_t size)
 	TRACE("retro_serialize: enter (size=%u)", (unsigned)size);
 	if (!p || size < GBUC_STATE_HEADER_SIZE)
 		return false;
+	eeprom_file_flush("serialize");   /* plan.md §6.6: the state and the file agree */
 	memcpy(p, "GBUC", 4);
 	put32(p + 4, GBUC_STATE_VERSION);
 	put32(p + 8, g_rom_crc32);
@@ -658,6 +726,11 @@ void retro_run(void)
 	 * Audio drains hang off the same loop at §6.5 (M2): nothing to drain yet. */
 	if (g_have_rom) {
 		gbuc_board_run_frame(&g_board);
+
+		/* plan.md §6.6: "flush ... every ~10 s of gameplay" — counted on the machine
+		 * clock (10 s x 16 MHz = 160 000 000 cycles = 600 frames), and only when the
+		 * array is dirty. plan2-port §4 P2 unit 2. */
+		gbuc_eeprom_maybe_flush(gbuc_board_eeprom(&g_board), &g_board.ctx);
 
 		/* plan.md §6.4: the 1-bit panel stream -> 84x48 0RGB1555, white level from
 		 * the contrast-ramp option. The §6.4 temporal blend is the M2 unit, so

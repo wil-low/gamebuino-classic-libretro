@@ -309,6 +309,21 @@ Same per-phase ship list as P0. Upstream source named per phase; MIT headers + p
   plan.md §13 has the matrix. **Open for unit 2:** §6.6 persistence + tg5040 "high score survives
   reboot" (§9 M2), the Table 7-1 `EEPM1/EEPM0` mode bits (counted, not honoured), and the ratify
   rows D7 + the EERIE pairing (plan.md §12).
+  **EXECUTED 2026-11-25 (unit 2: the plan.md §6.6 file).** `gbuc_eeprom_file_open/_file_save/
+  _maybe_flush` (`src/eeprom.c`) + the `src/libretro.c` wiring: path `<save dir>/<rom basename>
+  .eeprom` (last extension dropped, sanitised, no escape), load accepts exactly 1024 B (7 B and
+  1025 B refused), create on first write, `tmp + rename`, `mkdir` retry, flush on unload /
+  serialize / reset / game switch and the ~10 s tick of `retro_run` on the machine clock
+  (`GBUC_EE_FLUSH_CYCLES = 160 000 000`), reload after `retro_reset` (the machine reset erases the
+  array, so the file is the only source — plan.md §9 M2's rule on the core's own path). Knob
+  `GBUC_EE_FILE`, **both values measured**: unit stage `tests/board_test` stage 15 (341 checks 2
+  failures at 1, 312 checks 2 at 0) and the corpus A/B
+  `tests/probe_restart tests/games/moumou.ino.hex 600 <key sequence> --savedir=/tmp/gbuc-ee-ab` →
+  run 1 `ok = 13` + 1024 B file (fnv1a `0xEEC126D2`) + `lit 571`, run 2 `load ok = 1, ok = 1` +
+  `lit 614` (the saved score on screen); at knob 0 both runs equal run 1 and no file exists. Gate
+  unchanged (rc=1, the same two by-design halts), the five 600-frame corpus numbers unchanged,
+  `THIRD-PARTY.md` §6 **D19** (the file is not a port — upstream has none). **Open:** the tg5040
+  "high score survives reboot" run (§9 M2, device hand-off) and the §6.11 array block in P5.
 * **P3 `src/audio.c`** (JS `AudioPlayer.js`, 72 lines) plan.md §6.5: `y = (OCR2B-128)/512` held
   from each write, one sample per `16 000 000/44 100 ≈ 362` cycles, 735 samples/frame,
   `gbuc_audio_volume`/`gbuc_audio_enabled`; second cut = mode-aware duty from `TCCR2A/B` +

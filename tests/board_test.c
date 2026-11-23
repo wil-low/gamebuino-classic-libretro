@@ -50,6 +50,11 @@
  *          fill, ctx->active, and the corpus write sequence + the EEPROM Ready vector
  *          on the real board (tools/enc/probes/eeprom-p2.s) - on both values of every
  *          knob (GBUC_EE_GOLDEN / GBUC_EE_DELAY / GBUC_EE_RESET_ZERO / GBUC_EE_EERIE).
+ * stage 15 the EEPROM FILE (plan.md §6.6 persistence, plan2-port §4 P2 unit 2, the
+ *          GBUC_EE_FILE knob): the path rule, load of a 1024 B file, the refusals, the
+ *          create-on-first-write rule, temp+rename, the ~10 s tick on the machine
+ *          clock, and the reset round trip that is plan.md §9 M2's "high score
+ *          survives reboot". Everything runs on BOTH GBUC_EE_FILE values.
  *
  * Exit code: 0 = all good, 1 = any failure.
  */
@@ -57,6 +62,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+
+#include <sys/stat.h>
+#include <unistd.h>
 
 #include "../src/adc.h"
 #include "../src/board.h"
@@ -1796,6 +1804,331 @@ static void test_eeprom(void)
 	       GBUC_EE_RESET_ZERO, GBUC_EE_EERIE);
 }
 
+/* --------- stage 15: the EEPROM FILE (plan.md §6.6 persistence, plan2-port §4 P2 unit 2)
+ *
+ * The file is the half of plan.md §6.6 that has no Simbuino counterpart at all
+ * (EEPROM.cs keeps its array in memory only), so the expectations are plan.md's own
+ * words: the path `$SAVES_PATH/GBUC/<rom basename>.eeprom`, "Create on first write",
+ * "0xFF-initialised if absent", "every ~10 s of gameplay", "write via temp file +
+ * rename" — plus plan.md §9 M2's acceptance "EEPROM survives reboot (high score
+ * kept)", which is the save -> reset -> load round trip of src/libretro.c's
+ * retro_reset(), run here on the real board.
+ *
+ * The knob is GBUC_EE_FILE (src/eeprom.h): 1 = the file lifecycle below, 0 = no file
+ * is opened, read or written (the path is still derived, so the log names what was
+ * deliberately not touched). Both values are measured by this stage; the corpus side
+ * of the axis is tests/probe_restart's --eeprom= A/B (progress.txt).
+ */
+static int ee_exists(const char *path, long *size_out)
+{
+	struct stat st;
+
+	if (stat(path, &st) != 0) {
+		return 0;
+	}
+	if (size_out != NULL) {
+		*size_out = (long)st.st_size;
+	}
+	return 1;
+}
+
+static int ee_spill(const char *path, uint8_t byte, size_t n)
+{
+	FILE *f = fopen(path, "wb");
+	size_t i;
+
+	if (f == NULL) {
+		return -1;
+	}
+	for (i = 0u; i < n; i++) {
+		fputc((int)byte, f);
+	}
+	(void)fclose(f);
+	return 0;
+}
+
+static void test_eeprom_file(void)
+{
+	const uint8_t EERE  = (uint8_t)(1u << GBUC_EE_EERE);
+	const uint8_t EEPE  = (uint8_t)(1u << GBUC_EE_EEPE);
+	const uint8_t EEMPE = (uint8_t)(1u << GBUC_EE_EEMPE);
+	const uint8_t erased = (uint8_t)((GBUC_EE_RESET_ZERO) ? 0x00u : 0xFFu);
+	(void)EERE;   /* the file axis never strobes a read: the write handshake is enough */
+	static const struct {
+		const char *dir;
+		const char *rom;
+		const char *want;
+	} name[] = {
+		{ "Saves/GBUC", "moumou.ino.hex", "Saves/GBUC/moumou.ino.eeprom" },
+		{ "/mnt/SDCARD/Saves/GBUC", "/mnt/SDCARD/ROMs/moumou.ino.hex",
+		  "/mnt/SDCARD/Saves/GBUC/moumou.ino.eeprom" },
+		{ "d", "x y!z.hex", "d/x_y_z.eeprom" },            /* junk becomes '_' */
+		{ "d", "../evil.hex", "d/evil.eeprom" },           /* cannot escape the dir */
+		{ "d", "a/b/c.hex", "d/c.eeprom" },                /* basename only */
+		{ "d", ".hidden.hex", "d/hidden.eeprom" },         /* no leading dots */
+		{ "d", "noext", "d/noext.eeprom" },
+		{ "d", "trailing.dot.", "d/trailing.eeprom" },     /* last extension only */
+		{ "d", NULL, "d/game.eeprom" },
+		{ "d", "", "d/game.eeprom" },
+		{ NULL, "x.hex", NULL },                           /* no save dir at all */
+		{ "", "x.hex", NULL },
+	};
+	char tpl[] = "/tmp/gbuc-ee-XXXXXX";
+	char dir[128];
+	char path[GBUC_EE_PATH_MAX];
+	struct gbuc_ctx ctx;
+	struct gbuc_eeprom e;
+	long size = -1;
+	unsigned i;
+	int r;
+
+	/* ---- A. the path rule, spelled out (both knob values measure this) */
+	for (i = 0u; i < sizeof(name) / sizeof(name[0]); i++) {
+		memset(path, 0xA5, sizeof(path));
+		r = (int)gbuc_eeprom_path(path, sizeof(path), name[i].dir, name[i].rom);
+		if (name[i].want != NULL) {
+			CHECK(r > 0 && strcmp(path, name[i].want) == 0, name[i].rom
+			      ? name[i].rom : "no rom");
+			if (r > 0 && strcmp(path, name[i].want) != 0)
+				printf("    got \"%s\" want \"%s\"\n", path, name[i].want);
+		} else {
+			CHECK(r == 0 && path[0] == '\0', "no save dir -> no persistence target");
+		}
+	}
+
+	if (mkdtemp(tpl) == NULL) {
+		printf("  SKIP: mkdtemp(%s) failed, the file axis is not measured\n", tpl);
+		return;
+	}
+	snprintf(dir, sizeof(dir), "%s", tpl);
+
+	memset(&ctx, 0, sizeof(ctx));
+	memset(&e, 0, sizeof(e));
+	gbuc_ctx_init(&ctx);
+	gbuc_eeprom_attach(&e, &ctx, NULL);
+	gbuc_ctx_set_active(&ctx, 1);
+
+#if GBUC_EE_FILE
+	/* ---- B1. Open with no file: plan.md §6.6 "0xFF-initialised if absent". */
+	r = gbuc_eeprom_file_open(&e, &ctx, dir, "unit.hex");
+	snprintf(path, sizeof(path), "%s/unit.eeprom", dir);
+	CHECK(r == 0, "no file at the path: the array keeps the reset fill");
+	CHECK(strcmp(e.path, path) == 0, "path = <save dir>/<rom basename>.eeprom");
+	CHECK(e.load_missing == 1u && e.load_ok == 0u, "census: a missing file is counted as missing");
+	CHECK(e.ever_dirty == 0u && e.dirty == 0u, "clean at open: nothing to write yet");
+	CHECK(ctx.eeprom[9] == erased && ctx.eeprom[10] == erased, "the slots read the erased level");
+
+	/* ---- B2. plan.md §6.6 "Create on first write": a clean array never makes a file. */
+	CHECK(gbuc_eeprom_file_save(&e) == 0, "clean array: no file is created");
+	CHECK(!ee_exists(path, NULL), "no file on disk before the first write");
+
+	/* ---- B3. The guest write (the corpus handshake) is what earns the file. */
+	gbuc_io_write(&ctx, GBUC_IO_EEARL, 9u);
+	gbuc_io_write(&ctx, GBUC_IO_EEDR, 0x5Au);
+	gbuc_io_write(&ctx, GBUC_IO_EECR, EEMPE);
+	gbuc_io_write(&ctx, GBUC_IO_EECR, (uint8_t)(EEMPE | EEPE));
+	CHECK(ctx.eeprom[9] == 0x5Au, "the write landed on the array");
+	CHECK(e.dirty == 1u && e.ever_dirty == 1u, "census: one write since the last save");
+
+	r = gbuc_eeprom_file_save(&e);
+	CHECK(r == 1, "save: temp + rename completed");
+	CHECK(ee_exists(path, NULL), "the file exists after the first write");
+	CHECK(ee_exists(path, &size) && (size_t)size == GBUC_EEPROM_SIZE,
+	      "the file is exactly the 1 KB array");
+	snprintf(path, sizeof(path), "%s/unit.eeprom.tmp", dir);
+	CHECK(!ee_exists(path, NULL), "the .tmp name is GONE: rename(2) is the commit (plan.md §6.6)");
+	snprintf(path, sizeof(path), "%s/unit.eeprom", dir);
+
+	/* ---- B4. A flush with nothing dirty costs a write to nobody. */
+	{
+		const uint64_t skips_before = e.skip_clean;
+
+		r = gbuc_eeprom_file_save(&e);
+		CHECK(r == 0 && e.save_ok == 1u && e.skip_clean == skips_before + 1u,
+		      "second flush with a clean array: no second write, counted as a skip");
+	}
+
+	/* ---- B5/B6. Change, save, and load the whole thing into a FRESH machine. */
+	gbuc_io_write(&ctx, GBUC_IO_EEARL, 10u);
+	gbuc_io_write(&ctx, GBUC_IO_EEDR, 0x3Cu);
+	gbuc_io_write(&ctx, GBUC_IO_EECR, EEMPE);
+	gbuc_io_write(&ctx, GBUC_IO_EECR, (uint8_t)(EEMPE | EEPE));
+	CHECK(gbuc_eeprom_file_save(&e) == 1, "the changed array saves");
+	CHECK(e.save_ok == 2u && e.bytes_written == 2u * GBUC_EEPROM_SIZE,
+	      "census: two saves, 2 x 1024 B");
+
+	memset(&ctx, 0, sizeof(ctx));
+	memset(&e, 0, sizeof(e));
+	gbuc_ctx_init(&ctx);
+	gbuc_eeprom_attach(&e, &ctx, NULL);
+	r = gbuc_eeprom_file_open(&e, &ctx, dir, "unit.hex");
+	CHECK(r == 1 && e.load_ok == 1u, "a 1024 B file loads");
+	CHECK(ctx.eeprom[9] == 0x5Au && ctx.eeprom[10] == 0x3Cu,
+	      "both saved slots are back in the fresh machine");
+	CHECK(ctx.eeprom[11] == erased, "and the slots nobody wrote are still erased");
+	CHECK(e.ever_dirty == 0u && e.dirty == 0u, "a load starts clean: a load is not a write");
+
+	/* ---- B7. The refusals: a short file and a long file are both refused, and the
+	 * array is left exactly as the reset left it. */
+	snprintf(path, sizeof(path), "%s/trunc.eeprom", dir);
+	CHECK(ee_spill(path, 0x5Au, 7u) == 0, "wrote a 7 B decoy");
+	memset(&ctx, 0, sizeof(ctx));
+	memset(&e, 0, sizeof(e));
+	gbuc_ctx_init(&ctx);
+	gbuc_eeprom_attach(&e, &ctx, NULL);
+	r = gbuc_eeprom_file_open(&e, &ctx, dir, "trunc.hex");
+	CHECK(r == 0 && e.load_reject == 1u, "a 7 B file is refused");
+	CHECK(ctx.eeprom[0] == erased, "a refused file does not touch the array");
+	snprintf(path, sizeof(path), "%s/long.eeprom", dir);
+	CHECK(ee_spill(path, 0x5Au, GBUC_EEPROM_SIZE + 1u) == 0, "wrote a 1025 B decoy");
+	memset(&ctx, 0, sizeof(ctx));
+	memset(&e, 0, sizeof(e));
+	gbuc_ctx_init(&ctx);
+	gbuc_eeprom_attach(&e, &ctx, NULL);
+	r = gbuc_eeprom_file_open(&e, &ctx, dir, "long.hex");
+	CHECK(r == 0 && e.load_reject == 1u, "a 1025 B file is refused too (the +1 read detects it)");
+	(void)unlink(path);
+	snprintf(path, sizeof(path), "%s/trunc.eeprom", dir);
+	(void)unlink(path);
+
+	/* ---- B8. The ~10 s tick of plan.md §6.6, counted on the MACHINE clock. */
+	memset(&ctx, 0, sizeof(ctx));
+	memset(&e, 0, sizeof(e));
+	gbuc_ctx_init(&ctx);
+	gbuc_eeprom_attach(&e, &ctx, NULL);
+	r = gbuc_eeprom_file_open(&e, &ctx, dir, "tick.hex");
+	CHECK(r == 0, "no file yet for the tick probe");
+	gbuc_io_write(&ctx, GBUC_IO_EEARL, 5u);
+	gbuc_io_write(&ctx, GBUC_IO_EEDR, 0x42u);
+	gbuc_io_write(&ctx, GBUC_IO_EECR, EEMPE);
+	gbuc_io_write(&ctx, GBUC_IO_EECR, (uint8_t)(EEMPE | EEPE));
+	ctx.cycles = e.last_flush_cycle + GBUC_EE_FLUSH_CYCLES - 1u;
+	CHECK(gbuc_eeprom_maybe_flush(&e, &ctx) == 0, "one cycle short of 10 s: no flush");
+	ctx.cycles = e.last_flush_cycle + GBUC_EE_FLUSH_CYCLES;
+	CHECK(gbuc_eeprom_maybe_flush(&e, &ctx) == 1, "10 s of gameplay with a dirty array: it flushes");
+	CHECK(e.flush_tick == 1u && e.save_ok == 1u, "census: one tick, one save");
+	ctx.cycles += GBUC_EE_FLUSH_CYCLES;
+	CHECK(gbuc_eeprom_maybe_flush(&e, &ctx) == 0, "next tick with a clean array: nothing to write");
+	CHECK(e.flush_tick == 2u && e.save_ok == 1u && e.skip_clean == 1u,
+	      "census: the tick is spent, the write is skipped");
+	CHECK(ee_exists(e.path, NULL), "the tick's file is where the path says");
+	(void)unlink(e.path);
+	/* ---- B9. A save directory that launch.sh forgot to create (plan.md §7). */
+	snprintf(path, sizeof(path), "%s/nodir", dir);
+	r = gbuc_eeprom_file_open(&e, &ctx, path, "tick.hex");
+	CHECK(r == 0 && e.load_missing == 1u, "a missing save dir reads as 'no file'");
+	gbuc_io_write(&ctx, GBUC_IO_EEARL, 4u);
+	gbuc_io_write(&ctx, GBUC_IO_EEDR, 0x31u);
+	gbuc_io_write(&ctx, GBUC_IO_EECR, EEMPE);
+	gbuc_io_write(&ctx, GBUC_IO_EECR, (uint8_t)(EEMPE | EEPE));
+	CHECK(gbuc_eeprom_file_save(&e) == 1, "the first save creates the missing directory and lands");
+	snprintf(path, sizeof(path), "%s/nodir/tick.eeprom", dir);
+	CHECK(ee_exists(path, NULL), "the save landed in the directory it created");
+	(void)unlink(path);
+	snprintf(path, sizeof(path), "%s/nodir", dir);
+	(void)unlink(e.path);   /* the model's path is inside nodir/ — drop it before rmdir */
+	(void)rmdir(path);
+
+	/* ---- C. plan.md §9 M2 on the real board: high score survives reboot. This is
+	 * src/libretro.c's retro_reset() sequence — flush, reset, load — in that order. */
+	gbuc_board_init(&board);
+	memset(board.ctx.flash, 0, GBUC_FLASH_WORDS * sizeof(uint16_t));
+	board.ctx.flash[0] = 0xCFFFu;   /* rjmp .-2: the idle loop, no code needed */
+	gbuc_board_reset(&board);
+	r = gbuc_eeprom_file_open(gbuc_board_eeprom(&board), &board.ctx, dir, "moumou.ino.hex");
+	CHECK(r == 0, "board: no file at the first boot of this temp dir");
+	gbuc_io_write(&board.ctx, GBUC_IO_EEARL, 20u);
+	gbuc_io_write(&board.ctx, GBUC_IO_EEDR, 0x73u);
+	gbuc_io_write(&board.ctx, GBUC_IO_EECR, EEMPE);
+	gbuc_io_write(&board.ctx, GBUC_IO_EECR, (uint8_t)(EEMPE | EEPE));
+	CHECK(board.ctx.eeprom[20] == 0x73u, "board: the score is in the array");
+	CHECK(gbuc_eeprom_file_save(gbuc_board_eeprom(&board)) == 1, "board: the flush on the reset path writes it");
+	gbuc_board_reset(&board);
+	CHECK(board.ctx.eeprom[20] == erased,
+	      "the machine reset erases the array (src/ctx.c's reset fill) — the file is the only source");
+	CHECK(gbuc_board_eeprom(&board)->path[0] != '\0',
+	      "attach runs on every reset and does NOT forget the file (gbuc_eeprom_file_open owns it)");
+	r = gbuc_eeprom_file_open(gbuc_board_eeprom(&board), &board.ctx, dir, "moumou.ino.hex");
+	CHECK(r == 1 && board.ctx.eeprom[20] == 0x73u,
+	      "high score survives the reboot (plan.md §9 M2)");
+	snprintf(path, sizeof(path), "%s/moumou.ino.eeprom", dir);
+	CHECK(ee_exists(path, NULL),
+	      "board: moumou.ino.hex -> moumou.ino.eeprom (only the LAST extension is dropped)");
+
+	printf("  ok: %s | load ok=%llu missing=%llu reject=%llu save ok=%llu fail=%llu "
+	       "tick=%llu skip=%llu bytes=%llu fnv=0x%08X | GBUC_EE_FILE=%d dir=%s\n",
+	       (GBUC_EE_FILE) ? "persistence on" : "persistence OFF",
+	       (unsigned long long)e.load_ok, (unsigned long long)e.load_missing,
+	       (unsigned long long)e.load_reject, (unsigned long long)e.save_ok,
+	       (unsigned long long)e.save_fail, (unsigned long long)e.flush_tick,
+	       (unsigned long long)e.skip_clean, (unsigned long long)e.bytes_written,
+	       (unsigned)e.fingerprint, GBUC_EE_FILE, dir);
+
+	(void)unlink(path);
+	snprintf(path, sizeof(path), "%s/unit.eeprom", dir);
+	(void)unlink(path);
+	snprintf(path, sizeof(path), "%s/tick.eeprom", dir);
+	(void)unlink(path);
+	(void)rmdir(dir);
+#else
+	/* GBUC_EE_FILE = 0: the axis is inert. The path is derived (so the log can name
+	 * what was deliberately not touched) and NO file is opened, read or written —
+	 * proven with a real 1024 B file sitting at that exact path. */
+	snprintf(path, sizeof(path), "%s/unit.eeprom", dir);
+	CHECK(ee_spill(path, 0x5Au, GBUC_EEPROM_SIZE) == 0, "knob 0: a 1024 B file is placed at the path");
+	r = gbuc_eeprom_file_open(&e, &ctx, dir, "unit.hex");
+	CHECK(r == 0, "knob 0: open reads nothing");
+	CHECK(e.path[0] != '\0' && strcmp(e.path, path) == 0, "knob 0: the path is still derived");
+	CHECK(e.load_ok == 0u && e.load_missing == 0u && e.load_reject == 0u,
+	      "knob 0: no census — no file was opened at all");
+	CHECK(ctx.eeprom[9] == erased,
+	      "knob 0: the array proves the file was NOT read (slot 9 keeps the erased level)");
+	CHECK(ee_exists(path, &size) && (long)size == (long)GBUC_EEPROM_SIZE,
+	      "knob 0: the file is untouched at 1024 B");
+
+	gbuc_io_write(&ctx, GBUC_IO_EEARL, 9u);
+	gbuc_io_write(&ctx, GBUC_IO_EEDR, 0x5Au);
+	gbuc_io_write(&ctx, GBUC_IO_EECR, EEMPE);
+	gbuc_io_write(&ctx, GBUC_IO_EECR, (uint8_t)(EEMPE | EEPE));
+	CHECK(ctx.eeprom[9] == 0x5Au, "knob 0: the model still writes the array");
+	CHECK(gbuc_eeprom_file_save(&e) == 0, "knob 0: save returns 'nothing to do'");
+	ctx.cycles = e.last_flush_cycle + GBUC_EE_FLUSH_CYCLES;
+	CHECK(gbuc_eeprom_maybe_flush(&e, &ctx) == 0, "knob 0: the 10 s tick writes nothing");
+	CHECK(e.save_ok == 0u && e.save_fail == 0u && e.skip_clean == 0u && e.flush_tick == 1u,
+	      "knob 0: the tick is counted, no write is ever attempted (no save census)");
+	CHECK(ee_exists(path, &size) && (long)size == (long)GBUC_EEPROM_SIZE,
+	      "knob 0: the save wrote nothing — the file is still the 1024 B decoy");
+	CHECK(ctx.eeprom[11] == erased,
+	      "knob 0: nothing ever came out of the file (an untouched slot is still erased)");
+
+	/* The same reboot on the board, and the score is GONE: that is the measurement
+	 * the corpus A/B (tests/probe_restart --eeprom=) mirrors. */
+	gbuc_board_init(&board);
+	memset(board.ctx.flash, 0, GBUC_FLASH_WORDS * sizeof(uint16_t));
+	board.ctx.flash[0] = 0xCFFFu;
+	gbuc_board_reset(&board);
+	(void)gbuc_eeprom_file_open(gbuc_board_eeprom(&board), &board.ctx, dir, "moumou.ino.hex");
+	gbuc_io_write(&board.ctx, GBUC_IO_EEARL, 20u);
+	gbuc_io_write(&board.ctx, GBUC_IO_EEDR, 0x73u);
+	gbuc_io_write(&board.ctx, GBUC_IO_EECR, EEMPE);
+	gbuc_io_write(&board.ctx, GBUC_IO_EECR, (uint8_t)(EEMPE | EEPE));
+	(void)gbuc_eeprom_file_save(gbuc_board_eeprom(&board));
+	gbuc_board_reset(&board);
+	r = gbuc_eeprom_file_open(gbuc_board_eeprom(&board), &board.ctx, dir, "moumou.ino.hex");
+	CHECK(r == 0 && board.ctx.eeprom[20] == erased,
+	      "knob 0: after the reboot the score is gone (the erased fill is the only source)");
+
+	printf("  ok: GBUC_EE_FILE=0 inert: load ok=%llu missing=%llu reject=%llu save ok=%llu "
+	       "fail=%llu tick=%llu skip=%llu | dir=%s\n",
+	       (unsigned long long)e.load_ok, (unsigned long long)e.load_missing,
+	       (unsigned long long)e.load_reject, (unsigned long long)e.save_ok,
+	       (unsigned long long)e.save_fail, (unsigned long long)e.flush_tick,
+	       (unsigned long long)e.skip_clean, dir);
+	(void)unlink(path);
+	(void)rmdir(dir);
+#endif
+}
+
 int main(int argc, char **argv)
 {
 	const char *games_dir = (argc > 1) ? argv[1] : "tests/games";
@@ -1841,6 +2174,8 @@ int main(int argc, char **argv)
 	printf("== stage 13: USART0/Serial model (plan.md §6.8, plan2-port P1, GBUC_USART_GOLDEN)\n");
 	test_usart();
 	test_eeprom();
+	printf("== stage 15: EEPROM file persistence (plan.md §6.6, plan2-port P2 unit 2, GBUC_EE_FILE)\n");
+	test_eeprom_file();
 
 	printf("board_test: %d checks, %d failures\n", g_checks, g_fails);
 	return g_fails ? 1 : 0;

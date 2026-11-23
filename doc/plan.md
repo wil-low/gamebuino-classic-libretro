@@ -414,9 +414,22 @@ permitted (§4); the C is ours, the behaviour and opcode semantics are Simbuino'
 - **Status (plan2-port P2 unit 1, 2026-11-24)**: the model is in — `src/eeprom.c` with four
   measured knobs (`GBUC_EE_GOLDEN`, `GBUC_EE_DELAY`, `GBUC_EE_RESET_ZERO`, `GBUC_EE_EERIE`),
   the erased-0xFF fill, the `EEMPE`+`EEPE` guard, EERDY as model state, and
-  `tests/board_test` stage 14. **The file, the flush rule and the ~10 s tick above are not
-  built**: they land as P2 unit 2, with the §6.11 state body (`src/state.c`) and the §9 M2
-  tg5040 "high score survives reboot" test. Numbers and the knob matrix: §13.
+  `tests/board_test` stage 14.
+- **Status (plan2-port P2 unit 2, 2026-11-25): the file above is built.** `gbuc_eeprom_file_open`
+  / `_file_save` / `_maybe_flush` in `src/eeprom.c`, wired in `src/libretro.c` at the four flush
+  points named above (unload, serialize, reset + game switch, and the ~10 s tick of `retro_run`,
+  counted on the machine clock: `GBUC_EE_FLUSH_CYCLES = 160 000 000` cycles = 600 frames) and in
+  `tests/probe_restart` as `--savedir=`. Path = `<save dir minarch serves>/<rom basename>.eeprom`
+  (only the last extension dropped, sanitised so a ROM path cannot escape the directory; tg5040
+  serves `/mnt/SDCARD/Saves/GBUC`, measured). Created on the first write, read back after every
+  load **and after `retro_reset`** (the machine reset erases the array, so the file is the only
+  source — that is §9 M2's "survives reboot" on the core's own path), written `<path>.tmp` +
+  `rename(2)`, with a `mkdir` retry when `launch.sh`'s directory is missing. Knob `GBUC_EE_FILE`
+  (1 shipped, 0 measured), the unit stage is `tests/board_test` **stage 15**, the corpus A/B is
+  `tests/probe_restart tests/games/moumou.ino.hex 600 <key sequence> --savedir=/tmp/gbuc-ee-ab`:
+  run 1 = 13 writes → 1024 B file (fnv1a `0xEEC126D2`), run 2 = 1 write + `lit = 614` vs `571`
+  (the saved score is on screen); knob 0 reproduces run 1 twice and creates nothing. Numbers:
+  §13. **Open:** the tg5040 "high score survives reboot" run (§9 M2, a device hand-off).
 
 ### 6.7 `sd_stub.c`
 - Watch `PB2` (SD CS). If a game drives CS active, the core sets `sd_freeze = 1`
@@ -1319,6 +1332,48 @@ Local material
   (§9 M2), which needs P5's `state.c` body; the Table 7-1 mode bits `EEPM1/EEPM0` are counted by
   diag and not honoured (this model always does the atomic erase+write, the shape the 3.3 ms figure
   is quoted for); the 10-bit `EEAR` clamp is applied, not faulted.
+
+- **Measured 2026-11-25 (plan2-port §4 P2 unit 2 — the EEPROM FILE, `src/eeprom.c` +
+  `src/libretro.c`; plan.md §6.6, knob `GBUC_EE_FILE`, provenance/divergence row
+  `THIRD-PARTY.md` §6 D19).** The file half of §6.6 is built, on both knob values.
+  **Path** (`gbuc_eeprom_path()`): `<save dir>/<rom basename>.eeprom`, only the LAST extension
+  dropped (`moumou.ino.hex` → `moumou.ino.eeprom`), every character outside `[A-Za-z0-9._-]`
+  becomes `_`, leading dots dropped so `../evil.hex` cannot escape the directory, no save dir =
+  no target (WARN + no persistence). tg5040 serves `/mnt/SDCARD/Saves/GBUC` (measured:
+  `save dir:` line in `doc/device-logs/GBUC-blocks.txt.xz`).
+  **Load** accepts exactly 1024 B: a 7 B and a 1025 B file are REFUSED (the +1 read detects the
+  long one) and the array keeps the reset fill; a missing file is the erased level; the load runs
+  after `retro_load_game`'s flash load and after every `retro_reset`, because the machine reset
+  ERASES the array (`src/ctx.c`'s fill) — the file is the only source. `gbuc_eeprom_attach()`
+  deliberately does NOT reset the persistence block: attach runs on every reset.
+  **Save** is `<path>.tmp` + `rename(2)`, gated on the first write (`ever_dirty`) and on a change
+  since the last save (`dirty`), with a `mkdir` + retry when `launch.sh`'s directory is missing.
+  Flush points = §6.6's list: `retro_unload_game`, `retro_serialize`, `retro_reset`, a game
+  switch, and the ~10 s tick of `retro_run` counted on the MACHINE clock
+  (`GBUC_EE_FLUSH_CYCLES = 160 000 000` cycles = 600 frames = one tick per corpus run).
+  **Unit bar** = `tests/board_test` **stage 15** (341 checks 2 failures at knob 1, 312 checks 2
+  failures at knob 0 — the 2 are the by-design `PC=0x3FFE` stalls): the 12-case path table,
+  create-on-first-write, the 1024 B round trip into a FRESH machine, both size refusals, the
+  `.tmp` name gone after the save (the rename IS the commit), the tick (one cycle short = no
+  flush; a tick with a dirty array = one save; the next tick clean = a counted skip), the `mkdir`
+  recovery, and the §9 M2 sequence on the real board — flush, `gbuc_board_reset()`, load — which
+  brings the guest's byte back.
+  **Corpus A/B** (`tests/probe_restart tests/games/moumou.ino.hex 600 <the stage-8 key sequence>
+  --savedir=/tmp/gbuc-ee-ab`; moumou is the only title with EEPROM code): run 1 with no file
+  `eeprom w = 123, ok = 13`, file 1024 B, fnv1a `0xEEC126D2`, `lit = 571`; run 2 with the file
+  `load ok = 1` and **`ok = 1`** — avr-libc skips 12 of the 13 writes because the saved array
+  already holds the value — with `lit = 614` vs 571, i.e. the saved score is ON SCREEN. At
+  `GBUC_EE_FILE = 0` both runs equal run 1 (`ok = 13`, `lit = 571`), no file is created, and stage
+  15 proves that a 1024 B decoy sitting AT the derived path is not read (slot 9 stays erased).
+  **Gates unchanged:** `make -j8` warning-free (default and `-DGBUC_EE_FILE=0`, separate
+  `BUILDDIR`s); `tests/run-tests.sh` rc=1 with the same two by-design halts (blocks 503, a2k 501 —
+  moumou left the tail at P2 unit 1); the five 600-frame numbers identical to the P2 unit-1 record
+  (blocks 159 999 934/0x152C, a2k 159 999 854/0x095A, braverats 159 999 842/0x0A4A, moumou
+  159 999 869/0x0016, sndfx 159 999 833/0x09B7) — persistence is host I/O, it moves no emulated
+  frame; host perf 68.6 M / 64.6 M AVR cycles/s (the P0.7 band); `./build-tg5040.sh` AUDIT PASS
+  (libc+libm, max `GLIBC_2.17`, 25 `retro_` symbols) → `out/nextui.gbuc.tg5040.pakz` 122 972 B.
+  **Open:** the §9 M2 device leg ("high score survives reboot" run on tg5040) and the §6.11 state
+  body (plan2-port P5), which must carry the array and re-open the file after `retro_unserialize`.
 
 - `/home/willow/Arduino/Simbuino4Web-patched/` — JS engine + 6 test `.hex` games.
 - `/home/willow/Downloads/simavr/simavr-master` + gbsim clone
