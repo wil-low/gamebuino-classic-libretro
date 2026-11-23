@@ -130,7 +130,11 @@ void gbuc_io_write(struct gbuc_ctx *ctx, uint8_t addr, uint8_t value)
 
 	if (addr == GBUC_SPL) {
 		oldv = (uint8_t)(ctx->sp & 0xFFu);
-		gbuc_sp_set(ctx, (ctx->sp & 0x0F00u) | value);
+		/* Keep every SPH bit the model implements: the width is a knob (GBUC_SPH_MASK),
+		 * so the "keep the high byte" mask is derived from it, not a literal 0x0F00.
+		 * With GBUC_SP_16BIT a literal 0x0F00 dropped SP bits 12..15, and those bits are
+		 * exactly what that variant exists to keep (plan2-port P0.3, tests/cpu_test). */
+		gbuc_sp_set(ctx, (ctx->sp & (((uint32_t)GBUC_SPH_MASK) << 8)) | value);
 	} else if (addr == GBUC_SPH) {
 		oldv = (uint8_t)((ctx->sp >> 8) & GBUC_SPH_MASK);
 		gbuc_sp_set(ctx, (ctx->sp & 0x00FFu) | ((uint32_t)(value & GBUC_SPH_MASK) << 8));

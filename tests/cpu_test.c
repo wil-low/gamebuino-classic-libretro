@@ -17,7 +17,15 @@
  * stage 3  timer scheduler: 1 s horizon after reset, the prescaler table via
  *          a timer-0 run, and the timer-1 CTC millis tick firing at
  *          OCR1A == 280 (the Gamebuino 60 fps tick, plan.md §6.2).
- * stage 4  illegal-opcode path: BREAK (0x9598) halts once with
+ * stage 4  bus fan-out chain (plan2-port P0.2): order, read pipeline, detach, bound,
+ *          duplicate attach.
+ * stage 5  SP width + the data space above RAMEND (plan2-port §3 P0.3, flaws F4/F5):
+ *          the reset SP, the non-atomic SPL/SPH pair, push/pop across RAMEND, the
+ *          width mask arithmetic and the SPL high-bit preservation - all parameterized
+ *          by GBUC_SP_MASK/GBUC_SPH_MASK and GBUC_SRAM_WRAP, so it gates the default,
+ *          -DGBUC_SP_11BIT, -DGBUC_SP_16BIT and -DGBUC_SRAM_WRAP=1 builds.
+ * stage 6  register file vs the SFR window (the a2k Y-aliases-PORTC finding).
+ * stage 7  illegal-opcode path: BREAK (0x9598) halts once with
  *          illegal_opcode/illegal_count and step() returns 0 afterwards.
  *
  * NOT in this test: frame hashes / smoke (plan.md §10.1) — that is M1-c and
@@ -440,6 +448,149 @@ static void test_bus_chain(void)
 	printf("  ok: bus chain order/pipeline/detach/bound green (plan2-port P0.2)\n");
 }
 
+/* --------------------------------- stage 5: SP width + the data space above RAMEND
+ *
+ * plan2-port §3 P0.3 (flaws F4 + F5). Every expectation is parameterized by the modelled
+ * width (GBUC_SP_MASK / GBUC_SPH_MASK) and by GBUC_SRAM_WRAP, so the same stage is the
+ * unit gate for all four variants:
+ *   default              12-bit SP (SPH = SP11..SP8), unwired above RAMEND
+ *   -DGBUC_SP_11BIT      the datasheet Register Summary width (SPH = SP10..SP8, note 5)
+ *   -DGBUC_SP_16BIT      golden's unmasked register pair
+ *   -DGBUC_SRAM_WRAP=1   the old 2 KB mirror above RAMEND
+ * Numbers per variant on the corpus: plan.md §13 / progress.txt.
+ */
+#ifndef GBUC_SRAM_WRAP
+#define GBUC_SRAM_WRAP 0
+#endif
+
+static void test_sp_width(void)
+{
+	static struct gbuc_ctx ctx;
+	/* avr-as -mmcu=atmega328p + avr-objdump -D -m avr5 (tools/enc), as flash words:
+	 *   e384 e099 8dbf 9ebf 8f93 8f91 8f91 8f91 */
+	static const uint16_t words[] = {
+		0xE384, /* ldi r24, 0x34 */
+		0xE099, /* ldi r25, 0x09 */
+		0xBF8D, /* out 0x3D, r24 : SPL  (data 0x5D) */
+		0xBF9E, /* out 0x3E, r25 : SPH  (data 0x5E) */
+		0x938F, /* push r24 */
+		0x918F, /* pop r24  : SP back to the written value */
+		0x918F, /* pop r24  : the F1 shape - a return address popped from above RAMEND */
+		0x918F  /* pop r24  : at SP == GBUC_SP_MASK, the mask arithmetic wraps */
+	};
+	const uint32_t sp_reset = GBUC_SP_RESET & GBUC_SP_MASK;
+	uint32_t exp, addr;
+	unsigned i, all_zero = 1u;
+
+	gbuc_ctx_init(&ctx);
+	for (i = 0u; i < sizeof(words) / sizeof(words[0]); i++)
+		ctx.flash[i] = words[i];
+
+	/* 1. Reset: SP = RAMEND as the modelled width can express it (datasheet §6.5
+	 *    "Initial Stack Pointer value equals the last address of the internal SRAM",
+	 *    SRAM top 0x08FF per §7.3 fig. 7-3). An 11-bit mask cannot hold 0x08FF. */
+	CHECK(ctx.sp == sp_reset, "reset SP = RAMEND truncated to the modelled width");
+	CHECK(ctx.io[GBUC_SPL] == (uint8_t)(ctx.sp & 0xFFu) &&
+	      ctx.io[GBUC_SPH] == (uint8_t)((ctx.sp >> 8) & GBUC_SPH_MASK),
+	      "SPL/SPH are mirrors of the single SP value");
+	CHECK(gbuc_mem_read(&ctx, GBUC_SPL) == (uint8_t)(ctx.sp & 0xFFu),
+	      "LDS/STS of SPL answer the low byte of SP");
+#if GBUC_SP_MASK == 0x7FFu
+	CHECK(ctx.sp == 0x0FFu,
+	      "GBUC_SP_11BIT cannot hold RAMEND: SP = 0x0FF, the top of the EXTENDED I/O window (F4)");
+#endif
+
+	/* 2. The pair is non-atomic: out SPL, then out SPH (the avr-libc start-up order),
+	 *    each write keeping the other byte's implemented bits. */
+	gbuc_cpu_step(&ctx);   /* ldi r24, 0x34 */
+	gbuc_cpu_step(&ctx);   /* ldi r25, 0x09 */
+	gbuc_cpu_step(&ctx);   /* out SPL, r24 */
+	CHECK((ctx.sp == (((sp_reset >> 8) << 8) | 0x34u)),
+	      "out SPL replaces SP7:SP0 only (non-atomic SPL/SPH)");
+	gbuc_cpu_step(&ctx);   /* out SPH, r25 */
+	exp = (((uint32_t)0x09u & GBUC_SPH_MASK) << 8) | 0x34u;
+	CHECK(ctx.sp == exp, "out SPH keeps SP7:SP0 and truncates to the implemented SPH bits");
+
+	/* 3. push/pop at that SP: the byte goes to SP-1, which is 0x933 on the 12-bit and
+	 *    16-bit models - above RAMEND, so the stack byte is unwired there (F5). */
+	gbuc_cpu_step(&ctx);   /* push r24 */
+	CHECK(ctx.sp == exp - 1u, "push decrements SP by 1");
+	addr = (exp - 1u) & GBUC_SP_MASK;
+	if (addr >= GBUC_SRAM_BASE && addr <= GBUC_SRAM_TOP) {
+		CHECK(ctx.sram[addr - GBUC_SRAM_BASE] == 0x34u,
+		      "push stored the byte at the decremented SP inside SRAM");
+	} else if (addr > GBUC_SRAM_TOP) {
+#if GBUC_SRAM_WRAP
+		CHECK(ctx.sram[((addr - GBUC_SRAM_BASE) & (GBUC_SRAM_SIZE - 1u))] == 0x34u,
+		      "GBUC_SRAM_WRAP=1: the stack byte lands on its 2 KB mirror");
+#else
+		CHECK(gbuc_mem_read(&ctx, (uint16_t)addr) == 0x00u,
+		      "push above RAMEND stores nothing: the read answers 0x00 (F5)");
+#endif
+	} else {
+		CHECK(ctx.io[addr] == 0x34u,
+		      "GBUC_SP_11BIT: SP = 0x033 is the I/O window, so PUSH overwrites a register byte (F4)");
+	}
+
+	/* 4. The window above RAMEND as the decode leaves it (plan.md §2, flaws F5): reads
+	 *    are 0x00, writes are lost, and the .data mirror is the knob that changes that. */
+	gbuc_mem_write(&ctx, 0x0900u, 0xA5u);
+#if GBUC_SRAM_WRAP
+	CHECK(gbuc_mem_read(&ctx, 0x0900u) == 0xA5u,
+	      "GBUC_SRAM_WRAP=1: the write lands on the 2 KB mirror and reads back");
+	CHECK(gbuc_mem_read(&ctx, GBUC_SRAM_BASE) == 0xA5u,
+	      "and it is the byte at 0x0100 (0x0900 - 0x100 wraps to 0)");
+#else
+	CHECK(gbuc_mem_read(&ctx, 0x0900u) == 0x00u,
+	      "above RAMEND a write lands nowhere and the read answers 0x00");
+	CHECK(gbuc_mem_read(&ctx, GBUC_SRAM_BASE) == 0x00u,
+	      "no wrap: 0x0100 is untouched by an out-of-SRAM write");
+#endif
+	for (i = 0u; i < 18u; i++) {
+		if (gbuc_mem_read(&ctx, (uint16_t)(0x09400u + i)) != 0x00u)
+			all_zero = 0u;
+	}
+	CHECK(all_zero == 1u,
+	      "an __epilogue_restores__ area above RAMEND reads 18 zeros, not .data (F1)");
+
+	/* 5. pop back up, then the F1 shape: a return address popped from above RAMEND.
+	 *    The byte the guest gets is the whole question: unwired = 0x00 (the ret lands at
+	 *    PC 0), the wrap = a byte of its own .data, picked by the mirror. */
+	gbuc_mem_write(&ctx, 0x0134u, 0x5Cu);   /* SRAM[0x0134]: the mirror of exp = 0x0934 */
+	gbuc_cpu_step(&ctx);   /* pop r24 */
+	CHECK(ctx.sp == exp, "pop increments SP by 1");
+	gbuc_cpu_step(&ctx);   /* pop r24 at the written SP */
+	CHECK(ctx.sp == exp + 1u, "the wild pop still increments SP");
+	if (exp > GBUC_SRAM_TOP) {
+#if GBUC_SRAM_WRAP
+		CHECK(ctx.regfile[24] == 0x5Cu,
+		      "GBUC_SRAM_WRAP=1: a wild SP pops the guest's own .data (0x0934 == 0x0134)");
+#else
+		CHECK(ctx.regfile[24] == 0x00u,
+		      "a pop above RAMEND reads 0x00: ret lands at PC 0 (F1's last step)");
+#endif
+	} else {
+		CHECK(ctx.regfile[24] == gbuc_mem_read(&ctx, (uint16_t)exp),
+		      "GBUC_SP_11BIT: the pop reads an I/O register byte, not a stack byte (F4)");
+	}
+
+	/* 6. The width is arithmetic, not a clamp: SP + 1 at the mask top wraps to 0. */
+	gbuc_sp_set(&ctx, GBUC_SP_MASK);
+	gbuc_cpu_step(&ctx);   /* pop r24 */
+	CHECK(ctx.sp == 0u, "the width mask is arithmetic: SP + 1 at the mask top wraps to 0");
+
+	/* 7. The SPL write keeps every SPH bit the model implements. With GBUC_SP_16BIT
+	 *    SP lives above 0x0FFF, and a literal 0x0F00 in the SPL path dropped SP bits
+	 *    12..15 - the exact bits that variant exists to keep (src/ctx.c). */
+	gbuc_sp_set(&ctx, 0x1234u);
+	gbuc_io_write(&ctx, GBUC_SPL, 0x10u);
+	CHECK((ctx.sp == (((((0x1234u & GBUC_SP_MASK) >> 8) & GBUC_SPH_MASK) << 8) | 0x10u)),
+	      "out SPL preserves the implemented SPH bits at any modelled width");
+
+	printf("  ok: SP width %04X/%02X + above-RAMEND %s green (plan2-port P0.3)\n",
+	       GBUC_SP_MASK, GBUC_SPH_MASK, GBUC_SRAM_WRAP ? "wrapped" : "unwired");
+}
+
 static void test_regfile_alias(void)
 {
 	static struct gbuc_ctx ctx;
@@ -548,6 +699,7 @@ int main(int argc, char **argv)
 	test_corpus(argc > 1 ? argv[1] : "tests/games");
 	test_timers();
 	test_bus_chain();
+	test_sp_width();
 	test_regfile_alias();
 	test_illegal();
 

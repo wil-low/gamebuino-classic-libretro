@@ -373,6 +373,22 @@ fix F1 and makes it worse — `SP` range `0x075..0x496`, i.e. into the register 
 single reset landing at frame 12. The 12-bit default stays, but the width is a known deviation from
 the datasheet, kept because it measures better. Recorded so nobody re-derives it as a bug.
 
+**Measured 2026-11-24 (plan2-port P0.3): the 11-bit width is a build knob now (`GBUC_SP_11BIT`), and
+the datasheet sentence behind it contradicts itself.** Read from
+`vendor/simbuino/reference/ATMega328p_data_sheet.pdf`: §6.5 "Initial Stack Pointer value equals the
+last address of the internal SRAM" + §7.3 fig. 7-3 (328P SRAM top `0x08FF`) require bit 11, while
+the Register Summary "Memory Map" row `0x3E (0x5E) SPH – – – – – (SP10)5. SP9 SP8` carries note 5
+"Only valid for ATmega88PA/168PA", i.e. 11 bits for the 328P, and §6.5.1's own table prints
+SP15..SP8 all R/W with initial value RAMEND ("the number of bits actually used is implementation
+dependent"). So 12 bits is the only width that can hold this part's reset value. Re-measured with
+the knob, `tests/probe_restart tests/games/blocks.hex 120 8=256 20=0 --ywatch=20 --dumpwild`:
+11-bit → `SP range 0x075 .. 0x496`, `landings=1 (first at frame 12, PC=0x0000)`, `usart tx=2676`
+(12-bit: `0x494..0x8FF`, `usart tx=0`) — the reset SP truncates to 0x0FF (the extended I/O window),
+the stack runs through the register file/I/O space and the app starts printing the console: same
+landing, strictly worse. The golden-parity `-DGBUC_SP_16BIT` run keeps `SP 0x896..0x8FF` (no
+truncation at all) and lands at PC 0 the same way, so **F1 is not produced by the SP mask**. Pinned
+by `tests/cpu_test` stage 5 on every knob value.
+
 ## F5. Data space above RAMEND (fixed 2026-11-22, deviation noted)
 
 `src/ctx.c`: the ATmega328P decodes SRAM at `0x0100..0x08FF` and nothing above it, so
@@ -381,6 +397,14 @@ the datasheet, kept because it measures better. Recorded so nobody re-derives it
 Simbuino4Web returns `undefined` for such addresses (sparse JS array) — a divergence from both of our
 models. Measured: gates unchanged, and blocks' F1 chain byte-for-byte identical (the 0x416x window was
 already 0x00 with the wrap on).
+
+**Measured 2026-11-24 (plan2-port P0.3, the A/B on the current build):** `-DGBUC_SRAM_WRAP=1` changes
+nothing on any title — `tests/board_test` stage 5, 600 frames: blocks 159 999 934 / PC 0x152C, a2k
+159 999 854 / 0x095A, braverats 159 999 866 / 0x0A5A, moumou 159 999 808 / 0x222E, sndfx
+159 999 833 / 0x09B7, i.e. the plan2 §0 baseline exactly, and the blocks probe run is byte-identical
+too (`landings=1` frame 12, `Y-out-of-SRAM transitions: 2432`). The unwired window is therefore kept
+as the model and the mirror stays a measuring knob; `tests/cpu_test` stage 5 asserts both sides
+(above RAMEND: write lost/read 0x00 vs the 0x0100 mirror feeding the guest its own `.data`).
 
 ## F6. Input: two encodings, one pad bit with no consumer
 

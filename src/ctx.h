@@ -44,10 +44,31 @@
  * push/pop/ret update it with & 0xffff). The difference shows when a program's own
  * arithmetic drives SP past RAMEND: the masked model truncates at the SPL/SPH write,
  * the 16-bit model keeps the value and the out-of-SRAM address then goes through the
- * 2 KB SRAM wrap in gbuc_mem_read/write. Measured against the corpus, progress.txt. */
-#ifdef GBUC_SP_16BIT
+ * 2 KB SRAM wrap in gbuc_mem_read/write. Measured against the corpus, progress.txt.
+ *
+ * GBUC_SP_11BIT (plan2-port §2 D3 + §3 P0.3, flaws F4): the datasheet's Register Summary
+ * reading. DS40011 "Memory Map" lists
+ *     0x3E (0x5E)  SPH   –  –  –  –  –  (SP10)5.  SP9  SP8
+ * with note 5 "Only valid for ATmega88PA/168PA", i.e. on the 328P SPH implements SP9..SP8
+ * and SP is 11 bits. That cannot hold the datasheet's own reset value: §6.5 "Initial Stack
+ * Pointer value equals the last address of the internal SRAM" and §7.3 fig. 7-3 puts the
+ * 328P's SRAM top at 0x08FF, whose bit 11 is SP11 — so the same document names both an
+ * 11-bit SP and a RAMEND that needs 12 bits (§6.5.1's generic table even prints SP15..SP8
+ * all as R/W with initial value RAMEND, "the number of bits actually used is
+ * implementation dependent", §6.5 p.12).
+ *
+ * Measured, both sides (plan.md §13, 2026-11-24): the 11-bit mask truncates the reset SP
+ * to 0x0FF, the top of the EXTENDED I/O window (data 0x60..0xFF, §7.3), so the stack
+ * starts outside SRAM; blocks.hex then runs its stack through the register file/I/O space
+ * (SP 0x075..0x496) and lands at PC 0 exactly once, as the default does. It does not fix
+ * flaws F1 and it is worse, so the default is 12-bit and 11-bit stays the measured
+ * alternate. tests/cpu_test's SP-width stage asserts the mask rules for each knob value. */
+#if defined(GBUC_SP_16BIT)
 #define GBUC_SP_MASK  0xFFFFu
 #define GBUC_SPH_MASK 0xFFu
+#elif defined(GBUC_SP_11BIT)
+#define GBUC_SP_MASK  0x7FFu
+#define GBUC_SPH_MASK 0x07u
 #else
 #define GBUC_SP_MASK  0xFFFu
 #define GBUC_SPH_MASK 0x0Fu

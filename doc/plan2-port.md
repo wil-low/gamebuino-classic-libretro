@@ -41,7 +41,7 @@ frameskip (plan.md §6.10).
 |---|---|---|---|
 | D1 | Parity first, then models (this plan's ordering) | accepted as written | — |
 | D2 | **Opcode legality set** (P0.5): 328P-true (current), golden-parity, or a per-family knob | 328P-true default + `GBUC_LEGALITY_GOLDEN` build knob for golden-parity A/B | P0.5 |
-| D3 | **SP width** (P0.3): datasheet 11-bit vs measured 12-bit (flaws F4) | keep 12-bit default, 11-bit as the measured alternate, SPL/SPH per-byte (non-atomic) semantics kept | P0.3 |
+| D3 | **SP width** (P0.3): datasheet 11-bit vs measured 12-bit (flaws F4) | keep 12-bit default, 11-bit as the measured alternate, SPL/SPH per-byte (non-atomic) semantics kept | P0.3 (**measured 2026-11-24, awaiting ratification**: the 12-bit default kept — it is the only width that can hold RAMEND 0x08FF, and the datasheet's 11-bit row is self-contradictory; `GBUC_SP_11BIT` shipped, all four variant/census numbers in plan.md §13) |
 | D4 | **PINx idle-input level** (P0.4): pull-up-high (ours, hardware) vs golden's zeroed register file | hardware default; golden-level knob for A/B (it is the F3 "floating line" axis) | P0.4 |
 | D5 | **LCD CE gate** (D8, `src/lcd.h` header): keep "CE is a record, not a gate" | ratify as a divergence (the panel's SCE is tied low), no code | P0.6 |
 | D6 | **Interrupt enable gating**: we gate on TIMSK/EIMSK/SPCR/UCSR0B, upstream gates only on `SREG.I` + its 5 sources | ratify as a divergence (hardware-first), no code | P0.7 |
@@ -99,6 +99,23 @@ registers without disturbing state); we have no equivalent and use probe attach/
 corpus frame).
 
 ### P0.3 context/memory parity (`AtmelContext.cs`) — the four recorded divergences
+
+**EXECUTED 2026-11-24 (items 1 + 2 measured, item 3 lands with P2, item 4 is a ratified fix)** —
+acceptance bar met and recorded (`progress.txt` 2026-11-24, plan.md §13, `THIRD-PARTY.md` §6 D9,
+flaws F4/F5 re-dated): the datasheet reading behind F4 was read out of
+`vendor/simbuino/reference/ATMega328p_data_sheet.pdf` and is **self-contradictory** (§6.5 reset SP =
+last SRAM address + §7.3 SRAM top 0x08FF need bit 11; the Register Summary's SPH row gives the 328P
+11 bits with note 5 "Only valid for ATmega88PA/168PA"), so 12-bit is the model and the 11-bit width
+is the build knob `GBUC_SP_11BIT` next to `GBUC_SP_16BIT`. Census on blocks.hex with
+`tests/probe_restart tests/games/blocks.hex 120 8=256 20=0 --ywatch=20 --dumpwild` for the four
+variants (default `SP 0x494..0x8FF`, 11-bit `0x075..0x496` + `usart tx=2676`, 16-bit `0x896..0x8FF`,
+`GBUC_SRAM_WRAP=1` == default): every run `landings=1` at frame 12 and 2432 wild-Y transitions, so
+the SP mask is not what produces F1. Corpus A/B (`tests/board_test` stage 5, 600 frames): wrap =
+baseline on all five titles; 11-bit moves four of them; 16-bit moves blocks only
+(159 999 919 / PC 0x0B8C). `tests/cpu_test` stage 5 pins both axes for every knob value (183-185
+checks, 0 failures) and fixed a real bug: the SPL write's "keep the high byte" mask was a literal
+`0x0F00`, dropping SP bits 12..15 under `GBUC_SP_16BIT`; it is derived from `GBUC_SPH_MASK` now.
+
 1. **SP width** (D3): `GBUC_SP_MASK 0xFFF` vs the datasheet's 11-bit `SP` (`SPH` 3 bits);
    `ctx.c` applies the pair per byte (the datasheet's non-atomic `out SPL`/`out SPH`, which F1's
    chain depends on). Make the 11-bit pair a build variant with its measurement recorded (F4

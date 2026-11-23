@@ -744,7 +744,9 @@ but further from the maintained upstream), C/D (GPLv3 propagation via simavr),
 E (clean-room CPU, highest cost, no licence benefit over A).
 
 **Open decisions (2026-11-24): D1-D11 of `doc/plan2-port.md` §2** — parity-first ordering, the
-opcode-legality knob, SP width, the idle-PIN level, the LCD CE gate, the interrupt-enable gating,
+opcode-legality knob, SP width (D3: measured 2026-11-24 — the 12-bit default kept, the datasheet's
+11-bit reading shipped as the `GBUC_SP_11BIT` knob, both sides measured, §13; the datasheet line is
+self-contradictory, see §13), the idle-PIN level, the LCD CE gate, the interrupt-enable gating,
 EEPROM write timing, SD scope, START/SELECT, what clears `SPSR.SPIF` (D10: shipped as upstream's
 read-clears-SPIF with the datasheet side behind `GBUC_SPIF_CLEAR_ON_READ`, measured 2026-11-23,
 §13), and the bus chain bound + `Active` widening (D11: chain bound 4 with an idempotent re-attach
@@ -909,6 +911,47 @@ Local material
   Device build audited with this change (`./build-tg5040.sh tg5040` → AUDIT PASS, NEEDED
   libc/libm, max GLIBC_2.17, 21 `retro_` symbols; `./make-pakz.sh tg5040` → 116 538 B); the tg5040
   AVR cycles/s number for this build is not measured (device run pending).
+- **Measured 2026-11-24 (plan2-port P0.3 items 1+2 — the SP width knob and the window above
+  RAMEND; flaws F4 + F5, THIRD-PARTY §6 D9)**. The datasheet line that F4 cites was read out of
+  `vendor/simbuino/reference/ATMega328p_data_sheet.pdf` and it is **self-contradictory**: §6.5
+  "Initial Stack Pointer value equals the last address of the internal SRAM" + §7.3 fig. 7-3
+  (328P SRAM top `0x08FF`) need bit 11, while the Register Summary "Memory Map" row
+  `0x3E (0x5E) SPH – – – – – (SP10)5. SP9 SP8` with note 5 "Only valid for ATmega88PA/168PA"
+  gives the 328P 11 bits, and §6.5.1's generic table prints SP15..SP8 all R/W with initial value
+  RAMEND ("the number of bits actually used is implementation dependent"). 12-bit is therefore the
+  only width that can hold the part's own reset value, and the 11-bit reading is now a build knob
+  (`GBUC_SP_11BIT`, `0x7FF`/`0x07`) next to the golden-parity `GBUC_SP_16BIT`. Census, all four
+  variants, `tests/probe_restart tests/games/blocks.hex 120 8=256 20=0 --ywatch=20 --dumpwild`
+  (default binary + the knob builds; every run: `frames=120 landings=1 (first at frame 12,
+  PC=0x0000) lit=986 panel_bytes=21168`, `Y-out-of-SRAM transitions: 2432`, `bus wmax=3
+  multi=5/0 refused=0`, `spi w=21724 r=21724`):
+  - 12-bit default: `SP range 0x494 .. 0x8FF`, cycles at the landing 3 449 405, `usart tx=0`.
+  - 11-bit: `SP range 0x075 .. 0x496` (the reset SP truncates to 0x0FF = the top of the extended
+    I/O window, so the stack starts outside SRAM), cycles 3 437 437, `JMP=116780 CALL=450709`
+    (12-bit: 116 768/450 718) and `usart tx=2676`: the wild stack writes land on I/O registers and
+    the app starts printing the console. Same single landing, so F4's verdict is re-measured, and
+    the width has a device-visible signal (`$LOGS_PATH/GBUC.txt`).
+  - 16-bit (golden parity): `SP range 0x896 .. 0x8FF` — the F1 `out SPH, r29` never truncates, the
+    pop still reads 0x0000 from unwired space and lands at PC 0: **the landing is not produced by
+    the mask**, which retires the "SP width causes F1" branch of the hunt.
+  - `GBUC_SRAM_WRAP=1` (the 2 KB mirror, 12-bit): every number identical to the default, on the
+    probe and on all five titles.
+  Corpus A/B (`tests/board_test` stage 5, 600 frames, keys scripted): default blocks 159 999 934 /
+  PC 0x152C, a2k 159 999 854 / 0x095A, braverats 159 999 866 / 0x0A5A, moumou 159 999 808 / 0x222E,
+  sndfx 159 999 833 / 0x09B7; `-DGBUC_SRAM_WRAP=1` reproduces all five exactly (so the unwired
+  window costs nothing on this corpus, which is F5's ratification); `-DGBUC_SP_11BIT` moves four of
+  them (blocks 159 999 927 / 0x167A, a2k 159 999 885 / 0x053F, braverats 160 000 286 / 0x064E,
+  moumou 159 999 874 / 0x0F61, sndfx unchanged) and drops moumou's 0x3FFE halt (board_test 184
+  checks 2 failures); `-DGBUC_SP_16BIT` moves blocks only (159 999 919 / 0x0B8C), the other four
+  exactly at baseline. Gates with the default (shipped) build are unchanged: `make -j8`
+  warning-free, `tests/run-tests.sh` rc=1 with the three 0x3FFE halts (503/501/383), host perf
+  blocks 75.3 M / a2k 70.6 M AVR cycles/s. `tests/cpu_test` stage 5 pins both axes for every knob
+  value (183/184/183/184/185 checks, 0 failures on the default, 11-bit, 16-bit, wrap and
+  11-bit+wrap builds); it also found and fixes a real bug in the SPL write path: the
+  "keep the high byte" mask was a literal `0x0F00`, which dropped SP bits 12..15 — exactly the bits
+  `GBUC_SP_16BIT` exists to keep; it is now derived from `GBUC_SPH_MASK`.
+  P0.3 item 3 (EEPROM reset value 0 vs upstream 0xFF) deliberately lands with P2, item 4 (the
+  register-file/I/O-window split) is a ratified fix already pinned by `tests/cpu_test`.
 - `/home/willow/Arduino/Simbuino4Web-patched/` — JS engine + 6 test `.hex` games.
 - `/home/willow/Downloads/simavr/simavr-master` + gbsim clone
   `/tmp/pi-github-repos/.../240f0644...` (gbsim README, `main.c:40-46` keydefs,
