@@ -83,6 +83,15 @@ static void spif_clear(struct gbuc_spi *s, struct gbuc_ctx *ctx, const char *why
 	if ((ctx->io[GBUC_IO_SPSR] & SPIF_BIT) == 0u) {
 		return;
 	}
+	if (!ctx->active) {
+		s->held++;   /* SPI.cs:45-49: `if (AtmelContext.Active)` wraps exactly this
+		              * clear. An out-of-band read answers the MISO byte and leaves
+		              * the flag alone, which is what the census counts here. */
+		if (s->diag != NULL) {
+			gbuc_diag_spi_held(s->diag);
+		}
+		return;
+	}
 	v = (uint8_t)(ctx->io[GBUC_IO_SPSR] & ~SPIF_BIT);
 	s->raising = 1;   /* self-accepting: the SPSR hook must not re-clear */
 	gbuc_io_write(ctx, GBUC_IO_SPSR, v);
@@ -159,8 +168,17 @@ static uint8_t spi_spdr_read(void *user, struct gbuc_ctx *ctx, unsigned addr,
 	spif_clear(s, ctx, "read");
 #else
 	/* Datasheet rule: the read only *arms* the clear; SPSR written afterwards
-	 * completes it (the SPSR write hook below). */
-	s->miso_read = 1;
+	 * completes it (the SPSR write hook below). ctx->active == 0 does not even
+	 * arm it: an out-of-band read must leave the machine as it found it
+	 * (AtmelContext.cs:52-59). */
+	if (ctx->active) {
+		s->miso_read = 1;
+	} else {
+		s->held++;
+		if (s->diag != NULL) {
+			gbuc_diag_spi_held(s->diag);
+		}
+	}
 #endif
 
 	if (s->diag != NULL) {
@@ -216,6 +234,20 @@ void gbuc_spi_receive_byte(struct gbuc_spi *s, struct gbuc_ctx *ctx,
 }
 
 /* --------------------------------------------------- the bit-bang path (knob) */
+
+/* Upstream SPI.cs:32 subscribes OnClkChanged to port B's write register itself:
+ * the SPI model listens to its own clock line, the ioport model is only another
+ * subscriber of the same address (plan2-port P0.2's fan-out chain). Compiled in
+ * only when the knob is on, so the default build spends no chain slot on PORTB. */
+#if GBUC_SPI_BITBANG
+static void spi_portb_write(void *user, struct gbuc_ctx *ctx, unsigned addr,
+	uint8_t oldv, uint8_t newv)
+{
+	(void)addr;
+	(void)oldv;
+	gbuc_spi_port_write((struct gbuc_spi *)user, ctx, newv);
+}
+#endif
 
 void gbuc_spi_port_write(struct gbuc_spi *s, struct gbuc_ctx *ctx,
 	uint8_t portb)
@@ -291,6 +323,7 @@ void gbuc_spi_init(struct gbuc_spi *s)
 	s->fanout = 0u;
 	s->spif_set = 0u;
 	s->spif_clear = 0u;
+	s->held = 0u;
 	s->bb_edges = 0u;
 	s->bb_bytes = 0u;
 	s->raising = 0;
@@ -322,5 +355,8 @@ void gbuc_spi_attach(struct gbuc_spi *s, struct gbuc_ctx *ctx,
 	gbuc_bus_attach_read(ctx, GBUC_IO_SPDR, spi_spdr_read, s);
 #if !GBUC_SPIF_CLEAR_ON_READ
 	gbuc_bus_attach_write(ctx, GBUC_IO_SPSR, spi_spsr_write, s);
+#endif
+#if GBUC_SPI_BITBANG
+	gbuc_bus_attach_write(ctx, GBUC_IO_PORTB, spi_portb_write, s);   /* SPI.cs:32 */
 #endif
 }

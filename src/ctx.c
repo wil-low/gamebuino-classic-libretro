@@ -70,18 +70,25 @@ void gbuc_sp_set(struct gbuc_ctx *ctx, uint32_t value)
 	ctx->io[GBUC_SPH] = (uint8_t)((ctx->sp >> 8) & GBUC_SPH_MASK);
 }
 
-/* I/O read. The bus hook wins over the stored byte, as ObservableRegister's read
- * event returns the device's value to the reader (plan.md §6.1); the stored byte
- * is left untouched. SPL/SPH/SREG are served from ctx->sp/ctx->sreg, the single
- * values the mirrors reflect (handoff §7.3). */
+/* I/O read. The bus chain wins over the stored byte, as ObservableRegister's
+ * read event does: every listener is called with the value accumulated so far
+ * and may replace it (`ref int val`, MemoryMappedRegister.cs:85-87), and the
+ * value the LAST listener leaves is what the reader gets; the stored byte is
+ * untouched. With one listener this is exactly the old single-slot behaviour,
+ * which is why the corpus gate is unchanged by plan2-port P0.2.
+ * SPL/SPH/SREG are served from ctx->sp/ctx->sreg, the single values the mirrors
+ * reflect (handoff §7.3), and only when no listener claims the address. */
 uint8_t gbuc_io_read(struct gbuc_ctx *ctx, uint8_t addr)
 {
-	gbuc_io_read_fn hook;
-	void *user;
+	const struct gbuc_io_hook_r *chain = ctx->io_hook_r[addr];
+	uint8_t val = ctx->io[addr];
+	unsigned i;
 
-	hook = gbuc_bus_resolve_read(ctx, addr, &user);
-	if (hook != NULL) {
-		return hook(user, ctx, addr, ctx->io[addr]);
+	for (i = 0u; i < (unsigned)ctx->io_hook_r_n[addr]; i++) {
+		val = chain[i].fn(chain[i].user, ctx, addr, val);
+	}
+	if (ctx->io_hook_r_n[addr] != 0u) {
+		return val;
 	}
 	if (addr == GBUC_SPL) {
 		return (uint8_t)(ctx->sp & 0xFFu);
@@ -101,20 +108,25 @@ uint8_t gbuc_io_read(struct gbuc_ctx *ctx, uint8_t addr)
  * VETO SHAPE (handoff §7.1/T4, documented decision): a model that must reject a
  * guest write does it by calling gbuc_io_write() from inside its hook with the
  * value it wants. That re-enters this function: the stored byte becomes the
- * model's value and the hook fires again with old = the guest value and
+ * model's value and EVERY hook fires again with old = the guest value and
  * new = the model's value, so a veto must be self-accepting — on the second call
  * the model sees its own value, writes nothing and returns. Fan-out is depth 1
  * for a well-behaved model, and a model that keeps writing a new value is a bug
  * in the model, not in the bus. gbuc_io_read always reports the stored byte, so
  * the guest's next read sees the vetoed value.
  *
+ * Every listener of the chain sees the same (old, new) pair, which is upstream's
+ * multicast shape (MemoryMappedRegister.cs:95-96 passes the caller's oldVal and
+ * value to each handler; a handler that sets `.Value` raises a NEW event, exactly
+ * like the veto's re-entry here).
+ *
  * SPL/SPH/SREG keep ctx->sp / ctx->sreg in sync (gbuc_sp_set / gbuc_sreg_set), and
  * their "old" values come from the single values, not from the stale mirror. */
 void gbuc_io_write(struct gbuc_ctx *ctx, uint8_t addr, uint8_t value)
 {
-	gbuc_io_write_fn hook;
-	void *user;
+	const struct gbuc_io_hook_w *chain = ctx->io_hook_w[addr];
 	uint8_t oldv;
+	unsigned i;
 
 	if (addr == GBUC_SPL) {
 		oldv = (uint8_t)(ctx->sp & 0xFFu);
@@ -130,9 +142,8 @@ void gbuc_io_write(struct gbuc_ctx *ctx, uint8_t addr, uint8_t value)
 		ctx->io[addr] = value;
 	}
 
-	hook = gbuc_bus_resolve_write(ctx, addr, &user);
-	if (hook != NULL) {
-		hook(user, ctx, addr, oldv, value);
+	for (i = 0u; i < (unsigned)ctx->io_hook_w_n[addr]; i++) {
+		chain[i].fn(chain[i].user, ctx, addr, oldv, value);
 	}
 }
 
@@ -202,7 +213,16 @@ void gbuc_ctx_init(struct gbuc_ctx *ctx)
 {
 	memset(ctx, 0, sizeof(*ctx));
 	gbuc_bus_init(ctx);
+	ctx->active = GBUC_ACTIVE ? 1u : 0u;   /* plan2-port P0.2, ctx.h's knob */
 	gbuc_ctx_reset(ctx);
+}
+
+/* AtmelContext.Active (ctx.h's field note): 0 answers bus reads and writes
+ * without spending their side effects. Upstream's Reset() does not touch Active,
+ * so this lives outside gbuc_ctx_reset(). */
+void gbuc_ctx_set_active(struct gbuc_ctx *ctx, int on)
+{
+	ctx->active = on ? 1u : 0u;
 }
 
 /* plan.md §6.1: reset leaves PC = 0, SP = RAMEND, and the machine state clean; it

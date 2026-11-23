@@ -286,6 +286,160 @@ static void note_portc_write(void *user, struct gbuc_ctx *c, unsigned addr,
 	g_reg_portc_writes++;
 }
 
+/* ============================ plan2-port P0.2: the bus fan-out chain ======
+ * Upstream's ObservableRegister keeps event LISTS (MemoryMappedRegister.cs:71-72),
+ * so one register has several listeners: the PORT->PIN mirror (AtmelRegisters.cs:33)
+ * sits next to SPI's clock listener (SPI.cs:32) and LcdDevice's reset-port listener
+ * (LcdDevice.cs:110) on the same address. These checks pin the C chain's contract:
+ * firing order, one (old,new) pair per listener, the read pipeline (`ref int val`),
+ * detach by user pointer, and the bound with its census counter.
+ */
+
+#define CHAIN_USER_A ((void *)"A")
+#define CHAIN_USER_B ((void *)"B")
+#define CHAIN_USER_C ((void *)"C")
+#define CHAIN_USER_D ((void *)"D")
+#define CHAIN_USER_E ((void *)"E")
+#define CHAIN_USER_Z ((void *)"Z")
+
+static char g_chain_order[32];
+static unsigned g_chain_len;
+static uint8_t g_chain_old[4], g_chain_new[4];
+static unsigned g_chain_n;
+
+#define CHAIN_HIT(c) do { \
+	if (g_chain_len < sizeof(g_chain_order) - 1u) { \
+		g_chain_order[g_chain_len] = (c); \
+		g_chain_order[g_chain_len + 1u] = '\0'; \
+	} \
+	g_chain_len++; \
+} while (0)
+
+static void w_a(void *u, struct gbuc_ctx *c, unsigned a, uint8_t o, uint8_t n)
+{
+	(void)u; (void)c; (void)a;
+	g_chain_old[g_chain_n] = o; g_chain_new[g_chain_n] = n; g_chain_n++;
+	CHAIN_HIT('A');
+}
+static void w_b(void *u, struct gbuc_ctx *c, unsigned a, uint8_t o, uint8_t n)
+{
+	(void)u; (void)c; (void)a; (void)o; (void)n;
+	CHAIN_HIT('B');
+}
+static void w_c(void *u, struct gbuc_ctx *c, unsigned a, uint8_t o, uint8_t n)
+{
+	(void)u; (void)c; (void)a; (void)o; (void)n;
+	CHAIN_HIT('C');
+}
+static void w_d(void *u, struct gbuc_ctx *c, unsigned a, uint8_t o, uint8_t n)
+{
+	(void)u; (void)c; (void)a; (void)o; (void)n;
+	CHAIN_HIT('D');
+}
+static void w_e(void *u, struct gbuc_ctx *c, unsigned a, uint8_t o, uint8_t n)
+{
+	(void)u; (void)c; (void)a; (void)o; (void)n;
+	CHAIN_HIT('E');
+}
+
+/* The read chain is upstream's `ref int val` pipeline: each listener sees the
+ * value the previous one left and may replace it; the last one's answer is the
+ * reader's. */
+static uint8_t r_a(void *u, struct gbuc_ctx *c, unsigned a, uint8_t cur)
+{
+	(void)u; (void)c; (void)a;
+	CHAIN_HIT('a');
+	return (uint8_t)(cur + 1u);
+}
+static uint8_t r_b(void *u, struct gbuc_ctx *c, unsigned a, uint8_t cur)
+{
+	(void)u; (void)c; (void)a;
+	CHAIN_HIT('b');
+	return (uint8_t)(cur * 2u);
+}
+static uint8_t r_c(void *u, struct gbuc_ctx *c, unsigned a, uint8_t cur)
+{
+	(void)u; (void)c; (void)a;
+	CHAIN_HIT('c');
+	return (uint8_t)(cur | 0x80u);
+}
+
+static void test_bus_chain(void)
+{
+	static struct gbuc_ctx ctx;
+	const unsigned addr = GBUC_IO_PORTC;
+
+	gbuc_ctx_init(&ctx);
+
+	/* 1. Three write listeners: attach order is firing order, and every listener
+	 *    gets the same (old, new) pair - upstream's multicast shape. */
+	gbuc_bus_attach_write(&ctx, addr, w_a, CHAIN_USER_A);
+	gbuc_bus_attach_write(&ctx, addr, w_b, CHAIN_USER_B);
+	gbuc_bus_attach_write(&ctx, addr, w_c, CHAIN_USER_C);
+	g_chain_len = 0u; g_chain_n = 0u; g_chain_order[0] = '\0';
+	gbuc_io_write(&ctx, (uint8_t)addr, 0x2Au);
+	CHECK(g_chain_len == 3u, "all three write listeners fired for one write");
+	CHECK(strcmp(g_chain_order, "ABC") == 0, "firing order == attach order");
+	CHECK(g_chain_n == 1u && g_chain_old[0] == 0u && g_chain_new[0] == 0x2Au,
+	      "each listener sees the same (old, new) pair");
+	CHECK(ctx.io[addr] == 0x2Au, "the chain never replaces the stored byte");
+
+	/* 2. The read pipeline. io == 0x2A: a: +1 = 2B, b: x2 = 56, c: |0x80 = D6. */
+	gbuc_bus_attach_read(&ctx, addr, r_a, CHAIN_USER_A);
+	gbuc_bus_attach_read(&ctx, addr, r_b, CHAIN_USER_B);
+	gbuc_bus_attach_read(&ctx, addr, r_c, CHAIN_USER_C);
+	g_chain_len = 0u; g_chain_order[0] = '\0';
+	CHECK(gbuc_io_read(&ctx, (uint8_t)addr) == 0xD6u,
+	      "the read chain pipelines the value, last listener wins");
+	CHECK(strcmp(g_chain_order, "abc") == 0, "read listeners run in attach order");
+	CHECK(ctx.io[addr] == 0x2Au, "a read hook does not store anything");
+
+	/* 3. Detach by user pointer: the survivors keep their relative order. */
+	CHECK(gbuc_bus_detach_write(&ctx, addr, CHAIN_USER_B) == 1,
+	      "detach removes the listener that carries this user pointer");
+	g_chain_len = 0u; g_chain_order[0] = '\0';
+	gbuc_io_write(&ctx, (uint8_t)addr, 0x3Cu);
+	CHECK(strcmp(g_chain_order, "AC") == 0, "survivors keep their order after a detach");
+	CHECK(gbuc_bus_detach_write(&ctx, addr, CHAIN_USER_Z) == 0,
+	      "detaching a user with no slot there removes nothing");
+
+	/* 4. The bound + its census: 4 slots, the 5th is refused, never silent. */
+	gbuc_ctx_init(&ctx);
+	gbuc_bus_attach_write(&ctx, addr, w_a, CHAIN_USER_A);
+	gbuc_bus_attach_write(&ctx, addr, w_b, CHAIN_USER_B);
+	gbuc_bus_attach_write(&ctx, addr, w_c, CHAIN_USER_C);
+	gbuc_bus_attach_write(&ctx, addr, w_d, CHAIN_USER_D);
+	gbuc_bus_attach_write(&ctx, addr, w_e, CHAIN_USER_E);
+	CHECK(ctx.bus_w_max == GBUC_BUS_HOOKS, "the chain is capped at GBUC_BUS_HOOKS");
+	CHECK(ctx.bus_attach_refused == 1u, "the 5th write listener is refused and counted");
+	g_chain_len = 0u; g_chain_order[0] = '\0';
+	gbuc_io_write(&ctx, (uint8_t)addr, 0x01u);
+	CHECK(strcmp(g_chain_order, "ABCD") == 0, "a full chain fires its 4 listeners");
+
+	/* 5. A duplicate (fn, user) attach is a NO-OP, not a refusal: a model that
+	 *    re-subscribes on a reset (board.c re-runs gbuc_timer_init) must not eat a
+	 *    chain slot twice, and it must not fire twice. Upstream's `+=` on the same
+	 *    handler fires twice; our one attach call means one subscription. */
+	gbuc_bus_attach_write(&ctx, addr, w_a, CHAIN_USER_A);
+	CHECK(ctx.bus_attach_refused == 1u, "a duplicate attach spends no chain slot");
+	g_chain_len = 0u; g_chain_order[0] = '\0';
+	gbuc_io_write(&ctx, (uint8_t)addr, 0x02u);
+	CHECK(g_chain_len == 4u, "the duplicate fires once, not twice");
+	CHECK(ctx.bus_w_max == GBUC_BUS_HOOKS, "and the width census is unchanged by it");
+
+	/* 6. Outside the I/O window: no observable register (as in Simbuino), and
+	 *    attach(fn == NULL) is the documented clear. */
+	gbuc_bus_attach_write(&ctx, 0x100u, w_a, CHAIN_USER_A);
+	gbuc_bus_attach_read(&ctx, 0x100u, r_a, CHAIN_USER_A);
+	CHECK(ctx.bus_attach_refused == 1u, "attaching outside 0x00..0xFF is ignored");
+	gbuc_bus_attach_write(&ctx, addr, NULL, CHAIN_USER_A);
+	g_chain_len = 0u; g_chain_order[0] = '\0';
+	gbuc_io_write(&ctx, (uint8_t)addr, 0x03u);
+	CHECK(strcmp(g_chain_order, "BCD") == 0, "attach(fn == NULL) clears that listener");
+
+	printf("  ok: bus chain order/pipeline/detach/bound green (plan2-port P0.2)\n");
+}
+
 static void test_regfile_alias(void)
 {
 	static struct gbuc_ctx ctx;
@@ -393,6 +547,7 @@ int main(int argc, char **argv)
 	test_table();
 	test_corpus(argc > 1 ? argv[1] : "tests/games");
 	test_timers();
+	test_bus_chain();
 	test_regfile_alias();
 	test_illegal();
 

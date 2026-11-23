@@ -289,17 +289,44 @@ struct gbuc_ctx {
 	uint8_t spm_page[256];  /* SPM landing buffer — SPM never touches flash (plan.md §6.2) */
 	uint8_t lockbits;       /* lock bits: counted/documented divergence, not modelled (handoff §11) */
 
-	/* I/O bus hooks, one slot per data address 0x00..0xFF (handoff §7.1, plan.md
-	 * §6.2: bus.c's hook tables live here, not in bus.c statics, because the bus
-	 * is per-machine state). Save-state note (plan.md §6.11): these fields belong
+	/* plan2-port P0.2: AtmelContext.Active (AtmelContext.cs:52-59, "some registers
+	 * cause hardware changes when simply read e.g. reading SPDR clears the SPIF
+	 * flag ... this flag is used to disable such changes"). 1 = a bus access may
+	 * do what the hardware does with it (the running machine). 0 = an out-of-band
+	 * read answers without spending the side effect, which is how upstream's GUI
+	 * reads SPDR/EECR without disturbing the machine. Upstream gates exactly one
+	 * site with it (SPI.cs:45, the SPDR-read SPIF clear); plan2-port §3 P3 widens
+	 * it to the ADC conversion start, and the EEPROM model takes it at P2.
+	 * Default 1 (GBUC_ACTIVE). Upstream's Reset() does not touch Active, so
+	 * gbuc_ctx_reset() leaves this field alone; gbuc_ctx_init() seeds it. */
+	uint8_t active;
+
+	/* I/O bus hooks: a bounded CHAIN per data address 0x00..0xFF and direction
+	 * (handoff §7.1, plan.md §6.2, plan2-port P0.2: upstream's ObservableRegister
+	 * event lists, MemoryMappedRegister.cs:71-72, fired in subscription order).
+	 * bus.c's tables live here, not in bus.c statics, because the bus is
+	 * per-machine state. Save-state note (plan.md §6.11): these fields belong
 	 * to the serialize payload as the *fact* that an address is observable — the
 	 * pointers themselves are never serialized; the models re-attach their hooks
 	 * at init/unserialize, exactly as Simbuino's AtmelIO constructor does. */
-	gbuc_io_write_fn io_hook_w[256];
-	void *io_hook_w_user[256];
-	gbuc_io_read_fn io_hook_r[256];
-	void *io_hook_r_user[256];
+	struct gbuc_io_hook_w io_hook_w[256][GBUC_BUS_HOOKS];
+	struct gbuc_io_hook_r io_hook_r[256][GBUC_BUS_HOOKS];
+	uint8_t io_hook_w_n[256];   /* chain lengths, 0 == an unobserved address */
+	uint8_t io_hook_r_n[256];
+	uint8_t bus_w_max;          /* census: widest write chain this machine ran */
+	uint8_t bus_r_max;
+	uint32_t bus_attach_refused;/* 5th subscriber, or a duplicate (bus.c) */
+	uint16_t bus_refused_addr;  /* address of the first refusal, 0xFFFF = none */
 };
+
+/* GBUC_ACTIVE — plan2-port P0.2's knob: the reset value of ctx->active.
+ * 1 (default): a bus access spends its side effect, the running machine.
+ * 0: reads and writes are answered without side effects (upstream's GUI mode,
+ *   AtmelContext.cs:52-59). Both values are measured on the corpus,
+ *   progress.txt 2026-11-24. */
+#ifndef GBUC_ACTIVE
+#define GBUC_ACTIVE 1
+#endif
 
 /* Register file (plan.md §2: R0..R31, X = R26:R27, Y = R28:R29, Z = R30:R31,
  * low byte at the even register). */
@@ -321,6 +348,10 @@ void gbuc_sreg_flags(struct gbuc_ctx *ctx, uint8_t mask, int on);
 
 /* Stack pointer, 12-bit like the ATmega328P, mirrored into SPL/SPH. */
 void gbuc_sp_set(struct gbuc_ctx *ctx, uint32_t value);
+
+/* AtmelContext.Active, see the ctx->active field above: set 0 to read registers
+ * without spending their side effects, set 1 to run the machine. */
+void gbuc_ctx_set_active(struct gbuc_ctx *ctx, int on);
 
 /* Data space (plan.md §2): 0x00..0x1F register file, 0x20..0xFF I/O and
  * extended I/O, 0x100..0x8FF SRAM. Every access below 0x100 goes through

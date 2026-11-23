@@ -45,7 +45,7 @@ should be re-dated with the rows below.
 |---|---:|---|---|---|
 | `AtmelProcessor.cs` | 1692 | `cpu.c` 1613 + `timer.c` 248 | **ported** | decode is a generated binutils-parity table. Measured upstream state (`grep -n "throw new NotImplementedException" AtmelProcessor.cs`): upstream **throws** on BREAK 405, DES 594, EICALL 600, EIJMP 606, ELPM1/2/3 612/618/624, FMUL 644, FMULS 650, LAC 715, LAS 721, LAT 727, LDS16 841, STS16 1382, SLEEP 1271, SPM 1277; it **implements** `XCH` and treats `WDR` as a NOP (its throw is commented out). We mark the non-328P forms `GBUC_OP_ILLEGAL` (halt, not crash) and implement LDS16/STS16/SPM/SLEEP where upstream throws — ahead of golden on those, faithful to the 328P (plan.md §6.2) |
 | `AtmelContext.cs` | 154 | `ctx.c` 275 | **ported** | 4 recorded divergences: register file split from the I/O window; SP masked to 12 bits (upstream is an unmasked 16-bit word pair, F4); `0x0900..0xFFFF` unwired (upstream C# throws, JS grows a sparse array, F5); reset clears EEPROM to **0** where `ClearEEPROM()` is 0xFF (constructor-only upstream) |
-| `FlagsRegister.cs`, `Register.cs`, `AtmelRegisters.cs`, `MemoryMappedRegister.cs`, `AtmelIO.cs`, `AtmelInterrupt.cs`, `OpCode.cs` | 484 | `cpu.c`, `ctx.c`, `ctx.h`, `bus.c` 81 | **ported** | one hook slot per address, not upstream's event multicast (§3 P1); no `AtmelContext.Active` side-effect gate (§3 P3) |
+| `FlagsRegister.cs`, `Register.cs`, `AtmelRegisters.cs`, `MemoryMappedRegister.cs`, `AtmelIO.cs`, `AtmelInterrupt.cs`, `OpCode.cs` | 484 | `cpu.c`, `ctx.c`, `ctx.h`, **`bus.c`** (plan2-port P0.2, 2026-11-24): a bounded CHAIN per address+direction (`io_hook_w[256][4]`/`io_hook_r[256][4]` in `struct gbuc_ctx`), fired in attach order; the read chain is the `ref int val` pipeline; `detach` by user pointer; `ctx->active` gates the SPIF clear (SPI.cs:45) and the ADC conversion start | **closed (P0.2)** | done: every model subscribes to its own registers (lcd PORTC, spi PORTB under the knob, diag counters next to the ioport mirror on PORTB/DDRB/PORTC/PORTD and ADCSRA); board.c's fan-out dispatcher is gone. Measured chain widths PORTC 3 / PORTB 2 / DDRB 2 / PORTD 2 / ADCSRA 2 / SPDR 1+1, census `bus wmax=3 multi=5/0 refused=0` on all five titles; both `GBUC_ACTIVE` values measured (progress.txt 2026-11-24). The bound (4) and the idempotent re-attach are `plan.md §13` 2026-11-24 |
 | `HexDecoder.cs`, `RecordType.cs` | 124 | `ihex.c` 324 | **ported** | nothing (we accept records 02/04/05 upstream throws on) |
 | `LcdDevice.cs` | 285 | `lcd.c` 394 | **ported** | divergence D8 is deliberate (CE recorded, not gating — the panel's SCE is tied low) |
 | `SPI.cs` | 110 | **`src/spi.c`** (plan2-port P0.1, 2026-11-23): SPDR write/read hooks, the subscriber list (panel registered by `board.c`), `SPSR.SPIF`, `gbuc_spi_receive_byte()`, the PB5/PB3 bit-bang behind `GBUC_SPI_BITBANG` | **closed (P0.1)** | done: write → fan-out + `SPIF`; read → the MISO byte **and clear `SPIF`**; `SPE = 0` → plain register on both paths (datasheet, upstream gates the write only); the `SPI.ReceiveByte()` entry point exists for the SD (P4). Measured: `spi w/r/bytes` census in the diag line, `rx = 0` (no slave yet), `bitbang = 0` on the corpus with both knob values; the knobs and the corpus numbers are `plan.md §13` 2026-11-23 |
@@ -65,10 +65,11 @@ rules missing — **closed by plan2-port P0.1 (2026-11-23, `src/spi.c`)**.**
 
 ## 3. Prerequisites — the C seams the remaining port needs
 
-**P1. Bus fan-out (one address, several listeners).** Upstream's `ObservableRegister` broadcasts
-to every subscribed device. Our bus is one slot per address (`bus.h`), so today EEPROM cannot take
-`EECR` (diag counts it), the SD cannot take `SPDR` (lcd owns it), and no second model can take
-`ADCSRA`. Two shapes are possible:
+**P1. Bus fan-out (one address, several listeners). CLOSED by plan2-port P0.2 (2026-11-24).**
+Upstream's `ObservableRegister` broadcasts to every subscribed device. Our bus was one slot per
+address; it is now a chain of ≤`GBUC_BUS_HOOKS` (4) slots per address and direction, attached in
+order, detached by user pointer, with the census `bus wmax/rmax/multi/refused` in the log line.
+The chain shape was chosen over a per-register-group dispatcher, for the reason recorded below.
 * a short hook chain per address (`io_hook_w[256][N]`, N≤4, attach with an order key, `detach`
   by user pointer) — keeps `board.c`'s single-dispatcher trick unnecessary for models, costs one
   indirection in the hottest path (only on hooked addresses), and stays per-machine state (the
@@ -87,10 +88,13 @@ module that is the `SPI.cs` port: `SPDR` write (gated on `SPCR.SPE`) → fan-out
 the SCLK/SDIN bit-bang path — ported **with** upstream's inverted guard (`if (SPE == 1) return;`,
 which its own comment questions) so the golden parity is reproducible, behind a knob.
 
-**P3. `AtmelContext.Active` equivalent.** Upstream disables register side effects for reads done
-outside the running machine (`Active == false`), which is how its GUI reads registers without
-disturbing state. We use probe attach/detach (`tests/probe_*.c`), which is the AGENTS rule. Add
-`ctx->active` only when a consumer needs it (the SD's `ReceiveByte` is the candidate).
+**P3. `AtmelContext.Active` equivalent. CLOSED by plan2-port P0.2 (2026-11-24).** Upstream
+disables register side effects for accesses made outside the running machine (`Active == false`),
+which is how its GUI reads registers without disturbing state: the gate exists at exactly one site
+upstream, `SPI.cs:45` (the SPDR-read SPIF clear). We have `ctx->active` (default `GBUC_ACTIVE = 1`)
+with that site ported verbatim, widened to the ADC conversion start (plan2-port §3 P3), and a
+census per model (`spi held=`, `adc held=`). Probe attach/detach stays the AGENTS rule and is what
+`gbuc_bus_detach_write()/gbuc_bus_detach_read()` serve. The EEPROM model takes the gate at P2.
 
 **P4. EEPROM reset value.** `ctx.c:252` zeroes the array at reset; upstream erases to 0xFF and
 plan.md §6.6 says "0xFF-initialised if absent". This changes what games read at first boot

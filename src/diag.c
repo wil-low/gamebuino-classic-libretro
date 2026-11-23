@@ -88,8 +88,9 @@ static void adc_write(void *user, struct gbuc_ctx *ctx, unsigned addr,
 	if (addr == GBUC_IO_ADMUX) {
 		d->admux_last = newv;
 	}
-	/* ADCSRA belongs to the adc.c model (one hook slot per address, src/bus.c),
-	 * which reports its touches through gbuc_diag_adc_write() below. */
+	/* ADCSRA has two subscribers since plan2-port P0.2: the adc.c model (the
+	 * conversion start, which reports through gbuc_diag_adc_write() below) and
+	 * diag's own adcsra_write() counter on the same address. */
 }
 
 /* Fed by the adc.c model: every guest ADCSRA write, and every conversion the
@@ -130,17 +131,68 @@ static uint8_t adc_read(void *user, struct gbuc_ctx *ctx, unsigned addr,
 	return cur;
 }
 
-/* ------------------------------------------------------ SD CS (PB2), USART */
-
-void gbuc_diag_port_write(struct gbuc_diag *d, struct gbuc_ctx *ctx,
-	unsigned addr, uint8_t newv)
+/* The ADCSRA write chain entry plan2-port P0.2 adds (adc.c owns the model hook on
+ * the same address): a counter of the guest's own writes, with no model logic, so
+ * it measures the fan-out without touching the machine. */
+static void adcsra_write(void *user, struct gbuc_ctx *ctx, unsigned addr,
+	uint8_t oldv, uint8_t newv)
 {
-	if (addr == GBUC_IO_PORTB)
-		d->portb_last = newv;
-	else if (addr == GBUC_IO_DDRB)
-		d->ddrb_last = newv;
-	else
+	struct gbuc_diag *d = (struct gbuc_diag *)user;
+
+	(void)ctx;
+	(void)addr;
+	(void)oldv;
+	d->adcsra_w++;
+	d->adcsra_last = newv;
+}
+
+/* Side effects the models REFUSED because ctx->active == 0 (plan2-port P0.2):
+ * one counter per model, so the suppression is measured, not asserted. */
+void gbuc_diag_adc_held(struct gbuc_diag *d)
+{
+	if (d == NULL) {
 		return;
+	}
+	d->adc_held++;
+}
+
+void gbuc_diag_spi_held(struct gbuc_diag *d)
+{
+	if (d == NULL) {
+		return;
+	}
+	d->spi_held++;
+}
+
+/* ------------------------------------------------------------------ ports */
+
+/* PB2 = SD CARD ENABLE (CS): the §6.7 freeze watch. From plan2-port P0.2 this is
+ * a bus hook of its own, attached at PORTB/DDRB/PORTC/PORTD: board.c's ioport
+ * model is a subscriber of the same addresses, not a fan-out point (upstream's
+ * shape: every device subscribes to the register it needs, LcdDevice.cs:110-113,
+ * SPI.cs:32). Counters only, so the fan-out cannot change what a game sees. */
+static void port_write(void *user, struct gbuc_ctx *ctx, unsigned addr,
+	uint8_t oldv, uint8_t newv)
+{
+	struct gbuc_diag *d = (struct gbuc_diag *)user;
+
+	(void)oldv;
+
+	if (addr == GBUC_IO_PORTC) {
+		d->portc_w++;
+		return;
+	}
+	if (addr == GBUC_IO_PORTD) {
+		d->portd_w++;
+		return;
+	}
+	if (addr == GBUC_IO_PORTB) {
+		d->portb_last = newv;
+	} else if (addr == GBUC_IO_DDRB) {
+		d->ddrb_last = newv;
+	} else {
+		return;
+	}
 
 	d->sd_cs_w++;
 	/* CS is active low: PB2 an output and low == the game enabling the card. */
@@ -170,9 +222,11 @@ static void usart_write(void *user, struct gbuc_ctx *ctx, unsigned addr,
 
 /* --------------------------------------------------------------------- SPI */
 
-/* Counter feeds from src/spi.c, the module that owns SPDR/SPSR (one hook slot
- * per address, src/bus.c — the ADCSRA precedent above). Counters only: no
- * write to ctx->io, no veto, so the census cannot change what a game sees. */
+/* Counter feeds from src/spi.c, the module that owns SPDR/SPSR. It stays a
+ * counter feed rather than a bus hook because the numbers diag reports are the
+ * model's (subscribers reached, MISO byte answered, bytes assembled), which a
+ * byte-only hook cannot see. Counters only: no write to ctx->io, no veto, so the
+ * census cannot change what a game sees. */
 void gbuc_diag_spi_write(struct gbuc_diag *d, uint8_t spdr, int active,
 	unsigned delivered)
 {
@@ -224,9 +278,11 @@ void gbuc_diag_attach(struct gbuc_diag *d, struct gbuc_ctx *ctx)
 	if (!d || !ctx)
 		return;
 
-	/* Only addresses no model owns: ioport has PINx/PORTx/DDRx, spi.c has SPDR
-	 * (and board.c fans out PORTC/PORTB). One slot per address, so these must
-	 * not overlap a model's register. */
+	/* plan2-port P0.2: the bus is a CHAIN, so diag counters sit on the same
+	 * addresses the models own instead of being fed by a fan-out dispatcher.
+	 * Attach order is the firing order: board.c's ioport mirror first, then the
+	 * device models, then these counters (a counter never vetoes, ctx.c's depth-1
+	 * rule, so its position in the chain cannot change a byte). */
 	gbuc_bus_attach_write(ctx, GBUC_IO_EECR,  eeprom_write, d);
 	gbuc_bus_attach_write(ctx, GBUC_IO_EEDR,  eeprom_write, d);
 	gbuc_bus_attach_write(ctx, GBUC_IO_EEARL, eeprom_write, d);
@@ -235,8 +291,16 @@ void gbuc_diag_attach(struct gbuc_diag *d, struct gbuc_ctx *ctx)
 
 	gbuc_bus_attach_write(ctx, GBUC_IO_ADMUX,  adc_write, d);
 	gbuc_bus_attach_read (ctx, GBUC_IO_ADCSRA, adc_read,  d);
+	/* The two-claimant address plan2-port §3 P1 names: adc.c owns the ADCSRA
+	 * write hook (the conversion start), diag counts the same writes here. */
+	gbuc_bus_attach_write(ctx, GBUC_IO_ADCSRA, adcsra_write, d);
 
 	gbuc_bus_attach_write(ctx, GBUC_IO_UDR0,   usart_write, d);
+
+	gbuc_bus_attach_write(ctx, GBUC_IO_PORTB, port_write, d);
+	gbuc_bus_attach_write(ctx, GBUC_IO_DDRB,  port_write, d);
+	gbuc_bus_attach_write(ctx, GBUC_IO_PORTC, port_write, d);
+	gbuc_bus_attach_write(ctx, GBUC_IO_PORTD, port_write, d);
 }
 
 /* ------------------------------------------------------------------ report */
@@ -248,22 +312,26 @@ void gbuc_diag_summary(const struct gbuc_diag *d, char *buf, size_t len)
 
 	snprintf(buf, len,
 		"eeprom w=%llu r=%llu EEWE=%d EEMWE=%d addr=0x%02X%02X pc=0x%X"
-		" | adc w=%llu r=%llu ADSC=%d conv=%llu mux=0x%02X pc=0x%X"
+		" | adc w=%llu r=%llu ADSC=%d conv=%llu adcsra w=%llu held=%llu mux=0x%02X pc=0x%X"
 		" | sd cs=%llu active=%s pc=0x%X"
 		" | usart tx=%llu"
-		" | spi w=%llu active=%llu r=%llu bytes=%llu rx=%llu bitbang=%llu sub=%u",
+		" | spi w=%llu active=%llu r=%llu bytes=%llu rx=%llu held=%llu bitbang=%llu sub=%u"
+		" | ports c=%llu d=%llu",
 		(unsigned long long)d->eeprom_w, (unsigned long long)d->eeprom_r,
 		d->eewe_stuck, (int)d->eemwe_set,
 		(unsigned)d->eearh_last, (unsigned)d->eearl_last, (unsigned)d->eeprom_pc,
 		(unsigned long long)d->adc_w, (unsigned long long)d->adc_r,
 		d->adsc_stuck, (unsigned long long)d->adc_conv,
+		(unsigned long long)d->adcsra_w, (unsigned long long)d->adc_held,
 		(unsigned)d->admux_last, (unsigned)d->adc_pc,
 		(unsigned long long)d->sd_cs_w, d->sd_cs_active ? "yes" : "no", (unsigned)d->sd_pc,
 		(unsigned long long)d->usart_tx,
 		(unsigned long long)d->spi_w, (unsigned long long)d->spi_active,
 		(unsigned long long)d->spi_r, (unsigned long long)d->spi_delivered,
-		(unsigned long long)d->spi_rx, (unsigned long long)d->spi_bitbang,
-		d->spi_sub_last);
+		(unsigned long long)d->spi_rx, (unsigned long long)d->spi_held,
+		(unsigned long long)d->spi_bitbang,
+		d->spi_sub_last,
+		(unsigned long long)d->portc_w, (unsigned long long)d->portd_w);
 }
 
 /* Progress = the panel is being REFRESHED, i.e. the game's Display::update() is

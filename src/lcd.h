@@ -89,17 +89,28 @@ struct gbuc_lcd {
 void gbuc_lcd_reset(struct gbuc_lcd *l);
 
 /* Zero everything, then gbuc_lcd_reset(). The panel takes its MOSI bytes from
- * src/spi.c's subscriber list, which src/board.c registers (plan2-port P0.1):
- * the panel owns no bus slot any more. */
+ * src/spi.c's subscriber list, which src/board.c registers (plan2-port P0.1),
+ * and its control lines from its own PORTC bus hook (gbuc_lcd_attach,
+ * plan2-port P0.2): the panel owns no register slot of its own. */
 void gbuc_lcd_init(struct gbuc_lcd *l);
 
 /* A PORTC write happened (PC0 RST, PC1 CE, PC2 DC, plan.md §2). Called from
- * board.c's PORTC hook with the value the guest just wrote. There is one control
- * line map in this core (plan.md §2): measured 2026-11-21, no second wiring is
- * evidenced anywhere in the corpus, in Simbuino's model (whose LCD bits are
- * hardcoded PC0/PC1/PC2 consts, with no fallback) or in the Gamebuino libraries
- * (old and current: SCR_RST = A0, SCR_CS = A1, SCR_DC = A2). */
+ * this module's own PORTC bus hook (gbuc_lcd_attach, plan2-port P0.2) and
+ * directly by tests. Upstream's shape is the same: LcdDevice subscribes to its
+ * reset port's write register (LcdDevice.cs:110-113), it is not fed by a
+ * central dispatcher. There is one control line map in this core (plan.md §2):
+ * measured 2026-11-21, no second wiring is evidenced anywhere in the corpus, in
+ * Simbuino's model (whose LCD bits are hardcoded PC0/PC1/PC2 consts, with no
+ * fallback) or in the Gamebuino libraries (old and current: SCR_RST = A0,
+ * SCR_CS = A1, SCR_DC = A2). */
 void gbuc_lcd_port_write(struct gbuc_lcd *l, uint8_t portc);
+
+/* Subscribe the panel to one machine: the PORTC write chain entry for the
+ * RST/CE/DC lines. Call after gbuc_ctx_init() (which clears the hook tables) —
+ * and after board.c's ioport model, so the ioport mirror fires first, as in
+ * upstream (the PortRegister objects are built in AtmelContext's constructor,
+ * which runs before any device constructor). */
+void gbuc_lcd_attach(struct gbuc_lcd *l, struct gbuc_ctx *ctx);
 
 /* Deliver one MOSI byte, gated on the current CE/DC/RST lines. Used by the SPI
  * subscriber in board.c (src/spi.c broadcasts it), by the library-sequence test

@@ -699,6 +699,7 @@ void retro_run(void)
 		struct gbuc_lcd *l = gbuc_board_lcd(&g_board);
 		struct gbuc_diag *d = gbuc_board_diag(&g_board);
 		char sum[320];
+		char bus[96];
 		const uint64_t cycles = gbuc_board_cycles_ran(&g_board);
 		const double t = wall_seconds();
 		double mcs = 0.0;
@@ -710,13 +711,14 @@ void retro_run(void)
 		g_perf_c_base = cycles;
 
 		gbuc_diag_summary(d, sum, sizeof(sum));
+		gbuc_bus_summary(&g_board.ctx, bus, sizeof(bus));
 		LOGI("perf: %.2f M AVR cycles/s = %.0f%% of 16 MHz | frame %llu PC=0x%X "
-			"halted=%d stalls=%llu pad=0x%04X | lcd %s lit=%u sent=%llu | %s",
+			"halted=%d stalls=%llu pad=0x%04X | lcd %s lit=%u sent=%llu | %s | %s",
 			mcs, mcs * 6.25, (unsigned long long)g_board.frames_ran,
 			(unsigned)g_board.ctx.pc, (int)g_board.ctx.halted,
 			(unsigned long long)g_board.stalls, g_pad,
 			gbuc_lcd_mode_name(l), (unsigned)gbuc_lcd_lit_pixels(l),
-			(unsigned long long)l->bytes_data, sum);
+			(unsigned long long)l->bytes_data, sum, bus);
 
 		watch = gbuc_diag_watch(d, l->bytes_data, (uint64_t)gbuc_lcd_lit_pixels(l));
 		if (watch == 1) {

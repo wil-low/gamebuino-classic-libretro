@@ -477,8 +477,11 @@ int main(int argc, char **argv)
 	printf("Y-out-of-SRAM transitions: %u\n", y_bad_total);
 	{
 		char sum[320];
+		char bus[96];
 		gbuc_diag_summary(&b.diag, sum, sizeof(sum));
+		gbuc_bus_summary(&b.ctx, bus, sizeof(bus));
 		printf("diag: %s\n", sum);
+		printf("bus:  %s\n", bus);
 	}
 	printf("\ndisassemble: avr-objcopy -I ihex -O binary <hex> flash.bin && avr-objdump "
 	       "-b binary -m avr5 -D --start-address=0x<2*PCword> flash.bin\n");

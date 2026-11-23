@@ -560,11 +560,23 @@ static void test_diag(void)
 	CHECK(board.diag.eeprom_pc != 0u, "first EEPROM touch PC recorded");
 	CHECK(board.ctx.io[GBUC_IO_EECR] == 0xFFu, "guest write reaches io[]");
 
-	/* ADC: the §6.8 model answers conversions, so the ADSC busy-wait is gone. */
+	/* ADC: the §6.8 model answers conversions, so the ADSC busy-wait is gone.
+	 * That is a statement about an ACTIVE machine (plan2-port P0.2):
+	 * ctx->active gates the conversion start, so with GBUC_ACTIVE=0 the model
+	 * refuses starts by design and the busy-wait comes back. Both sides measured. */
 	CHECK(board.diag.adc_w >= 1u, "adc writes counted");
 	CHECK(board.diag.adsc_set >= 1u, "ADSC write seen");
+#if GBUC_ACTIVE
 	CHECK(board.diag.adc_conv >= 1u, "§6.8 model completed the conversion");
 	CHECK((board.ctx.io[GBUC_IO_ADCSRA] & (1u << 6)) == 0u, "ADSC self-cleared");
+	CHECK(board.diag.adc_held == 0u, "active: no conversion start was refused");
+#else
+	CHECK(board.diag.adc_conv == 0u,
+	      "inactive (GBUC_ACTIVE=0): the model completed no conversion");
+	CHECK((board.ctx.io[GBUC_IO_ADCSRA] & (1u << 6)) != 0u,
+	      "inactive: ADSC stays set - the §6.8 busy-wait is back");
+	CHECK(board.diag.adc_held >= 1u, "inactive: every refused start is counted");
+#endif
 
 	/* SD CS: DDRB=0xFF makes PB2 an output, PORTB=0 drives it low -> active. */
 	CHECK(board.diag.sd_cs_active >= 1u, "SD CS (PB2) driven active seen");
@@ -669,8 +681,9 @@ static void test_corpus_keyseq(const char *games_dir)
 
 /* ---------------- stage 9: panel control lines come from PORTC only (plan.md §2)
  *
- * src/bus.c keeps one hook slot per address and the ioport model owns PORTC, so
- * src/board.c is the fan-out point that feeds the panel (plan.md §6.4). Exactly
+ * The panel subscribes to the PORTC write chain itself (gbuc_lcd_attach,
+ * plan2-port P0.2) next to the ioport mirror's own listener, so PORTC is the
+ * panel's only feed and no dispatcher hands it the byte. Exactly
  * one map exists: PC0 RST, PC1 CE, PC2 DC. Measured 2026-11-21: the Gamebuino
  * libraries (current Gamebuino-Classic and the old pre-R2 one, both
  * SCR_RST=A0/SCR_CS=A1/SCR_DC=A2) and Simbuino's own model (LcdDevice.cs /
@@ -737,6 +750,9 @@ static void test_adc(void)
 	memset(&d, 0, sizeof(d));
 	gbuc_ctx_init(&ctx);
 	gbuc_adc_attach(&ctx, &d);
+	/* The §6.8 contract is stated for a running machine: ctx->active == 1. The
+	 * inactive side of the same model is stage 11 (plan2-port P0.2). */
+	gbuc_ctx_set_active(&ctx, 1);
 
 	/* REFS1|REFS0|MUX=6 (the battery pin), right adjusted. */
 	gbuc_io_write(&ctx, GBUC_IO_ADMUX, (uint8_t)(0xC0u | 6u));
@@ -766,6 +782,168 @@ static void test_adc(void)
 
 	printf("  ok: adc conv=%llu, ADSC self-clears, channel 6 = 0x308\n",
 	       (unsigned long long)d.adc_conv);
+}
+
+/* ---------------- stage 11: bus fan-out + ctx->active (plan2-port P0.2)
+ *
+ * Two facts to pin on the real board:
+ *
+ * 1. Every address with several claimants delivers to all of them, in attach
+ *    order. The board builds exactly these chains: PORTB/DDRB/PORTC/PORTD =
+ *    ioport mirror + diag counter, PORTC also = panel control lines, ADCSRA =
+ *    adc model + diag counter. No dispatcher feeds them any more (board.c's
+ *    iop_write is a subscriber like the others), which is upstream's shape:
+ *    AtmelRegisters.cs:33, SPI.cs:32, LcdDevice.cs:110, ADC.cs:24 are each a
+ *    subscription of the register they care about.
+ * 2. ctx->active (AtmelContext.cs:52-59) suppresses the register side effects an
+ *    access would spend. Upstream gates the SPDR-read SPIF clear with it
+ *    (SPI.cs:45); the ADC conversion start is plan2-port §3 P3's widening. The
+ *    values themselves are still answered: an out-of-band read sees the byte.
+ */
+static void test_bus_active(void)
+{
+	struct gbuc_ctx *ctx;
+	struct gbuc_lcd *l;
+	const uint8_t SPIF = (uint8_t)(1u << 7);   /* avr/iom328p.h SPSR.SPIF */
+	const uint8_t SPE  = (uint8_t)(1u << 6);   /* SPCR.SPE */
+	const uint8_t ADSC = (uint8_t)(1u << 6), ADIF = (uint8_t)(1u << 4);
+	uint8_t before, after;
+	uint64_t held0, conv0;
+
+	gbuc_board_init(&board);
+	ctx = gbuc_board_ctx(&board);
+	l = gbuc_board_lcd(&board);
+
+	/* Part 1 measures the chains on a running machine; the level itself is
+	 * checked here and driven both ways in part 2. */
+	CHECK(ctx->active == (uint8_t)(GBUC_ACTIVE ? 1u : 0u),
+	      "the machine starts at the GBUC_ACTIVE level");
+	gbuc_ctx_set_active(ctx, 1);
+
+	/* --- 1. the chain census of a real board: fan-out exists, nothing is full.
+	 * Measured widths (models_attach order): PORTC = ioport mirror + panel + diag
+	 * counter = 3, PORTB/DDRB/PORTD = mirror + diag counter = 2, ADCSRA = adc
+	 * model + diag counter = 2, PINx = the mirror only, SPDR = the SPI model. */
+	CHECK(ctx->bus_attach_refused == 0u,
+	      "no subscriber of the board's own attach was refused");
+	CHECK(ctx->io_hook_w_n[GBUC_IO_PORTC] == 3u,
+	      "PORTC has three write listeners (ioport mirror + panel + diag counter)");
+	CHECK(ctx->io_hook_w_n[GBUC_IO_DDRB] == 2u && ctx->io_hook_w_n[GBUC_IO_PORTD] == 2u,
+	      "DDRB and PORTD have two write listeners (mirror + diag counter)");
+	CHECK(ctx->io_hook_w_n[GBUC_IO_ADCSRA] == 2u,
+	      "ADCSRA has two write listeners (adc model + diag counter)");
+#if GBUC_SPI_BITBANG
+	CHECK(ctx->io_hook_w_n[GBUC_IO_PORTB] == 3u,
+	      "with the bit-bang knob on, PORTB has three listeners: ioport mirror, "
+	      "diag counter and the SPI model's own clock subscription (SPI.cs:32)");
+#else
+	CHECK(ctx->io_hook_w_n[GBUC_IO_PORTB] == 2u,
+	      "with the bit-bang knob off, PORTB has two listeners (mirror + counter)");
+#endif
+	CHECK(ctx->io_hook_w_n[GBUC_IO_SPDR] == 1u && ctx->io_hook_r_n[GBUC_IO_SPDR] == 1u,
+	      "SPDR keeps one write and one read listener (the SPI model owns it)");
+	CHECK(ctx->bus_w_max == 3u, "the board's widest write chain is PORTC's 3");
+
+	/* A reset re-runs the models' attach calls (board.c: gbuc_timer_init +
+	 * models_attach). Every one of them is already subscribed, so it must be a
+	 * no-op: no slot eaten, no double fire, no refusal in the census. Measured
+	 * 2026-11-24: that is 8 timer addresses + ~30 model attaches per reset. */
+	gbuc_board_reset(&board);
+	CHECK(board.ctx.bus_attach_refused == 0u,
+	      "a reset re-attaches every model without eating chain slots");
+	CHECK(board.ctx.io_hook_w_n[GBUC_IO_CLKPR] == 1u,
+	      "CLKPR has exactly one listener after a reset (the timer invalidator)");
+	CHECK(board.ctx.io_hook_w_n[GBUC_IO_PORTC] == 3u && board.ctx.bus_w_max == 3u,
+	      "the chains survive a reset: hooks are not machine state (plan.md §6.11)");
+
+	/* The panel and the counter both see one PORTC write. */
+	gbuc_io_write(ctx, GBUC_IO_PORTC, GBUC_LCD_BIT_RST);
+	CHECK(l->in_reset == 0, "the panel listener took the PORTC write");
+	CHECK(board.diag.portc_w == 1u, "the diag counter listener took the same write");
+	gbuc_io_write(ctx, GBUC_IO_PORTD, 0x00u);
+	CHECK(board.diag.portd_w == 1u, "PORTD reaches its two listeners too");
+	CHECK(board.diag.sd_cs_w == 0u, "no PB2 write yet, so the SD CS counter is quiet");
+
+	/* The two-claimant address plan2-port §3 P1 names: the model runs and the
+	 * counter counts, on the same byte. The count is 2 per conversion, not 1,
+	 * because the model's veto re-enters gbuc_io_write and the re-entry raises
+	 * the WHOLE chain again (src/ctx.c's documented veto shape): the counter
+	 * listener sees the guest's byte and the model's byte. */
+	gbuc_io_write(ctx, GBUC_IO_ADMUX, (uint8_t)(0xC0u | 6u));
+	gbuc_io_write(ctx, GBUC_IO_ADCSRA, (uint8_t)(0x80u | ADSC | 0x07u));
+	CHECK(board.diag.adcsra_w == 2u,
+	      "diag counts the ADCSRA write and the adc model's veto of it");
+	CHECK(board.diag.adc_conv == 1u, "the model completed exactly one conversion");
+	CHECK((ctx->io[GBUC_IO_ADCSRA] & ADSC) == 0u &&
+	      (ctx->io[GBUC_IO_ADCSRA] & ADIF) != 0u,
+	      "one chain does not veto the other's effect: ADSC cleared, ADIF set");
+
+	/* Detaching one listener leaves the other serving the same address. */
+	CHECK(gbuc_bus_detach_write(ctx, GBUC_IO_PORTC, &board.lcd) == 1,
+	      "the panel's PORTC listener detaches by user pointer");
+	gbuc_io_write(ctx, GBUC_IO_PORTC, 0x00u);        /* RST low */
+	CHECK(l->in_reset == 0, "the detached panel no longer reacts to PORTC");
+	CHECK(board.diag.portc_w == 2u, "the ioport mirror and diag still take PORTC writes");
+	gbuc_lcd_attach(l, ctx);                          /* re-attach, the P5 shape */
+	gbuc_io_write(ctx, GBUC_IO_PORTC, 0x00u);
+	CHECK(l->in_reset == 1, "re-attached, the panel reacts again (plan.md §6.11 shape)");
+
+	/* --- 2. ctx->active: the side effects stop, the bytes keep answering.
+	 * The stage drives both levels explicitly, so it measures the mechanism under
+	 * any GBUC_ACTIVE default; the counters are compared as deltas.
+	 * SPI: a write raises SPIF, a read answers MISO and (knob 1) clears SPIF. */
+	gbuc_ctx_set_active(ctx, 1);
+	gbuc_io_write(ctx, GBUC_IO_SPCR, (uint8_t)(0x50u | SPE));   /* SPE = 1 */
+	gbuc_io_write(ctx, GBUC_IO_SPDR, 0x21u);
+	CHECK((ctx->io[GBUC_IO_SPSR] & SPIF) != 0u, "the transfer raised SPIF");
+	(void)gbuc_io_read(ctx, GBUC_IO_SPDR);
+#if GBUC_SPIF_CLEAR_ON_READ
+	CHECK((ctx->io[GBUC_IO_SPSR] & SPIF) == 0u,
+	      "active: the SPDR read cleared SPIF (P0.1's default side of D10)");
+#endif
+	gbuc_io_write(ctx, GBUC_IO_SPDR, 0x22u);           /* SPIF raised again */
+	before = ctx->io[GBUC_IO_SPSR];
+	held0 = board.diag.spi_held;
+	gbuc_ctx_set_active(ctx, 0);
+	CHECK(gbuc_io_read(ctx, GBUC_IO_SPDR) == 0xFFu,
+	      "inactive: the SPDR read still answers the MISO byte");
+	after = ctx->io[GBUC_IO_SPSR];
+	CHECK(after == before, "inactive: the SPDR read spent no side effect (SPI.cs:45)");
+	CHECK(board.diag.spi_held == held0 + 1u, "the skipped SPIF clear is counted");
+	gbuc_ctx_set_active(ctx, 1);
+	held0 = board.diag.spi_held;
+	(void)gbuc_io_read(ctx, GBUC_IO_SPDR);
+	CHECK(board.diag.spi_held == held0, "active: no new skip was counted");
+
+	/* ADC: the conversion start is the side effect; inactive leaves ADSC standing. */
+	ctx->interrupt_pending = 0u;
+	held0 = board.diag.adc_held;
+	conv0 = board.diag.adc_conv;
+	gbuc_ctx_set_active(ctx, 0);
+	gbuc_io_write(ctx, GBUC_IO_ADCSRA, (uint8_t)(0x80u | ADSC | 0x07u));
+	CHECK((ctx->io[GBUC_IO_ADCSRA] & ADSC) != 0u,
+	      "inactive: ADSC stays set - the conversion was not started");
+	CHECK((ctx->io[GBUC_IO_ADCSRA] & ADIF) == 0u, "inactive: no ADIF was set");
+	CHECK(ctx->interrupt_pending == 0u, "inactive: the dispatcher was not woken");
+	CHECK(board.diag.adc_held == held0 + 1u, "the refused conversion is counted");
+	CHECK(board.diag.adc_conv == conv0, "inactive: no conversion completed");
+	CHECK(gbuc_io_read(ctx, GBUC_IO_ADCH) == 0x03u,
+	      "inactive: the ADC result reads answer anyway (no side effect there)");
+	gbuc_ctx_set_active(ctx, 1);
+	conv0 = board.diag.adc_conv;      /* after the refused start: the delta base */
+	held0 = board.diag.adc_held;
+	gbuc_io_write(ctx, GBUC_IO_ADCSRA, (uint8_t)(0x80u | ADSC | 0x07u));
+	CHECK((ctx->io[GBUC_IO_ADCSRA] & ADSC) == 0u &&
+	      (ctx->io[GBUC_IO_ADCSRA] & ADIF) != 0u,
+	      "active again: the conversion completes on the spot (§6.8)");
+	CHECK(board.diag.adc_held == held0, "active: no conversion was refused");
+	CHECK(board.diag.adc_conv == conv0 + 1u, "active: exactly one conversion completed");
+
+	printf("  ok: bus chains wmax=%u refused=%u, active=1/0 measured "
+	       "(spi held=%llu, adc held=%llu)\n",
+	       (unsigned)ctx->bus_w_max, (unsigned)ctx->bus_attach_refused,
+	       (unsigned long long)board.diag.spi_held,
+	       (unsigned long long)board.diag.adc_held);
 }
 
 int main(int argc, char **argv)
@@ -803,6 +981,9 @@ int main(int argc, char **argv)
 
 	printf("== stage 10: ADC model (plan.md §6.8, src/adc.c)\n");
 	test_adc();
+
+	printf("== stage 11: bus fan-out + ctx->active (plan2-port P0.2)\n");
+	test_bus_active();
 
 	printf("board_test: %d checks, %d failures\n", g_checks, g_fails);
 	return g_fails ? 1 : 0;

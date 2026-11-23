@@ -48,7 +48,8 @@ frameskip (plan.md §6.10).
 | D7 | EEPROM write timing: golden-instant (upstream's own TODO "need a delay") vs datasheet ~1.8 ms/byte | instant default + `GBUC_EE_DELAY` knob, both measured | P2 |
 | D8 | SD: plan.md §6.7 freeze only, or also the read-only card port? | freeze first; card only if a title needs it (`braverats cs=506`, `moumou cs=910`, none active today) | P4 |
 | D9 | START/SELECT (flaws F6) | document "unsupported" + `default.cfg` binds A/B/C/X (plan.md §6.9) | P6 |
-| D10 | **What clears `SPSR.SPIF`** (found by P0.1's measurement): upstream's read-clears-SPIF (`SPI.cs:45-49`) vs the datasheet's vector / read-SPDR-then-write-SPSR (DS40011 §17.4) | ship upstream as default (`GBUC_SPIF_CLEAR_ON_READ = 1`, P0.1's bar) with the datasheet side as the measured knob; `braverats` differs by one poll iteration (159 999 866/PC 0A5A vs 159 999 867/PC 0B15) | P0.1 (shipped, awaiting ratification) |
+| D11 | **Bus chain bound + `Active` scope** (found by P0.2's measurement): upstream's event lists are unbounded and `+=` on the same handler fires twice; upstream gates one site with `Active` (`SPI.cs:45`) | chain bound 4 (`GBUC_BUS_HOOKS`), re-attaching a (hook, user) pair already in the chain is a **no-op** (measured: every reset re-issues the timer's 8 addresses + ~30 model subscriptions), only a full chain refuses and that is counted+logged; `Active` ported verbatim at `SPI.cs:45` and widened to the ADC conversion start (EEPROM at P2) | P0.2 (shipped 2026-11-24, awaiting ratification) |
+| D10 | **What clears `SPSR.SPIF`** (found by P0.1's measurement): upstream's read-clears-SPIF (`SPI.cs:45-49`) vs the datasheet's vector / read-SPDR-then-write-SPSR (DS40011 §17.4) | ship upstream as default (`GBUC_SPIF_CLEAR_ON_READ = 1`, P0.1's bar) with the datasheet side as the measured knob; `braverats` differs by one poll iteration (159 999 866/PC 0A5A vs 159 999 867/PC 0B15) | P0.1 (shipped, awaiting ratification); **P0.2 (shipped 2026-11-24, awaiting ratification)** |
 
 ## 3. Phase P0 — close the gaps in the ported modules (first step)
 
@@ -75,6 +76,16 @@ see a byte; SCLK bit-bang assembles a byte from PB3/PB5 with the upstream guard 
 `GBUC_SPI_BITBANG`). Log gains `spi bytes=`.
 
 ### P0.2 bus fan-out + the `Active` flag (`AtmelRegisters.cs`/`MemoryMappedRegister.cs`)
+**EXECUTED 2026-11-24** — acceptance bar met and recorded (`progress.txt` 2026-11-24, plan.md §13,
+`THIRD-PARTY.md` P0.2 block): chain of `GBUC_BUS_HOOKS = 4` per address+direction; each model
+subscribes to its own registers (lcd PORTC, spi PORTB under the bit-bang knob, diag counters next
+to the ioport mirror and on ADCSRA), `board.c`'s fan-out dispatcher removed; `ctx->active`
+(default `GBUC_ACTIVE = 1`) gates `SPI.cs:45` verbatim + the ADC conversion start (EEPROM joins at
+P2). Census `bus wmax=3 multi=5/0 refused=0` on all five titles; chain widths PORTC 3 / PORTB 2 /
+DDRB 2 / PORTD 2 / ADCSRA 2 / SPDR 1+1; corpus gate byte-identical to the §0 baseline; both
+`GBUC_ACTIVE` values measured (`braverats` 159 999 867 / PC 0x0B15 at active=0 — the same number
+P0.1's `GBUC_SPIF_CLEAR_ON_READ=0` run gave); stages `tests/cpu_test::test_bus_chain` +
+`tests/board_test` 11 (168 / 184 checks). The binding choices are in §2 as **D11**.
 Upstream's `ObservableRegister` **broadcasts** to every subscriber (events are lists); our
 `src/bus.c` is one slot per data address, which is why EEPROM cannot take `EECR` (diag counts it),
 SD cannot take `SPDR` (lcd owns it), and `ADCSRA` has two claimants. Upstream also has
@@ -173,6 +184,8 @@ Same per-phase ship list as P0. Upstream source named per phase; MIT headers + p
   with self-clear, `EERIE` vector, erased 0xFF default (P0.3 item 3). File
   `$SAVES_PATH/GBUC/<rom>.eeprom`, flush on unload/serialize/every ~10 s, temp+rename. Acceptance:
   unit stage + tg5040 "high score survives reboot" (plan.md §9 M2) + D7 knob numbers.
+  P0.2 deferred one thing to here: the model's `EECR`/`EEDR` hooks take `ctx->active` (side
+  effects only — the read answers stay ungated, as the ADCH/ADCL hooks do).
 * **P3 `src/audio.c`** (JS `AudioPlayer.js`, 72 lines) plan.md §6.5: `y = (OCR2B-128)/512` held
   from each write, one sample per `16 000 000/44 100 ≈ 362` cycles, 735 samples/frame,
   `gbuc_audio_volume`/`gbuc_audio_enabled`; second cut = mode-aware duty from `TCCR2A/B` +

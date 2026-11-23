@@ -42,9 +42,18 @@ struct gbuc_diag {
 	 * adsc_set with adc_conv == 0 is the signature of an app that starts
 	 * conversions with ADEN off. */
 	uint64_t adc_w, adc_r, adsc_set, adc_conv;
+	uint64_t adcsra_w;      /* guest writes to ADCSRA, counted by diag's OWN chain
+	                         * entry (plan2-port P0.2: adc.c's model hook and this one
+	                         * are two subscribers of the same address) */
+	uint64_t adc_held;      /* conversion starts refused: ctx->active == 0 (§P0.2) */
 	uint8_t  adcsra_last, admux_last;
 	int      adsc_stuck;
 	uint32_t adc_pc;
+
+	/* Port bytes diag sees through its own chain entries (plan2-port P0.2): the
+	 * ioport model is a subscriber of the same addresses, so these count what the
+	 * fan-out delivered, not what a dispatcher forwarded. */
+	uint64_t portc_w, portd_w;
 
 	/* SD card enable, PB2 (§6.7 + §2 pin map): CS driven active while PB2 is
 	 * an output. Counted; the M3 freeze policy will act on it. */
@@ -63,6 +72,8 @@ struct gbuc_diag {
 	 * Fed by src/spi.c, which owns SPDR/SPSR, so diag has no hook there (the
 	 * ADCSRA precedent above). */
 	uint64_t spi_w, spi_active, spi_delivered, spi_r, spi_rx, spi_bitbang;
+	uint64_t spi_held;      /* SPDR reads whose SPIF clear was skipped: the census
+	                         * of SPI.cs:45's `if (AtmelContext.Active)` gate */
 	uint8_t  spdr_last, miso_last;
 	unsigned spi_sub_last;    /* subscribers the last transfer reached */
 	uint32_t spi_pc;
@@ -77,14 +88,16 @@ struct gbuc_diag {
 };
 
 /* Attach the diagnostic hooks to one machine. Call after gbuc_ctx_init() (which
- * clears the hook tables) and after the models that own addresses (ioport owns
- * PINx/PORTx/DDRx, lcd owns SPDR); diag takes only unowned addresses, and the
- * PB2 watch is fed from board.c's ioport hook via gbuc_diag_port_write(). */
+ * clears the hook tables) and after the models that own addresses: plan2-port P0.2
+ * made every address a CHAIN (src/bus.h), so diag's counters subscribe next to
+ * the ioport mirror, the ADC model and the panel — the attach order is the firing
+ * order, and a counter never vetoes, so it cannot change what a game sees. */
 void gbuc_diag_attach(struct gbuc_diag *d, struct gbuc_ctx *ctx);
 
-/* Feed the PB2/SD CS watch from board.c's PORTB/DDRB hook. */
-void gbuc_diag_port_write(struct gbuc_diag *d, struct gbuc_ctx *ctx,
-	unsigned addr, uint8_t newv);
+/* Fed by the ADCSRA/PORTx write chain entries (the PB2/SD CS watch, the ADCSRA
+ * census, the PC/PD census). */
+void gbuc_diag_adc_held(struct gbuc_diag *d);
+void gbuc_diag_spi_held(struct gbuc_diag *d);
 
 /* Feed the ADC watch from the adc.c model (it owns ADCSRA, so diag has no hook
  * there): one call per guest ADCSRA write, one per completed conversion. */

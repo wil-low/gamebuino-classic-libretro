@@ -121,6 +121,9 @@ struct gbuc_spi {
 	uint64_t fanout;         /* total deliveries: broadcast bytes x subscribers */
 	uint64_t spif_set;       /* transfers completed (SPIF raised) */
 	uint64_t spif_clear;     /* SPIF cleared by the model (knob 2 decides when) */
+	uint64_t held;           /* SPIF clears SKIPPED because ctx->active == 0
+	                          * (SPI.cs:45: upstream gates this clear and nothing
+	                          * else on Active) — plan2-port P0.2's census */
 	uint64_t bb_edges;        /* rising SCLK edges accepted (knob 1) */
 	uint64_t bb_bytes;       /* bytes assembled from them (knob 1) */
 	int logged;              /* log the first transfer once, not every byte */
@@ -148,9 +151,12 @@ int gbuc_spi_subscribe(struct gbuc_spi *s, gbuc_spi_byte_fn fn, void *user);
 void gbuc_spi_receive_byte(struct gbuc_spi *s, struct gbuc_ctx *ctx,
 	uint8_t value);
 
-/* A guest write to PORTB happened (board.c owns the PORTB slot and fans out
- * here, the same way it feeds the panel's control lines from PORTC). Only
- * meaningful when GBUC_SPI_BITBANG is 1; compiled out otherwise. */
+/* Feed the bit-bang path with a PORTB byte (SCLK = PB5, SDIN = PB3, SPI.cs:17-20).
+ * The model calls this itself from its own PORTB bus hook — attached in
+ * gbuc_spi_attach() when GBUC_SPI_BITBANG is 1, which is upstream's topology
+ * (SPI.cs:32 subscribes OnClkChanged to port B's write register, plan2-port P0.2).
+ * It stays exported because tests/probe_* drive it directly; the default build
+ * compiles its body out. */
 void gbuc_spi_port_write(struct gbuc_spi *s, struct gbuc_ctx *ctx,
 	uint8_t portb);
 

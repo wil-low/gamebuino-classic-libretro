@@ -33,15 +33,15 @@ watchdog/sleep/power management, no external interrupts, no I2C, minimal `spm`, 
 | `AtmelContext.cs` (R[], RAM, word-addressed Flash, EEPROM array, Clock, NextTimerEvent) | `src/ctx.c` | §6.2 | **ported** (M1-b) |
 | `FlagsRegister.cs` | `src/cpu.c` (SREG union) | §6.2 | **ported** (M1-b, S = N ^ V recompute) |
 | `AtmelInterrupt.cs` | `src/cpu.c` (single pending flag, vector latency) | §6.2 | **ported** (M1-b) |
-| `AtmelRegisters.cs`, `AtmelIO.cs`, `Register.cs`, `MemoryMappedRegister.cs`, `ObservableRegister.cs`, `ParameterHandler.cs` | `src/bus.c` (`io_hook_w[256]` / `io_hook_r[256]` in `struct gbuc_ctx`, handoff §7.1) | §6.2 | **ported** (M1-b) |
+| `AtmelRegisters.cs`, `AtmelIO.cs`, `Register.cs`, `MemoryMappedRegister.cs`, `ObservableRegister.cs`, `ParameterHandler.cs` | `src/bus.c` — the fan-out CHAIN: `io_hook_w[256][4]` / `io_hook_r[256][4]` in `struct gbuc_ctx` (handoff §7.1), fired in attach order, the read chain a `ref int val` pipeline, `detach` by user pointer, census `bus wmax/multi/refused` in the log line | §6.2 | **ported** (P0.2, 2026-11-24) |
 | `OpCode.cs` | `src/cpu.c` (opcode constants, pattern mask table) | §6.2 | **ported** (M1-b) |
 | timer event scheduling inside `AtmelProcessor.cs` (`UpdateTimers`, `NextTimerEvent`) | `src/timer.c` | §6.2 | **ported** (M1-b) |
 | `HexDecoder.cs` (record decode + `Packet()`), `RecordType.cs` | `src/ihex.c` (§6.1 loader; `mk_record()` in `tests/ihex_test.c` is the `Packet()` translation) | §6.1 | **ported** |
 | `LcdDevice.cs` (+ `Simbuino.UI/Lcd/*` for display mapping) | `src/lcd.c` | §6.4 | **ported** (M1-c) |
-| `SPI.cs` | `src/spi.c` (SPDR write/read, `SPSR.SPIF`, the subscriber fan-out, `gbuc_spi_receive_byte()`, the PB5/PB3 bit-bang behind `GBUC_SPI_BITBANG`) + `src/board.c` (registers the panel as a subscriber, fans PORTB out) | §6.4, plan2-port P0.1 | **ported** (P0.1, 2026-11-23) |
+| `SPI.cs` | `src/spi.c` (SPDR write/read, `SPSR.SPIF`, the subscriber fan-out, `gbuc_spi_receive_byte()`, the PB5/PB3 bit-bang behind `GBUC_SPI_BITBANG`, the `ctx->active` gate on the read's SPIF clear) + `src/board.c` (registers the panel as a subscriber) + the model's own PORTB subscription when the bit-bang knob is on (`SPI.cs:32`) | §6.4, plan2-port P0.1+P0.2 | **ported** (P0.1, 2026-11-23; Active gate P0.2, 2026-11-24) |
 | `EEPROM.cs` | `src/eeprom.c` | §6.6 | planned |
 | `SdDevice.cs` | `src/sd_stub.c` (CS detection → freeze; **no** command emulation) | §6.7 | planned |
-| `ADC.cs` | `src/adc.c` (battery 0x308 / ambient 0, `ADSC` completes immediately) + `src/board.c` (attaches it) | §6.8 | **ported** (2026-11-22, `tests/board_test` stage 10) |
+| `ADC.cs` | `src/adc.c` (battery 0x308 / ambient 0, `ADSC` completes immediately; `ctx->active` gates the conversion start, plan2-port P0.2) + `src/board.c` (attaches it) | §6.8 | **ported** (2026-11-22, `tests/board_test` stages 10-11) |
 | `USART.cs` | no module; `src/diag.c` counts `UDR0` writes only (`usart tx=`) | §6.8 | planned (plan2-port P1) |
 | `Buttons.cs` | `src/input.c` + `src/board.c` (open-collector + pull-up PIN rule) | §6.3, §6.9 | **ported** (M1-c, `tests/board_test` stages 1-3) |
 | `Simbuino.UI/Audio/AudioPlayer.cs` (`(val-128)/512`) | `src/audio.c` (golden timbre reference) | §6.5 | planned |
@@ -167,6 +167,57 @@ M1-b translation notes (the engine modules above, recorded in the same commit as
     159 999 866 cycles PC=0x0A5A (default) vs 159 999 867 PC=0x0B15 (knob 0, == the
     pre-P0.1 baseline); blocks/a2k/moumou/sndfx are unchanged. `rx=0` everywhere: no slave
     publishes a byte until plan2-port P4.
+* P0.2, `src/bus.c` + `src/ctx.c` + `src/lcd.c` + `src/spi.c` + `src/adc.c` (from
+  `ObservableRegister`/`MemoryMappedRegister`/`AtmelContext.Active`, plan2-port P0.2):
+  - **Fan-out is upstream's shape, and so is who subscribes.** `ObservableRegister` keeps
+    two event lists (`MemoryMappedRegister.cs:71-72`); the listeners of one register are
+    contributed by different devices: the PORT→PIN mirror subscribes to the port's own write
+    register (`AtmelRegisters.cs:33`), SPI subscribes to port B for its clock (`SPI.cs:32`),
+    LcdDevice to its reset port (`LcdDevice.cs:110`), ADC to ADCSRA (`ADC.cs:24`),
+    AtmelContext to seven timer registers (`AtmelContext.cs:84-89`). `src/bus.c` is now a
+    bounded chain per address and direction and each model subscribes to its own registers;
+    `src/board.c`'s PORTC/PORTB fan-out dispatcher is gone (its ioport hook is a subscriber
+    like the others), `src/lcd.c` owns a `gbuc_lcd_attach()` PORTC subscription, and
+    `src/diag.c`'s counters subscribe next to the models. Measured chain widths on a board:
+    `PORTC = 3` (mirror + panel + counter), `PORTB/DDRB/PORTD = 2`, `ADCSRA = 2`
+    (model + counter), `SPDR = 1` write + 1 read; `bus wmax=3 multi=5/0 refused=0` on every
+    corpus title (`tests/probe_restart tests/games/blocks.hex 120 8=256 20=0`).
+  - **Chain bound 4, `GBUC_BUS_HOOKS`.** Upstream's lists are unbounded. A 5th subscriber is
+    refused, counted (`ctx->bus_attach_refused`) and logged (`LOGW`); the census prints the
+    count and the first address. A re-attach of a (hook, user) pair already in the chain is a
+    **no-op**, not a refusal: measured 2026-11-24, `gbuc_board_reset()` re-runs
+    `gbuc_timer_init()` + `models_attach()`, i.e. the timer's 8 addresses (CLKPR 0x61 first)
+    and ~30 model subscriptions are re-issued on every reset, and the pre-P0.2 single slot
+    made that an overwrite. Divergence from C# named: `+=` on the same handler fires it twice
+    there, ours fires once. Refusals measured: 0 on the board's own attach, 0 on all five
+    titles, and `refused=0` after a reset in `tests/board_test` stage 11.
+  - **The read chain is the `ref int val` pipeline** (`MemoryMappedRegister.cs:85-87`): each
+    listener gets the value the previous one left, the last one's answer reaches the reader,
+    and the stored byte is never replaced. With one listener it is the pre-P0.2 behaviour,
+    which is why the corpus is byte-identical (see the measurement below).
+  - **`ctx->active` == `AtmelContext.Active`** (`AtmelContext.cs:52-59`). Upstream gates
+    exactly one site with it (`grep -rn Active src/Simbuino.Emulator` → `SPI.cs:45`): the
+    SPIF clear inside the `SPDR` read. Ported verbatim, including the census (`spi held=`).
+    plan2-port §3 P3's widening (ours, upstream has no gate there): the **ADC conversion
+    start** (`adc.c`: ADSC self-clear + ADIF + the dispatcher wake) is also suppressed when
+    inactive; the ADCH/ADCL read hooks have no side effect upstream and stay ungated. The
+    EEPROM model takes the same gate at plan2-port P2 (its EECR/EEDR hooks answer values,
+    and today's EECR hook in `diag.c` is a counter, not machine state).
+  - **Both sides of `GBUC_ACTIVE` measured** (default 1), 120 frames, keys B+UP
+    (`8=256 20=0`): with `active=0` every `SPDR` read skips its SPIF clear
+    (`spi held=21724` blocks, 21202 a2k/braverats/moumou, 20685 sndfx == the `r=` count)
+    and the frames are unchanged (same panel bytes and lit pixels); the ADC widening is not
+    exercised by the corpus (`adc conv=0`, `adcsra w=4` on four titles, `w=8` on blocks: the
+    games write ADCSRA with ADSC/ADEN off), so it is pinned by `tests/board_test` stage 11
+    and by stage 7's `#if GBUC_ACTIVE` pair only. 600-frame gate, `active=0`:
+    `braverats.ino.hex 159 999 867 cycles PC=0x0B15` — the same number `GBUC_SPIF_CLEAR_ON_READ=0`
+    produced in P0.1, reached by a different route (SPIF never cleared by a read), and
+    blocks/a2k/moumou/sndfx unchanged. Default build: 159 999 866 / 0x0A5A on braverats,
+    all five titles equal to the plan2 §0 baseline.
+  - **A veto re-raises the whole chain** (`src/ctx.c`'s documented veto shape, unchanged by
+    P0.2, now measured): the adc model's self-clear of ADSC fires the diag counter listener
+    too, so `diag.adcsra_w` counts 2 per conversion (guest byte + model byte) while
+    `adc_w` counts the guest's. Pinned in `tests/board_test` stage 11.
 * M1-c engine fix, found by the §6.4 corpus gate (`tests/lcd_test.c` stage 5): the
   interrupt **vector table** in `src/cpu.c`. The ATmega328P gives every vector a 4-byte
   slot, and avr-libc places `__vector_N` at word address `2*N`; the corpus games carry

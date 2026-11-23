@@ -31,6 +31,7 @@
 struct gbuc_adc {
 	struct gbuc_diag *diag;
 	int logged;   /* log the first conversion only: no per-conversion firehose */
+	uint64_t held;   /* conversion starts the machine refused (ctx->active == 0) */
 };
 
 static unsigned adc_code(const struct gbuc_ctx *ctx)
@@ -74,6 +75,18 @@ static void adc_write(void *user, struct gbuc_ctx *ctx, unsigned addr,
 	}
 	if ((newv & (1u << ADCSRA_ADEN)) == 0u) {
 		return;   /* ADC powered down: the hardware starts nothing */
+	}
+	if (!ctx->active) {
+		/* plan2-port P0.2: AtmelContext.Active (AtmelContext.cs:52-59) suppresses
+		 * register side effects for accesses made outside the running machine.
+		 * The conversion start is one (it self-clears ADSC, sets ADIF and wakes the
+		 * dispatcher), so an inactive machine leaves the guest's byte standing and
+		 * the poll keeps seeing the busy bit — the census column `adc held=`. */
+		a->held++;
+		if (a->diag != NULL) {
+			gbuc_diag_adc_held(a->diag);
+		}
+		return;
 	}
 
 	v = (uint8_t)((newv & ~(1u << ADCSRA_ADSC)) | (1u << ADCSRA_ADIF));
@@ -140,6 +153,7 @@ void gbuc_adc_attach(struct gbuc_ctx *ctx, struct gbuc_diag *diag)
 	}
 	adc_model.diag = diag;
 	adc_model.logged = 0;
+	adc_model.held = 0u;
 
 	gbuc_bus_attach_write(ctx, GBUC_IO_ADCSRA, adc_write, &adc_model);
 	gbuc_bus_attach_read(ctx, GBUC_IO_ADCH, adc_read_adch, &adc_model);

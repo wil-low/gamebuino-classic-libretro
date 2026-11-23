@@ -743,12 +743,15 @@ to C11; core ships **MIT** with Simbuino attribution. Rejected: B (JS port, same
 but further from the maintained upstream), C/D (GPLv3 propagation via simavr),
 E (clean-room CPU, highest cost, no licence benefit over A).
 
-**Open decisions (2026-11-23): D1-D10 of `doc/plan2-port.md` §2** — parity-first ordering, the
+**Open decisions (2026-11-24): D1-D11 of `doc/plan2-port.md` §2** — parity-first ordering, the
 opcode-legality knob, SP width, the idle-PIN level, the LCD CE gate, the interrupt-enable gating,
-EEPROM write timing, SD scope, START/SELECT, and what clears `SPSR.SPIF` (D10: shipped as
-upstream's read-clears-SPIF with the datasheet side behind `GBUC_SPIF_CLEAR_ON_READ`, measured
-2026-11-23, §13). Ratify each here as OD-n; until then they are proposals and the phases do not
-start on them.
+EEPROM write timing, SD scope, START/SELECT, what clears `SPSR.SPIF` (D10: shipped as upstream's
+read-clears-SPIF with the datasheet side behind `GBUC_SPIF_CLEAR_ON_READ`, measured 2026-11-23,
+§13), and the bus chain bound + `Active` widening (D11: chain bound 4 with an idempotent re-attach
+and a counted refusal; `ctx->active` ported verbatim at `SPI.cs:45` and widened to the ADC
+conversion start, measured 2026-11-24, §13). Ratify each here as OD-n; until then they are
+proposals and the phases do not start on them. D11 is exercised by shipped code (P0.2 ran with
+both knob values measured); it stays open only for ratification.
 
 Immediate next actions, in order (`doc/plan2-port.md` §5):
 
@@ -867,6 +870,45 @@ Local material
   (`tests/board_test` stage 5, 600 frames): bit-bang ON changes nothing (`bitbang=0`, identical
   cycles and PC), so that path is proven by the unit stage (8 edges at SPE = 0 assemble 0x5A, MSB
   first), not by the corpus.
+- **Measured 2026-11-24 (plan2-port P0.2, `src/bus.c`/`src/ctx.c` — closes the audit's bus row)**:
+  the I/O bus is a bounded **chain** (`GBUC_BUS_HOOKS = 4` per address and direction, attach order
+  == firing order, `detach` by user pointer), which is upstream's event-list shape
+  (`MemoryMappedRegister.cs:71-72`) and lets each model subscribe to its own registers: the panel
+  owns a PORTC subscription (`LcdDevice.cs:110`), the SPI model owns a PORTB one when the bit-bang
+  knob is on (`SPI.cs:32`), diag's counters subscribe next to the ioport mirror and next to the ADC
+  model on `ADCSRA`. `src/board.c`'s PORTC/PORTB fan-out dispatcher is gone. Chain census on a real
+  board: PORTC 3 (mirror + panel + counter), PORTB 2, DDRB 2, PORTD 2, ADCSRA 2 (model + counter),
+  SPDR 1 write + 1 read; corpus census (`tests/probe_restart tests/games/<title> 120 8=256 20=0`)
+  `bus wmax=3 multi=5/0 refused=0` on all five titles. Read chain == upstream's `ref int val`
+  pipeline (each listener gets the value the previous left, the last one's answer reaches the
+  reader, the stored byte is untouched), so with one listener per address nothing moves: the
+  600-frame corpus gate is byte-identical to the plan2 §0 baseline (blocks 159 999 934 / PC 0x152C,
+  a2k 159 999 854 / 0x095A, braverats 159 999 866 / 0x0A5A, moumou 159 999 808 / 0x222E, sndfx
+  159 999 833 / 0x09B7) with the three `PC=0x3FFE` halts unchanged (stalls 503/501/383), and host
+  perf is unchanged (blocks 77.2 M, a2k 72.7 M AVR cycles/s).
+  Two facts the chain made visible: a **veto re-raises the whole chain** (the ADC model's self-clear
+  of ADSC also fires diag's counter, so `adcsra w` counts 2 per conversion while `adc w` counts
+  the guest's 1), and a **reset re-attaches everything** (`gbuc_board_reset()` re-runs
+  `gbuc_timer_init()` + `models_attach()`, 8 timer addresses first at CLKPR 0x61 + ~30 model
+  subscriptions), so re-attaching a (hook, user) pair already in the chain is a **no-op** — the
+  pre-P0.2 single slot made the same call an overwrite. Divergence from C# named: `+=` on the same
+  handler fires it twice there; ours fires once. Only a *full* chain refuses an attach, and that is
+  counted (`ctx->bus_attach_refused`) + logged + printed; measured 0 on the board, the corpus and
+  after resets (`tests/cpu_test` stage `test_bus_chain`, `tests/board_test` stage 11).
+  `ctx->active` == `AtmelContext.Active` (`AtmelContext.cs:52-59`), default `GBUC_ACTIVE = 1`:
+  upstream gates exactly one site with it (`SPI.cs:45`, the SPDR-read SPIF clear) and that is
+  ported verbatim; plan2-port §3 P3's widening (ours) gates the ADC conversion start too. With
+  `-DGBUC_ACTIVE=0` the census is `active=0` and every SPDR read skips its clear
+  (`spi held = 21724` blocks / 21202 a2k, braverats, moumou / 20685 sndfx == the read count), the
+  panel bytes and lit pixels do not change, and the 600-frame gate gives
+  `braverats.ino.hex 159 999 867 cycles PC=0x0B15` — the same number P0.1's
+  `GBUC_SPIF_CLEAR_ON_READ = 0` run produced, reached by a second route (SPIF never read-cleared),
+  with the other four titles unchanged. The ADC widening is not exercised by the corpus
+  (`adc conv=0`, `adcsra w=4`/`w=8`: the titles write ADCSRA with ADSC/ADEN off), so it is pinned
+  by unit stages only (`tests/board_test` stages 7, 10, 11, which measure both sides).
+  Device build audited with this change (`./build-tg5040.sh tg5040` → AUDIT PASS, NEEDED
+  libc/libm, max GLIBC_2.17, 21 `retro_` symbols; `./make-pakz.sh tg5040` → 116 538 B); the tg5040
+  AVR cycles/s number for this build is not measured (device run pending).
 - `/home/willow/Arduino/Simbuino4Web-patched/` — JS engine + 6 test `.hex` games.
 - `/home/willow/Downloads/simavr/simavr-master` + gbsim clone
   `/tmp/pi-github-repos/.../240f0644...` (gbsim README, `main.c:40-46` keydefs,

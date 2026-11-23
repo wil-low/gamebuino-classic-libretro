@@ -19,9 +19,11 @@
  *     upstream's shape (SPI.cs:68-69 broadcasts to every OnReceivedByte listener,
  *     LcdDevice is one of them). plan.md §2 puts SPI on PB3/MOSI with the LCD and
  *     the SD sharing it, so the fan-out is a list, not a slot.
- *   - RST/CE/DC: PORTC bit0/bit1/bit2 (plan.md §2). src/bus.c keeps ONE hook slot
- *     per address, and board.c owns the PORTC slot, so board.c fans the write out
- *     to the ioport model (plan.md §6.3) and to gbuc_lcd_port_write() here.
+ *   - RST/CE/DC: PORTC bit0/bit1/bit2 (plan.md §2). Since plan2-port P0.2 the bus
+ *     is a CHAIN (src/bus.h), so this module subscribes to the PORTC write
+ *     address itself (gbuc_lcd_attach) next to the ioport model's mirror hook,
+ *     which is upstream's topology (LcdDevice.cs:110-113 subscribes to its reset
+ *     port). board.c no longer fans PORTC out.
  */
 #include "lcd.h"
 
@@ -116,6 +118,27 @@ void gbuc_lcd_port_write(struct gbuc_lcd *l, uint8_t port)
 		LOGD("lcd: RST high -> out of reset");
 	}
 	l->rst = rst;
+}
+
+/* The panel's own PORTC chain entry (plan2-port P0.2): upstream's LcdDevice
+ * subscribes to the reset port's write register (LcdDevice.cs:110), it is not
+ * fanned out by a central dispatcher. The byte the guest wrote is already stored
+ * when this runs (src/ctx.c's store-then-raise order). */
+static void lcd_portc_write(void *user, struct gbuc_ctx *ctx, unsigned addr,
+	uint8_t oldv, uint8_t newv)
+{
+	(void)ctx;
+	(void)addr;
+	(void)oldv;
+	gbuc_lcd_port_write((struct gbuc_lcd *)user, newv);
+}
+
+void gbuc_lcd_attach(struct gbuc_lcd *l, struct gbuc_ctx *ctx)
+{
+	if (l == NULL || ctx == NULL) {
+		return;
+	}
+	gbuc_bus_attach_write(ctx, GBUC_IO_PORTC, lcd_portc_write, l);
 }
 
 void gbuc_lcd_data(struct gbuc_lcd *l, uint8_t b)
