@@ -265,7 +265,11 @@ Same per-phase ship list as P0. Upstream source named per phase; MIT headers + p
   both knob values 246 checks/3 failures and 245 checks/3 failures (the 3 are the by-design
   `PC=0x3FFE` stalls); corpus A/B `tests/probe_restart tests/games/<title>.hex 600`: `usart tx = 0`
   on all five titles, identical on both knob values — the axis is inert on this corpus, so the
-  10-bit-time cost (D16) is recorded, not modelled.
+  10-bit-time cost (D16) is recorded, not modelled. **Versus the pre-P1 baseline the model moves one
+  title** (stage 5, 600 frames + keys): braverats 159 999 866/0x0A5A → 159 999 842/0x0A4A, the other
+  four byte-identical, halt tally unchanged; it is the only title reading `UCSR0A` and its
+  transmit-ready poll now sees UDRE0 = 1, with no new vector taken (census `udre = 0`,
+  `fires oca1 = 115 312` / `ovf0 = 1 981` at 120 frames).
 * **P2 `src/eeprom.c`** (`EEPROM.cs`, 58 lines) + plan.md §6.6 persistence: `EECR` read answers
   "ready" (kills the 3.2 M-poll spin), `EEDR` read returns `eeprom[EEAR]`, `EEMPE`+`EEPE` writes
   with self-clear, `EERIE` vector, erased 0xFF default (P0.3 item 3). File

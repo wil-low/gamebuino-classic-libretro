@@ -1194,7 +1194,12 @@ Local material
   **Corpus A/B** (`tests/probe_restart tests/games/<title>.hex 600`, the diag `usart` line, both
   knob values): `tx = 0`, `rd = 0`, `ucsr0a_w/ucsr0b_w` = 0/2 (blocks) and 0/1 (a2k, braverats,
   moumou, sndfx), `ubrr_w = 0`, `held = 0` — **no title transmits a character in 10 s**, the axis is
-  inert on this corpus, and the two sides agree on every number. `tests/probe_restart`'s first-TX log
+  inert on this corpus, and the two sides agree on every number. Against the pre-P1 baseline the
+  model moves **one** title: braverats 159 999 866 / PC 0x0A5A → 159 999 842 / PC 0x0A4A (the other
+  four byte-identical, the three by-design halts unchanged) — it is the only title that reads
+  `UCSR0A` (`usart rd = 1`), and its transmit-ready poll now sees UDRE0 = 1 where the stored byte
+  said 0; the census proves no new vector (`fires oca1 = 115 312`, `ovf0 = 1 981`, `udre = 0`,
+  `gated = 0`, 120 frames + keys), so the move is the register answer, not an interrupt storm. `tests/probe_restart`'s first-TX log
   line (`usart: first TX char 0x47 'G' at PC=0x45, UCSR0A=0x20`) is the device-visible signal the
   gaps audit's Step 2 asks for (plan.md §6.8: the characters go to `$LOGS_PATH/GBUC.txt`).
   **Two things the measurement recorded rather than fixed:** (a) the model's flag-keep must read
