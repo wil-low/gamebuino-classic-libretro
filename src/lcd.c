@@ -14,8 +14,11 @@
  * translated or copied (plan.md §4).
  *
  * Wiring (plan.md §6.2 puts device wiring in board.c, not in the CPU):
- *   - MOSI bytes: src/board.c attaches the SPDR write hook (see gbuc_lcd_attach)
- *     because plan.md §2 puts SPI on PB3/MOSI with the LCD and the SD sharing it.
+ *   - MOSI bytes: src/spi.c is the SPI.cs port (plan2-port P0.1) and owns the SPDR
+ *     hooks; board.c registers gbuc_lcd_mosi() on its subscriber list, which is
+ *     upstream's shape (SPI.cs:68-69 broadcasts to every OnReceivedByte listener,
+ *     LcdDevice is one of them). plan.md §2 puts SPI on PB3/MOSI with the LCD and
+ *     the SD sharing it, so the fan-out is a list, not a slot.
  *   - RST/CE/DC: PORTC bit0/bit1/bit2 (plan.md §2). src/bus.c keeps ONE hook slot
  *     per address, and board.c owns the PORTC slot, so board.c fans the write out
  *     to the ioport model (plan.md §6.3) and to gbuc_lcd_port_write() here.
@@ -272,50 +275,12 @@ void gbuc_lcd_mosi(struct gbuc_lcd *l, uint8_t data)
 	}
 }
 
-/* SPI glue: the MOSI bytes reach the model on SPDR writes while SPI is enabled
- * (plan.md §6.4 "SPDR writes while SPE=1"). This is Simbuino's SPI rule
- * (SPI.cs SPDR_OnRegisterChanged: "broadcast the byte immediately" when SPE=1)
- * plus the transfer-complete flag the driver polls: avr-libc's SPI_transfer()
- * spins on SPSR.SPIF and then reads SPDR, so a write must complete, and a read
- * must return something — no device drives MISO on this board, so 0xFF
- * (plan.md §6.7's rule for the absent SD card). */
-static void lcd_spdr_write(void *user, struct gbuc_ctx *ctx, unsigned addr,
-	uint8_t oldv, uint8_t newv)
-{
-	struct gbuc_lcd *l = (struct gbuc_lcd *)user;
-
-	(void)addr;
-	(void)oldv;
-
-	if ((ctx->io[GBUC_IO_SPCR] & 0x40u) == 0u) {
-		return;   /* SPI disabled (SPCR.SPE = 0): SPDR is a plain register */
-	}
-	gbuc_lcd_mosi(l, newv);
-
-	/* Transfer complete. Written through gbuc_io_write so the store path stays
-	 * uniform; SPSR carries no hook, so the fan-out stays at depth 1. */
-	ctx->io[GBUC_IO_SPSR] |= 0x80u;
-	gbuc_io_write(ctx, GBUC_IO_SPSR, ctx->io[GBUC_IO_SPSR]);
-}
-
-static uint8_t lcd_spdr_read(void *user, struct gbuc_ctx *ctx, unsigned addr,
-	uint8_t cur)
-{
-	(void)user;
-	(void)ctx;
-	(void)addr;
-	(void)cur;
-	return 0xFFu;   /* MISO idles high: the LCD is write-only, the SD is absent */
-}
-
-void gbuc_lcd_attach(struct gbuc_lcd *l, struct gbuc_ctx *ctx)
-{
-	if (l == NULL || ctx == NULL) {
-		return;
-	}
-	gbuc_bus_attach_write(ctx, GBUC_IO_SPDR, lcd_spdr_write, l);
-	gbuc_bus_attach_read(ctx, GBUC_IO_SPDR, lcd_spdr_read, l);
-}
+/* SPI glue, plan2-port P0.1: the MOSI bytes no longer arrive through a hook of
+ * this module. src/spi.c is the SPI.cs port and owns the SPDR write + read hooks;
+ * the panel is one of its subscribers (board.c registers gbuc_lcd_mosi on the
+ * subscriber list), which is upstream's shape — SPI.cs:68-69 broadcasts to every
+ * `OnReceivedByte` listener, and LcdDevice is one of them, not the owner of the
+ * register. The SPE gate, SPSR.SPIF and the MISO answer live in src/spi.c. */
 
 unsigned gbuc_lcd_lit_pixels(const struct gbuc_lcd *l)
 {

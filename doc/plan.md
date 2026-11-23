@@ -743,10 +743,12 @@ to C11; core ships **MIT** with Simbuino attribution. Rejected: B (JS port, same
 but further from the maintained upstream), C/D (GPLv3 propagation via simavr),
 E (clean-room CPU, highest cost, no licence benefit over A).
 
-**Open decisions (2026-11-23): D1-D9 of `doc/plan2-port.md` §2** — parity-first ordering, the
+**Open decisions (2026-11-23): D1-D10 of `doc/plan2-port.md` §2** — parity-first ordering, the
 opcode-legality knob, SP width, the idle-PIN level, the LCD CE gate, the interrupt-enable gating,
-EEPROM write timing, SD scope, START/SELECT. Ratify each here as OD-n; until then they are
-proposals and the phases do not start on them.
+EEPROM write timing, SD scope, START/SELECT, and what clears `SPSR.SPIF` (D10: shipped as
+upstream's read-clears-SPIF with the datasheet side behind `GBUC_SPIF_CLEAR_ON_READ`, measured
+2026-11-23, §13). Ratify each here as OD-n; until then they are proposals and the phases do not
+start on them.
 
 Immediate next actions, in order (`doc/plan2-port.md` §5):
 
@@ -841,6 +843,30 @@ Local material
   stub turns it into `SP = Y + 18`. Also measured: an 11-bit `SP` mask (`GBUC_SP_MASK 0x7FF`,
   `GBUC_SPH_MASK 0x07`) does not fix it and makes it worse (`SP` range `0x075..0x496`, into the
   register file), so the 12-bit default stays.
+- **Measured 2026-11-23 (plan2-port P0.1, `src/spi.c` — closes the audit's only `partial` row)**:
+  the panel is no longer the owner of `SPDR`, it is one subscriber of a subscriber list
+  (`SPI.cs:12-13`/`:68-69` is an event list; `src/spi.c` is that list, max 4 entries), so `SPDR`
+  fan-out is width 2 with the panel plus a test sink (`tests/lcd_test` stage 3b: both see the
+  byte, `delivered=1` with `fanout=2`). The three missing upstream rules are in: a `SPDR`
+  **read** answers the slave's MISO byte (`SPI.cs:43`; `gbuc_spi_receive_byte()` ==
+  `SPI.ReceiveByte`, the entry point `SdDevice.cs:63` uses), it clears `SPSR.SPIF`
+  (`SPI.cs:45-49`), and `SPCR.SPE = 0` makes `SPDR` a plain register on **both** paths (datasheet
+  DS40011 §17.4; upstream gates the write only). Census with
+  `tests/probe_restart tests/games/<title> 120 8=256 20=0` (new `spi` column in the diag line):
+  blocks 21724 writes / 21724 reads, a2k 21202, braverats 21202, moumou 21202, sndfx 20685, and
+  `rx = 0` everywhere (no slave answers until P4) — the `SPI_transfer()` read path is hot on
+  every title, so plan2-port §4 Step 1's "no risk, the slaves are write-only" is measured false.
+  Read-clears-SPIF costs the poll loop one iteration per transfer: `braverats.ino.hex` 600 frames
+  = 159 999 866 AVR cycles, PC=0x0A5A with the rule (`GBUC_SPIF_CLEAR_ON_READ = 1`, the shipped
+  default, == golden) and 159 999 867, PC=0x0B15 without it (`= 0`, the datasheet reading: read
+  SPDR *then* write SPSR clears); the other four titles are cycle-identical and the gates stay at
+  the three `PC=0x3FFE` halts (stalls 503/501/383). The software-SPI bit-bang (`SPI.cs:76-106`,
+  SCLK = PB5, SDIN = PB3) is behind `GBUC_SPI_BITBANG`, default **0**, because its guard
+  `if (SPCR.SPE == 1) return;` (upstream's own comment questions it) rejects every edge in the
+  configuration the console uses (`SPCR = 0x5D`, measured). Both knob values measured on the corpus
+  (`tests/board_test` stage 5, 600 frames): bit-bang ON changes nothing (`bitbang=0`, identical
+  cycles and PC), so that path is proven by the unit stage (8 edges at SPE = 0 assemble 0x5A, MSB
+  first), not by the corpus.
 - `/home/willow/Arduino/Simbuino4Web-patched/` — JS engine + 6 test `.hex` games.
 - `/home/willow/Downloads/simavr/simavr-master` + gbsim clone
   `/tmp/pi-github-repos/.../240f0644...` (gbsim README, `main.c:40-46` keydefs,

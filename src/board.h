@@ -37,6 +37,7 @@
 #include "diag.h"   /* struct gbuc_diag, the stub-touch counters (see diag.h) */
 #include "input.h"  /* struct gbuc_keys, GBUC_PORT_B/C/D */
 #include "lcd.h"    /* struct gbuc_lcd, the PCD8544 model (plan.md §6.4) */
+#include "spi.h"    /* struct gbuc_spi, the SPI model (plan2-port P0.1) */
 
 /* plan.md §5 frame budget: 16 MHz AVR / 60 fps = 266 666 cycles per frame,
  * stepped in 4096-cycle slices so the LCD/audio side effects drain as they
@@ -50,6 +51,7 @@ struct gbuc_board {
 	struct gbuc_ctx ctx;      /* the machine: flash/SRAM/EEPROM/io/PC/SP/cycles */
 	struct gbuc_keys keys;    /* closed-switch masks per port (§6.3) */
 	struct gbuc_lcd lcd;      /* the PCD8544 panel (plan.md §6.4) */
+	struct gbuc_spi spi;      /* SPI: SPDR/SPSR/SPCR + the MOSI fan-out (spi.h) */
 	struct gbuc_diag diag;    /* counters only: EEPROM/ADC/SD CS/USART touches */
 
 	/* Frame/clock counters. cycles_ran is the plan.md §10.2 perf numerator:

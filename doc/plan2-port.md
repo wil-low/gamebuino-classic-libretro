@@ -48,6 +48,7 @@ frameskip (plan.md §6.10).
 | D7 | EEPROM write timing: golden-instant (upstream's own TODO "need a delay") vs datasheet ~1.8 ms/byte | instant default + `GBUC_EE_DELAY` knob, both measured | P2 |
 | D8 | SD: plan.md §6.7 freeze only, or also the read-only card port? | freeze first; card only if a title needs it (`braverats cs=506`, `moumou cs=910`, none active today) | P4 |
 | D9 | START/SELECT (flaws F6) | document "unsupported" + `default.cfg` binds A/B/C/X (plan.md §6.9) | P6 |
+| D10 | **What clears `SPSR.SPIF`** (found by P0.1's measurement): upstream's read-clears-SPIF (`SPI.cs:45-49`) vs the datasheet's vector / read-SPDR-then-write-SPSR (DS40011 §17.4) | ship upstream as default (`GBUC_SPIF_CLEAR_ON_READ = 1`, P0.1's bar) with the datasheet side as the measured knob; `braverats` differs by one poll iteration (159 999 866/PC 0A5A vs 159 999 867/PC 0B15) | P0.1 (shipped, awaiting ratification) |
 
 ## 3. Phase P0 — close the gaps in the ported modules (first step)
 

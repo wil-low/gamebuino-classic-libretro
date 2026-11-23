@@ -26,9 +26,9 @@
 
 #include <stdint.h>
 
-/* Forward declaration only: gbuc_lcd_attach() takes the machine, and ctx.h
- * includes bus.h, which forward-declares the same tag (same pattern as bus.h).
- * src/lcd.c includes ctx.h for the real definition. */
+/* Forward declaration only: ctx.h includes bus.h, which forward-declares the
+ * same tag (same pattern as bus.h). src/lcd.c includes ctx.h for the real
+ * definition. */
 struct gbuc_ctx;
 
 #define GBUC_LCD_W     84
@@ -88,15 +88,10 @@ struct gbuc_lcd {
  * library's begin() pulse ends with. */
 void gbuc_lcd_reset(struct gbuc_lcd *l);
 
-/* Zero everything, then gbuc_lcd_reset(). */
+/* Zero everything, then gbuc_lcd_reset(). The panel takes its MOSI bytes from
+ * src/spi.c's subscriber list, which src/board.c registers (plan2-port P0.1):
+ * the panel owns no bus slot any more. */
 void gbuc_lcd_init(struct gbuc_lcd *l);
-
-/* Attach the SPI (SPDR) write + read hooks (plan.md §6.4 "bytes from SPI MOSI").
- * The PORTC fan-out comes from src/board.c, which owns the single hook slot per
- * address (src/bus.c is one slot per address, so the ioport model and this model
- * share one hook and board.c dispatches it). Call after gbuc_ctx_init(), which
- * clears the hook tables. */
-void gbuc_lcd_attach(struct gbuc_lcd *l, struct gbuc_ctx *ctx);
 
 /* A PORTC write happened (PC0 RST, PC1 CE, PC2 DC, plan.md §2). Called from
  * board.c's PORTC hook with the value the guest just wrote. There is one control
@@ -106,8 +101,9 @@ void gbuc_lcd_attach(struct gbuc_lcd *l, struct gbuc_ctx *ctx);
  * (old and current: SCR_RST = A0, SCR_CS = A1, SCR_DC = A2). */
 void gbuc_lcd_port_write(struct gbuc_lcd *l, uint8_t portc);
 
-/* Deliver one MOSI byte, gated on the current CE/DC/RST lines. Used by the SPDR
- * hook and directly by tests. */
+/* Deliver one MOSI byte, gated on the current CE/DC/RST lines. Used by the SPI
+ * subscriber in board.c (src/spi.c broadcasts it), by the library-sequence test
+ * and directly by tests. */
 void gbuc_lcd_mosi(struct gbuc_lcd *l, uint8_t data);
 
 /* One command byte (D/C low) and one data byte (D/C high), no line gating —

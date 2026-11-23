@@ -16,6 +16,7 @@
 #include "bus.h"
 #include "cpu.h"
 #include "log.h"
+#include "spi.h"
 #include "timer.h"
 
 #include <stddef.h>
@@ -100,10 +101,12 @@ static uint8_t pin_publish(struct gbuc_board *b, int port)
  * discarded: on the ATmega328P a PINx write only affects the pin-change interrupt
  * flag, the readable value is the computed pin level.
  *
- * PORTC is the fan-out point (plan.md §6.4): src/bus.c keeps one hook slot per
+ * PORTC is a fan-out point (plan.md §6.4): src/bus.c keeps one hook slot per
  * address, the ioport model owns PORTC, and the LCD's RST/CE/DC lines hang off
  * the same byte (PC0/PC1/PC2, plan.md §2), so this hook feeds gbuc_lcd_port_write
- * as well. */
+ * as well. PORTB fans out to the SPI model for the same reason: upstream's
+ * software-SPI clock is PB5 with the data on PB3 (SPI.cs:17-20), and the ioport
+ * model owns the PORTB slot. */
 static void iop_write(void *user, struct gbuc_ctx *ctx, unsigned addr,
 	uint8_t oldv, uint8_t newv)
 {
@@ -118,6 +121,9 @@ static void iop_write(void *user, struct gbuc_ctx *ctx, unsigned addr,
 	}
 	if (addr == addr_port[GBUC_PORT_C]) {
 		gbuc_lcd_port_write(&b->lcd, newv);   /* plan.md §2: PC0/PC1/PC2 */
+	}
+	if (addr == addr_port[GBUC_PORT_B]) {
+		gbuc_spi_port_write(&b->spi, ctx, newv);   /* SCLK/SDIN, spi.h knob */
 	}
 	/* PB2 = SD CARD ENABLE: the §6.7 freeze watch is not written yet, so the
 	 * counter in diag.c is what names a card-probing game in the log. Counters
@@ -142,9 +148,18 @@ static uint8_t pin_read(void *user, struct gbuc_ctx *ctx, unsigned addr,
 	return pin_publish(b, port);
 }
 
-/* Attach the ioport model to the three ports (9 write hooks, 3 read hooks) and
- * the PCD8544 model to SPDR (plan.md §6.4). Order: after gbuc_ctx_init(), which
- * clears the hook tables. */
+/* The panel is a SPI subscriber: SPI.cs:68-69 broadcasts every SPE=1 SPDR write
+ * to each OnReceivedByte listener, and LcdDevice is one of them. The adapter
+ * exists because a subscriber callback carries the instance pointer (bus.h's
+ * `user` rule, handoff §7.1) while gbuc_lcd_mosi() is typed for the panel. */
+static void board_spi_lcd_sink(void *user, uint8_t byte)
+{
+	gbuc_lcd_mosi((struct gbuc_lcd *)user, byte);
+}
+
+/* Attach the ioport model to the three ports (9 write hooks, 3 read hooks), the
+ * SPI model to SPDR (plan2-port P0.1) with the panel on its subscriber list, and
+ * the counters. Order: after gbuc_ctx_init(), which clears the hook tables. */
 static void models_attach(struct gbuc_board *b)
 {
 	int p;
@@ -156,7 +171,10 @@ static void models_attach(struct gbuc_board *b)
 		gbuc_bus_attach_read(&b->ctx, addr_pin[p], pin_read, b);
 	}
 	gbuc_lcd_init(&b->lcd);
-	gbuc_lcd_attach(&b->lcd, &b->ctx);
+	gbuc_spi_attach(&b->spi, &b->ctx, &b->diag);
+	if (gbuc_spi_subscribe(&b->spi, board_spi_lcd_sink, &b->lcd) != 0) {
+		LOGE("spi: the panel subscriber was refused — the subscriber list is full");
+	}
 	gbuc_adc_attach(&b->ctx, &b->diag);     /* §6.8: ADCSRA + ADCL/ADCH */
 	gbuc_diag_attach(&b->diag, &b->ctx);   /* unowned addresses only (diag.h) */
 	for (p = 0; p < 3; p++) {

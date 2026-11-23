@@ -16,6 +16,12 @@
  *     modes, the contrast-ramp white level (plan.md §6.4/§6.10)
  *   3 the SPI link through a real board: SPDR write -> MOSI byte, PORTC ->
  *     RST/CE/DC, SPDR read, SPSR.SPIF
+ *   3b the SPI module itself (plan2-port P0.1, src/spi.c): the MISO byte a slave
+ *     published, the SPIF-clears-on-read rule behind its knob, SPDR as a plain
+ *     register while SPE = 0, the fan-out to two subscribers, and the software-
+ *     SPI bit-bang on PB5/PB3 behind GBUC_SPI_BITBANG (guard ported as upstream
+ *     wrote it: it rejects every edge while SPE = 1, which is how the console
+ *     drives the bus)
  *   4 the library's real byte stream, transcribed from the pinned reference
  *     vendor/simbuino/Gamebuino/Gamebuino.cpp (Display::begin) and
  *     Gamebuino_Display.cpp (writeMemory/flush) - MIT, upstream Simbuino
@@ -36,6 +42,7 @@
 #include "../src/ihex.h"
 #include "../src/input.h"
 #include "../src/lcd.h"
+#include "../src/spi.h"
 
 static int g_fails;
 
@@ -305,6 +312,146 @@ static void stage_spi(void)
 }
 
 /* ------------------------------------------------------------------ */
+/* 3b: the SPI module (plan2-port P0.1, src/spi.c == SPI.cs translation)      */
+/* ------------------------------------------------------------------ */
+
+/* A second MOSI subscriber (the SD device is the real one, plan2-port P4). */
+static uint8_t g_sink2[64];
+static unsigned g_sink2_n;
+
+static void sink_second(void *user, uint8_t byte)
+{
+	(void)user;
+	if (g_sink2_n < sizeof(g_sink2)) {
+		g_sink2[g_sink2_n] = byte;
+	}
+	g_sink2_n++;
+}
+
+static void stage_spi_module(void)
+{
+	struct gbuc_board b;
+	struct gbuc_ctx *ctx;
+	struct gbuc_lcd *l;
+	struct gbuc_spi *s;
+	const uint8_t pattern = 0x5Au;
+	unsigned i;
+	uint64_t bytes0;
+
+	g_sink2_n = 0u;
+
+	gbuc_board_init(&b);
+	ctx = gbuc_board_ctx(&b);
+	l = gbuc_board_lcd(&b);
+	s = &b.spi;
+
+	/* Two subscribers see the same byte (plan2-port P0.1: upstream's
+	 * OnReceivedByte is a LIST, SPI.cs:12-13 + :68-69; the panel is one of
+	 * them, not the owner of SPDR). The panel is subscriber 1 here because
+	 * board.c registers it first and this test adds a second. */
+	CHECK_EQ(gbuc_spi_subscribe(s, sink_second, NULL), 0,
+	         "a second SPI subscriber is accepted (the list, not a slot)");
+	CHECK_EQ(s->sub_n, 2u, "the subscriber list holds the panel and the test sink");
+
+	gbuc_io_write(ctx, GBUC_IO_PORTC, GBUC_LCD_BIT_RST);   /* out of reset, DC low */
+	gbuc_io_write(ctx, GBUC_IO_SPCR, 0x40u);               /* SPE = 1 */
+	ctx->io[GBUC_IO_SPSR] = 0x00u;
+
+	bytes0 = l->bytes_cmd;
+	gbuc_io_write(ctx, GBUC_IO_SPDR, 0x21u);
+	CHECK_EQ(l->bytes_cmd - bytes0, 1u,
+	         "subscriber 1 (the panel) received the SPDR write");
+	CHECK_EQ(g_sink2_n, 1u, "subscriber 2 received the same byte");
+	CHECK_EQ(g_sink2[0], 0x21u, "subscriber 2 got the same value");
+	CHECK_EQ(l->extended, 1u, "the panel decoded the byte it received");
+	CHECK_EQ(ctx->io[GBUC_IO_SPSR] & 0x80u, 0x80u,
+	         "the transfer completed: SPSR.SPIF is set (SPI.cs:72)");
+	CHECK_EQ(s->spif_set, 1u, "one transfer-complete raise counted");
+
+	/* A slave published a MISO byte (upstream SPI.ReceiveByte, SPI.cs:52-59 —
+	 * SdDevice.cs:63 calls it for every byte it answers with). It sets SPIF, so
+	 * the master's poll exits, and the next SPDR read returns that byte. */
+	ctx->io[GBUC_IO_SPSR] = 0x00u;
+	gbuc_spi_receive_byte(s, ctx, pattern);
+	CHECK_EQ(ctx->io[GBUC_IO_SPSR] & 0x80u, 0x80u,
+	         "gbuc_spi_receive_byte() sets SPSR.SPIF (SPI.cs:57)");
+	CHECK_EQ(gbuc_io_read(ctx, GBUC_IO_SPDR), pattern,
+	         "SPDR read returns the byte the slave published (SPI.cs:43)");
+#if GBUC_SPIF_CLEAR_ON_READ
+	CHECK_EQ(ctx->io[GBUC_IO_SPSR] & 0x80u, 0u,
+	         "SPDR read clears SPSR.SPIF (SPI.cs:45-49, P0.1's bar)");
+	CHECK(s->spif_clear >= 1u, "the SPIF clear is counted");
+#else
+	CHECK_EQ(ctx->io[GBUC_IO_SPSR] & 0x80u, 0x80u,
+	         "datasheet knob: the SPDR read alone leaves SPSR.SPIF set");
+	CHECK_EQ(s->spif_clear, 0u, "datasheet knob: nothing cleared yet");
+	/* DS40011 §17.4: the clear completes on the write of SPSR that follows. */
+	gbuc_io_write(ctx, GBUC_IO_SPSR, 0x80u);
+	CHECK_EQ(ctx->io[GBUC_IO_SPSR] & 0x80u, 0u,
+	         "datasheet knob: read SPDR then write SPSR clears SPIF");
+#endif
+
+	/* SPE = 0: SPDR is a plain register (DS40011 §17.4). No broadcast, no SPIF,
+	 * and the read answers the stored byte, not the MISO buffer. Upstream has
+	 * no gate on the read path at all — recorded in THIRD-PARTY.md. */
+	gbuc_io_write(ctx, GBUC_IO_SPCR, 0x00u);
+	g_sink2_n = 0u;
+	bytes0 = l->bytes_cmd;
+	ctx->io[GBUC_IO_SPSR] = 0x00u;
+	gbuc_io_write(ctx, GBUC_IO_SPDR, 0xA7u);
+	CHECK_EQ(gbuc_io_read(ctx, GBUC_IO_SPDR), 0xA7u,
+	         "SPE = 0: SPDR reads back the byte that was stored");
+	CHECK_EQ(g_sink2_n, 0u, "SPE = 0: no subscriber sees the write");
+	CHECK_EQ(l->bytes_cmd - bytes0, 0u, "SPE = 0: the panel sees nothing");
+	CHECK_EQ(ctx->io[GBUC_IO_SPSR] & 0x80u, 0u, "SPE = 0: no transfer, so no SPIF");
+
+	/* The census the log line prints ("spi w=.. active=.. r=.. bytes=.."). */
+	CHECK_EQ(s->writes, 2u, "census: two SPDR writes (one SPE=1, one SPE=0)");
+	CHECK_EQ(s->writes_active, 1u, "census: one of them was a transfer");
+	CHECK_EQ(s->delivered, 1u, "census: one byte broadcast");
+	CHECK_EQ(s->fanout, 2u, "census: two deliveries for that byte (fan-out)");
+	CHECK_EQ(b.diag.spi_delivered, 1u, "diag carries the broadcast byte count");
+	CHECK_EQ(b.diag.spi_sub_last, 2u, "diag carries the fan-out width");
+	CHECK_EQ(s->bb_bytes, 0u, "no bit-bang byte without a clock");
+
+	/* The software-SPI bit-bang (SPI.cs:76-106), ported with its guard verbatim.
+	 * The guard is `if (SPCR.SPE == 1) return;` — upstream's own comment asks
+	 * "what's going on here? this should be 0?" — so with the console's own
+	 * setting (SPE = 1) NOT ONE edge is accepted, which is the hardware-faithful
+	 * answer: the Gamebuino drives the SPI in hardware (plan.md §6.4). The knob
+	 * ON build exercises the assembler with SPE = 0, MSB first. */
+	gbuc_io_write(ctx, GBUC_IO_SPCR, 0x40u);          /* SPE = 1, as the console */
+	gbuc_io_write(ctx, GBUC_IO_PORTB, 0x00u);
+	for (i = 0u; i < 8u; i++) {
+		uint8_t v = (uint8_t)((pattern & (1u << (7u - i))) ? GBUC_SPI_BB_SDIN : 0u);
+		gbuc_io_write(ctx, GBUC_IO_PORTB, v);                      /* clock low */
+		gbuc_io_write(ctx, GBUC_IO_PORTB, (uint8_t)(v | GBUC_SPI_BB_SCLK));
+	}
+	CHECK_EQ(s->bb_bytes, 0u,
+	         "SPE = 1: upstream's guard rejects every SCLK edge (SPI.cs:79)");
+
+#if GBUC_SPI_BITBANG
+	{
+		uint64_t sink0 = g_sink2_n;
+
+		gbuc_io_write(ctx, GBUC_IO_SPCR, 0x00u);      /* the guard needs SPE = 0 */
+		gbuc_io_write(ctx, GBUC_IO_PORTB, 0x00u);
+		for (i = 0u; i < 8u; i++) {
+			uint8_t v = (uint8_t)((pattern & (1u << (7u - i))) ? GBUC_SPI_BB_SDIN : 0u);
+			gbuc_io_write(ctx, GBUC_IO_PORTB, v);   /* SCLK low, data set up */
+			gbuc_io_write(ctx, GBUC_IO_PORTB, (uint8_t)(v | GBUC_SPI_BB_SCLK));
+		}
+		CHECK_EQ(s->bb_edges, 8u, "knob ON: eight rising SCLK edges accepted");
+		CHECK_EQ(s->bb_bytes, 1u, "knob ON: eight edges assemble one byte");
+		CHECK_EQ(g_sink2_n - sink0, 1u, "knob ON: the assembled byte fans out");
+		CHECK_EQ(g_sink2[g_sink2_n - 1u], pattern, "knob ON: MSB first, 0x5A");
+	}
+#else
+	CHECK_EQ(s->bb_edges, 0u, "knob OFF (default): no SCLK edge is sampled");
+#endif
+}
+
+/* ------------------------------------------------------------------ */
 /* 4: the library's own byte stream (pinned reference, MIT, Simbuino)     */
 /* ------------------------------------------------------------------ */
 static void stage_library(void)
@@ -477,6 +624,7 @@ int main(void)
 	stage_panel_state();
 	stage_compose();
 	stage_spi();
+	stage_spi_module();
 	stage_library();
 	stage_corpus();
 

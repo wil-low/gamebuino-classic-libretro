@@ -38,12 +38,12 @@ watchdog/sleep/power management, no external interrupts, no I2C, minimal `spm`, 
 | timer event scheduling inside `AtmelProcessor.cs` (`UpdateTimers`, `NextTimerEvent`) | `src/timer.c` | §6.2 | **ported** (M1-b) |
 | `HexDecoder.cs` (record decode + `Packet()`), `RecordType.cs` | `src/ihex.c` (§6.1 loader; `mk_record()` in `tests/ihex_test.c` is the `Packet()` translation) | §6.1 | **ported** |
 | `LcdDevice.cs` (+ `Simbuino.UI/Lcd/*` for display mapping) | `src/lcd.c` | §6.4 | **ported** (M1-c) |
-| `SPI.cs` | `src/board.c` (SPDR write/read fan-out) + `src/lcd.c` (MOSI bytes, `SPSR.SPIF`) | §6.4 | **ported** (M1-c) |
+| `SPI.cs` | `src/spi.c` (SPDR write/read, `SPSR.SPIF`, the subscriber fan-out, `gbuc_spi_receive_byte()`, the PB5/PB3 bit-bang behind `GBUC_SPI_BITBANG`) + `src/board.c` (registers the panel as a subscriber, fans PORTB out) | §6.4, plan2-port P0.1 | **ported** (P0.1, 2026-11-23) |
 | `EEPROM.cs` | `src/eeprom.c` | §6.6 | planned |
 | `SdDevice.cs` | `src/sd_stub.c` (CS detection → freeze; **no** command emulation) | §6.7 | planned |
-| `ADC.cs` | `src/board.c` (battery 0x308 / light 0 stub) | §6.8 | planned |
-| `USART.cs` | `src/board.c` (TX log only, no device) | §6.8 | planned |
-| `Buttons.cs` | `src/input.c` + `src/board.c` (open-collector + pull-up PIN rule) | §6.3, §6.9 | planned |
+| `ADC.cs` | `src/adc.c` (battery 0x308 / ambient 0, `ADSC` completes immediately) + `src/board.c` (attaches it) | §6.8 | **ported** (2026-11-22, `tests/board_test` stage 10) |
+| `USART.cs` | no module; `src/diag.c` counts `UDR0` writes only (`usart tx=`) | §6.8 | planned (plan2-port P1) |
+| `Buttons.cs` | `src/input.c` + `src/board.c` (open-collector + pull-up PIN rule) | §6.3, §6.9 | **ported** (M1-c, `tests/board_test` stages 1-3) |
 | `Simbuino.UI/Audio/AudioPlayer.cs` (`(val-128)/512`) | `src/audio.c` (golden timbre reference) | §6.5 | planned |
 | `Simbuino.UI/Serialization/ContextSerializer.cs` | `src/state.c` (layout re-specified in §6.11) | §6.11 | planned |
 | `HelperExtensions.cs`, `HiPerfTimer.cs` | *not ported* (WPF/host-side helpers; timing comes from minarch) | §5, §6.12 | n/a |
@@ -137,9 +137,36 @@ M1-b translation notes (the engine modules above, recorded in the same commit as
     other value logged and read as normal; the PCD8544's Power Control/Temperature/Voltage
     subgroup (which the library's 0x06, 0x0D, 0x12, 0x13 also belong to) is not modelled as
     an analogue bias/temperature effect.
-  - D7e the panel is write-only: SPDR reads return 0xFF (no device drives MISO on this
-    board, plan.md §6.7's rule for the absent SD card), and a SPDR write sets `SPSR.SPIF`
-    so avr-libc's `SPI_transfer()` poll terminates.
+  - D7e the panel is write-only: it takes MOSI bytes as a **subscriber** of `src/spi.c`
+    (plan2-port P0.1), and MISO reads answer 0xFF (no device drives MISO on this board,
+    plan.md §6.7's rule for the absent SD card). A SPDR write with `SPCR.SPE = 1` sets
+    `SPSR.SPIF`, so avr-libc's `SPI_transfer()` poll terminates.
+* P0.1, `src/spi.c` (from `SPI.cs`, plan2-port P0.1: the module `src/lcd.c` and `src/board.c`
+  used to split). Taken upstream, line by line (map in `src/spi.h`): the `OnReceivedByte`
+  broadcast on an SPE=1 `SPDR` write (`SPI.cs:61-74`), the MISO answer from
+  `SPDR_ReadBuffer` (`SPI.cs:15`, `:40-43`), `SPI.ReceiveByte` as the slave's entry point
+  (`SPI.cs:52-59`, the one `SdDevice.cs:63`/`:227` calls), the `SPIF`-clears-on-`SPDR`-read
+  rule (`SPI.cs:45-49`), and the PORTB bit-bang with its guard verbatim (`SPI.cs:76-106`).
+  Port decisions, all measured (progress.txt 2026-11-23 P0.1):
+  - D8a **`SPCR.SPE = 0` gates the read path too**. Upstream gates only the write
+    (`SPI.cs:64`); its read answers the MISO buffer whatever SPE says. We answer the stored
+    byte with SPE = 0 (ATmega328P datasheet DS40011 §17.4: with SPI disabled, SPDR is an
+    ordinary register). Pinned by `tests/lcd_test` stage 3b.
+  - P0.1-b **the software-SPI bit-bang is off by default** (`GBUC_SPI_BITBANG = 0`). Upstream's
+    guard is `if (SPCR.SPE == 1) return;` — its own comment asks "what's going on here? this
+    should be 0?". The console drives the SPI in hardware (`SPCR = 0x5D`, MSTR+SPE, measured
+    on blocks.hex), so the guard rejects every SCLK edge, which is also the hardware-faithful
+    answer. Measured both knob values on the corpus (`tests/board_test` stage 5, 600 frames):
+    identical cycles and PC for all five titles, `bitbang=0` in both — the path is exercised
+    only by `tests/lcd_test` stage 3b (knob ON, SPE = 0: 8 edges → 0x5A, MSB first).
+  - P0.1-c **`SPSR.SPIF` clears on the `SPDR` read** (upstream `SPI.cs:45-49`, plan2-port P0.1's
+    acceptance bar). The datasheet's own rule (DS40011 §17.4) clears SPIF at the vector, or by
+    a read of SPDR **followed by a write of SPSR**, so the read alone leaves it set; that side
+    is `GBUC_SPIF_CLEAR_ON_READ = 0`. Measured on the corpus: with the read-clearing rule the
+    games' `SPI_transfer()` polls count one iteration less — `braverats.ino.hex` 600 frames
+    159 999 866 cycles PC=0x0A5A (default) vs 159 999 867 PC=0x0B15 (knob 0, == the
+    pre-P0.1 baseline); blocks/a2k/moumou/sndfx are unchanged. `rx=0` everywhere: no slave
+    publishes a byte until plan2-port P4.
 * M1-c engine fix, found by the §6.4 corpus gate (`tests/lcd_test.c` stage 5): the
   interrupt **vector table** in `src/cpu.c`. The ATmega328P gives every vector a 4-byte
   slot, and avr-libc places `__vector_N` at word address `2*N`; the corpus games carry

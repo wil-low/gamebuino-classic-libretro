@@ -57,6 +57,16 @@ struct gbuc_diag {
 	uint64_t usart_tx;
 	uint16_t usart_last;
 
+	/* SPI (plan2-port P0.1, src/spi.c): SPDR writes, the SPE=1 subset of them,
+	 * bytes broadcast to subscribers, MISO reads, bytes a slave published, and
+	 * bytes assembled by the software-SPI bit-bang (knob GBUC_SPI_BITBANG).
+	 * Fed by src/spi.c, which owns SPDR/SPSR, so diag has no hook there (the
+	 * ADCSRA precedent above). */
+	uint64_t spi_w, spi_active, spi_delivered, spi_r, spi_rx, spi_bitbang;
+	uint8_t  spdr_last, miso_last;
+	unsigned spi_sub_last;    /* subscribers the last transfer reached */
+	uint32_t spi_pc;
+
 	/* Progress watch, fed once per watched frame with the panel counters.
 	 * "progress" = panel refresh bytes advanced (see diag.c: a menu that draws
 	 * the same picture every frame still advances them, so it is not a stall). */
@@ -80,6 +90,15 @@ void gbuc_diag_port_write(struct gbuc_diag *d, struct gbuc_ctx *ctx,
  * there): one call per guest ADCSRA write, one per completed conversion. */
 void gbuc_diag_adc_write(struct gbuc_diag *d, uint8_t adcsra);
 void gbuc_diag_adc_conv(struct gbuc_diag *d);
+
+/* Fed by the spi.c model (it owns SPDR/SPSR): one call per guest SPDR write
+ * (with how many subscribers received it), per SPDR read (with the MISO byte
+ * answered), per byte a slave published, and per bit-bang byte. */
+void gbuc_diag_spi_write(struct gbuc_diag *d, uint8_t spdr, int active,
+	unsigned delivered);
+void gbuc_diag_spi_read(struct gbuc_diag *d, uint8_t miso);
+void gbuc_diag_spi_rx(struct gbuc_diag *d, uint8_t value);
+void gbuc_diag_spi_bitbang(struct gbuc_diag *d, uint8_t byte);
 
 /* One-line summary for the log: "eeprom w=.. r=.. EEWE=1 pc=0x.. | adc ... |
  * sd ... | usart ...". Returns buf for chaining. */

@@ -48,7 +48,7 @@ should be re-dated with the rows below.
 | `FlagsRegister.cs`, `Register.cs`, `AtmelRegisters.cs`, `MemoryMappedRegister.cs`, `AtmelIO.cs`, `AtmelInterrupt.cs`, `OpCode.cs` | 484 | `cpu.c`, `ctx.c`, `ctx.h`, `bus.c` 81 | **ported** | one hook slot per address, not upstream's event multicast (§3 P1); no `AtmelContext.Active` side-effect gate (§3 P3) |
 | `HexDecoder.cs`, `RecordType.cs` | 124 | `ihex.c` 324 | **ported** | nothing (we accept records 02/04/05 upstream throws on) |
 | `LcdDevice.cs` | 285 | `lcd.c` 394 | **ported** | divergence D8 is deliberate (CE recorded, not gating — the panel's SCE is tied low) |
-| `SPI.cs` | 110 | **no module**: `lcd.c` owns the SPDR hooks; `board.c` counts PB2 | **partial** | upstream owns SPDR read **and** write: write → broadcast + set `SPIF` + `UpdateInterruptFlags()`; read → return `SPDR_ReadBuffer` (MISO) **and clear `SPIF`**. Missing: a MISO source, the `SPIF`-clears-on-read rule, the SCLK(PB5)/SDIN(PB3) bit-bang path, the `SPI.ReceiveByte()` entry point the SD device uses |
+| `SPI.cs` | 110 | **`src/spi.c`** (plan2-port P0.1, 2026-11-23): SPDR write/read hooks, the subscriber list (panel registered by `board.c`), `SPSR.SPIF`, `gbuc_spi_receive_byte()`, the PB5/PB3 bit-bang behind `GBUC_SPI_BITBANG` | **closed (P0.1)** | done: write → fan-out + `SPIF`; read → the MISO byte **and clear `SPIF`**; `SPE = 0` → plain register on both paths (datasheet, upstream gates the write only); the `SPI.ReceiveByte()` entry point exists for the SD (P4). Measured: `spi w/r/bytes` census in the diag line, `rx = 0` (no slave yet), `bitbang = 0` on the corpus with both knob values; the knobs and the corpus numbers are `plan.md §13` 2026-11-23 |
 | `ADC.cs` | 77 | `adc.c` 147 | **ported** (+ADIE/ADEN gates) | nothing material; corpus never sets `ADSC` (flaws F7) |
 | `USART.cs` | 114 | **no module**: `diag.c` counts `UDR0` writes | **missing** | `UCSR0A` read must answer `UDRE0|TXC0`; a `UDR0` write must set `TXC0` and re-arm interrupts; `UCSR0B.UDRIE0` must arm the UDRE vector. Today's engine never raises a USART flag, so the library's `Serial` path is silent (flaws F9) |
 | `EEPROM.cs` | 58 | **no module**: `ctx->eeprom[1024]` array + `diag.c` counters | **missing** | `EECR` read must answer "ready" (games spin on it: `r=3 199 999`); `EEDR` **read** must return `eeprom[EEAR]`; `EEMPE`+`EEPE` handshake must write; plan.md §6.6 file persistence is absent; the `EEERE` vector is in the table with nothing raising it |
@@ -60,8 +60,8 @@ should be re-dated with the rows below.
 | *(UI)* `ContextSerializer.cs` | — | header-only in `libretro.c` | **missing** | plan.md §6.11 body: CPU/SRAM/flash/EEPROM/io/timer/lcd/audio blocks |
 
 Summary: **the CPU, bus, timer, loader, panel, ADC and keypad are ported; EEPROM, USART, SD,
-audio and state are not, and the SPI model is split across `lcd.c`/`board.c` with two upstream
-rules missing.**
+audio and state are not. The SPI model was split across `lcd.c`/`board.c` with two upstream
+rules missing — **closed by plan2-port P0.1 (2026-11-23, `src/spi.c`)**.**
 
 ## 3. Prerequisites — the C seams the remaining port needs
 

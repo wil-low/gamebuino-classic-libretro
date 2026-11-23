@@ -168,6 +168,55 @@ static void usart_write(void *user, struct gbuc_ctx *ctx, unsigned addr,
 	d->usart_last = newv;
 }
 
+/* --------------------------------------------------------------------- SPI */
+
+/* Counter feeds from src/spi.c, the module that owns SPDR/SPSR (one hook slot
+ * per address, src/bus.c — the ADCSRA precedent above). Counters only: no
+ * write to ctx->io, no veto, so the census cannot change what a game sees. */
+void gbuc_diag_spi_write(struct gbuc_diag *d, uint8_t spdr, int active,
+	unsigned delivered)
+{
+	if (d == NULL) {
+		return;
+	}
+	d->spi_w++;
+	d->spdr_last = spdr;
+	if (active) {
+		d->spi_active++;
+		if (delivered > 0u) {
+			d->spi_delivered++;   /* bytes that reached the subscriber list */
+		}
+		d->spi_sub_last = delivered;
+	}
+}
+
+void gbuc_diag_spi_read(struct gbuc_diag *d, uint8_t miso)
+{
+	if (d == NULL) {
+		return;
+	}
+	d->spi_r++;
+	d->miso_last = miso;
+}
+
+void gbuc_diag_spi_rx(struct gbuc_diag *d, uint8_t value)
+{
+	if (d == NULL) {
+		return;
+	}
+	d->spi_rx++;
+	d->miso_last = value;
+}
+
+void gbuc_diag_spi_bitbang(struct gbuc_diag *d, uint8_t byte)
+{
+	if (d == NULL) {
+		return;
+	}
+	d->spi_bitbang++;
+	(void)byte;
+}
+
 /* ------------------------------------------------------------------ wiring */
 
 void gbuc_diag_attach(struct gbuc_diag *d, struct gbuc_ctx *ctx)
@@ -175,9 +224,9 @@ void gbuc_diag_attach(struct gbuc_diag *d, struct gbuc_ctx *ctx)
 	if (!d || !ctx)
 		return;
 
-	/* Only addresses no model owns: ioport has PINx/PORTx/DDRx, lcd has SPDR
-	 * (and board.c fans out PORTC). One slot per address, so these must not
-	 * overlap a model's register. */
+	/* Only addresses no model owns: ioport has PINx/PORTx/DDRx, spi.c has SPDR
+	 * (and board.c fans out PORTC/PORTB). One slot per address, so these must
+	 * not overlap a model's register. */
 	gbuc_bus_attach_write(ctx, GBUC_IO_EECR,  eeprom_write, d);
 	gbuc_bus_attach_write(ctx, GBUC_IO_EEDR,  eeprom_write, d);
 	gbuc_bus_attach_write(ctx, GBUC_IO_EEARL, eeprom_write, d);
@@ -201,7 +250,8 @@ void gbuc_diag_summary(const struct gbuc_diag *d, char *buf, size_t len)
 		"eeprom w=%llu r=%llu EEWE=%d EEMWE=%d addr=0x%02X%02X pc=0x%X"
 		" | adc w=%llu r=%llu ADSC=%d conv=%llu mux=0x%02X pc=0x%X"
 		" | sd cs=%llu active=%s pc=0x%X"
-		" | usart tx=%llu",
+		" | usart tx=%llu"
+		" | spi w=%llu active=%llu r=%llu bytes=%llu rx=%llu bitbang=%llu sub=%u",
 		(unsigned long long)d->eeprom_w, (unsigned long long)d->eeprom_r,
 		d->eewe_stuck, (int)d->eemwe_set,
 		(unsigned)d->eearh_last, (unsigned)d->eearl_last, (unsigned)d->eeprom_pc,
@@ -209,7 +259,11 @@ void gbuc_diag_summary(const struct gbuc_diag *d, char *buf, size_t len)
 		d->adsc_stuck, (unsigned long long)d->adc_conv,
 		(unsigned)d->admux_last, (unsigned)d->adc_pc,
 		(unsigned long long)d->sd_cs_w, d->sd_cs_active ? "yes" : "no", (unsigned)d->sd_pc,
-		(unsigned long long)d->usart_tx);
+		(unsigned long long)d->usart_tx,
+		(unsigned long long)d->spi_w, (unsigned long long)d->spi_active,
+		(unsigned long long)d->spi_r, (unsigned long long)d->spi_delivered,
+		(unsigned long long)d->spi_rx, (unsigned long long)d->spi_bitbang,
+		d->spi_sub_last);
 }
 
 /* Progress = the panel is being REFRESHED, i.e. the game's Display::update() is
