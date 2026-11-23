@@ -48,6 +48,7 @@
 #include "../src/adc.h"
 #include "../src/board.h"
 #include "../src/bus.h"
+#include "../src/cpu.h"
 #include "../src/ctx.h"
 #include "../src/ihex.h"
 #include "../src/input.h"
@@ -671,6 +672,7 @@ static void test_corpus_keyseq(const char *games_dir)
 		if (!load_game(&board, games_dir, games[g])) {
 			continue;
 		}
+		gbuc_cpu_census_reset();   /* plan2-port §3 P0.5: this game's run only */
 		for (f = 0u; f < frames; f++) {
 			const int key = slots[(f / dwell) % 10u];
 
@@ -684,9 +686,10 @@ static void test_corpus_keyseq(const char *games_dir)
 
 		if (board.ctx.halted) {
 			printf("  FAIL: %s HALTED at frame %llu PC=0x%X (word) opcode=0x%04X "
-			       "illegal=%d - stalls=%llu\n", games[g],
+			       "illegal=%d tag=%s - stalls=%llu\n", games[g],
 			       (unsigned long long)board.frames_ran, (unsigned)board.ctx.pc,
 			       (unsigned)board.ctx.illegal_opcode, board.ctx.illegal_count,
+			       board.ctx.illegal_tag ? "golden-throw" : "328p",
 			       (unsigned long long)board.stalls);
 			g_fails++;
 		} else {
@@ -695,6 +698,45 @@ static void test_corpus_keyseq(const char *games_dir)
 			printf("  ok: %s %u frames no halt, panel bytes=%llu, %s\n", games[g],
 			       frames, (unsigned long long)board.lcd.bytes_data, sum);
 		}
+#if GBUC_EXEC_CENSUS
+		/* plan2-port §3 P0.5 census, print-only (no expectation here): the
+		 * families that executed on the legality axis and the families that
+		 * reached the illegal path in this key-sequence run. */
+		{
+			static const uint16_t watch[] = { 0x9588, 0x95e8, 0x9204, 0x9000, 0x9200 };
+			uint64_t illegal_total = 0u;
+			unsigned ci, cf;
+
+			printf("  census %s legality=%s:", games[g],
+			       gbuc_cpu_legality_golden() ? "golden" : "328p");
+			for (ci = 0u; ci < sizeof(watch) / sizeof(watch[0]); ci++) {
+				int fam = gbuc_cpu_family_of(watch[ci]);
+
+				printf(" %s=%llu/%llu", gbuc_cpu_table_mnemonic(watch[ci]),
+				       (unsigned long long)gbuc_cpu_exec_census((unsigned)fam),
+				       (unsigned long long)gbuc_cpu_illegal_census((unsigned)fam));
+			}
+			printf(" word=%llu/%llu\n",
+			       (unsigned long long)gbuc_cpu_exec_census((unsigned)gbuc_cpu_family_rows()),
+			       (unsigned long long)gbuc_cpu_illegal_census((unsigned)gbuc_cpu_family_rows()));
+			for (cf = 0u; cf < (unsigned)gbuc_cpu_family_rows(); cf++) {
+				uint64_t l = gbuc_cpu_illegal_census(cf);
+
+				if (l) {
+					const char *mn = "?";
+
+					(void)gbuc_cpu_family_info(cf, NULL, NULL, &mn, NULL);
+					printf("    illegal family %u (%s) = %llu\n", cf, mn,
+					       (unsigned long long)l);
+				}
+				illegal_total += l;
+			}
+			printf("    illegal-path hits: families=%llu + .word=%llu\n",
+			       (unsigned long long)illegal_total,
+			       (unsigned long long)gbuc_cpu_illegal_census((unsigned)gbuc_cpu_family_rows()));
+			gbuc_cpu_census_reset();
+		}
+#endif
 		g_checks++;
 	}
 }

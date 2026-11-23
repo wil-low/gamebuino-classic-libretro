@@ -338,9 +338,10 @@ uint64_t gbuc_board_run_frame(struct gbuc_board *b)
 		if (!b->stall_logged) {
 			b->stall_logged = 1;
 			LOGW("CPU halted after %llu frames: PC=0x%X opcode 0x%04X "
-				"illegal_count=%d — frames continue (plan.md §9 M4)",
+				"illegal_count=%d legality=%s — frames continue (plan.md §9 M4)",
 				(unsigned long long)b->frames_ran, (unsigned)b->ctx.pc,
-				(unsigned)b->ctx.illegal_opcode, b->ctx.illegal_count);
+				(unsigned)b->ctx.illegal_opcode, b->ctx.illegal_count,
+				b->ctx.illegal_tag ? "golden-throw" : "328p");
 		}
 	}
 	LOGD("frame %llu: %llu AVR cycles (budget %u), PC=0x%X",

@@ -10,6 +10,10 @@
  *
  * stage 1  decode table: gbuc_cpu_init() idempotent; the §3 probe encodings
  *          decode to the right id, size and cycles.
+ *          (plan2-port §3 P0.5: this stage is deliberately NOT knob-aware - it is
+ *          the shipped model's table. A -DGBUC_LEGALITY_GOLDEN=1 build shows
+ *          exactly 3 deltas in it, spm/sleep/xch, and stage 8 asserts the golden
+ *          side of those rows.)
  * stage 2  the §10.4 corpus through the real engine: blocks.hex + a2k.hex load
  *          via the §6.1 loader, reset vector is the 2-word JMP (0x940C) to a
  *          target inside flash, 10000 steps with illegal_count == 0, cycles
@@ -27,6 +31,11 @@
  * stage 6  register file vs the SFR window (the a2k Y-aliases-PORTC finding).
  * stage 7  illegal-opcode path: BREAK (0x9598) halts once with
  *          illegal_opcode/illegal_count and step() returns 0 afterwards.
+ * stage 8  opcode legality, both sides of the axis (plan2-port §3 P0.5, handoff §4):
+ *          the 14 live upstream throws, the delta rows the GBUC_LEGALITY_GOLDEN map
+ *          applies (SLEEP/SPM become the golden crash path, XCH executes upstream's
+ *          body), the halt tag, and — when built with GBUC_EXEC_CENSUS=1 — the
+ *          per-family execution census of the corpus words on that axis.
  *
  * NOT in this test: frame hashes / smoke (plan.md §10.1) — that is M1-c and
  * tests/run-tests.sh stage 4 stays SKIP until then.
@@ -687,9 +696,223 @@ static void test_illegal(void)
 	CHECK(ctx.halted == 1, "illegal word halts (handoff §8.6)");
 	CHECK(ctx.illegal_opcode == 0x9598, "illegal_opcode records the word");
 	CHECK(ctx.illegal_count == 1, "illegal_count counts once");
+	CHECK(ctx.illegal_tag == (uint8_t)GBUC_LEGALITY_GOLDEN,
+	      "the halt tag is the legality side this build is on (plan2-port P0.5)");
 	CHECK(gbuc_cpu_step(&ctx) == 0, "step() returns 0 while halted");
 	CHECK(ctx.illegal_count == 1, "no double count while halted");
 	printf("  ok: BREAK halts once, step() idle afterwards\n");
+}
+
+/* ---- stage 8: opcode legality, both sides (plan2-port §3 P0.5, handoff §4) ----
+ *
+ * The upstream set is measured, not assumed: comment-stripped census of
+ * vendor/simbuino/src/Simbuino.Emulator/AtmelProcessor.cs -> 14 live
+ * `throw new NotImplementedException()` (405 594 600 606 612 618 624 644 650 715
+ * 721 727 1271 1277). The two extra hits a raw grep reports (841, 1382) are the
+ * commented-out OpCode_LDS16/OpCode_STS16 stubs, so upstream implements lds/sts:
+ * LDS/STS must stay legal on BOTH sides of the axis (checked below). */
+static uint8_t decode_id(uint16_t w)
+{
+	uint8_t id = 0, sz = 0, cy = 0;
+
+	if (!gbuc_cpu_table_get(w, &id, &sz, &cy))
+		return 0xFFu;
+	return id;
+}
+
+static void test_legality(const char *games_dir)
+{
+	static struct gbuc_ctx ctx;
+	const int golden = gbuc_cpu_legality_golden();
+	struct row {
+		uint16_t w;
+		const char *mn;
+		int upstream_throws;   /* 1 = live throw, 0 = no handler / has a body */
+		uint8_t id_328p;       /* the shipped (default) decode */
+	};
+	static const struct row rows[] = {
+		{ 0x9598, "break",  1, GBUC_OP_ILLEGAL },  /* AtmelProcessor.cs:405 */
+		{ 0x940b, "des",    1, GBUC_OP_ILLEGAL },  /* :594 */
+		{ 0x9519, "eicall", 1, GBUC_OP_ILLEGAL },  /* :600 */
+		{ 0x9419, "eijmp",  1, GBUC_OP_ILLEGAL },  /* :606 */
+		{ 0x95d8, "elpm",   1, GBUC_OP_ILLEGAL },  /* :612 (plain, R0) */
+		{ 0x9006, "elpmZ",  1, GBUC_OP_ILLEGAL },  /* :618 */
+		{ 0x9007, "elpmZ+", 1, GBUC_OP_ILLEGAL },  /* :624 */
+		{ 0x0308, "fmul",   1, GBUC_OP_ILLEGAL },  /* :644 */
+		{ 0x0380, "fmuls",  1, GBUC_OP_ILLEGAL },  /* :650 */
+		{ 0x9205, "las",    1, GBUC_OP_ILLEGAL },  /* :721 */
+		{ 0x9206, "lac",    1, GBUC_OP_ILLEGAL },  /* :715 */
+		{ 0x9207, "lat",    1, GBUC_OP_ILLEGAL },  /* :727 */
+		{ 0x9588, "sleep",  1, GBUC_OP_SLEEP },    /* :1271; 328P-true: NOP */
+		{ 0x95e8, "spm",    1, GBUC_OP_SPM },      /* :1277; 328P-true: accepted */
+		{ 0x95f8, "spm Z+", 1, GBUC_OP_ILLEGAL },  /* :1277; illegal on both sides */
+		{ 0x0388, "fmulsu", 0, GBUC_OP_ILLEGAL },  /* no handler at all: OpCodeMap[] */
+		{ 0xffff, ".word",  0, GBUC_OP_ILLEGAL },  /* the erased-flash tail */
+		{ 0x9204, "xch",    0, GBUC_OP_ILLEGAL },  /* upstream HAS a body: 1460-1468 */
+	};
+	size_t i;
+
+	printf("stage 8: opcode legality (GBUC_LEGALITY_GOLDEN=%d, GBUC_EXEC_CENSUS=%d)\n",
+	       golden, GBUC_EXEC_CENSUS);
+
+	/* 1. the decode table on this axis */
+	for (i = 0u; i < sizeof(rows) / sizeof(rows[0]); i++) {
+		uint8_t want = rows[i].id_328p;
+		uint8_t got = decode_id(rows[i].w);
+
+		if (golden && rows[i].w != 0x9204u)
+			want = (uint8_t)GBUC_OP_ILLEGAL;   /* upstream cannot run it */
+		if (golden && rows[i].w == 0x9204u)
+			want = (uint8_t)GBUC_OP_XCH;      /* upstream's body */
+		CHECK(got == want, rows[i].mn);
+		if (got != want)
+			printf("    0x%04X %s: id %u, want %u\n", rows[i].w, rows[i].mn,
+			       (unsigned)got, (unsigned)want);
+	}
+	CHECK(decode_id(0x9000u) == GBUC_OP_LDS && decode_id(0x9200u) == GBUC_OP_STS,
+	      "LDS/STS stay legal on BOTH sides: upstream implements them (828-834/1367-1376), "
+	      "its 841/1382 throws are commented-out 16-bit-displacement stubs");
+	CHECK(decode_id(0x9F45u) == GBUC_OP_MUL && decode_id(0x95c8u) == GBUC_OP_LPM,
+	      "the MUL / plain-LPM rows are untouched by the map");
+	printf("  ok: %zu legality rows + the LDS/STS measured correction\n",
+	       sizeof(rows) / sizeof(rows[0]));
+
+	/* 2. the two halt tags + XCH's body */
+	{
+		uint8_t sreg_before;
+		int cyc;
+
+		gbuc_ctx_init(&ctx);
+		gbuc_ctx_reset(&ctx);
+		ctx.flash[0] = 0x9588u;             /* SLEEP */
+		sreg_before = ctx.sreg;
+		cyc = gbuc_cpu_step(&ctx);
+#if GBUC_LEGALITY_GOLDEN
+		CHECK(ctx.halted == 1, "golden side: SLEEP is the golden crash path");
+		CHECK(ctx.illegal_tag == 1, "the SLEEP halt carries the golden-throw tag");
+		CHECK(ctx.illegal_count == 1, "golden-throw counts once");
+		CHECK(cyc == 1, "the golden-throw halt charges the row's 1 cycle");
+		CHECK(ctx.sreg == sreg_before, "the golden-throw halt leaves SREG alone");
+#else
+		CHECK(ctx.halted == 0, "328P side: SLEEP executes as a NOP (plan.md §6.2)");
+		CHECK(ctx.illegal_count == 0, "328P side: SLEEP is not an illegal opcode");
+		CHECK(ctx.sreg == sreg_before, "SLEEP leaves SREG alone");
+		CHECK(cyc == 1, "SLEEP charges 1 cycle");
+#endif
+
+		gbuc_ctx_reset(&ctx);
+		ctx.flash[0] = 0x9204u;             /* xch r0,Z (R_D = bits 10..4 = r0) */
+		GBUC_R(&ctx, 0) = 0xA5u;
+		GBUC_R(&ctx, 5) = 0x3Cu;
+		ctx.regfile[30] = 0x00u;            /* Z = 0x0100 = SRAM base */
+		ctx.regfile[31] = 0x01u;
+		gbuc_mem_write(&ctx, 0x0100u, 0x5Cu);
+		sreg_before = ctx.sreg;
+		cyc = gbuc_cpu_step(&ctx);
+#if GBUC_LEGALITY_GOLDEN
+		CHECK(ctx.halted == 0, "golden side: XCH executes (AtmelProcessor.cs:1460-1468)");
+		CHECK(GBUC_R(&ctx, 0) == 0x5Cu, "xch: Rd gets the byte that was at Z");
+		CHECK(gbuc_mem_read(&ctx, 0x0100u) == 0xA5u, "xch: [Z] gets Rd's old value");
+		CHECK(cyc == 1, "xch charges upstream's 1 cycle");
+		CHECK(ctx.pc == 1u, "xch advances PC by one word (it is not PC-modifying)");
+		CHECK(GBUC_R(&ctx, 5) == 0x3Cu, "xch touches no other register");
+		CHECK(ctx.sreg == sreg_before, "xch touches no flag (upstream's body touches none)");
+		CHECK(ctx.illegal_count == 0, "xch is not the illegal path on the golden side");
+#else
+		CHECK(ctx.halted == 1, "328P side: XCH halts (handoff §4, the 328P has no XCH)");
+		CHECK(ctx.illegal_tag == 0, "the XCH halt is tagged 328p");
+		CHECK(cyc == 1, "the XCH halt charges the row's 1 cycle");
+		CHECK(ctx.illegal_opcode == 0x9204u, "the XCH halt records the word");
+		CHECK(gbuc_mem_read(&ctx, 0x0100u) == 0x5Cu, "the halt wrote nothing to [Z]");
+		CHECK(GBUC_R(&ctx, 0) == 0xA5u, "the halt wrote no register");
+#endif
+	}
+	printf("  ok: SLEEP + XCH measured on the %s side (XCH %s, halt tag %u)\n",
+	       golden ? "golden" : "328P-true",
+#if GBUC_LEGALITY_GOLDEN
+	       "executes", (unsigned)ctx.illegal_tag
+#else
+	       "halts", (unsigned)ctx.illegal_tag
+#endif
+	       );
+
+	/* 3. the corpus census on this axis (only in a census build) */
+#if GBUC_EXEC_CENSUS
+	{
+		static const char *games[] = { "blocks.hex", "a2k.hex", "braverats.ino.hex",
+		                               "moumou.ino.hex", "sndfx.ino.hex" };
+		size_t gi;
+
+		if (!games_dir)
+			games_dir = "tests/games";
+
+		for (gi = 0u; gi < sizeof(games) / sizeof(games[0]); gi++) {
+			char path[512];
+			FILE *f;
+			long flen;
+			size_t got;
+			uint8_t *bytes, *image = malloc(GBUC_GAME_BYTES);
+			struct ihex_stats st;
+			uint64_t steps = 0u, illegal_total = 0u;
+			int row;
+
+			snprintf(path, sizeof(path), "%s/%s", games_dir, games[gi]);
+			f = fopen(path, "rb");
+			if (!f || !image) {
+				printf("  SKIP: %s not present\n", games[gi]);
+				free(image);
+				continue;
+			}
+			fseek(f, 0, SEEK_END);
+			flen = ftell(f);
+			fseek(f, 0, SEEK_SET);
+			bytes = malloc((size_t)flen + 1u);
+			got = fread(bytes, 1, (size_t)flen, f);
+			fclose(f);
+			bytes[got] = '\0';
+
+			gbuc_ctx_init(&ctx);
+			CHECK(ihex_load((const char *)bytes, got, image, GBUC_GAME_BYTES, &st) == 0,
+			      games[gi]);
+			gbuc_ctx_load_flash(&ctx, image, GBUC_GAME_BYTES);
+			free(bytes);
+			free(image);
+
+			gbuc_cpu_census_reset();
+			while (!ctx.halted && steps < 200000u) {
+				if (gbuc_cpu_step(&ctx) <= 0)
+					break;
+				steps++;
+			}
+
+			printf("  census %s (%s, legality=%s): steps=%llu halted=%d PC=0x%04X "
+			       "word=0x%04X tag=%u\n", games[gi],
+			       GBUC_EXEC_CENSUS ? "census build" : "", golden ? "golden" : "328p",
+			       (unsigned long long)steps, ctx.halted, (unsigned)ctx.pc,
+			       (unsigned)ctx.illegal_opcode, (unsigned)ctx.illegal_tag);
+
+			for (i = 0u; i < sizeof(rows) / sizeof(rows[0]); i++) {
+				int f2 = gbuc_cpu_family_of(rows[i].w);
+				uint64_t e = gbuc_cpu_exec_census((unsigned)f2);
+				uint64_t l = gbuc_cpu_illegal_census((unsigned)f2);
+
+				if (e == 0u && l == 0u)
+					continue;
+				printf("    %-7s w=%04X family=%d exec=%llu illegal=%llu\n",
+				       rows[i].mn, rows[i].w, f2,
+				       (unsigned long long)e, (unsigned long long)l);
+			}
+			for (row = 0; row < gbuc_cpu_family_rows(); row++)
+				illegal_total += gbuc_cpu_illegal_census((unsigned)row);
+			illegal_total += gbuc_cpu_illegal_census((unsigned)gbuc_cpu_family_rows());
+			printf("    illegal-path hits total=%llu (families + .word)\n",
+			       (unsigned long long)illegal_total);
+		}
+	}
+#else
+	printf("  SKIP: census rows need -DGBUC_EXEC_CENSUS=1 (probes + this stage)\n");
+#endif
+	(void)games_dir;
 }
 
 int main(int argc, char **argv)
@@ -702,6 +925,7 @@ int main(int argc, char **argv)
 	test_sp_width();
 	test_regfile_alias();
 	test_illegal();
+	test_legality(argc > 1 ? argv[1] : "tests/games");
 
 	printf("cpu_test: %d checks, %d failures\n", g_checks, g_fails);
 	return g_fails ? 1 : 0;

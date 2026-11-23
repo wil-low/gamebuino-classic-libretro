@@ -283,6 +283,11 @@ struct gbuc_ctx {
 	int halted;             /* non-zero: stop stepping, keep the core alive */
 	uint16_t illegal_opcode;
 	int illegal_count;
+	/* plan2-port §3 P0.5: which legality axis produced the halt.
+	 * 0 = the ATmega328P-true illegal set (handoff §4, the shipped model),
+	 * 1 = golden-throw: a word upstream's opcode map cannot run
+	 *     (the GBUC_LEGALITY_GOLDEN=1 build, src/cpu.c map). */
+	uint8_t illegal_tag;
 
 	/* plan.md §2: flash self-programming (SPM) and lock bits are not modelled.
 	 * A ROM that executes SPM is counted here so the README divergence row and

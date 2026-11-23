@@ -12,6 +12,16 @@
  * handler group 1 (T10: data/ALU/flags/bit-I/O/IN/OUT/LDS/STS/stack/plain
  * pointer LD-ST) are real. Group 2 (T11: branches, calls, pointers, LPM,
  * SPM) lands next; unimplemented ids hit the loud stop, not a fake.
+ *
+ * Legality axes (plan2-port §3 P0.5, handoff §4) are build knobs, both values
+ * measured (progress.txt 2026-11-24):
+ *   GBUC_LEGALITY_GOLDEN = 0 (default, shipped): the ATmega328P-true set — the
+ *     forms this part does not execute are ILLEGAL, SLEEP/SPM/LDS/STS execute.
+ *   GBUC_LEGALITY_GOLDEN = 1: upstream's own set — every word upstream's opcode
+ *     map cannot run halts here, tagged golden-throw, and XCH executes upstream's
+ *     body. See the map + the measured throw census below.
+ *   GBUC_EXEC_CENSUS = 1: count executions and illegal-path hits per family row
+ *     (probes + tests/cpu_test only; zero cost in the default build).
  */
 #include "cpu.h"
 
@@ -23,6 +33,9 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+
+/* The P0.5 knobs are declared with their defaults in cpu.h (tests must see the
+ * same values the table is built with); cpu.c only documents them. */
 
 /* ===================================================================== */
 /* T7 — decode table (handoff §8.1, handoff §3 "encoding ground truth")  */
@@ -445,6 +458,117 @@ static uint8_t gbuc_size[0x10000];
 static uint8_t gbuc_cycles[0x10000];
 static int gbuc_built;
 
+/* ---- plan2-port §3 P0.5: the golden-legality map (handoff §4 axis) ----------
+ *
+ * PROVENANCE, measured 2026-11-24 (progress.txt): the upstream set is the
+ * comment-stripped census of vendor/simbuino/src/Simbuino.Emulator/AtmelProcessor.cs
+ * (strip block + line comments, then grep NotImplementedException) = **14 live
+ * throws**, at lines 405 594 600 606 612 618 624 644 650 715 721 727 1271 1277.
+ * The two entries the raw grep also reports — 841 and 1382 — are INSIDE
+ * commented-out blocks (the `OpCode_LDS16` / `OpCode_STS16` stubs for the
+ * ATmega103 16-bit displacement forms, 1010 KKKK dddd KKKK): upstream implements
+ * `lds` (828-834) and `sts` (1367-1376), i.e. the 2-word 328P forms the corpus
+ * uses heavily. HANDOFF-M1b §2's "we implement LDS16/STS16 where upstream throws"
+ * is therefore about the 16-bit displacement forms only, which this part
+ * (and we) do not have.
+ *
+ * Everything upstream's opcode map has no handler for (FMULSU, the `.word` tail,
+ * the q>=64 halves, ...) crashes at AtmelProcessor.cs:138 `OpCodeMap[opCode]`,
+ * so it is on the golden crash side as well: our ILLEGAL set is already a
+ * superset of that part, which is why the map below lists only the DELTA
+ * (throw rows that are legal in the 328P model, plus XCH, the one row where
+ * upstream has a body and the 328P has no instruction).
+ *
+ * 0 = unchanged, 1 = becomes the golden crash path (halt, tag golden-throw),
+ * 2 = becomes executable with upstream's body. Matched by exact (mask, pattern).
+ *
+ * The whole map is compiled out at GBUC_LEGALITY_GOLDEN=0, so the shipped build
+ * carries none of it.
+ */
+#if GBUC_LEGALITY_GOLDEN
+struct gbuc_golden_row {
+	uint16_t mask, pattern;
+	uint8_t act;
+};
+
+static const struct gbuc_golden_row gbuc_golden_rows[] = {
+	{ 0xffff, 0x9419, 1 },  /* eijmp  — AtmelProcessor.cs:606 */
+	{ 0xffff, 0x9519, 1 },  /* eicall — :600 */
+	{ 0xffff, 0x9598, 1 },  /* break  — :405 */
+	{ 0xffff, 0x95d8, 1 },  /* elpm1 (plain R0) — :612 */
+	{ 0xffff, 0x95f8, 1 },  /* spm Z+ — :1277 ("1001 0101 111x 1000" covers it) */
+	{ 0xffef, 0x95e8, 1 },  /* spm    — :1277 (328P-true: accepted, plan.md §6.2) */
+	{ 0xffff, 0x9588, 1 },  /* sleep  — :1271 (328P-true: NOP, plan.md §6.2) */
+	{ 0xff0f, 0x940b, 1 },  /* des    — :594 */
+	{ 0xff0e, 0x9006, 1 },  /* elpm2 Rd,Z   — :618 */
+	{ 0xff0e, 0x9007, 1 },  /* elpm3 Rd,Z+  — :624 */
+	{ 0xff88, 0x0308, 1 },  /* fmul   — :644 */
+	{ 0xff88, 0x0380, 1 },  /* fmuls  — :650 */
+	{ 0xfe0f, 0x9205, 1 },  /* las    — :721 */
+	{ 0xfe0f, 0x9206, 1 },  /* lac    — :715 */
+	{ 0xfe0f, 0x9207, 1 },  /* lat    — :727 */
+	{ 0xfe0f, 0x9204, 2 },  /* xch — upstream HAS a body (:1460-1468); 328P has no XCH */
+};
+
+#define GBUC_GOLDEN_ROWS ((unsigned)(sizeof(gbuc_golden_rows) / sizeof(gbuc_golden_rows[0])))
+
+static uint8_t gbuc_fam_golden[GBUC_FAM_ROWS];   /* 1: an ILLEGAL hit here is golden-throw */
+
+static int gbuc_golden_row_action(unsigned f)
+{
+	for (unsigned i = 0; i < GBUC_GOLDEN_ROWS; i++)
+		if (gbuc_families[f].mask == gbuc_golden_rows[i].mask &&
+		    gbuc_families[f].pattern == gbuc_golden_rows[i].pattern)
+			return gbuc_golden_rows[i].act;
+	return 0;
+}
+#endif /* GBUC_LEGALITY_GOLDEN */
+
+/* Tag of an ILLEGAL hit: 1 = "golden-throw" (upstream's crash path),
+ * 0 = "illegal" (the 328P-true halt). The tag is only non-zero in a
+ * GBUC_LEGALITY_GOLDEN=1 build, so the shipped build pays nothing. */
+static uint8_t gbuc_illegal_is_golden(uint16_t w)
+{
+#if GBUC_LEGALITY_GOLDEN
+	if (gbuc_family_of[w] == GBUC_NO_FAMILY)
+		return 1u;   /* no handler in upstream's map => OpCodeMap[] throws */
+	return gbuc_fam_golden[gbuc_family_of[w]];
+#else
+	(void)w;
+	return 0u;
+#endif
+}
+
+/* GBUC_EXEC_CENSUS: per-family execution / illegal-path counters. Off in the
+ * shipped build (one array store per step is not free on tg5040, plan.md §10.2).
+ * GBUC_NO_FAMILY maps to the extra slot [GBUC_FAM_ROWS] = the binutils ".word" set. */
+#define GBUC_CENSUS_ROWS (GBUC_FAM_ROWS + 1u)
+#define CENSUS_IDX(f)    ((uint8_t)((f) == GBUC_NO_FAMILY ? GBUC_FAM_ROWS : (f)))
+
+#if GBUC_EXEC_CENSUS
+static uint64_t gbuc_exec_census[GBUC_CENSUS_ROWS];
+static uint64_t gbuc_illegal_census[GBUC_CENSUS_ROWS];
+#endif
+
+static void gbuc_census_exec(uint16_t w)
+{
+#if GBUC_EXEC_CENSUS
+	gbuc_exec_census[CENSUS_IDX(gbuc_family_of[w])]++;
+#else
+	(void)w;
+#endif
+}
+
+static void gbuc_census_illegal(uint16_t w)
+{
+#if GBUC_EXEC_CENSUS
+	gbuc_illegal_census[CENSUS_IDX(gbuc_family_of[w])]++;
+#else
+	(void)w;
+#endif
+}
+
+
 static int gbuc_popcount16(uint16_t v)
 {
 	int n = 0;
@@ -524,6 +648,18 @@ void gbuc_cpu_init(void)
 			cy = 1;
 			f = GBUC_NO_FAMILY;
 		}
+#if GBUC_LEGALITY_GOLDEN
+		/* plan2-port §3 P0.5: upstream's legality, one build flag. Only the
+		 * DELTA is applied (the map above), so every word upstream cannot run
+		 * is ILLEGAL here and XCH gets its upstream body. */
+		if (f != GBUC_NO_FAMILY) {
+			int act = gbuc_golden_row_action(f);
+			if (act == 1)
+				id = (uint8_t)GBUC_OP_ILLEGAL;
+			else if (act == 2 && id == (uint8_t)GBUC_OP_ILLEGAL)
+				id = GBUC_OP_XCH;
+		}
+#endif
 		gbuc_family_of[w] = (uint8_t)f;
 		gbuc_decode[w] = id;
 		gbuc_size[w] = sz;
@@ -531,6 +667,16 @@ void gbuc_cpu_init(void)
 		if (id != GBUC_OP_ILLEGAL)
 			covered++;
 	}
+
+#if GBUC_LEGALITY_GOLDEN
+	for (unsigned f = 0; f < GBUC_FAM_ROWS; f++)
+		gbuc_fam_golden[f] = (uint8_t)(gbuc_golden_row_action(f) == 1);
+	LOGI("cpu legality: GBUC_LEGALITY_GOLDEN=1 (upstream set) — %u family rows "
+	     "mapped to the golden crash path, XCH executes upstream's body",
+	     (unsigned)GBUC_GOLDEN_ROWS - 1u);
+#else
+	LOGI("cpu legality: GBUC_LEGALITY_GOLDEN=0 (ATmega328P-true, handoff §4)");
+#endif
 
 	/* NOTE: there is no "second word" marking. decode[] is indexed by WORD
 	 * VALUE, and a 2-word instruction's second word can be ANY value (it is
@@ -566,6 +712,68 @@ const char *gbuc_cpu_table_mnemonic(uint16_t w)
 	if (gbuc_family_of[w] == GBUC_NO_FAMILY)
 		return ".word";
 	return gbuc_families[gbuc_family_of[w]].mnemonic;
+}
+
+/* ---- plan2-port §3 P0.5: legality + census accessors (tests/probes only) ---- */
+int gbuc_cpu_legality_golden(void)
+{
+	return GBUC_LEGALITY_GOLDEN;
+}
+
+int gbuc_cpu_family_rows(void)
+{
+	return GBUC_FAM_ROWS;
+}
+
+int gbuc_cpu_family_of(uint16_t w)
+{
+	return gbuc_built ? (int)gbuc_family_of[w] : (int)GBUC_NO_FAMILY;
+}
+
+int gbuc_cpu_family_info(unsigned f, uint16_t *mask, uint16_t *pattern,
+                         const char **mnemonic, uint8_t *declared_id)
+{
+	if (f >= GBUC_FAM_ROWS)
+		return 0;
+	if (mask)
+		*mask = gbuc_families[f].mask;
+	if (pattern)
+		*pattern = gbuc_families[f].pattern;
+	if (mnemonic)
+		*mnemonic = gbuc_families[f].mnemonic;
+	if (declared_id)
+		*declared_id = gbuc_families[f].id;
+	return 1;
+}
+
+uint64_t gbuc_cpu_exec_census(unsigned f)
+{
+#if GBUC_EXEC_CENSUS
+	return (f < GBUC_CENSUS_ROWS) ? gbuc_exec_census[f] : 0u;
+#else
+	(void)f;
+	return 0u;
+#endif
+}
+
+uint64_t gbuc_cpu_illegal_census(unsigned f)
+{
+#if GBUC_EXEC_CENSUS
+	return (f < GBUC_CENSUS_ROWS) ? gbuc_illegal_census[f] : 0u;
+#else
+	(void)f;
+	return 0u;
+#endif
+}
+
+void gbuc_cpu_census_reset(void)
+{
+#if GBUC_EXEC_CENSUS
+	for (unsigned f = 0; f < GBUC_CENSUS_ROWS; f++) {
+		gbuc_exec_census[f] = 0u;
+		gbuc_illegal_census[f] = 0u;
+	}
+#endif
 }
 
 /* ===================================================================== */
@@ -780,8 +988,11 @@ static unsigned gbuc_skip_next(struct gbuc_ctx *ctx, int *mod_pc)
 		ctx->halted = 1;
 		ctx->illegal_opcode = nw;
 		ctx->illegal_count++;
-		LOGW("opcode .word 0x%04x at PC=0x%04x+1 (skip target): illegal, halting",
-			nw, ctx->pc % GBUC_FLASH_WORDS);
+		ctx->illegal_tag = gbuc_illegal_is_golden(nw);
+		gbuc_census_illegal(nw);
+		LOGW("opcode .word 0x%04x at PC=0x%04x+1 (skip target): %s, halting",
+			nw, ctx->pc % GBUC_FLASH_WORDS,
+			ctx->illegal_tag ? "golden-throw" : "illegal");
 		return 1;
 	}
 	sz = gbuc_size[nw];
@@ -1321,8 +1532,25 @@ mul_done:
 		}
 		return 2;
 
+	/* --- XCH Rd,Z: legal ONLY under GBUC_LEGALITY_GOLDEN=1 (plan2-port §3 P0.5).
+	 * Translated from AtmelProcessor.cs:1460-1468 (MIT): a plain exchange of Rd
+	 * with the byte at Z, 1 cycle, SREG untouched — upstream's body, verbatim.
+	 * The ATmega328P has no XCH (handoff §4), so the shipped build halts on it
+	 * and this case is unreachable there. */
+	case GBUC_OP_XCH:
+		{
+			uint16_t z = PTR_GET(ctx, GBUC_PTR_Z);
+			uint8_t rd = GBUC_R(ctx, R_D(w));
+
+			GBUC_R(ctx, R_D(w)) = gbuc_mem_read(ctx, z);
+			gbuc_mem_write(ctx, z, rd);
+		}
+		return 1;
+
 	/* --- SLEEP/WDR: accepted no-ops, 1 cycle (plan.md §6.2; upstream WDR
-	 * returns 1, SLEEP throws upstream and the port accepts it). */
+	 * returns 1, SLEEP throws upstream and the port accepts it).
+	 * Under GBUC_LEGALITY_GOLDEN=1 SLEEP never reaches here: the golden map
+	 * (this file) turns it into the golden crash path. */
 	case GBUC_OP_SLEEP:
 	case GBUC_OP_WDR:
 		return 1;
@@ -1352,6 +1580,8 @@ static unsigned gbuc_execute(struct gbuc_ctx *ctx, uint16_t w, uint8_t id, int *
 		ctx->halted = 1;
 		ctx->illegal_opcode = w;
 		ctx->illegal_count++;
+		ctx->illegal_tag = gbuc_illegal_is_golden(w);
+		gbuc_census_illegal(w);
 		LOGW("opcode %s (0x%04x) at PC=0x%04x: handler lands in T11",
 			gbuc_cpu_table_mnemonic(w), w, ctx->pc % GBUC_FLASH_WORDS);
 	}
@@ -1387,14 +1617,22 @@ int gbuc_cpu_step(struct gbuc_ctx *ctx)
 	id = gbuc_decode[w];
 	size = gbuc_size[w];
 	cycles = gbuc_cycles[w];
+	gbuc_census_exec(w);
 
 	if (id == GBUC_OP_ILLEGAL) {
-		/* handoff §8.6: halt, record, log once, stay alive — never a crash */
+		/* handoff §8.6: halt, record, log once, stay alive — never a crash.
+		 * plan2-port §3 P0.5 names WHICH side of the legality axis a halt
+		 * belongs to: tag 0 = the 328P-true illegal set (handoff §4),
+		 * tag 1 = golden-throw = a word upstream's own opcode map cannot run
+		 * (the GBUC_LEGALITY_GOLDEN=1 build, map + census in this file). */
 		ctx->halted = 1;
 		ctx->illegal_opcode = w;
 		ctx->illegal_count++;
+		ctx->illegal_tag = gbuc_illegal_is_golden(w);
+		gbuc_census_illegal(w);
 		ctx->cycles += cycles;
-		LOGE("illegal opcode 0x%04x at PC=0x%04x (step %d)", w,
+		LOGE("%s opcode 0x%04x at PC=0x%04x (step %d)",
+			ctx->illegal_tag ? "golden-throw" : "illegal", w,
 			ctx->pc % GBUC_FLASH_WORDS, ctx->illegal_count);
 		return (int)cycles;
 	}

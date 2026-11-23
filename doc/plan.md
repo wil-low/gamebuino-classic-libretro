@@ -744,7 +744,9 @@ but further from the maintained upstream), C/D (GPLv3 propagation via simavr),
 E (clean-room CPU, highest cost, no licence benefit over A).
 
 **Open decisions (2026-11-24): D1-D11 of `doc/plan2-port.md` §2** — parity-first ordering, the
-opcode-legality knob, SP width (D3: measured 2026-11-24 — the 12-bit default kept, the datasheet's
+opcode-legality knob (D2: measured 2026-11-24 — the 328P-true set kept as the model,
+`GBUC_LEGALITY_GOLDEN=1` ships upstream's own executable set, the upstream throw set is the
+comment-stripped census of 14 live throws, the corpus executes none of the delta rows, §13), SP width (D3: measured 2026-11-24 — the 12-bit default kept, the datasheet's
 11-bit reading shipped as the `GBUC_SP_11BIT` knob, both sides measured, §13; the datasheet line is
 self-contradictory, see §13), the idle-PIN level (D4: measured 2026-11-24 — the hardware level kept,
 `GBUC_PIN_IDLE_LOW` ships upstream's zeroed-register-file level, 131 072 DDR/PORT/key cases per port
@@ -991,6 +993,43 @@ Local material
   number for this build is not measured (device run pending). The hardware reading is kept: the
   keypad lines are pull-up driven on the console and F3's "a direction line reads as pressed" needs
   the golden level to exist at all, which the knob now reproduces.
+- **Measured 2026-11-24 (plan2-port P0.5 — the opcode-legality axis, the `GBUC_LEGALITY_GOLDEN`
+  knob, the per-family census; decision D2, handoff §4, THIRD-PARTY §6 D11)**. The upstream side is
+  now measured, not quoted from a raw grep: comment-stripping `AtmelProcessor.cs` gives **14 live
+  `throw new NotImplementedException()`** handlers (405 break, 594 des, 600 eicall, 606 eijmp, 612
+  elpm1, 618 elpm2, 624 elpm3, 644 fmul, 650 fmuls, 715 lac, 721 las, 727 lat, 1271 sleep, 1277 spm —
+  its pattern `1001 0101 111x 1000` covers `spm Z+`), and the two extra hits a raw grep reports
+  (841, 1382) are **commented-out** `OpCode_LDS16`/`OpCode_STS16` stubs, so upstream implements
+  `lds` (828-834) and `sts` (1367-1376): the claim that we are ahead of golden on LDS/STS is false
+  (it holds for the ATmega103 16-bit displacement forms, which neither the 328P nor we have).
+  Words with no handler at all (fmulsu, the `.word` tail, the q≥64 halves) crash at `Step()`'s
+  `OpCodeMap[opCode]` (138), which is the same crash path, so our ILLEGAL set is a superset of
+  upstream's and only the **delta** needs a map: `GBUC_LEGALITY_GOLDEN=1` turns SLEEP (0x9588) and
+  SPM (0xffef/0x95e8) into the golden crash path and gives XCH (0xfe0f/0x9204) upstream's own body
+  (`AtmelProcessor.cs:1460-1468`: exchange Rd with `RAM[Z]`, 1 cycle, no flag touched); every
+  illegal-path halt is tagged (`ctx->illegal_tag`: 0 = `328p`, 1 = `golden-throw`, printed by the
+  stage-8 halt line and by the probes). Census (`GBUC_EXEC_CENSUS=1`, counters compiled out of the
+  shipped build): **the corpus executes none of the delta rows** — `sleep=0 spm=0 xch=0` on all five
+  titles in the 600-frame key sequence — and the only illegal-path hits are the erased-flash
+  `0xFFFF` tail, one per title on blocks/a2k/moumou (`word exec=1 illegal=1`, stalls 503/501/383),
+  zero on braverats/sndfx, which is stage 5's `illegal_count=0` restated as a census. The blast
+  radius of the golden side is measured on the same census: `lds` executes 2 430 884 (blocks) to
+  19 328 806 (sndfx) times and `sts` 51 972..494 302, so upstream's executable set keeps LDS/STS
+  (a golden build that crashed on LDS would be a third engine, not the reference). Corpus A/B on the
+  axis: **both knob values give the same five 600-frame numbers** (159 999 934/0x152C,
+  159 999 854/0x095A, 159 999 866/0x0A5A, 159 999 808/0x222E, 159 999 833/0x09B7) — the axis is
+  inert on this corpus, so the 328P-true default is kept and the golden side stays a flag.
+  Gates: `make -j8` warning-free (default, `-DGBUC_LEGALITY_GOLDEN=1`, `-DGBUC_EXEC_CENSUS=1`,
+  both together); `tests/run-tests.sh` rc=1 with the same three by-design halts; `tests/cpu_test`
+  214 checks 0 failures at knob 0 (stage 8 new: 18-row map, the LDS/STS correction, both tags,
+  XCH's body, census rows only in a census build), 217 checks 3 failures at knob 1 — and those 3
+  are stage 1 (the shipped decode table, deliberately NOT knob-aware) naming exactly `spm`, `sleep`,
+  `xch`; `tests/board_test` 205 checks 3 failures on both sides; host perf blocks 72.7-78.4 M /
+  a2k 66.3-73.5 M AVR cycles/s (census off, as shipped). Cross build audited (`./build-tg5040.sh
+  tg5040` → AUDIT PASS: NEEDED libc/libm, max GLIBC_2.17, 25 `retro_` symbols; `./make-pakz.sh
+  tg5040` → 117 619 B); the tg5040 AVR cycles/s number for this build is not measured (device run
+  pending). `tests/cpu_test` stage 1 stays the shipped table on purpose, so the knob's delta is
+  visible as 3 named failures instead of silently absorbed.
 - `/home/willow/Arduino/Simbuino4Web-patched/` — JS engine + 6 test `.hex` games.
 - `/home/willow/Downloads/simavr/simavr-master` + gbsim clone
   `/tmp/pi-github-repos/.../240f0644...` (gbsim README, `main.c:40-46` keydefs,

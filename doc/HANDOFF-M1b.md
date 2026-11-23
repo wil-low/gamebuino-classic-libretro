@@ -40,6 +40,16 @@ LAC 715, LAS 721, LAT 727, LDS16 841, STS16 1382, SLEEP 1271, SPM 1277`; `XCH` h
 `LDS16/STS16/SPM/SLEEP` where upstream throws, and mark the non-328P forms illegal
 (plan.md §6.2, `doc/plan2-port.md` P0.5).
 
+**Corrected 2026-11-24 (plan2-port P0.5, measured by stripping C# comments before the grep,
+progress.txt):** the list above is a raw-grep list. With comments stripped, upstream has **14 live
+throws** — 405 594 600 606 612 618 624 644 650 715 721 727 1271 1277 — and the `LDS16 841` /
+`STS16 1382` entries are **commented-out** stubs for the ATmega103 16-bit displacement forms
+(1010 KKKK dddd KKKK). Upstream implements `lds` (828-834) and `sts` (1367-1376), the 2-word forms
+this part has and the corpus runs (blocks.hex: 2 430 884 LDS + 52 380 STS in the 600-frame key
+sequence). So "ahead of golden" holds for `SPM`/`SLEEP` only, never for LDS/STS. The legality axis
+is a build knob (`GBUC_LEGALITY_GOLDEN`, `src/cpu.c`), the halt records which side it came from
+(`ctx->illegal_tag`), and the corpus census of the axis is `GBUC_EXEC_CENSUS=1`.
+
 ## §3 Encoding ground truth
 
 Oracle = GNU `as`/`objdump` (Binutils 2.45.50.20251209) with `-mmcu=atmega328p`.

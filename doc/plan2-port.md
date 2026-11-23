@@ -40,7 +40,7 @@ frameskip (plan.md §6.10).
 | # | Decision | Recommendation | Phase |
 |---|---|---|---|
 | D1 | Parity first, then models (this plan's ordering) | accepted as written | — |
-| D2 | **Opcode legality set** (P0.5): 328P-true (current), golden-parity, or a per-family knob | 328P-true default + `GBUC_LEGALITY_GOLDEN` build knob for golden-parity A/B | P0.5 |
+| D2 | **Opcode legality set** (P0.5): 328P-true (current), golden-parity, or a per-family knob | 328P-true default + `GBUC_LEGALITY_GOLDEN` build knob for golden-parity A/B. P0.5 (**shipped 2026-11-24, awaiting ratification**): the golden side is the **comment-stripped** census of `AtmelProcessor.cs` = 14 live throws (405/594/600/606/612/618/624/644/650/715/721/727/1271/1277); the raw grep's extra 841/1382 are commented-out `OpCode_LDS16`/`OpCode_STS16` stubs, so upstream implements `lds`/`sts` and **this plan's premise "we implement LDS16/STS16 where upstream throws" is false** for the 328P forms. The knob maps only the delta (SLEEP + SPM → the golden crash path, XCH → upstream's body at 1460-1468), every illegal-path halt is tagged (`ctx->illegal_tag` 0/1 = `328p`/`golden-throw`), and the census (`GBUC_EXEC_CENSUS=1`) measured that the corpus executes **none** of the delta rows and reaches the illegal path only on the erased-flash `0xFFFF` tail; both knob values give the same five 600-frame corpus numbers. Numbers + commands: plan.md §13 |
 | D3 | **SP width** (P0.3): datasheet 11-bit vs measured 12-bit (flaws F4) | keep 12-bit default, 11-bit as the measured alternate, SPL/SPH per-byte (non-atomic) semantics kept | P0.3 (**measured 2026-11-24, awaiting ratification**: the 12-bit default kept — it is the only width that can hold RAMEND 0x08FF, and the datasheet's 11-bit row is self-contradictory; `GBUC_SP_11BIT` shipped, all four variant/census numbers in plan.md §13) |
 | D4 | **PINx idle-input level** (P0.4): pull-up-high (ours, hardware) vs golden's zeroed register file | hardware default; golden-level knob for A/B (it is the F3 "floating line" axis) | P0.4 (**shipped 2026-11-24, awaiting ratification**: `GBUC_PIN_IDLE_LOW` 0 = hardware default, 1 = upstream's level, whose reset reads `0x03/0x08/0xD4`; both values measured — 131 072 DDR×PORT×key cases per port swept against upstream's own rules with the XOR asserted case by case (`tests/board_test` stage 12), the corpus census is diag's `pin` column, numbers in plan.md §13. Two divergences survive the knob, named and measured: a keypad bit wired as an OUTPUT (upstream writes the key level into it, §6.3 mirrors PORT) and the PIN **update order** (upstream mirrors only on a PORT write, we recompute from DDR) |
 | D5 | **LCD CE gate** (D8, `src/lcd.h` header): keep "CE is a record, not a gate" | ratify as a divergence (the panel's SCE is tied low), no code | P0.6 |
@@ -157,6 +157,21 @@ sees the difference).
 *Acceptance:* the sweep table in `plan.md §13`, the census line in the log, corpus gate unchanged.
 
 ### P0.5 opcode legality (`AtmelProcessor.cs` — measured, not assumed)
+**EXECUTED 2026-11-24** — acceptance bar met and recorded (`progress.txt` 2026-11-24, plan.md §13,
+`THIRD-PARTY.md` §6 D11, gaps §2 AtmelProcessor row re-dated). `GBUC_LEGALITY_GOLDEN` ships with
+**both** values measured; the map is the delta only (SLEEP 0x9588 + SPM 0xffef/0x95e8 become the
+golden crash path, XCH 0xfe0f/0x9204 executes upstream's body), the halt tag is `ctx->illegal_tag`
+(0 `328p` / 1 `golden-throw`) and shows in the stage-8 halt line, the census is
+`GBUC_EXEC_CENSUS=1` (counters compiled out of the shipped build) printed by `tests/board_test`
+stage 8, `tests/cpu_test` stage 8, `tests/probe_halt` and `tests/probe_restart`. Measured: the
+corpus executes none of the delta rows (`sleep=0 spm=0 xch=0`, all five titles, 600 frames +
+keys), the only illegal-path hits are the erased-flash `0xFFFF` tail (1 per title on
+blocks/a2k/moumou, 0 on braverats/sndfx), and the corpus numbers are identical on both knob
+values. `tests/cpu_test` 214 checks 0 failures at knob 0 / 217 checks 3 failures at knob 1 (the 3
+are stage 1, the shipped decode table, naming `spm`/`sleep`/`xch` — deliberately not knob-aware).
+The measured correction to the text below: **upstream implements `lds` (828-834) and `sts`
+(1367-1376)**; the 841/1382 throws are commented-out 16-bit-displacement stubs.
+
 Measured upstream state (`grep`, AtmelProcessor.cs line numbers): `throw new
 NotImplementedException()` for **BREAK 405, DES 594, EICALL 600, EIJMP 606, ELPM1 612, ELPM2 618,
 ELPM3 624, FMUL 644, FMULS 650, LAC 715, LAS 721, LAT 727, LDS16 841, STS16 1382, SLEEP 1271,

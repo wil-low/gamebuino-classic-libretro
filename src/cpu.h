@@ -29,6 +29,17 @@
 
 struct gbuc_ctx;
 
+/* Build knobs of the legality axis (plan2-port §3 P0.5). Defaults are the shipped
+ * model; an A/B build passes them on the compiler command line, e.g.
+ *   make -j8 BUILDDIR=build/knob1 EXTRA_CFLAGS="-DGBUC_LEGALITY_GOLDEN=1 -DGBUC_EXEC_CENSUS=1"
+ * They live here so tests/cpu_test sees the same values src/cpu.c builds with. */
+#ifndef GBUC_LEGALITY_GOLDEN
+#define GBUC_LEGALITY_GOLDEN 0
+#endif
+#ifndef GBUC_EXEC_CENSUS
+#define GBUC_EXEC_CENSUS 0
+#endif
+
 /* Instruction ids. Public: gbuc_cpu_table_get() returns them, the tests and
  * the T13 decode probe compare against them, and the generator
  * (tools/enc/table_scan.py) emits these names into the family table. */
@@ -48,7 +59,10 @@ enum gbuc_op {
 	GBUC_OP_SBRC, GBUC_OP_SBRK, GBUC_OP_SBRS, GBUC_OP_SLEEP, GBUC_OP_SPM,
 	GBUC_OP_STR, GBUC_OP_STS, GBUC_OP_SUB, GBUC_OP_SUBI, GBUC_OP_SWAP,
 	GBUC_OP_WDR,
-	GBUC_OP_MAX   /* id space fits uint8_t (63 of 255 used) */
+	/* GBUC_OP_XCH is only reachable with GBUC_LEGALITY_GOLDEN=1 (plan2-port §3
+	 * P0.5): the ATmega328P has no XCH, upstream has a body for it. */
+	GBUC_OP_XCH,
+	GBUC_OP_MAX   /* id space fits uint8_t (64 of 255 used) */
 };
 
 /* Build the decode tables. Idempotent: the tables are core-wide (the handlers
@@ -79,5 +93,37 @@ int gbuc_cpu_check_interrupts(struct gbuc_ctx *ctx);
  * word). Not used by the interpreter's hot path. Requires gbuc_cpu_init(). */
 int gbuc_cpu_table_get(uint16_t w, uint8_t *id, uint8_t *size, uint8_t *cycles);
 const char *gbuc_cpu_table_mnemonic(uint16_t w);
+
+/* ---- plan2-port §3 P0.5: opcode legality (handoff §4) -----------------------
+ *
+ * GBUC_LEGALITY_GOLDEN (build knob, default 0 = ATmega328P-true, the shipped
+ * model): re-maps the legality of the rows upstream's own handlers cover, so a
+ * golden-parity A/B run is one build flag:
+ *   = 0  handoff §4 set: the non-328P forms (FMUL/FMULS/FMULSU, LAC/LAS/LAT/XCH,
+ *        DES, EIJMP/EICALL, ELPM*, BREAK, SPM Z+, q>=64 LD/ST) are ILLEGAL,
+ *        SLEEP/SPM/LDS/STS execute (plan.md §6.2).
+ *   = 1  upstream set: the 14 live `throw new NotImplementedException()` handlers
+ *        (AtmelProcessor.cs 405/594/600/606/612/618/624/644/650/715/721/727/1271/
+ *        1277 — comment-stripped census, progress.txt 2026-11-24) become the
+ *        golden crash path = our halt, tagged golden-throw; XCH executes
+ *        upstream's body (AtmelProcessor.cs:1460-1468); LDS/STS/SPM Z+ stay as
+ *        they decode, because upstream implements LDS/STS (the throws at 841/1382
+ *        are commented-out LDS16/STS16 stubs, not live code).
+ * The legality axis is a *decode* axis, so gbuc_cpu_init() applies it once. */
+int gbuc_cpu_legality_golden(void);
+
+/* Family-level legality census, counted only when the build defines
+ * GBUC_EXEC_CENSUS = 1 (tests/cpu_test + the dev probes): every stepped word
+ * adds one to its family's execution counter, every illegal-path hit adds one
+ * to the family's illegal counter. Zero cost in the shipped build. The family
+ * index space is gbuc_cpu_family_rows(); GBUC_NO_FAMILY (0xFF) is the binutils
+ * ".word" set, i.e. words no family row explains. */
+int gbuc_cpu_family_rows(void);
+int gbuc_cpu_family_of(uint16_t w);           /* row index of a word, 0xFF: .word */
+int gbuc_cpu_family_info(unsigned f, uint16_t *mask, uint16_t *pattern,
+                         const char **mnemonic, uint8_t *declared_id);
+uint64_t gbuc_cpu_exec_census(unsigned f);
+uint64_t gbuc_cpu_illegal_census(unsigned f);
+void gbuc_cpu_census_reset(void);
 
 #endif /* GBUC_CPU_H */

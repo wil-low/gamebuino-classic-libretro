@@ -326,6 +326,13 @@ word, and what was its input state.
 Gate note: today's `tests/run-tests.sh` rc=1 **accepts** these three halts as expected. Given this
 item, that acceptance is wrong on the facts; only the user can change what a gate accepts.
 
+Measured 2026-11-24 (plan2-port P0.5 census, `make tests/board_test BUILDDIR=build/census
+EXTRA_CFLAGS=-DGBUC_EXEC_CENSUS=1` + `tests/board_test`): the tail is the **only** word on the
+corpus that reaches the illegal path — `word exec=1 illegal=1` on blocks/a2k/moumou and `0/0` on
+braverats/sndfx, while `sleep/spm/xch` execute **zero** times, so no legality knob changes this
+shape. In the `-DGBUC_LEGALITY_GOLDEN=1` build the same three halts carry tag `golden-throw`
+(upstream's map has no handler for `0xFFFF` either), stalls unchanged 503/501/383.
+
 ## F3. blocks.hex on real hardware: pieces never fall — explained by the app's own code
 
 Owner's observation (DIY board, 2026-11-22): title → press A → the board appears, keys move and

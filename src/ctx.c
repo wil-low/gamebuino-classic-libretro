@@ -261,6 +261,7 @@ void gbuc_ctx_reset(struct gbuc_ctx *ctx)
 	ctx->halted = 0;
 	ctx->illegal_opcode = 0u;
 	ctx->illegal_count = 0;
+	ctx->illegal_tag = 0u;
 	ctx->spm_writes = 0u;
 	ctx->timer0 = 0u;
 	ctx->timer1 = 0u;
