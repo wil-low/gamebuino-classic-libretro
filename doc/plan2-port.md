@@ -1,0 +1,220 @@
+# plan2 — completing the Simbuino→C port (M2-M4). Implementation plan
+
+Cites: `plan.md §N` (scope, hardware facts, module specs, gates — unchanged, the source of truth),
+`doc/port-simbuino-gaps.md` (the module audit this plan implements), `doc/simulation-flaws.md`
+(live defects F1-F9), AGENTS.md (working rules). Decisions here count only once written into
+`plan.md §12` as OD-n — §2 is a **proposal ledger**.
+
+**Ordering rule for this plan (user, 2026-11-23): close the gaps inside the ALREADY-PORTED
+modules first (Phase P0), then write the missing models (P1-P6).** A ported module is not done
+because a gate is green; it is done when every upstream semantic it skipped is either implemented
+behind a measured knob or ratified as a divergence in `plan.md §13`.
+
+Baseline measured 2026-11-23 (the reference point for every phase):
+
+```
+make -j8                     # warning-free
+tests/run-tests.sh           # rc=1: the three PC=0x3FFE halts (blocks/a2k/moumou), stalls 503/501/383
+                             # stage 5 corpus: halts=0, illegal_count=0, frames 600 each
+                             # stage 7 diag: eeprom r=3 199 999  adc r=3 199 999  usart tx=0  sd cs=2 active=yes
+                             # host perf: blocks 66.4 M AVR cycles/s (414.9 % of 16 MHz), a2k 392.6 %
+```
+
+## 0. Scope
+
+*In:* P0 = the parity gaps the audit lists under "ported" rows; P1-P6 = the unported models
+(`USART.cs`, `EEPROM.cs`, audio, `SdDevice.cs`, serialization) + the gray calibration.
+*Out:* simavr/gbsim code (plan.md §4), SD writes, watchdog/sleep/I2C (upstream `TODO.TXT`),
+frameskip (plan.md §6.10).
+
+## 1. Gate contract (binds every phase)
+
+`make -j8` warning-free → `tests/run-tests.sh`; **no gate is edited, no `ran=true` fudge** — the
+`PC=0x3FFE` acceptance (flaws F2) stays exactly as the user set it. Engines compared **per frame**
+(`node tests/golden/golden_trace.js …` vs `tests/smoke`), never per instruction. Device bar:
+≥ 100 % of 16 MHz AVR cycles/s for the five titles (plan.md §10.2), re-audited per phase
+(`./build-tg5040.sh && tools/audit-so.sh`). Every model gets a device-visible signal.
+
+## 2. Decision ledger (ratify as OD-2…OD-10)
+
+| # | Decision | Recommendation | Phase |
+|---|---|---|---|
+| D1 | Parity first, then models (this plan's ordering) | accepted as written | — |
+| D2 | **Opcode legality set** (P0.5): 328P-true (current), golden-parity, or a per-family knob | 328P-true default + `GBUC_LEGALITY_GOLDEN` build knob for golden-parity A/B | P0.5 |
+| D3 | **SP width** (P0.3): datasheet 11-bit vs measured 12-bit (flaws F4) | keep 12-bit default, 11-bit as the measured alternate, SPL/SPH per-byte (non-atomic) semantics kept | P0.3 |
+| D4 | **PINx idle-input level** (P0.4): pull-up-high (ours, hardware) vs golden's zeroed register file | hardware default; golden-level knob for A/B (it is the F3 "floating line" axis) | P0.4 |
+| D5 | **LCD CE gate** (D8, `src/lcd.h` header): keep "CE is a record, not a gate" | ratify as a divergence (the panel's SCE is tied low), no code | P0.6 |
+| D6 | **Interrupt enable gating**: we gate on TIMSK/EIMSK/SPCR/UCSR0B, upstream gates only on `SREG.I` + its 5 sources | ratify as a divergence (hardware-first), no code | P0.7 |
+| D7 | EEPROM write timing: golden-instant (upstream's own TODO "need a delay") vs datasheet ~1.8 ms/byte | instant default + `GBUC_EE_DELAY` knob, both measured | P2 |
+| D8 | SD: plan.md §6.7 freeze only, or also the read-only card port? | freeze first; card only if a title needs it (`braverats cs=506`, `moumou cs=910`, none active today) | P4 |
+| D9 | START/SELECT (flaws F6) | document "unsupported" + `default.cfg` binds A/B/C/X (plan.md §6.9) | P6 |
+
+## 3. Phase P0 — close the gaps in the ported modules (first step)
+
+Seven items. Each ships: code behind a knob where behaviour changes, a `tests/*_test.c` stage, a
+corpus A/B with its probe command, a `THIRD-PARTY.md` divergence row (new or updated), a
+`progress.txt` entry with commands + numbers, and a `plan.md §13` bullet. Exit for the whole
+phase = every audit row of `doc/port-simbuino-gaps.md` §2 reads **closed** = *implemented*, or
+*ratified divergence with its measurement*, in `plan.md §13`.
+
+### P0.1 SPI semantics (`SPI.cs`, 110 lines) — the audit's only "partial" row
+Measured parity gaps (our side, `src/lcd.c` today owns the SPDR hooks):
+1. upstream `SPDR_OnRegisterRead` **returns `SPDR_ReadBuffer` (the MISO byte) and clears
+   `SPSR.SPIF`**; we return a constant `0xFF` and never clear SPIF (`src/lcd.c:lcd_spdr_read`).
+2. upstream exposes `SPI.ReceiveByte()` (set SPIF + `UpdateInterruptFlags`), the entry point the
+   SD device uses; we have no such API.
+3. upstream bit-bangs **SCLK = PB5, SDIN = PB3** into bytes (with its own inverted
+   `if (SPCR.SPE == 1) return;` guard, whose comment says "what's going on here? this should be 0?");
+   we have no SCLK path at all, so a software-SPI slave is invisible.
+*Files:* `src/spi.c/h` (new), `src/lcd.c` (hooks become subscribers), `src/board.c`, `src/diag.c`,
+`tests/lcd_test.c` (new stage).
+*Acceptance:* write while `SPE=1` → fan-out + SPIF (existing lcd stage keeps passing); **read
+returns the slave byte and clears SPIF**; `SPE=0` → SPDR is a plain register; two subscribers both
+see a byte; SCLK bit-bang assembles a byte from PB3/PB5 with the upstream guard as-is (knob
+`GBUC_SPI_BITBANG`). Log gains `spi bytes=`.
+
+### P0.2 bus fan-out + the `Active` flag (`AtmelRegisters.cs`/`MemoryMappedRegister.cs`)
+Upstream's `ObservableRegister` **broadcasts** to every subscriber (events are lists); our
+`src/bus.c` is one slot per data address, which is why EEPROM cannot take `EECR` (diag counts it),
+SD cannot take `SPDR` (lcd owns it), and `ADCSRA` has two claimants. Upstream also has
+`AtmelContext.Active`, which suppresses register side effects for out-of-band reads (its GUI reads
+registers without disturbing state); we have no equivalent and use probe attach/detach.
+*Work:* short hook chain per address (≤4, attach order, detach by user pointer) keeping the
+`bus.h` write-veto idempotence rule and the per-machine tables in `struct gbuc_ctx`; add
+`ctx->active` (default 1) honoured by the SPI/EEPROM/ADC models.
+*Acceptance:* `tests/cpu_test` + `tests/board_test` stages for multi-listener order and for
+`active=0` suppressing side effects; corpus gate unchanged (fan-out must not change a byte of any
+corpus frame).
+
+### P0.3 context/memory parity (`AtmelContext.cs`) — the four recorded divergences
+1. **SP width** (D3): `GBUC_SP_MASK 0xFFF` vs the datasheet's 11-bit `SP` (`SPH` 3 bits);
+   `ctx.c` applies the pair per byte (the datasheet's non-atomic `out SPL`/`out SPH`, which F1's
+   chain depends on). Make the 11-bit pair a build variant with its measurement recorded (F4
+   measured 2026-11-22: same landing, `SP 0x075..0x496`, worse).
+2. **`AtmelContext.RAM` above RAMEND**: upstream C# throws, golden JS grows a sparse array, we
+   read 0 / drop writes (flaws F5, `-DGBUC_SRAM_WRAP=1` keeps the old mirror). Ratify + keep knob.
+3. **EEPROM reset value**: `ctx.c:252` zeroes 1 KB at reset; upstream `ClearEEPROM()` is 0xFF and
+   constructor-only. Land with P2 (it changes what games read at first boot) — recorded here so it
+   is not lost.
+4. **Register file vs I/O window split** (the a2k `Y`-aliases-PORTC finding): ratify as a
+   divergence from upstream's flat `R[]` (it is a fix, and `tests/cpu_test` owns the gate).
+*Acceptance:* probe census per variant on the corpus:
+`tests/probe_restart tests/games/blocks.hex 120 8=256 20=0 --dumpwild` for both SP widths and both
+above-RAMEND variants, all four numbers in `plan.md §13`.
+
+### P0.4 ioport parity (`AtmelRegisters.cs` `PortRegister` vs `src/board.c`)
+Upstream rule: writing `PORT` mirrors into `PIN` only the bits that are outputs
+(`readVal = (readVal & ~dir) | (dir & new)`); keys write the `PIN` register bits directly, and
+`Buttons.Reset()` writes **released = 1 to the seven key bits only** — every other input bit
+stays 0 in the zeroed register file. Our `pin_compute()` reads every input bit high (pull-up)
+unless a key is closed. That is the hardware-faithful side; the golden-level side is what the F3
+"floating direction line reads as pressed" hypothesis lives on.
+*Work:* a `tests/board_test` stage that evaluates both formulas side by side over a scripted
+DDR/PORT/key sweep and reports the differing bits; a `GBUC_PIN_IDLE_LOW` knob reproducing the
+golden level; census of which `PINx` bits the corpus reads at reset (so we know whether any game
+sees the difference).
+*Acceptance:* the sweep table in `plan.md §13`, the census line in the log, corpus gate unchanged.
+
+### P0.5 opcode legality (`AtmelProcessor.cs` — measured, not assumed)
+Measured upstream state (`grep`, AtmelProcessor.cs line numbers): `throw new
+NotImplementedException()` for **BREAK 405, DES 594, EICALL 600, EIJMP 606, ELPM1 612, ELPM2 618,
+ELPM3 624, FMUL 644, FMULS 650, LAC 715, LAS 721, LAT 727, LDS16 841, STS16 1382, SLEEP 1271,
+SPM 1277**; **`XCH` is implemented** (real body); `WDR`'s throw is commented out (it is a NOP).
+Our table marks FMUL/FMULS/FMULSU, LAC/LAS/LAT/XCH, DES, EIJMP/EICALL, ELPM*, BREAK, SPM Z+ and
+the q≥64 32-bit LD/ST forms as `GBUC_OP_ILLEGAL` (halt + `illegal_count++` + log once), and we
+**implement** LDS16/STS16/SPM/SLEEP where upstream throws. So on this axis we are ahead of golden
+and faithful to the 328P (`MUL/MULS/MULSU` are the real 328P forms; FMUL/LAC/LAS/LAT/XCH/DES/ELPM
+belong to other AVRs).
+*Work:* no opcode work by default. Add `GBUC_LEGALITY_GOLDEN` (build knob) mapping exactly the
+rows above back to golden behaviour (XCH executes, FMUL*/LAC/LAS/LAT/DES/ELPM/EIJMP/BREAK = the
+golden crash path = our halt with its own log tag) so a golden-parity A/B run is one build flag,
+plus a census command proving which of these words the corpus executes.
+*Acceptance:* `tests/cpu_test` decode-table stage unchanged; census:
+`tests/probe_halt`/`--watchpc` over the five titles showing the only words that reach the illegal
+path today are the erased-flash `0xFFFF` tail (flaws F2) — matches stage 5's `illegal_count=0`.
+
+### P0.6 panel parity (`LcdDevice.cs` vs `src/lcd.c`)
+Audit says ported; the open item is **D8** (CE recorded, not gating) = D5 above, plus two
+parity checks worth pinning in tests: the upstream command decode order (data, function set, then
+the `H==0` page/column commands) and the horizontal auto-increment wrap at 84; and the upstream
+`LcdDevice_OnResetChanged` **rising**-edge reset (our `gbuc_lcd_reset` fires on both RST edges).
+*Acceptance:* a `tests/lcd_test` stage asserting the decode order + wrap + both RST edges, and the
+`src/lcd.h` header note stays the D8 record (ratify = D5). No behaviour change expected.
+
+### P0.7 interrupt-model parity (`AtmelProcessor.CheckInterrupts` + `AtmelContext.UpdateInterruptFlags`)
+Measured: upstream knows **five** sources (Timer1 COMPA gated on `OCR1A == 280`, Timer1 OVF,
+Timer0 OVF, USART UDRE, SPI STC), gates only on `SREG.I` + its internal flags + the TIFR bit, and
+never reads TIMSK. Ours has 20 rows, gates on TIMSK0/1/2 + EIMSK + SPCR.SPIE + UCSR0B + EECR.EERE,
+services one source per step, charges 4 cycles. The `UpdateInterruptFlags()` re-arm (which
+`SPI.cs`/`USART.cs`/`ADC.cs` call after every event) is the piece P0.1/P1/P2 must reproduce, so
+add one engine call point (`gbuc_irq_rearm(ctx)`) now, used by the SPI model in P0.1.
+*Acceptance:* ratify D6 in `plan.md §13`; add the re-arm helper with a unit check (SPIF + SPIE +
+`SREG.I` → vector at the next step; SPIE off → no vector).
+
+**Phase P0 exit:** all seven items closed (implemented+measured, or ratified), the
+`doc/port-simbuino-gaps.md` §2 table re-dated with the closure column, `THIRD-PARTY.md`'s four
+stale rows fixed (ADC/Buttons/USART marked `planned`, `SPI.cs` marked `ported`), gates reporting
+the same three by-design halts, corpus frames byte-identical to this baseline where no behaviour
+change was intended (that is the fan-out/pin/legality proof), and the F1 hunt (P0.3's `--dumpwild`
+family) advanced to a named first divergence.
+
+## 4. Phases P1-P6 — the models that have no C module at all
+
+Same per-phase ship list as P0. Upstream source named per phase; MIT headers + provenance rows
+(plan.md §4).
+
+* **P1 `src/usart.c`** (`USART.cs`, 114 lines): `UCSR0A` read answers `UDRE0|TXC0`; a `UDR0` write
+  sets `TXC0` + re-arms (`gbuc_irq_rearm`); `UCSR0B.UDRIE0` arms the UDRE vector; TX chars to
+  `$LOGS_PATH/GBUC.txt`. Gate: new `board_test` stage; the stage-7 `usart tx=0` becomes a real
+  per-game number.
+* **P2 `src/eeprom.c`** (`EEPROM.cs`, 58 lines) + plan.md §6.6 persistence: `EECR` read answers
+  "ready" (kills the 3.2 M-poll spin), `EEDR` read returns `eeprom[EEAR]`, `EEMPE`+`EEPE` writes
+  with self-clear, `EERIE` vector, erased 0xFF default (P0.3 item 3). File
+  `$SAVES_PATH/GBUC/<rom>.eeprom`, flush on unload/serialize/every ~10 s, temp+rename. Acceptance:
+  unit stage + tg5040 "high score survives reboot" (plan.md §9 M2) + D7 knob numbers.
+* **P3 `src/audio.c`** (JS `AudioPlayer.js`, 72 lines) plan.md §6.5: `y = (OCR2B-128)/512` held
+  from each write, one sample per `16 000 000/44 100 ≈ 362` cycles, 735 samples/frame,
+  `gbuc_audio_volume`/`gbuc_audio_enabled`; second cut = mode-aware duty from `TCCR2A/B` +
+  `COM2B1` + first-order RC + DC block, calibrated per §10.5. Ships with the missing
+  `tests/smoke.c` + `tools/freeze-golden.sh` (§10.1) and an RMS column; acceptance = `sndfx`
+  recognisable on tg5040 and perf ≥ baseline.
+* **P4 `src/sd_stub.c`** (plan.md §6.7): PB2 CS active → `sd_freeze`, notice in the framebuffer,
+  one log line, silent audio, MISO stays 0xFF so Fat16 probe loops terminate; optional P4b =
+  `SdDevice.cs` read-only CMD0/8/16/17/23/55/58 over the P0.1 SPI module (needs an image path on
+  argv — no stdin on device).
+* **P5 `src/state.c`** (plan.md §6.11, after P2+P3): the §6.11 block layout, hooks re-attached
+  after `unserialize`, ~35 KB, `rom_crc32`/`rom_size` refusal, no forward compat (risk R10).
+  Acceptance: save → 60 frames → load reproduces the LCD hash; cross-game state refused.
+* **P6 gray temporal blend** (plan.md §6.4/§6.10, not a Simbuino port — the golden engine has no
+  4-level model): `gbuc_lcd_gray_blend` + `gbuc_lcd_contrast_ramp`, calibrated on the unit.
+
+## 5. Order and dependencies
+
+```
+P0 (parity: 0.1 SPI+fan-out → 0.2 bus/Active → 0.3 ctx/SP → 0.4 ioport → 0.5 legality →
+   0.6 panel → 0.7 interrupt re-arm)   ← FIRST STEP, gates all the rest
+P-doc (any time, no gate impact; ships with P0's doc rows)
+P1 USART ─┐
+P2 EEPROM ─┼─ P5 state (needs EEPROM + audio)
+P3 audio ─┘
+P4 SD (needs P0.1's SPI fan-out)
+P6 gray (needs a device run that does not self-reset → after the P0.3/F1 hunt lands)
+```
+
+Recommended sequence: **P0.1 → P0.2 → P0.3 (with the F1 hunt) → P0.4 → P0.5 → P0.6 → P0.7 →
+P1 → P2 → P3 → P5 → P4 → P6**, P-doc interleaved.
+
+## 6. Rules that bind every phase
+
+MIT→MIT translation file-by-file with the upstream file + lines in the header and a
+`THIRD-PARTY.md` row (plan.md §4); no simavr/gbsim code, headers or ABI. Quirks ported verbatim
+behind a knob with **both** knob values measured. Measure before designing (PC + opcode +
+registers), probes attach/detach their hooks and stay `probe_*`. Fidelity order: real hardware >
+golden engine > invent, and name which one a value came from. A ported module is "done" only when
+its skipped semantics are implemented or ratified — a green gate alone is not closure.
+
+## 7. Open items this plan does not resolve
+
+Flaws F2's gate acceptance (user's call); the F9 stub list beyond P1-P4 (backlight, I2C,
+watchdog, real `spm`); the corpus SD audit outcome (P4b is conditional); the F3 hardware test at
+level 9 (owner's DIY board, visual only).

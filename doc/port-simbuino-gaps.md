@@ -1,0 +1,193 @@
+# Simbuino → C: gap audit and sequenced porting strategy (2026-11-23)
+
+Proposal only. Nothing here is decided: plan.md §N gains a decision only when the user accepts
+it and it is written there. No gate was weakened and no `src/` file was touched to write this.
+
+Baseline measured for this audit (2026-11-23):
+
+```
+make -j8                 # warning-free, "nothing to do"
+tests/run-tests.sh       # rc=1, exactly the three PC=0x3FFE halts (blocks/a2k/moumou), stalls 503/501/383
+                         # host perf: blocks 66 384 227 AVR cycles/s (414.9 % of 16 MHz), a2k 392.6 %
+                         # stage 7 diag: eeprom w=1 r=3 199 999  adc w=1 r=3 199 999  sd cs=2 active=yes  usart tx=0
+```
+
+The stage-7 line is the whole argument of this file: **`r=3 199 999`** means games are burning
+their frames polling the EEPROM-ready and ADC-ready bits that no model answers. EEPROM, USART,
+SD, audio and state have no model at all — they are counters in `src/diag.c`.
+
+## 1. What "accurately" means, in order
+
+1. **Real hardware** is the tiebreaker (AGENTS rule). It plays blocks/a2k/moumou
+   (`doc/simulation-flaws.md` §0) — so where our engine and hardware disagree, our port is wrong.
+2. **The golden engine** (`vendor/simbuino/src/Simbuino.Emulator/*.cs`, same engine as
+   `/home/willow/Arduino/Simbuino4Web-patched/Index_files/*.js`) is the behaviour reference for
+   Gamebuino-calibrated semantics (LCD, battery 0x308, ambient 0, `(OCR2B-128)/512` audio).
+3. **Invent last**, and say so in code + docs (plan.md §4's fidelity order).
+
+Two consequences that shape the plan:
+
+* **Golden cannot arbitrate the interrupt path** (flaws F8: the JS build's interrupt wiring is
+  commented out, and the C# `CheckInterrupts()` knows only 5 sources and never looks at TIMSK).
+  For interrupts, EEPROM, SPI, USART and Timer2 the authority is the datasheet + `avr/iom328p.h`
+  + the corpus binaries — which is what `src/cpu.c`'s vector table already does.
+* Golden's own limits are our licence-obligated scope (`vendor/simbuino/TODO.TXT`): no Timer2 PWM
+  modes (audio = `OCR2B` writes), no SD writes, no watchdog/sleep, no I2C, minimal `spm`.
+  plan.md §6.8 + risk **R12** already record that; porting them is **improvement**, not fidelity.
+
+## 2. Module audit — C# source → C module (measured against the current tree)
+
+`vendor/simbuino/src/Simbuino.Emulator/` is 4 134 lines in 22 files. `THIRD-PARTY.md`'s table is
+stale in four rows (ADC/Buttons/USART are marked `planned`, `SPI.cs` is marked `ported`); it
+should be re-dated with the rows below.
+
+| C# file | lines | C side (today) | status | what is missing for a faithful port |
+|---|---:|---|---|---|
+| `AtmelProcessor.cs` | 1692 | `cpu.c` 1613 + `timer.c` 248 | **ported** | decode is a generated binutils-parity table. Measured upstream state (`grep -n "throw new NotImplementedException" AtmelProcessor.cs`): upstream **throws** on BREAK 405, DES 594, EICALL 600, EIJMP 606, ELPM1/2/3 612/618/624, FMUL 644, FMULS 650, LAC 715, LAS 721, LAT 727, LDS16 841, STS16 1382, SLEEP 1271, SPM 1277; it **implements** `XCH` and treats `WDR` as a NOP (its throw is commented out). We mark the non-328P forms `GBUC_OP_ILLEGAL` (halt, not crash) and implement LDS16/STS16/SPM/SLEEP where upstream throws — ahead of golden on those, faithful to the 328P (plan.md §6.2) |
+| `AtmelContext.cs` | 154 | `ctx.c` 275 | **ported** | 4 recorded divergences: register file split from the I/O window; SP masked to 12 bits (upstream is an unmasked 16-bit word pair, F4); `0x0900..0xFFFF` unwired (upstream C# throws, JS grows a sparse array, F5); reset clears EEPROM to **0** where `ClearEEPROM()` is 0xFF (constructor-only upstream) |
+| `FlagsRegister.cs`, `Register.cs`, `AtmelRegisters.cs`, `MemoryMappedRegister.cs`, `AtmelIO.cs`, `AtmelInterrupt.cs`, `OpCode.cs` | 484 | `cpu.c`, `ctx.c`, `ctx.h`, `bus.c` 81 | **ported** | one hook slot per address, not upstream's event multicast (§3 P1); no `AtmelContext.Active` side-effect gate (§3 P3) |
+| `HexDecoder.cs`, `RecordType.cs` | 124 | `ihex.c` 324 | **ported** | nothing (we accept records 02/04/05 upstream throws on) |
+| `LcdDevice.cs` | 285 | `lcd.c` 394 | **ported** | divergence D8 is deliberate (CE recorded, not gating — the panel's SCE is tied low) |
+| `SPI.cs` | 110 | **no module**: `lcd.c` owns the SPDR hooks; `board.c` counts PB2 | **partial** | upstream owns SPDR read **and** write: write → broadcast + set `SPIF` + `UpdateInterruptFlags()`; read → return `SPDR_ReadBuffer` (MISO) **and clear `SPIF`**. Missing: a MISO source, the `SPIF`-clears-on-read rule, the SCLK(PB5)/SDIN(PB3) bit-bang path, the `SPI.ReceiveByte()` entry point the SD device uses |
+| `ADC.cs` | 77 | `adc.c` 147 | **ported** (+ADIE/ADEN gates) | nothing material; corpus never sets `ADSC` (flaws F7) |
+| `USART.cs` | 114 | **no module**: `diag.c` counts `UDR0` writes | **missing** | `UCSR0A` read must answer `UDRE0|TXC0`; a `UDR0` write must set `TXC0` and re-arm interrupts; `UCSR0B.UDRIE0` must arm the UDRE vector. Today's engine never raises a USART flag, so the library's `Serial` path is silent (flaws F9) |
+| `EEPROM.cs` | 58 | **no module**: `ctx->eeprom[1024]` array + `diag.c` counters | **missing** | `EECR` read must answer "ready" (games spin on it: `r=3 199 999`); `EEDR` **read** must return `eeprom[EEAR]`; `EEMPE`+`EEPE` handshake must write; plan.md §6.6 file persistence is absent; the `EEERE` vector is in the table with nothing raising it |
+| `SdDevice.cs` | 230 | **no module**: PB2 counter in `diag.c` | **missing** | plan.md §6.7 freeze (`sd_freeze`, notice, silent audio) is not implemented; the read-only CMD0/8/16/17/23/55/58 model is not ported. Corpus census today: `braverats cs=506`, `moumou cs=910`, a2k/blocks/sndfx small counts, none reported active |
+| `Buttons.cs` | 87 | `input.c` 126 + `board.c` PIN rule | **ported** | START/SELECT have no Gamebuino key (flaws F6) — a mapping decision, not a port gap |
+| `ParameterHandler.cs` | 474 | not ported (GUI disassembly text) | n/a | optional: it is a readable operand formatter for `diag`'s disassembler; `cpu.c` already carries mnemonics |
+| `HiPerfTimer.cs`, `HelperExtensions.cs` | 60 | not ported (host/GUI helpers) | n/a | our opcode profile counters live in `diag.c`-style counters |
+| *(JS)* `AudioPlayer.js` | 72 | **no module**: silent 735-sample frames | **missing** | plan.md §6.5 + M2: golden model is `y = (OCR2B-128)/512`, held from each write, one sample per `16 000 000/44 100 ≈ 362` cycles |
+| *(UI)* `ContextSerializer.cs` | — | header-only in `libretro.c` | **missing** | plan.md §6.11 body: CPU/SRAM/flash/EEPROM/io/timer/lcd/audio blocks |
+
+Summary: **the CPU, bus, timer, loader, panel, ADC and keypad are ported; EEPROM, USART, SD,
+audio and state are not, and the SPI model is split across `lcd.c`/`board.c` with two upstream
+rules missing.**
+
+## 3. Prerequisites — the C seams the remaining port needs
+
+**P1. Bus fan-out (one address, several listeners).** Upstream's `ObservableRegister` broadcasts
+to every subscribed device. Our bus is one slot per address (`bus.h`), so today EEPROM cannot take
+`EECR` (diag counts it), the SD cannot take `SPDR` (lcd owns it), and no second model can take
+`ADCSRA`. Two shapes are possible:
+* a short hook chain per address (`io_hook_w[256][N]`, N≤4, attach with an order key, `detach`
+  by user pointer) — keeps `board.c`'s single-dispatcher trick unnecessary for models, costs one
+  indirection in the hottest path (only on hooked addresses), and stays per-machine state (the
+  `bus.h` note, save-state contract unchanged);
+* a `board.c`-style dispatcher per register group — precedent exists (PORTC fans out to lcd +
+  diag) and costs no bus change, at the price of a central switch.
+
+Recommendation: chain in `bus.c`. Reason: the EEPROM/USART/SPI/SD models each own 2–3 registers
+and must co-exist with `diag`'s counters; a central dispatcher would grow into a registry of who
+owns what. Whichever is chosen, the write-hook veto idempotence rule in `bus.h` stays.
+
+**P2. A real `src/spi.c`.** Move the SPI rules out of `lcd.c` (which keeps the panel) into a
+module that is the `SPI.cs` port: `SPDR` write (gated on `SPCR.SPE`) → fan-out to subscribers +
+`SPSR.SPIF = 1` + wake the dispatcher; `SPDR` read → the addressed slave's MISO byte **and
+`SPIF = 0`**; a `gbuc_spi_receive_byte()` entry point (upstream `SPI.ReceiveByte`) for the SD; and
+the SCLK/SDIN bit-bang path — ported **with** upstream's inverted guard (`if (SPE == 1) return;`,
+which its own comment questions) so the golden parity is reproducible, behind a knob.
+
+**P3. `AtmelContext.Active` equivalent.** Upstream disables register side effects for reads done
+outside the running machine (`Active == false`), which is how its GUI reads registers without
+disturbing state. We use probe attach/detach (`tests/probe_*.c`), which is the AGENTS rule. Add
+`ctx->active` only when a consumer needs it (the SD's `ReceiveByte` is the candidate).
+
+**P4. EEPROM reset value.** `ctx.c:252` zeroes the array at reset; upstream erases to 0xFF and
+plan.md §6.6 says "0xFF-initialised if absent". This changes what games read at first boot
+(high-score slots), so it lands **with** `eeprom.c`, measured on the corpus, not as a drive-by.
+
+## 4. Sequenced port plan
+
+Each step ships: the module, a `tests/*_test.c` stage (unit checks), a corpus A/B with its probe
+command, a device-visible switch, a `THIRD-PARTY.md` row update, and a `progress.txt` entry with
+the commands. No step edits a gate.
+
+**Step 0 — measure, no code (the F1/F2 state-corruption hunt).**
+Do this before any polish: blocks resets itself at frame 33 (no key) / frame 12 (A at frame 8)
+and a2k/moumou end at `PC=0x3FFE`; every acceptance bar in plan.md §9 M2/M3 is unmeasurable on a
+machine that dies at 0.2–0.55 s. The chain is already named (`__epilogue_restores__` → `out SPH`
+→ wild `SP` → `ret` pops 0), the binary rebuilds byte-for-byte from `~/Arduino/gb/BlocksBuino @
+436ae7e`, so the instrumented rebuild + `--dumpwild --ywatch` + per-frame golden compare is the
+cheap move. Repro set:
+
+```
+make -j8 && tests/run-tests.sh
+tests/probe_restart tests/games/blocks.hex 120 8=256 20=0 --watchpc=0x22B8,0x22D4,0x22E6,0x22EA --dumpwild --ywatch=20
+node tests/golden/golden_trace.js tests/games/blocks.hex 120 0x100     # golden: SP 0x8CC..0x8DC, no reset
+```
+
+Deliverable: the first instruction where our state leaves the golden/hardware state, named
+(PC + opcode + registers), written into plan.md §13. Only then does "port the rest accurately"
+have a trustworthy baseline.
+
+**Step 1 — `src/spi.c` (P1 + P2).** Acceptance: `tests/lcd_test.c` keeps passing (SPIF, MOSI
+delivery), a new stage proves "SPDR read clears SPIF" and "MISO = 0xFF with no slave", corpus
+gate unchanged, log line gains `spi bytes=`. Risk: none (behaviour is identical for write-only
+slaves).
+
+**Step 2 — `src/usart.c` (`USART.cs`).** Acceptance: new `board_test` stage (UCSR0A read =
+`UDRE|TXC`, UDR0 write sets TXC, UDRIE arms the vector and the vector's handler runs), corpus
+A/B per game with the `usart tx=` counter, device-visible: the TX character count in the log.
+This is also the model that can make the F1 hunt see the "phantom USART Rx" class of bug directly
+(it stays a fact: blocks.hex has no Rx handler).
+
+**Step 3 — `src/eeprom.c` (`EEPROM.cs`) + plan.md §6.6 persistence.** Acceptance: `board_test`
+stage (EECR ready handshake ends the spin loop; `EEDR` read returns `eeprom[EEAR]`; `EEMPE`+`EEPE`
+writes; 0xFF erase default), stage-7 diag line drops from `r=3 199 999` to a real count, the §9 M2
+acceptance "high score survives reboot" on tg5040, and `retro_serialize` flushes the file.
+Fidelity knob: `EEPROM.cs` writes instantly (its own TODO says "need to add a delay"); the
+datasheet says ~1.8 ms/byte. Default = golden (instant, keeps frames honest), knob = datasheet
+timing, measured on `sndfx`/`blocks` (the two games that write).
+
+**Step 4 — `src/audio.c` (JS `AudioPlayer` + plan.md §6.5).** Default = the golden mapping
+`y = (OCR2B-128)/512`, one sample per 362 cycles, held between writes, volume from
+`gbuc_audio_volume`, mute when disabled. Then (plan §6.5, calibration §10.5) add the
+mode-aware duty reconstruction + RC low-pass as the improved variant, measured against the real
+unit. Acceptance: `sndfx.ino.hex` recognisable on tg5040; host gate gains an audio RMS column;
+frames stay 735 samples.
+
+**Step 5 — `src/sd_stub.c` (plan.md §6.7 freeze; optional read-only port of `SdDevice.cs`).**
+The freeze is the plan's v1 scope (CS active → stop stepping, notice, silent audio, one log line).
+The read-only card (CMD0/8/16/17/23/55/58 over the `SPI` module) is the M6 follow-up plan.md R8
+names; it needs a card-image path from argv on the device (no stdin). Decision for the user
+(§6 below).
+
+**Step 6 — `src/state.c` (plan.md §6.11).** Only after EEPROM + audio exist, because the payload
+is ctx + lcd + audio + eeprom. Acceptance: save/load across a frame boundary reproduces the same
+LCD hash; the header's `rom_crc32`/`size` mismatch is refused with a message; no cross-game state
+accepted (risk R10).
+
+**Step 7 — gray temporal blend (plan.md §6.4/§6.10).** Not Simbuino-derived (the golden fills a
+canvas per byte, it has no 4-level model): calibrate on the real unit per §10.5.
+
+Order rationale: 0 gates everything; 1–3 are the models the corpus is already spinning on; 4 is
+the M2 acceptance bar; 5–7 are the M3/M4 bars.
+
+## 5. Rules that apply to every step (from AGENTS.md, restated for porting work)
+
+* Translation is licensed (plan.md §4, MIT→MIT): port file-by-file, keep the "Derived work of
+  `X.cs`" header, update the `THIRD-PARTY.md` row. Never copy from simavr/gbsim.
+* Port upstream's quirks verbatim, then gate them: a knob whose two values are both measured, and
+  a comment naming the upstream line (the `OCR1A == 280` special case and the `timer.c` TCNT
+  direct-store notes are the pattern).
+* Measure before designing: name PC + opcode + registers first; probes attach and detach their
+  hooks; new probe APIs stay `probe_*` in the probe binary.
+* Compare engines **per frame**, never per instruction (golden charges 4 cycles per instruction).
+* Real hardware arbitrates; golden arbitrates Gamebuino-calibrated semantics; invention is last
+  and is labelled.
+* Gates stay as they are. The `PC=0x3FFE` acceptance (flaws F2) is the user's to change.
+
+## 6. Decisions the user must make before/inside this plan
+
+1. **Order**: the Step 0 state-divergence hunt first (recommended — nothing else is measurable
+   on a self-resetting machine), or peripherals first?
+2. **SD**: plan §6.7 freeze only, or also the read-only card (needs an image path on argv)?
+3. **EEPROM timing**: golden-instant as default with a datasheet-timing knob, or datasheet timing
+   as default?
+4. **SP width**: keep the measured 12-bit default (`GBUC_SP_MASK 0xFFF`) with the datasheet
+   11-bit variant as a knob (flaws F4), i.e. accept the recorded deviation?
+5. **Above-RAMEND**: unwired (current, F5) stays, with golden-JS's "memory grows" behaviour out?
+6. **Audio**: golden `(OCR2B-128)/512` as the shipping v1 mapping, plan §6.5's PWM+RC reconstruction
+   as the calibrated follow-up?
+7. **START/SELECT** (flaws F6): map START to a key a consumer reads (with a device-visible
+   effect), or ship "unsupported" in the README?
