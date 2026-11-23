@@ -6,8 +6,6 @@ argument-hint: "[focus, e.g. P0.1 SPI semantics]"
 `gbuc_libretro.so` — C11 libretro core (libc+libm only) running Gamebuino Classic `.hex` on
 NextUI tg5040 as `out/nextui.gbuc.tg5040.pakz`; MIT→MIT port of Simbuino, so
 `vendor/simbuino/src/Simbuino.Emulator/*.cs` is a reference tree, never a build input.
-**AGENTS.md is loaded with the project: it is the routing table and the working rules — obey it,
-do not re-read it, do not repeat it here.**
 
 1. Bootstrap: read @progress.txt and @doc/plan2-port.md. Then read only what the focus names:
    `doc/plan.md` → the cited `§N` (sections are never renumbered; code comments cite them) plus
