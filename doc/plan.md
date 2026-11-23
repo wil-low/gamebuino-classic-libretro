@@ -789,6 +789,17 @@ by `tests/cpu_test` stage 9 (both sides, knob-aware); carried as divergence **D1
 where the flag lives in SPSR). The EEPROM row's flag/enable shortcut it exposed is scheduled to
 P2 (`doc/plan2-port.md` §4).
 
+**Open (measured 2026-11-24, plan2-port P1): D16 of `doc/plan2-port.md` §2 — the USART0
+transmitter's register semantics, and the cost of a character.** The model is shipped with the
+register live (reset `UCSR0A = 0x20`: UDRE0 1, TXC0 0, DS40011 §19.10.2; write-1 clears TXC0;
+U2X0/MPCM0 pass through; RXC0 never set — plan.md §6.8) and upstream's constant read (`USART.cs:66`)
++ empty write handler (`:70-79`) behind `GBUC_USART_GOLDEN = 1`, both sides measured (§13). What is
+**not modelled on either side** is the transfer time: the chip spends 10 bit times per character
+(UBRR0 = 103 → 9600 baud → 10 420 cycles, U2X0 halves it), our model completes it on the spot, so
+an interrupt-driven `Serial` print lands early by ~10 420 cycles per character. Ratify as OD-n:
+the choice is whether the corpus needs a 10-bit-time transmitter at all (the corpus transmits
+nothing: `usart tx = 0` on all five titles, 600 frames).
+
 Immediate next actions, in order (`doc/plan2-port.md` §5):
 
 1. `git init` (done); `LICENSE` (our MIT) + `LICENSE.TXT` (Simbuino, verbatim) + `NOTICE` +
@@ -1158,6 +1169,43 @@ Local material
   cycles/s (P0.6: 73.3/69.1); cross build AUDIT PASS (NEEDED libc/libm, max GLIBC_2.17, 25
   `retro_` symbols), `out/nextui.gbuc.tg5040.pakz` 118 176 B; the tg5040 AVR cycles/s number
   for this build is not measured (device run pending).
+- **Measured 2026-11-24 (plan2-port P1 — the USART0/Serial model, `src/usart.c`; decision D16
+  §12/§2, THIRD-PARTY §6 D16)**. `gbuc_usart_attach()` (src/usart.c, from `USART.cs:57-101`) owns
+  three hooks: the `UDR0` write logs the character, raises TXC0 and re-arms (`USART.cs:97`/`:100`);
+  the `UCSR0A` read is the knob (`= 1` answers `UDRE0|TXC0` verbatim (`:66`), `= 0`, the default,
+  answers the live byte); the `UCSR0A` write applies §19.10.2 bit by bit; the `UCSR0B` write
+  re-arms when the byte it wrote sets UDRIE0 (`:84`). `ctx->active` gates the side effects only
+  (the character is still counted), the D11 shape. **The transfer completes on the spot** (plan.md
+  §6.8's no-sampling rule), which is why the poll of UDRE0 terminates and why the 10-bit-time cost
+  is D16. The datasheet's own cadence is visible in the unit stage: `tools/enc/probes/usart-p1.s`
+  (avr-as + avr-ld, linked — objdump prints bytes little-endian, so `rjmp .-2` is the word 0xCFFF)
+  on the board takes **exactly two vectors** in the first frame — `__vector_18` at word 0x26 (UDRE)
+  and `__vector_20` at word 0x28 (TX Complete), one execution of each handler — and **nothing more
+  in 1.6 M cycles** (17 frames): the §19.6.3 storm needs a handler that neither writes UDRn nor
+  clears UDRIE, and this one clears UDRIE.
+  **Both knob values measured** (separate `BUILDDIR=build-golden`, CFLAGS on every make, test
+  binaries deleted at each switch): `tests/board_test` 246 checks 3 failures at 0, 245 checks 3
+  failures at 1 — the 3 are the by-design `PC=0x3FFE` stalls (503/501/383). The two sides differ
+  in the register byte, not in the corpus: reset read `0x20` vs `0x60` (upstream's byte is the
+  ClearRAM-zeroed 0x00, so its reader sees TXC0 = 1 at reset where the chip says 0), a guest write
+  that clears TXC0 is visible to the next read at 0 and invisible at 1 (the read answers the
+  constant), and `U2X0` written with the receive-error bits set lands as `0x22` at 0 (FE0/DOR0/UPE0
+  forced 0, RXC0 never set) and as the untouched byte at 1.
+  **Corpus A/B** (`tests/probe_restart tests/games/<title>.hex 600`, the diag `usart` line, both
+  knob values): `tx = 0`, `rd = 0`, `ucsr0a_w/ucsr0b_w` = 0/2 (blocks) and 0/1 (a2k, braverats,
+  moumou, sndfx), `ubrr_w = 0`, `held = 0` — **no title transmits a character in 10 s**, the axis is
+  inert on this corpus, and the two sides agree on every number. `tests/probe_restart`'s first-TX log
+  line (`usart: first TX char 0x47 'G' at PC=0x45, UCSR0A=0x20`) is the device-visible signal the
+  gaps audit's Step 2 asks for (plan.md §6.8: the characters go to `$LOGS_PATH/GBUC.txt`).
+  **Two things the measurement recorded rather than fixed:** (a) the model's flag-keep must read
+  the hook's `oldv`, not `ctx->io` — `gbuc_io_write` stores the guest's byte before firing the
+  chain (the §7.1 shape), and reading the register inside the hook turned a 0x40 clear of TXC0 into
+  0x00, destroying UDRE0 (stage 13 A3); (b) the DS40011 §19.10.2 "written while UDREn clear is
+  ignored" census reads the byte **as the read hook answers it** — probing it with `gbuc_io_read()`
+  counted the model's own read in the read census and made every golden-side write look ignored.
+  Gates: `make -j8` warning-free (default, `-DGBUC_USART_GOLDEN=1`); `tests/run-tests.sh` rc=1 with
+  the same three by-design halts (stalls 503/501/383); `tests/board_test` 246/3 and 245/3; the
+  device number for this build is measured in the same day's entry below.
 - `/home/willow/Arduino/Simbuino4Web-patched/` — JS engine + 6 test `.hex` games.
 - `/home/willow/Downloads/simavr/simavr-master` + gbsim clone
   `/tmp/pi-github-repos/.../240f0644...` (gbsim README, `main.c:40-46` keydefs,

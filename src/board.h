@@ -28,7 +28,8 @@
  *     port bytes they need; board.c attaches its own mirror first and is no longer
  *     a fan-out dispatcher. See THIRD-PARTY.md.
  * What is NOT here yet: OCR2B audio (§6.5, M2), EEPROM file (§6.6, M2),
- * the PB2/SD CS freeze watch (§6.7, M3), ADC/backlight stubs (§6.8, M4).
+ * the PB2/SD CS freeze watch (§6.7, M3). The ADC stub (§6.8) and the USART0/Serial
+ * model (§6.8, plan2-port P1) are attached.
  */
 #ifndef GBUC_BOARD_H
 #define GBUC_BOARD_H
@@ -40,6 +41,7 @@
 #include "input.h"  /* struct gbuc_keys, GBUC_PORT_B/C/D */
 #include "lcd.h"    /* struct gbuc_lcd, the PCD8544 model (plan.md §6.4) */
 #include "spi.h"    /* struct gbuc_spi, the SPI model (plan2-port P0.1) */
+#include "usart.h"  /* struct gbuc_usart, the USART0/Serial model (plan2-port §4 P1) */
 
 /* plan.md §5 frame budget: 16 MHz AVR / 60 fps = 266 666 cycles per frame,
  * stepped in 4096-cycle slices so the LCD/audio side effects drain as they
@@ -79,6 +81,7 @@ struct gbuc_board {
 	struct gbuc_keys keys;    /* closed-switch masks per port (§6.3) */
 	struct gbuc_lcd lcd;      /* the PCD8544 panel (plan.md §6.4) */
 	struct gbuc_spi spi;      /* SPI: SPDR/SPSR/SPCR + the MOSI fan-out (spi.h) */
+	struct gbuc_usart usart;  /* USART0: UCSR0A/UCSR0B/UDR0 + the TX log (usart.h) */
 	struct gbuc_diag diag;    /* counters only: EEPROM/ADC/SD CS/USART touches */
 
 	/* Frame/clock counters. cycles_ran is the plan.md §10.2 perf numerator:
@@ -138,5 +141,9 @@ void gbuc_board_compose(struct gbuc_board *b, uint16_t *fb, int white);
 /* The stub-touch counters (diag.h). Counters only - they never change what the
  * guest sees, so adding them cannot mask or cause a game bug. */
 struct gbuc_diag *gbuc_board_diag(struct gbuc_board *b);
+
+/* The USART0/Serial model (plan.md §6.8, plan2-port §4 P1): the TX character
+ * count and the collected TransmitLog. */
+struct gbuc_usart *gbuc_board_usart(struct gbuc_board *b);
 
 #endif /* GBUC_BOARD_H */

@@ -496,7 +496,7 @@ tests/games/blocks.hex 8 20 120`): lit 1021 on frames 1-10, 1165 at frame 11, 68
 
 ## F9. Unmodelled / simplified (the standing short list)
 
-USART (`RXC`/`TXC` never raised; only `diag.c` counts `UDR0` writes) · SD card (stub) · EEPROM
+USART: modelled 2026-11-24 (plan2-port P1, `src/usart.c`) — TXC0 is raised by the `UDR0` write, the `UCSR0A` byte is live (`GBUC_USART_GOLDEN` ships upstream's constant), UDRIE0 arms the vector; what stays unmodelled is the **10 bit times per character** (10 420 cycles at UBRR0 = 103, U2X0 halves it) and the receiver (`RXC0` reads 0, no Rx on PD0, plan.md §6.8) — plan.md §12 **D16** · SD card (stub) · EEPROM
 timing (`EEWE`/`EEMWE` accepted, no write delay; plan §6.6) · backlight (writes ignored) · I2C ·
 `SLEEP`/`WDR` treated as NOP (no power management) · `spm` decoded with minimal behaviour · no
 watchdog · interrupt latency fixed at 7/8 cycles · `out SPL`/`out SPH` non-atomicity per datasheet

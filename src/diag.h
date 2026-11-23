@@ -76,9 +76,17 @@ struct gbuc_diag {
 	int      sd_seen;
 	uint32_t sd_pc;
 
-	/* USART TX (§6.8): bytes the game printed. */
-	uint64_t usart_tx;
-	uint16_t usart_last;
+	/* USART TX (§6.8 + plan2-port §4 P1): the characters the game printed, the UCSR0A
+	 * reads that poll it, the control-register writes, the writes ctx->active refused,
+	 * and the first touch (frame + PC). Fed by src/usart.c, which owns UDR0/UCSR0A/
+	 * UCSR0B — the spi.c precedent below, so diag has NO hook on the addresses the
+	 * model owns (a hook there would count the model's own stores as guest writes).
+	 * UBRR0L is the one USART address no model owns, so its census hook lives here. */
+	uint64_t usart_tx, usart_rd, usart_ucsr0a_w, usart_ucsr0b_w, usart_ubrr_w, usart_held;
+	uint8_t  usart_last;
+	int      usart_seen;
+	uint32_t usart_frame;
+	uint32_t usart_pc;
 
 	/* SPI (plan2-port P0.1, src/spi.c): SPDR writes, the SPE=1 subset of them,
 	 * bytes broadcast to subscribers, MISO reads, bytes a slave published, and
@@ -127,13 +135,26 @@ void gbuc_diag_spi_read(struct gbuc_diag *d, uint8_t miso);
 void gbuc_diag_spi_rx(struct gbuc_diag *d, uint8_t value);
 void gbuc_diag_spi_bitbang(struct gbuc_diag *d, uint8_t byte);
 
+/* Feed the USART census from the usart.c model (it owns UDR0/UCSR0A/UCSR0B):
+ * one call per transmitted character (with the byte), per UCSR0A read, per
+ * UCSR0A/UCSR0B guest write, and per write ctx->active refused (D11). */
+void gbuc_diag_usart_tx(struct gbuc_diag *d, uint8_t ch, uint64_t frame,
+	uint32_t pc);
+void gbuc_diag_usart_read(struct gbuc_diag *d);
+void gbuc_diag_usart_held(struct gbuc_diag *d);
+void gbuc_diag_usart_ucsr0a_w(struct gbuc_diag *d);
+void gbuc_diag_usart_ucsr0b_w(struct gbuc_diag *d);
+
 /* One-line summary for the log: "eeprom w=.. r=.. EEWE=1 pc=0x.. | adc ... |
  * sd ... | usart ...". Returns buf for chaining.
  * GBUC_DIAG_SUMMARY_LEN is the buffer callers must pass: the longest line the
- * counters can print is measured at 316 bytes (moumou.ino.hex, 120 frames,
- * plan2-port P0.4), and every column added since (spi, ports, pin) has grown it,
- * so the call sites use the constant rather than a local guess. */
-#define GBUC_DIAG_SUMMARY_LEN 384
+ * counters can print was measured at 316 bytes (moumou.ino.hex, 120 frames,
+ * plan2-port P0.4) and at 358 bytes with the P1 usart column (same title, same
+ * run: `tests/probe_restart tests/games/moumou.ino.hex 120 8=256 20=0`, the
+ * `diag:` line, 355 B on the other four titles), and every column added since
+ * (spi, ports, pin, usart) has grown it, so the call sites use the constant
+ * rather than a local guess. */
+#define GBUC_DIAG_SUMMARY_LEN 448
 void gbuc_diag_summary(const struct gbuc_diag *d, char *buf, size_t len);
 
 /* Called once per watched frame (every 60 frames from libretro.c).

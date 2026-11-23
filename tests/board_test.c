@@ -37,6 +37,13 @@
  *          divergence mask predicted bit by bit; the reset level; and the ORDER
  *          divergence (upstream writes PIN only on a PORT write, we recompute).
  *          The knob under test is GBUC_PIN_IDLE_LOW (src/board.h).
+ * stage 13 the USART0/Serial model (plan.md §6.8, plan2-port §4 P1, src/usart.c):
+ *          the UCSR0A byte a reader gets on BOTH sides of GBUC_USART_GOLDEN (the
+ *          datasheet's live register vs upstream's constant), the UDR0 write's
+ *          TXC0 raise + re-arm, ctx->active refusing the side effect, the
+ *          UDRIE0 write arming the queue bit, and the two vectors running on the
+ *          real board (tools/enc/probes/usart-p1.s), once per transmitted
+ *          character over five frames.
  *
  * Exit code: 0 = all good, 1 = any failure.
  */
@@ -53,6 +60,7 @@
 #include "../src/ihex.h"
 #include "../src/input.h"
 #include "../src/log.h"
+#include "../src/usart.h"
 
 static int g_fails;
 static int g_checks;
@@ -1223,6 +1231,236 @@ static void test_ioport_parity(void)
 	       GBUC_PIN_IDLE_LOW);
 }
 
+/* --------- stage 13: the USART0/Serial model (plan.md §6.8, plan2-port §4 P1)
+ *
+ * Part A drives the four hooks USART.cs subscribes to (its constructor, :57-60) on a
+ * bare machine and asserts the UCSR0A byte a reader gets on BOTH sides of
+ * GBUC_USART_GOLDEN: the datasheet's live register (§19.10.2 initial value 0x20,
+ * §19.6.3 write-1-to-clear TXC0, "always write these bits to zero") against
+ * upstream's constant 0x60 (:64-67) with its empty write handler (:70-79).
+ *
+ * Part B runs tools/enc/probes/usart-p1.s on the real board. Words are the linked
+ * binutils output (avr-as + avr-ld -e 0 + avr-objdump, byte addresses halved — the
+ * displacements only exist after the link, so asmwords.py alone is not enough for a
+ * file with branches). It proves the acceptance bar "UDRIE arms the vector and the
+ * vector's handler runs" and its cadence: one UDRE vector and one TX Complete
+ * vector for one transmitted character, unchanged over five frames (1.33 M AVR
+ * cycles): the datasheet §19.6.3 storm needs a handler that neither writes UDRn nor
+ * clears UDRIE, and this handler clears UDRIE.
+ */
+static void test_usart(void)
+{
+	static struct gbuc_ctx ctx;
+	static struct gbuc_usart u;
+	struct gbuc_diag d;
+	const uint8_t UDRE0 = (uint8_t)(1u << GBUC_UCSR0A_UDRE0);
+	const uint8_t TXC0  = (uint8_t)(1u << GBUC_UCSR0A_TXC0);
+	const uint8_t RXC0  = (uint8_t)(1u << GBUC_UCSR0A_RXC0);
+	const uint8_t U2X0  = 0x02u;
+	const uint8_t RW0   = GBUC_UCSR0A_GUEST;
+	const uint8_t UDRIE0 = (uint8_t)(1u << GBUC_UCSR0B_UDRIE0);
+	uint8_t before;
+	unsigned i;
+
+	/* tools/enc/probes/usart-p1.s, linked (word address <- word). */
+	static const struct { uint16_t w; uint16_t v; } prog[] = {
+		{ 0x0000u, 0xC03Fu },   /* rjmp main (word 0x40)                */
+		{ 0x0026u, 0xC039u },   /* __vector_18 USART_DATA_EMPTY -> 0x60 */
+		{ 0x0028u, 0xC047u },   /* __vector_20 USART_TX_COMPLETE -> 0x70 */
+		{ 0x0040u, 0x94F8u },   /* cli                                    */
+		{ 0x0041u, 0xE680u },   /* ldi r24, 0x60  : UDRIE0 | TXCIE0      */
+		{ 0x0042u, 0x9380u },   /* sts 0x00C1, r24 : UCSR0B (data 0xC1)  */
+		{ 0x0043u, 0x00C1u },
+		{ 0x0044u, 0xE487u },   /* ldi r24, 0x47  : 'G'                   */
+		{ 0x0045u, 0x9380u },   /* sts 0x00C6, r24 : UDR0 (data 0xC6)     */
+		{ 0x0046u, 0x00C6u },
+		{ 0x0047u, 0x9478u },   /* sei                                    */
+		{ 0x0048u, 0xCFFFu },   /* rjmp .-2  : the idle loop (objdump prints "ff cf") */
+		{ 0x0060u, 0x9180u },   /* lds r24, 0x0100 : the UDRE counter      */
+		{ 0x0061u, 0x0100u },
+		{ 0x0062u, 0x9583u },   /* inc r24                                */
+		{ 0x0063u, 0x9380u },   /* sts 0x0100, r24                        */
+		{ 0x0064u, 0x0100u },
+		{ 0x0065u, 0xE480u },   /* ldi r24, 0x40 : clear UDRIE0 only      */
+		{ 0x0066u, 0x9380u },   /* sts 0x00C1, r24                        */
+		{ 0x0067u, 0x00C1u },
+		{ 0x0068u, 0x9518u },   /* reti                                   */
+		{ 0x0070u, 0x9180u },   /* lds r24, 0x0101 : the TXC counter       */
+		{ 0x0071u, 0x0101u },
+		{ 0x0072u, 0x9583u },   /* inc r24                                */
+		{ 0x0073u, 0x9380u },   /* sts 0x0101, r24                        */
+		{ 0x0074u, 0x0101u },
+		{ 0x0075u, 0x9518u }    /* reti                                   */
+	};
+
+	/* ------------------------------ part A: the register, on a bare machine */
+	memset(&d, 0, sizeof(d));
+	gbuc_ctx_init(&ctx);
+	gbuc_usart_attach(&u, &ctx, &d);
+	gbuc_ctx_set_active(&ctx, 1);
+
+	/* A1. The reset byte. Hardware: UCSR0A = 0x20 — RXC0 0, TXC0 0, UDRE0 1
+	 * (DS40011 §19.10.2 "Initial Value" row, "UDREn is set after a reset to
+	 * indicate that the Transmitter is ready"). Golden: the register file is
+	 * ClearRAM-zeroed, and its read handler answers the constant, so the golden
+	 * machine boots with 0x00 stored and 0x60 read: its reader sees TXC0 = 1 at
+	 * reset, where the chip says 0. */
+#if GBUC_USART_GOLDEN
+	CHECK(ctx.io[GBUC_IO_UCSR0A] == 0x00u,
+	      "golden: UCSR0A is ClearRAM-zeroed at reset (AtmelContext.ClearRAM)");
+	CHECK(gbuc_io_read(&ctx, GBUC_IO_UCSR0A) == (uint8_t)(UDRE0 | TXC0),
+	      "golden: the read answers the constant UDRE0|TXC0 (USART.cs:66)");
+#else
+	CHECK(ctx.io[GBUC_IO_UCSR0A] == UDRE0,
+	      "reset UCSR0A = 0x20: UDRE0 = 1, TXC0 = 0 (DS40011 §19.10.2)");
+	CHECK(gbuc_io_read(&ctx, GBUC_IO_UCSR0A) == UDRE0,
+	      "hardware: the reader sees TXC0 = 0 at reset, golden's constant says 1");
+#endif
+	CHECK((gbuc_io_read(&ctx, GBUC_IO_UCSR0A) & RXC0) == 0u,
+	      "RXC0 reads 0: no receiver on PD0 (plan.md §6.8, no phantom USART Rx)");
+	CHECK(u.ucsra_r == 2u && d.usart_rd == 2u, "the read census counts both reads");
+
+	/* A2. The transmit: the char is logged, TXC0 is raised (USART.cs:97), and the
+	 * buffer is empty again because the model completes the transfer on the spot
+	 * (usart.h), so UDRE0 stays 1 and a polling print loop terminates. */
+	gbuc_io_write(&ctx, GBUC_IO_UDR0, (uint8_t)'G');
+	CHECK(u.tx == 1u && d.usart_tx == 1u, "one UDR0 write = one transmitted char");
+	CHECK(d.usart_seen == 1 && d.usart_last == (uint8_t)'G',
+	      "diag's usart census sees the character");
+	CHECK((ctx.io[GBUC_IO_UCSR0A] & TXC0) != 0u, "the write set TXC0 (USART.cs:97)");
+	CHECK((ctx.io[GBUC_IO_UCSR0A] & UDRE0) != 0u,
+	      "UDRE0 = 1 after the transfer: the poll of UDRE0 terminates");
+	CHECK(gbuc_io_read(&ctx, GBUC_IO_UCSR0A) == (uint8_t)(UDRE0 | TXC0),
+	      "both knob values read 0x60 here: the axis is invisible to a poll");
+	CHECK(u.ignored == 0u,
+	      "no write arrived with UDRE0 clear (the DS40011 §19.10.2 census)");
+	CHECK(u.tx_lines == 0u, "the collector holds 'G': no newline flushed no line");
+
+	/* A3. "The TXCn Flag bit ... can be cleared by writing a one to its bit
+	 * location" (§19.6.3): the chip honours the guest's clear, upstream's read
+         * handler cannot see it at all. */
+	gbuc_io_write(&ctx, GBUC_IO_UCSR0A, TXC0);
+#if GBUC_USART_GOLDEN
+	CHECK(ctx.io[GBUC_IO_UCSR0A] == TXC0,
+	      "golden: the guest's byte stands, the write handler is empty (:70-79)");
+	CHECK(gbuc_io_read(&ctx, GBUC_IO_UCSR0A) == (uint8_t)(UDRE0 | TXC0),
+	      "golden: the reader never sees its own clear of TXC0");
+#else
+	CHECK(ctx.io[GBUC_IO_UCSR0A] == UDRE0,
+	      "hardware: write 1 cleared TXC0, the model's UDRE0 kept (§19.6.3)");
+	CHECK(gbuc_io_read(&ctx, GBUC_IO_UCSR0A) == UDRE0,
+	      "hardware: the reader sees its own clear (0x20 vs golden's 0x60)");
+#endif
+
+	/* A4. The guest-owned bits of UCSR0A (U2X0, MPCM0) pass through; the receive
+	 * error bits stay 0 ("Always set this bit to zero when writing to UCSRnA"). */
+	gbuc_io_write(&ctx, GBUC_IO_UCSR0A, (uint8_t)(U2X0 | 0x18u));
+#if GBUC_USART_GOLDEN
+	CHECK(ctx.io[GBUC_IO_UCSR0A] == (uint8_t)(U2X0 | 0x18u),
+	      "golden: the byte stands verbatim, guest bits included (empty write handler)");
+	CHECK((ctx.io[GBUC_IO_UCSR0A] & RW0) == U2X0,
+	      "golden: of the guest-owned bits U2X0 is in the byte, MPCM0 was written 0");
+	CHECK(gbuc_io_read(&ctx, GBUC_IO_UCSR0A) == (uint8_t)(UDRE0 | TXC0),
+	      "golden: U2X0 is invisible to the reader too");
+#else
+	CHECK((ctx.io[GBUC_IO_UCSR0A] & RW0) == U2X0,
+	      "hardware: U2X0 passed through, MPCM0 written 0");
+	CHECK((ctx.io[GBUC_IO_UCSR0A] & 0x1Cu) == 0u,
+	      "FE0/DOR0/UPE0 forced 0 (§19.10.2 'always write these to zero')");
+	CHECK((ctx.io[GBUC_IO_UCSR0A] & RXC0) == 0u, "the write cannot set RXC0");
+	CHECK(gbuc_io_read(&ctx, GBUC_IO_UCSR0A) == (uint8_t)(UDRE0 | U2X0),
+	      "hardware: the reader sees 0x22 where golden answers 0x60");
+#endif
+	CHECK(u.ucsra_w == 2u && d.usart_ucsr0a_w == 2u,
+	      "the write census counts GUEST writes only, not the model's own store");
+
+	/* A5. ctx->active (plan2-port §2 D11): the side effect stops, the count does
+	 * not, and the character is still collected. */
+	before = ctx.io[GBUC_IO_UCSR0A];
+	gbuc_ctx_set_active(&ctx, 0);
+	gbuc_io_write(&ctx, GBUC_IO_UDR0, (uint8_t)'x');
+	CHECK(u.tx == 2u && d.usart_tx == 2u,
+	      "inactive: the character is counted (the census is not a side effect)");
+	CHECK(u.held == 1u && d.usart_held == 1u, "inactive: the write spent no side effect");
+	CHECK(ctx.io[GBUC_IO_UCSR0A] == before, "inactive: no TXC0 raise, the byte stands");
+	gbuc_ctx_set_active(&ctx, 1);
+	gbuc_io_write(&ctx, GBUC_IO_UDR0, (uint8_t)'y');
+	CHECK(u.held == 1u, "active: no new refusal");
+	CHECK((ctx.io[GBUC_IO_UCSR0A] & TXC0) != 0u, "active: TXC0 raised again");
+	CHECK(u.tx == 3u, "three characters transmitted in part A");
+
+	/* A6. USART.cs:81-89: the UCSR0B write calls UpdateInterruptFlags only when the
+	 * byte it wrote sets UDRIE0 (`if (value[UDRIE0])`, :84). With TXC0 set and
+	 * SREG.I clear that write produces exactly upstream's queue condition
+	 * (AtmelContext.cs:125-126). Clearing the enable raises nothing at all —
+	 * upstream does not recompute there either — so the queue bit dies on the next
+	 * re-arm, which is a pure recompute (src/cpu.c gbuc_irq_rearm). */
+	gbuc_sreg_flags(&ctx, GBUC_FLAG_I, 0);
+	gbuc_io_write(&ctx, GBUC_IO_UCSR0B, 0u);
+	CHECK((ctx.io[GBUC_IO_UCSR0A] & TXC0) != 0u, "TXC0 is set before the enable writes");
+	CHECK(ctx.irq_pending_udre == 0u, "UDRIE0 clear: no queue bit (USART.cs:84)");
+	gbuc_io_write(&ctx, GBUC_IO_UCSR0B, UDRIE0);
+	CHECK(ctx.irq_pending_udre == 1u,
+	      "TXC0 + UDRIE0 + I clear: the UDRE queue bit is armed by the enable write");
+	gbuc_io_write(&ctx, GBUC_IO_UCSR0B, 0u);
+	CHECK(ctx.irq_pending_udre == 1u,
+	      "a write that clears UDRIE0 raises nothing: USART.cs:84 tests the byte written");
+	gbuc_irq_rearm(&ctx);
+	CHECK(ctx.irq_pending_udre == 0u,
+	      "the re-arm is a recompute: the queue bit dies with the enable");
+	CHECK(u.ucsrb_w == 3u && d.usart_ucsr0b_w == 3u, "the UCSR0B census counts the three writes");
+
+	/* ------------------------- part B: the vectors, on the real board */
+	gbuc_board_init(&board);
+	memset(board.ctx.flash, 0, GBUC_FLASH_WORDS * sizeof(uint16_t));
+	for (i = 0u; i < sizeof(prog) / sizeof(prog[0]); i++) {
+		board.ctx.flash[prog[i].w] = prog[i].v;
+	}
+	gbuc_board_reset(&board);          /* re-attaches the models, seeds UCSR0A */
+	CHECK(gbuc_board_ctx(&board)->io_hook_w_n[GBUC_IO_UDR0] == 1u,
+	      "UDR0 has exactly one write listener: the model (diag is fed by it, no hook)");
+	CHECK(gbuc_board_ctx(&board)->io_hook_w_n[GBUC_IO_UCSR0A] == 1u &&
+	      gbuc_board_ctx(&board)->io_hook_r_n[GBUC_IO_UCSR0A] == 1u,
+	      "UCSR0A: one write and one read listener (the model) - diag's usart columns "
+	      "are fed by the model, diag keeps only the UBRR0L census hook (src/diag.c)");
+
+	run_frames(&board, 1u, 0);   /* one frame of the program (266 666 AVR cycles) */
+	CHECK(gbuc_mem_read(&board.ctx, 0x0100u) == 1u,
+	      "the UDRE vector ran: __vector_18 (word 0x26) handler executed once");
+	CHECK(gbuc_mem_read(&board.ctx, 0x0101u) == 1u,
+	      "the TX Complete vector ran: __vector_20 (word 0x28) handler executed once");
+	CHECK((board.ctx.io[GBUC_IO_UCSR0A] & TXC0) == 0u,
+	      "TXC0 was cleared by its own vector (DS40011 §19.6.3, src/cpu.c's row flag)");
+	CHECK(board.ctx.halted == 0 && board.ctx.illegal_count == 0,
+	      "no halt, no illegal opcode in the vector path");
+	CHECK(gbuc_board_diag(&board)->usart_tx == 1u &&
+	      gbuc_board_diag(&board)->usart_rd == 0u &&
+	      gbuc_board_diag(&board)->usart_ucsr0a_w == 0u &&
+	      gbuc_board_diag(&board)->usart_ucsr0b_w == 2u,
+	      "census: 1 char, no UCSR0A touch, the two UCSR0B writes of the program");
+	CHECK(gbuc_board_diag(&board)->usart_pc == 0x45u &&
+	      gbuc_board_diag(&board)->usart_frame == 0u,
+	      "the first touch is the sts to UDR0 at word 0x45, frame 0");
+
+	/* The cadence, not the storm: five more frames (1.33 M AVR cycles) with the
+	 * UDRE enable cleared by its own handler change nothing. */
+	(void)run_frames(&board, 5u, 0);
+	CHECK(gbuc_board_usart(&board)->tx == 1u, "no character transmitted by the idle loop");
+	CHECK(gbuc_mem_read(&board.ctx, 0x0100u) == 1u &&
+	      gbuc_mem_read(&board.ctx, 0x0101u) == 1u,
+	      "one vector each in 1.6 M cycles: no UDRE/TXC interrupt storm");
+
+	printf("  ok: usart tx=%llu rd=%llu w=%llu/%llu held=%llu ignored=%llu, "
+	       "UDRE+TXC vectors 1/1, GBUC_USART_GOLDEN=%d\n",
+	       (unsigned long long)gbuc_board_usart(&board)->tx,
+	       (unsigned long long)gbuc_board_diag(&board)->usart_rd,
+	       (unsigned long long)gbuc_board_diag(&board)->usart_ucsr0a_w,
+	       (unsigned long long)gbuc_board_diag(&board)->usart_ucsr0b_w,
+	       (unsigned long long)gbuc_board_diag(&board)->usart_held,
+	       (unsigned long long)gbuc_board_usart(&board)->ignored,
+	       GBUC_USART_GOLDEN);
+}
+
 int main(int argc, char **argv)
 {
 	const char *games_dir = (argc > 1) ? argv[1] : "tests/games";
@@ -1264,6 +1502,9 @@ int main(int argc, char **argv)
 
 	printf("== stage 12: ioport parity sweep (plan2-port P0.4, GBUC_PIN_IDLE_LOW)\n");
 	test_ioport_parity();
+
+	printf("== stage 13: USART0/Serial model (plan.md §6.8, plan2-port P1, GBUC_USART_GOLDEN)\n");
+	test_usart();
 
 	printf("board_test: %d checks, %d failures\n", g_checks, g_fails);
 	return g_fails ? 1 : 0;

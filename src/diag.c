@@ -258,7 +258,63 @@ static uint8_t pin_read_hook(void *user, struct gbuc_ctx *ctx, unsigned addr,
 	return pin_read((struct gbuc_diag *)user, ctx, p, cur);
 }
 
-static void usart_write(void *user, struct gbuc_ctx *ctx, unsigned addr,
+/* ------------------------------------------------------------------- USART */
+
+/* Counters fed by src/usart.c, the module that owns UDR0/UCSR0A/UCSR0B (the spi.c
+ * precedent below): a bus hook on an address a model owns counts the MODEL's own
+ * stores as guest writes, which is what diag's old UDR0 hook did before plan2-port
+ * P1 attached a model there. Counters only: no write to ctx->io, no veto, so the
+ * census cannot change what a game sees. */
+void gbuc_diag_usart_tx(struct gbuc_diag *d, uint8_t ch, uint64_t frame,
+	uint32_t pc)
+{
+	if (d == NULL) {
+		return;
+	}
+	d->usart_tx++;
+	d->usart_last = ch;
+	if (!d->usart_seen) {
+		d->usart_seen = 1;
+		d->usart_pc = pc;
+		d->usart_frame = (uint32_t)frame;
+	}
+}
+
+void gbuc_diag_usart_read(struct gbuc_diag *d)
+{
+	if (d == NULL) {
+		return;
+	}
+	d->usart_rd++;
+}
+
+void gbuc_diag_usart_held(struct gbuc_diag *d)
+{
+	if (d == NULL) {
+		return;
+	}
+	d->usart_held++;
+}
+
+void gbuc_diag_usart_ucsr0a_w(struct gbuc_diag *d)
+{
+	if (d == NULL) {
+		return;
+	}
+	d->usart_ucsr0a_w++;
+}
+
+void gbuc_diag_usart_ucsr0b_w(struct gbuc_diag *d)
+{
+	if (d == NULL) {
+		return;
+	}
+	d->usart_ucsr0b_w++;
+}
+
+/* UBRR0L: the one USART register no model owns (the baud divisor, plan.md §6.8's
+ * "no device attached"), so this census hook stays a plain write counter. */
+static void usart_ubrr_write(void *user, struct gbuc_ctx *ctx, unsigned addr,
 	uint8_t oldv, uint8_t newv)
 {
 	struct gbuc_diag *d = (struct gbuc_diag *)user;
@@ -266,9 +322,10 @@ static void usart_write(void *user, struct gbuc_ctx *ctx, unsigned addr,
 	(void)ctx;
 	(void)oldv;
 	(void)addr;
-	d->usart_tx++;
-	d->usart_last = newv;
+	(void)newv;
+	d->usart_ubrr_w++;
 }
+
 /* --------------------------------------------------------------------- SPI */
 
 /* Counter feeds from src/spi.c, the module that owns SPDR/SPSR. It stays a
@@ -344,7 +401,7 @@ void gbuc_diag_attach(struct gbuc_diag *d, struct gbuc_ctx *ctx)
 	 * write hook (the conversion start), diag counts the same writes here. */
 	gbuc_bus_attach_write(ctx, GBUC_IO_ADCSRA, adcsra_write, d);
 
-	gbuc_bus_attach_write(ctx, GBUC_IO_UDR0,   usart_write, d);
+	gbuc_bus_attach_write(ctx, GBUC_IO_UBRR0L, usart_ubrr_write, d);
 
 	gbuc_bus_attach_write(ctx, GBUC_IO_PORTB, port_write, d);
 	gbuc_bus_attach_write(ctx, GBUC_IO_DDRB,  port_write, d);
@@ -369,7 +426,7 @@ void gbuc_diag_summary(const struct gbuc_diag *d, char *buf, size_t len)
 		"eeprom w=%llu r=%llu EEWE=%d EEMWE=%d addr=0x%02X%02X pc=0x%X"
 		" | adc w=%llu r=%llu ADSC=%d conv=%llu adcsra w=%llu held=%llu mux=0x%02X pc=0x%X"
 		" | sd cs=%llu active=%s pc=0x%X"
-		" | usart tx=%llu"
+		" | usart tx=%llu rd=%llu w=%llu/%llu ubrr=%llu held=%llu last=0x%02X f%u@0x%X"
 		" | spi w=%llu active=%llu r=%llu bytes=%llu rx=%llu held=%llu bitbang=%llu sub=%u"
 		" | ports c=%llu d=%llu"
 		" | pin r=%llu/%llu/%llu obs=%02X/%02X/%02X first=%c@f%u %02X ddr=%02X pc=%X",
@@ -381,7 +438,10 @@ void gbuc_diag_summary(const struct gbuc_diag *d, char *buf, size_t len)
 		(unsigned long long)d->adcsra_w, (unsigned long long)d->adc_held,
 		(unsigned)d->admux_last, (unsigned)d->adc_pc,
 		(unsigned long long)d->sd_cs_w, d->sd_cs_active ? "yes" : "no", (unsigned)d->sd_pc,
-		(unsigned long long)d->usart_tx,
+		(unsigned long long)d->usart_tx, (unsigned long long)d->usart_rd,
+		(unsigned long long)d->usart_ucsr0a_w, (unsigned long long)d->usart_ucsr0b_w,
+		(unsigned long long)d->usart_ubrr_w, (unsigned long long)d->usart_held,
+		(unsigned)d->usart_last, (unsigned)d->usart_frame, (unsigned)d->usart_pc,
 		(unsigned long long)d->spi_w, (unsigned long long)d->spi_active,
 		(unsigned long long)d->spi_r, (unsigned long long)d->spi_delivered,
 		(unsigned long long)d->spi_rx, (unsigned long long)d->spi_held,

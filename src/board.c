@@ -174,7 +174,9 @@ static void board_spi_lcd_sink(void *user, uint8_t byte)
  * is also the firing order (bus.h), and it matches upstream's subscription order
  * (AtmelContext's constructor builds the port mirrors, then devices subscribe).
  * The chain limit is GBUC_BUS_HOOKS = 4 per address and direction (bus.h); the
- * widest chain this board builds is 2. */
+ * widest chain this board builds is 3 (PORTC). plan2-port §4 P1 adds the USART model
+ * at UCSR0A (model read+write, diag counter: 2 per direction), UCSR0B (model write,
+ * diag counter: 2) and UDR0 (the model alone — diag is fed by it, diag.h). */
 static void models_attach(struct gbuc_board *b)
 {
 	int p;
@@ -192,6 +194,8 @@ static void models_attach(struct gbuc_board *b)
 		LOGE("spi: the panel subscriber was refused — the subscriber list is full");
 	}
 	gbuc_adc_attach(&b->ctx, &b->diag);     /* §6.8: ADCSRA + ADCL/ADCH */
+	gbuc_usart_attach(&b->usart, &b->ctx, &b->diag);   /* §6.8 + plan2-port P1:
+	                                     * UCSR0A read+write, UCSR0B, UDR0 */
 	gbuc_diag_attach(&b->diag, &b->ctx);   /* counters, last in every chain */
 	for (p = 0; p < 3; p++) {
 		pin_publish(b, p);
@@ -378,6 +382,11 @@ struct gbuc_lcd *gbuc_board_lcd(struct gbuc_board *b)
 struct gbuc_diag *gbuc_board_diag(struct gbuc_board *b)
 {
 	return b ? &b->diag : NULL;
+}
+
+struct gbuc_usart *gbuc_board_usart(struct gbuc_board *b)
+{
+	return b ? &b->usart : NULL;
 }
 
 /* plan.md §6.4: paint the panel. The 1-bit stream is composed every libretro

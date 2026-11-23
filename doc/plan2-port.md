@@ -52,6 +52,7 @@ frameskip (plan.md §6.10).
 | D10 | **What clears `SPSR.SPIF`** (found by P0.1's measurement): upstream's read-clears-SPIF (`SPI.cs:45-49`) vs the datasheet's vector / read-SPDR-then-write-SPSR (DS40011 §17.4) | ship upstream as default (`GBUC_SPIF_CLEAR_ON_READ = 1`, P0.1's bar) with the datasheet side as the measured knob; `braverats` differs by one poll iteration (159 999 866/PC 0A5A vs 159 999 867/PC 0B15) | P0.1 (shipped, awaiting ratification); **P0.2 (shipped 2026-11-24, awaiting ratification)** |
 | D12 | **The RST edge + what gates a MOSI byte** (found by P0.6's measurement): upstream acts on the RST **rising** edge only and gates on CE alone (`LcdDevice.cs:132-143` + `:235-241`) vs plan.md §6.4 + the chip (low level = reset, bytes while low ignored) | keep §6.4 as default (`GBUC_LCD_RST_GATE = 1`), ship upstream verbatim as the knob; both values measured, byte-identical on the corpus (`rst_low = 0`, `ignored = 0` ×5) | P0.6 (shipped 2026-11-24, awaiting ratification) |
 | D13 | **The Set-Y page clamp** (found by P0.6's 512-case sweep): upstream clamps the page to `Height-1` = 47 rows (`:273`), so `0x46`/`0x47` put CurrentY at 6/7 and its SetPixel writes past the 84x48 panel (C# `IndexOutOfRange`, JS grows the array) | clamp to the last page (5) and count it (`sety_oob`); the corpus sends neither byte (`sety_oob = 0` ×5), so it is a legality fix with no corpus effect | P0.6 (shipped 2026-11-24, awaiting ratification) |
+| D16 | **The USART0 transmitter's register + the cost of a character** (found by P1's measurement): upstream's `UCSR0A` read answers the constant `UDRE0|TXC0` (`USART.cs:66`) and its write handler is empty (`:70-79`), so the register file byte (ClearRAM-zeroed → `0x00` at reset) is never visible to a reader; a `UDR0` write costs no time at all | ship the live register (reset `0x20` = UDRE0 1/TXC0 0, write-1 clears TXC0, U2X0/MPCM0 pass through, RXC0 never set, FE0/DOR0/UPE0 forced 0 — DS40011 §19.10.2/§19.6.3) with upstream's constant behind `GBUC_USART_GOLDEN = 1`, both sides measured; **the 10 bit times stay unmodelled on both sides** (10 420 cycles at UBRR0 = 103, U2X0 halves it) | P1 (shipped 2026-11-24, awaiting ratification; plan.md §12) |
 
 ## 3. Phase P0 — close the gaps in the ported modules (first step)
 
@@ -253,10 +254,18 @@ family) advanced to a named first divergence.
 Same per-phase ship list as P0. Upstream source named per phase; MIT headers + provenance rows
 (plan.md §4).
 
-* **P1 `src/usart.c`** (`USART.cs`, 114 lines): `UCSR0A` read answers `UDRE0|TXC0`; a `UDR0` write
-  sets `TXC0` + re-arms (`gbuc_irq_rearm`); `UCSR0B.UDRIE0` arms the UDRE vector; TX chars to
-  `$LOGS_PATH/GBUC.txt`. Gate: new `board_test` stage; the stage-7 `usart tx=0` becomes a real
-  per-game number.
+* **P1 `src/usart.c`** (`USART.cs`, 114 lines) — **EXECUTED 2026-11-24** (`progress.txt`, plan.md
+  §12 D16 + §13, `THIRD-PARTY.md` §6 D16, gaps §2 row closed). `UCSR0A` read answers `UDRE0|TXC0`
+  behind `GBUC_USART_GOLDEN = 1` (`USART.cs:66`), and the shipped default `= 0` answers the live
+  register; a `UDR0` write sets `TXC0` + re-arms (`gbuc_irq_rearm`); `UCSR0B.UDRIE0` arms the UDRE
+  vector; TX chars go to the TransmitLog collector (`USART.cs:35-49`) and the count to diag
+  (`usart tx=`). Measured: `tests/board_test` stage 13 (part A the four hook contracts on a bare
+  machine, part B the two vectors on the board via `tools/enc/probes/usart-p1.s`: 2 vectors in frame
+  0 — words 0x26 and 0x28, one handler execution each — and 0 more in the following 16 frames),
+  both knob values 246 checks/3 failures and 245 checks/3 failures (the 3 are the by-design
+  `PC=0x3FFE` stalls); corpus A/B `tests/probe_restart tests/games/<title>.hex 600`: `usart tx = 0`
+  on all five titles, identical on both knob values — the axis is inert on this corpus, so the
+  10-bit-time cost (D16) is recorded, not modelled.
 * **P2 `src/eeprom.c`** (`EEPROM.cs`, 58 lines) + plan.md §6.6 persistence: `EECR` read answers
   "ready" (kills the 3.2 M-poll spin), `EEDR` read returns `eeprom[EEAR]`, `EEMPE`+`EEPE` writes
   with self-clear, `EERIE` vector, erased 0xFF default (P0.3 item 3). File
