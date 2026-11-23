@@ -94,7 +94,15 @@ static void adc_write(void *user, struct gbuc_ctx *ctx, unsigned addr,
 
 	/* ADIF is up: let the dispatcher look at it. It raises the conversion
 	 * vector only when ADCSRA.ADIE is set (src/cpu.c's ADC row gates on the
-	 * enable bit), so a polling app - every Gamebuino title - stays quiet. */
+	 * enable bit), so a polling app - every Gamebuino title - stays quiet.
+	 *
+	 * No gbuc_irq_rearm() call here, deliberately (plan2-port P0.7): upstream's
+	 * ADC.cs raises no interrupt at all, so its queue half (AtmelContext.cs:
+	 * 118-141) has no ADC source to recompute, and calling it here would CLEAR
+	 * the flag we are raising (the re-arm recomputes from the 5 sources it knows).
+	 * The queue side of the axis is measured in tests/cpu_test stage 9: at
+	 * GBUC_IRQ_QUEUE=1 the ADC vector has no source, at 0 (shipped) it fires on
+	 * ADIF + ADIE, which is plan.md OD-7. */
 	ctx->interrupt_pending = 1;
 
 	if (a->diag != NULL) {

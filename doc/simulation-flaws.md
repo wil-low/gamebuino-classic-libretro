@@ -344,6 +344,21 @@ braverats/sndfx, while `sleep/spm/xch` execute **zero** times, so no legality kn
 shape. In the `-DGBUC_LEGALITY_GOLDEN=1` build the same three halts carry tag `golden-throw`
 (upstream's map has no handler for `0xFFFF` either), stalls unchanged 503/501/383.
 
+Re-dated 2026-11-24 (plan2-port P0.7, `make -j8 BUILDDIR=build/census0 EXTRA_CFLAGS=-DGBUC_EXEC_CENSUS=1
+tests/board_test tests/probe_restart` + `tests/board_test`): the interrupt census names **one
+state difference that decides moumou's tail**. Our 20-row table fires the EEPROM-ready vector
+(word 0x2C) on `EECR.EERE` — the write-enable bit — because that row uses `EERE` as both flag and
+enable; the chip's enable is `EERIE` (EECR bit 3) and EERDY has no readable flag bit. Census on the
+600-frame key-sequence run: `gated = 1` on blocks and moumou (one ready source with nothing in
+upstream's queue), 0 on a2k/braverats/sndfx; the corpus's other vectors are only `oca1`
+(word 0x16) and `ovf0` (word 0x20). Suppress that single vector — `make -j8 BUILDDIR=build/q1
+EXTRA_CFLAGS=-DGBUC_IRQ_QUEUE=1 tests/board_test` — and moumou runs 600 frames with **no halt**
+(panel bytes 34 776, `tests/board_test` stage 8 goes from 3 failures to 2), while blocks/a2k keep
+their tails (503/501). So on moumou the tail is downstream of a vector the hardware rule should not
+have taken: the row's flag/enable pairing is the thing to fix, with the EEPROM model
+(plan2-port §4 P2), and the acceptance question (three halts vs two) is unchanged and stays the
+user's call.
+
 ## F3. blocks.hex on real hardware: pieces never fall — explained by the app's own code
 
 Owner's observation (DIY board, 2026-11-22): title → press A → the board appears, keys move and

@@ -22,6 +22,16 @@
  *     body. See the map + the measured throw census below.
  *   GBUC_EXEC_CENSUS = 1: count executions and illegal-path hits per family row
  *     (probes + tests/cpu_test only; zero cost in the default build).
+ *
+ * Interrupt queue (plan2-port §3 P0.7, plan.md OD-7), also a build knob with
+ * both values measured (progress.txt 2026-11-24):
+ *   GBUC_IRQ_QUEUE = 0 (default, shipped): the dispatcher is level-triggered from
+ *     the flag + enable pairs of the 20 table rows, like the chip. The re-arm
+ *     (gbuc_irq_rearm, AtmelContext.cs:118-141) is computed and carries no gate.
+ *   GBUC_IRQ_QUEUE = 1: upstream's `InterruptPending && CheckInterrupts()`
+ *     (AtmelProcessor.cs:130) — only the five sources the re-arm knows can fire.
+ *   GBUC_EXEC_CENSUS = 1 adds the per-row vector census, the re-arm call count
+ *     and the `gated` count (ready sources the queue gate would suppress).
  */
 #include "cpu.h"
 
@@ -1609,6 +1619,9 @@ int gbuc_cpu_step(struct gbuc_ctx *ctx)
 	 * CheckInterrupts (T9's dispatcher below implements the vector) */
 	taken = gbuc_cpu_check_interrupts(ctx);
 	if (taken) {
+		/* AtmelProcessor.cs:130-134: Step() re-arms the queue right after a
+		 * serviced vector, before returning. plan2-port §3 P0.7. */
+		gbuc_irq_rearm(ctx);
 		ctx->cycles += taken;
 		return 0;
 	}
@@ -1776,6 +1789,139 @@ static const struct gbuc_irq_ent gbuc_irq_table[] = {
 };
 #define GBUC_IRQ_ROWS ((int)(sizeof(gbuc_irq_table) / sizeof(gbuc_irq_table[0])))
 
+/* Register bits gbuc_irq_rearm() tests, from avr/iom328p.h (the same numbers
+ * the table rows above use for their flag/en bits). Named IRQ_* so they never
+ * collide with src/spi.h's GBUC_SPCR_SPIE / GBUC_SPSR_SPIF. */
+#define IRQ_SPIF   7u   /* SPSR bit 7 */
+#define IRQ_SPIE   7u   /* SPCR bit 7 */
+#define IRQ_TXC0   6u   /* UCSR0A bit 6 */
+#define IRQ_UDRIE0 5u   /* UCSR0B bit 5 */
+
+#if GBUC_EXEC_CENSUS
+static uint64_t gbuc_irq_fires[GBUC_IRQ_ROWS];
+static uint64_t gbuc_irq_gated;
+static uint64_t gbuc_irq_rearm_n;
+static const char *const gbuc_irq_names[GBUC_IRQ_ROWS] = {
+	"int0", "pcint0", "pcint1", "pcint2", "ocfa2", "ocfb2", "ovf2",
+	"icf1", "oca1", "ocb1", "ovf1", "oca0", "ovf0", "spi_stc",
+	"usart_rx", "usart_udre", "usart_txc", "adc", "eeprom"
+};
+#endif
+
+/* ===================================================================== */
+/* plan2-port §3 P0.7 — the re-arm half of upstream's interrupt layer     */
+/* (AtmelContext.UpdateInterruptFlags, AtmelContext.cs:118-141)          */
+/* ===================================================================== */
+
+/* Upstream's interrupt layer has two halves, and only one of them was ported
+ * before now: CheckInterrupts() (AtmelProcessor.cs:1473-1554, our dispatcher
+ * below) takes the vector, and UpdateInterruptFlags() RECOMPUTES the single
+ * InterruptPending flag from the register state. The port is line for line:
+ *
+ *   :120-122  clear InterruptPending, UDRE_InterruptPending, SPI_InterruptPending
+ *             — it is a RECOMPUTE, not a set: a flag nobody re-raises dies here
+ *   :125-126  TXC0 && UDRIE0 && SREG.I == 0  -> UDRE_InterruptPending
+ *   :129-130  SPIF && SPIE && SREG.I == 0    -> SPI_InterruptPending
+ *   :132-141  InterruptPending = any of the two + the three timer flags
+ *
+ * The upstream reads are the same SFR bytes we keep in ctx->io[] (its
+ * ObservableRegisters are RAM[SPSR]/RAM[SPCR]/RAM[UCSR0A]/RAM[UCSR0B]).
+ *
+ * The `SREG.I == 0` in both conditions is upstream's own, and it is a quirk: the
+ * queue only arms from INSIDE a handler (I clear), so an SPI/UDRE flag raised by
+ * a polling game with I set is never queued and upstream takes that vector only
+ * for a flag raised during an ISR. We compute the same bits, and at
+ * GBUC_IRQ_QUEUE = 0 nothing gates on them: the chip takes the vector from the
+ * flag + enable pair whatever the queue says (plan2-port §2 D6, plan.md OD-7).
+ *
+ * Call sites, upstream's own (the whole reason this exists: P1's USART and P2's
+ * EEPROM models call it the same way):
+ *   SPI.cs:58  ReceiveByte()            -> src/spi.c gbuc_spi_receive_byte()
+ *   SPI.cs:73  SPDR_OnRegisterChanged() -> src/spi.c spi_spdr_write()
+ *   :132       Step(), after a vector   -> gbuc_cpu_step()
+ *   USART.cs:87, :100 -> src/usart.c at plan2-port P1 (no module today)
+ */
+void gbuc_irq_rearm(struct gbuc_ctx *ctx)
+{
+	if (!ctx)
+		return;
+
+	ctx->interrupt_pending = 0u;
+	ctx->irq_pending_udre = 0u;
+	ctx->irq_pending_spi = 0u;
+
+	if ((ctx->io[GBUC_IO_UCSR0A] & (1u << IRQ_TXC0)) != 0u &&
+	    (ctx->io[GBUC_IO_UCSR0B] & (1u << IRQ_UDRIE0)) != 0u &&
+	    (ctx->sreg & GBUC_FLAG_I) == 0u)
+		ctx->irq_pending_udre = 1u;
+
+	if ((ctx->io[GBUC_IO_SPSR] & (1u << IRQ_SPIF)) != 0u &&
+	    (ctx->io[GBUC_IO_SPCR] & (1u << IRQ_SPIE)) != 0u &&
+	    (ctx->sreg & GBUC_FLAG_I) == 0u)
+		ctx->irq_pending_spi = 1u;
+
+	if (ctx->irq_pending_udre != 0u || ctx->irq_pending_spi != 0u ||
+	    ctx->t0_ocf != 0u || ctx->t1_ocf != 0u || ctx->t1_ovf != 0u)
+		ctx->interrupt_pending = 1u;
+
+#if GBUC_EXEC_CENSUS
+	gbuc_irq_rearm_n++;
+#endif
+}
+
+int gbuc_cpu_irq_rows(void)
+{
+	return GBUC_IRQ_ROWS;
+}
+
+const char *gbuc_cpu_irq_row_name(unsigned row)
+{
+#if GBUC_EXEC_CENSUS
+	return (row < (unsigned)GBUC_IRQ_ROWS) ? gbuc_irq_names[row] : "?";
+#else
+	(void)row;
+	return "census-off";
+#endif
+}
+
+uint64_t gbuc_cpu_irq_fire_census(unsigned row)
+{
+#if GBUC_EXEC_CENSUS
+	return (row < (unsigned)GBUC_IRQ_ROWS) ? gbuc_irq_fires[row] : 0u;
+#else
+	(void)row;
+	return 0u;
+#endif
+}
+
+uint64_t gbuc_cpu_irq_gated(void)
+{
+#if GBUC_EXEC_CENSUS
+	return gbuc_irq_gated;
+#else
+	return 0u;
+#endif
+}
+
+uint64_t gbuc_cpu_irq_rearm_calls(void)
+{
+#if GBUC_EXEC_CENSUS
+	return gbuc_irq_rearm_n;
+#else
+	return 0u;
+#endif
+}
+
+void gbuc_cpu_irq_census_reset(void)
+{
+#if GBUC_EXEC_CENSUS
+	for (int i = 0; i < GBUC_IRQ_ROWS; i++)
+		gbuc_irq_fires[i] = 0u;
+	gbuc_irq_gated = 0u;
+	gbuc_irq_rearm_n = 0u;
+#endif
+}
+
 int gbuc_cpu_check_interrupts(struct gbuc_ctx *ctx)
 {
 	int best = -1;
@@ -1786,6 +1932,14 @@ int gbuc_cpu_check_interrupts(struct gbuc_ctx *ctx)
 	/* global gate, upstream's first line */
 	if ((ctx->sreg & GBUC_FLAG_I) == 0)
 		return 0;
+
+#if GBUC_IRQ_QUEUE
+	/* AtmelProcessor.cs:130 — `if (AtmelContext.InterruptPending &&
+	 * CheckInterrupts())`. The queue is filled by gbuc_irq_rearm() alone
+	 * (5 sources), so a source upstream does not know has no vector here. */
+	if (ctx->interrupt_pending == 0u)
+		return 0;
+#endif
 
 	for (int i = 0; i < GBUC_IRQ_ROWS; i++) {
 		const struct gbuc_irq_ent *e = &gbuc_irq_table[i];
@@ -1810,6 +1964,15 @@ int gbuc_cpu_check_interrupts(struct gbuc_ctx *ctx)
 
 	if (best < 0)
 		return 0;
+
+#if GBUC_EXEC_CENSUS
+	gbuc_irq_fires[best]++;
+	/* Counted on the GBUC_IRQ_QUEUE = 0 side, where it is the measurement of
+	 * what the 1 side's gate would drop: a source ready on its flag + enable
+	 * pair, with nothing in the queue (upstream's `InterruptPending &&`). */
+	if (ctx->interrupt_pending == 0u)
+		gbuc_irq_gated++;
+#endif
 
 	{
 		const struct gbuc_irq_ent *e = &gbuc_irq_table[best];

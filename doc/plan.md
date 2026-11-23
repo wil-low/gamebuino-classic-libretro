@@ -743,22 +743,23 @@ to C11; core ships **MIT** with Simbuino attribution. Rejected: B (JS port, same
 but further from the maintained upstream), C/D (GPLv3 propagation via simavr),
 E (clean-room CPU, highest cost, no licence benefit over A).
 
-**Open decisions (2026-11-24): D1-D11 of `doc/plan2-port.md` §2** — parity-first ordering, the
+**Open decisions (2026-11-24): D1-D4 and D6-D13 of `doc/plan2-port.md` §2** — parity-first ordering, the
 opcode-legality knob (D2: measured 2026-11-24 — the 328P-true set kept as the model,
 `GBUC_LEGALITY_GOLDEN=1` ships upstream's own executable set, the upstream throw set is the
 comment-stripped census of 14 live throws, the corpus executes none of the delta rows, §13), SP width (D3: measured 2026-11-24 — the 12-bit default kept, the datasheet's
 11-bit reading shipped as the `GBUC_SP_11BIT` knob, both sides measured, §13; the datasheet line is
 self-contradictory, see §13), the idle-PIN level (D4: measured 2026-11-24 — the hardware level kept,
 `GBUC_PIN_IDLE_LOW` ships upstream's zeroed-register-file level, 131 072 DDR/PORT/key cases per port
-swept against upstream's own rules, §13), the interrupt-enable gating,
-EEPROM write timing, SD scope, START/SELECT, what clears `SPSR.SPIF` (D10: shipped as upstream's
+swept against upstream's own rules, §13), EEPROM write timing, SD scope, START/SELECT, what clears `SPSR.SPIF` (D10: shipped as upstream's
 read-clears-SPIF with the datasheet side behind `GBUC_SPIF_CLEAR_ON_READ`, measured 2026-11-23,
 §13), and the bus chain bound + `Active` widening (D11: chain bound 4 with an idempotent re-attach
 and a counted refusal; `ctx->active` ported verbatim at `SPI.cs:45` and widened to the ADC
-conversion start, measured 2026-11-24, §13). Ratify each here as OD-n; until then they are
+conversion start, measured 2026-11-24, §13), and the interrupt queue gate + the re-arm (D6:
+shipped as `GBUC_IRQ_QUEUE`, default 0 = the chip's flag + enable rule, measured 2026-11-24,
+§13 — resolved below as **OD-7**). Ratify each here as OD-n; until then they are
 proposals and the phases do not start on them. D11 is exercised by shipped code (P0.2 ran with
 both knob values measured); it stays open only for ratification. (D5, the LCD CE gate, is
-**resolved below as OD-6**, 2026-11-24.)
+**resolved below as OD-6**, and D6, the interrupt enable gate, **as OD-7**, both 2026-11-24.)
 
 **OD-6 — RESOLVED (2026-11-24, plan2-port P0.6; was D5 of plan2-port §2): the LCD CE gate is a
 record, not a gate.** The panel takes every MOSI byte whatever `PC1` says and counts the CE-high
@@ -768,6 +769,25 @@ corpus the gate upstream applies (`LcdDevice.cs:238`) drops **nothing** — `ce_
 titles (`tests/probe_restart tests/games/<title>.hex 120 8=256 20=0`, the `panel census:` line). Pinned by
 `tests/lcd_test` stages 1, 3 and 6(iii); carried as divergence **D8** in `THIRD-PARTY.md` §6. No
 knob, no code change: a ratified divergence from the reference engine, with its census.
+
+**OD-7 — RESOLVED (2026-11-24, plan2-port P0.7; was D6 of plan2-port §2): the interrupt
+enable gate stays hardware-first; upstream's queue ships as the measured knob
+`GBUC_IRQ_QUEUE`.** Our dispatcher (src/cpu.c, handoff §8.4) fires on `SREG.I` + the flag bit
+in its TIFR/EIFR/UCSR/SPSR/ADCSRA/EECR register + that source's enable bit (TIMSK0/1/2, EIMSK,
+SPCR.SPIE, UCSR0B, EECR), which is the chip's rule; upstream gates on `SREG.I` + five internal
+flags (three timer flags + its UDRE/SPI queue bits) and never reads TIMSK, so INT0, PCINT0..2,
+Timer2, the ADC, EEPROM and USART RXC/TXC have no vector there. The re-arm half
+(`UpdateInterruptFlags`) is ported verbatim and is called from upstream's sites, so the queue is
+real and gateable: at `GBUC_IRQ_QUEUE = 1` the `InterruptPending &&` test of
+`AtmelProcessor.cs:130` decides. Rationale (§13, measured 2026-11-24): on the 600-frame corpus
+run the only source the queue suppresses is the EEPROM-ready vector — `gated = 1` on blocks and
+moumou, 0 on a2k/braverats/sndfx — and suppressing it moves moumou's state (159 999 807 vs
+159 999 808) and keeps it out of the `PC=0x3FFE` tail; the axis is inert at 120 frames. The
+0 side stays the model because a game that enables a vector on the chip gets the vector. Pinned
+by `tests/cpu_test` stage 9 (both sides, knob-aware); carried as divergence **D14** in
+`THIRD-PARTY.md` §6, with **D15** for upstream's `SPI.SPCR[SPIF] = 0` (`:1548`, clears SPCR.SPIE
+where the flag lives in SPSR). The EEPROM row's flag/enable shortcut it exposed is scheduled to
+P2 (`doc/plan2-port.md` §4).
 
 Immediate next actions, in order (`doc/plan2-port.md` §5):
 
@@ -1083,6 +1103,61 @@ Local material
   159 999 808/0x222E, 159 999 833/0x09B7); host perf blocks 73.3 M / a2k 69.1 M AVR cycles/s; cross
   build AUDIT PASS (NEEDED libc/libm, max GLIBC_2.17, 25 `retro_` symbols), `out/nextui.gbuc.tg5040.pakz`
   117 766 B; the tg5040 AVR cycles/s number for this build is not measured (device run pending).
+- **Measured 2026-11-24 (plan2-port P0.7 — the interrupt re-arm + the queue gate;
+  decision D6 → **OD-7** §12, THIRD-PARTY §6 D14/D15)**. `gbuc_irq_rearm()`
+  (src/cpu.c) is the line-for-line port of `AtmelContext.UpdateInterruptFlags()`
+  (`AtmelContext.cs:118-141`): it **recomputes** `ctx->interrupt_pending` and the two
+  upstream queue bits (`ctx->irq_pending_udre` / `ctx->irq_pending_spi`,
+  `AtmelContext.cs:27-28`) from the register state — `TXC0 && UDRIE0 && SREG.I == 0`
+  (:125-126), `SPIF && SPIE && SREG.I == 0` (:129-130), plus the three timer flags
+  (:136-141); its first three lines clear, so it is a recompute and not a set. Call
+  sites are upstream's, not invented: `SPI.cs:58` (ReceiveByte) and `SPI.cs:73`
+  (the SPDR write) → src/spi.c's `gbuc_spi_receive_byte()` + `spi_spdr_write()`;
+  `AtmelProcessor.cs:132` (Step() after a serviced vector) → `gbuc_cpu_step()`.
+  `USART.cs:87`/`:100` join at plan2-port P1 (no USART module today). The queue gate —
+  upstream's `if (AtmelContext.InterruptPending && CheckInterrupts())`
+  (`AtmelProcessor.cs:130`) — is the knob **GBUC_IRQ_QUEUE**, default **0**.
+  **It is a divergence, not a fix**: our dispatcher is level-triggered from the
+  flag + enable pairs of its 20 rows (TIFR/EIFR + TIMSK0/1/2, EIMSK, SPCR.SPIE,
+  UCSR0B, EECR) with `SREG.I` as the global gate — the chip's rule; upstream gates on
+  `SREG.I` plus five internal sources and never reads TIMSK at all.
+  **Census** (`GBUC_EXEC_CENSUS = 1`, `tests/board_test` stage 8, 600 frames + the
+  hostview key sequence): the corpus takes exactly two vectors — `oca1` (Timer1 COMPA,
+  word 0x16) and `ovf0` (Timer0 overflow, word 0x20) — blocks 3 479 642 / 60 169,
+  a2k 93 826 / 1 614, braverats 570 779 / 9 765, moumou 205 355 / 3 531, sndfx
+  571 303 / 9 765; re-arm calls 3 991 458 / 113 023 / 635 351 / 246 638 / 682 405.
+  **The axis is exercised, once per affected title**: `gated = 1` on blocks and moumou
+  (0 on the other three) — the EEPROM-ready vector, armed by moumou's own EECR writes
+  (diag `eeprom w=15 … pc=0x2230`). At `GBUC_IRQ_QUEUE = 1` that vector is suppressed:
+  moumou's 600-frame state moves (159 999 807 / PC 0x222E, baseline 159 999 808) and it
+  no longer reaches the `PC=0x3FFE` tail in stage 8 (2 failures, not 3); the other four
+  titles are byte-identical on both knob values (159 999 934/0x152C, 159 999 854/0x095A,
+  159 999 866/0x0A5A, 159 999 833/0x09B7). At 120 frames the axis is inert
+  (`tests/probe_restart tests/games/<title>.hex 120 8=256 20=0` → `irq: … gated = 0`,
+  fires oca1 = 114 612 ovf0 = 1 981` on blocks).
+  **Two findings the census produced**: (a) our EERDY row uses `EECR.EERE` as *both* flag
+  and enable, where the chip's enable is `EERIE` (EECR bit 3) and EERDY has no readable
+  flag bit — the row is a modelling shortcut, and it is the *only* thing the queue gate
+  suppresses on this corpus, so it is fixed with the EEPROM model (plan2-port §4 P2), not
+  drive-by; (b) upstream's SPI vector clears the flag with `SPI.SPCR[SPIF] = 0`
+  (`AtmelProcessor.cs:1548`) — SPCR bit 7 is SPIE, SPIF lives in SPSR, so upstream clears
+  the *enable*; ours clears `SPSR.SPIF` (DS40011 §17.4, pinned by stage 9).
+  **Unit stage**: `tests/cpu_test` stage 9 — the P0.7 bar asserted on **both** knob values
+  (SPIF + SPIE + `SREG.I` → word 0x22 with SPIF cleared; SPIE off → no vector, flag left
+  standing), the cases where the sides differ asserted knob-aware (an unqueued SPIF fires at 0,
+  never at 1; INT0 word 0x02 and the ADC word 0x2A fire at 0 and have no source at 1), the
+  recompute-not-set property (a stale `interrupt_pending` dies at `:120`; the timer flags feed
+  it), both SPI call sites (`ctx.irq_pending_spi == 1` after an SPDR write and after
+  `gbuc_spi_receive_byte()`, which nothing else writes), and Step()'s post-vector re-arm (Timer1
+  OVF word 0x1A first, the second source stays queued; one source → queue empty).
+  Gates: `make -j8` warning-free (default; `-DGBUC_IRQ_QUEUE=1`; `-DGBUC_EXEC_CENSUS=1`;
+  census + queue); `tests/run-tests.sh` rc=1 with the same three by-design halts
+  (stalls 503/501/383); `tests/cpu_test` 249 checks 0 failures (247 at queue=1 — two checks are
+  deliberately knob-aware; 252 in the census build); `tests/board_test` 206 checks 3 failures
+  default, 2 at queue=1 (the moumou halt above); host perf blocks 71.7 M / a2k 67.6 M AVR
+  cycles/s (P0.6: 73.3/69.1); cross build AUDIT PASS (NEEDED libc/libm, max GLIBC_2.17, 25
+  `retro_` symbols), `out/nextui.gbuc.tg5040.pakz` 118 176 B; the tg5040 AVR cycles/s number
+  for this build is not measured (device run pending).
 - `/home/willow/Arduino/Simbuino4Web-patched/` — JS engine + 6 test `.hex` games.
 - `/home/willow/Downloads/simavr/simavr-master` + gbsim clone
   `/tmp/pi-github-repos/.../240f0644...` (gbsim README, `main.c:40-46` keydefs,

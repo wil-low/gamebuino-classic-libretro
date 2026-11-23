@@ -734,6 +734,31 @@ static void test_corpus_keyseq(const char *games_dir)
 			printf("    illegal-path hits: families=%llu + .word=%llu\n",
 			       (unsigned long long)illegal_total,
 			       (unsigned long long)gbuc_cpu_illegal_census((unsigned)gbuc_cpu_family_rows()));
+
+			/* plan2-port §3 P0.7 census, print-only (no expectation here): the vectors
+			 * this title took, per interrupt table row, plus the re-arm call count and
+			 * the `gated` count — ready sources the GBUC_IRQ_QUEUE=1 gate would drop
+			 * (what upstream's 5-source queue misses). */
+			{
+				uint64_t fires_total = 0u, row;
+
+				printf("  census %s irq queue=%d:", games[g], GBUC_IRQ_QUEUE);
+				for (row = 0u; row < (unsigned)gbuc_cpu_irq_rows(); row++) {
+					uint64_t fv = gbuc_cpu_irq_fire_census((unsigned)row);
+
+					if (fv == 0u)
+						continue;
+					printf(" %s=%llu", gbuc_cpu_irq_row_name((unsigned)row),
+					       (unsigned long long)fv);
+					fires_total += fv;
+				}
+				printf(" total=%llu rearm=%llu gated=%llu pending=%u\n",
+				       (unsigned long long)fires_total,
+				       (unsigned long long)gbuc_cpu_irq_rearm_calls(),
+				       (unsigned long long)gbuc_cpu_irq_gated(),
+				       (unsigned)board.ctx.interrupt_pending);
+			}
+			gbuc_cpu_irq_census_reset();
 			gbuc_cpu_census_reset();
 		}
 #endif

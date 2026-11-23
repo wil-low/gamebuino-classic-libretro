@@ -279,6 +279,12 @@ struct gbuc_ctx {
 
 	uint32_t interrupt_pending; /* Simbuino's single pending flag (§6.2) */
 	uint32_t interrupt_flags;   /* modelled flag bits (§6.2) */
+	/* plan2-port §3 P0.7: upstream's two queue bits, mirrors of AtmelContext
+	 * .UDRE_InterruptPending / .SPI_InterruptPending (AtmelContext.cs:27-28).
+	 * Only gbuc_irq_rearm() writes them; the dispatcher reads them only at
+	 * GBUC_IRQ_QUEUE=1. Part of the §6.11 payload with interrupt_pending (P5). */
+	uint8_t irq_pending_udre;
+	uint8_t irq_pending_spi;
 
 	int halted;             /* non-zero: stop stepping, keep the core alive */
 	uint16_t illegal_opcode;

@@ -40,6 +40,33 @@ struct gbuc_ctx;
 #define GBUC_EXEC_CENSUS 0
 #endif
 
+/* ---- plan2-port §3 P0.7: the interrupt re-arm + the queue gate ---------------
+ *
+ * Upstream's interrupt layer is TWO halves: AtmelProcessor.CheckInterrupts()
+ * (the vector, = gbuc_cpu_check_interrupts below) and AtmelContext
+ * .UpdateInterruptFlags() (AtmelContext.cs:118-141), which RECOMPUTES the single
+ * InterruptPending flag from the register state. It is called by the models after
+ * every event (SPI.cs:58, :73; USART.cs:87, :100) and by Step() right after a
+ * serviced vector (AtmelProcessor.cs:130-134). gbuc_irq_rearm() is that half.
+ *
+ * GBUC_IRQ_QUEUE (build knob, default 0 = the shipped model, hardware-first):
+ *   0  the dispatcher is LEVEL-TRIGGERED from the enable registers, like the chip:
+ *      flag bit + its enable bit + SREG.I takes the vector. No queue, no re-arm
+ *      dependency (plan2-port §2 D6, ratified as plan.md OD-7).
+ *   1  golden parity: upstream's `if (AtmelContext.InterruptPending &&
+ *      CheckInterrupts())` (AtmelProcessor.cs:130) — a source fires only once
+ *      gbuc_irq_rearm() has queued it, and upstream queues exactly five
+ *      (Timer0 OCF, Timer1 OCF, Timer1 OVF, the UDRE bit, the SPI bit), the last
+ *      two only while SREG.I == 0 (AtmelContext.cs:126, :130). INT0, PCINT0..2,
+ *      Timer2, ADC, EEPROM and USART RXC/TXC have no queue entry upstream at all.
+ * Census (GBUC_EXEC_CENSUS = 1, probes + tests only): vectors taken per table
+ * row, re-arm calls, and `gated` = ready sources the queue gate would suppress
+ * (counted on the 0 side, where it is a measurement of what 1 would drop).
+ */
+#ifndef GBUC_IRQ_QUEUE
+#define GBUC_IRQ_QUEUE 0
+#endif
+
 /* Instruction ids. Public: gbuc_cpu_table_get() returns them, the tests and
  * the T13 decode probe compare against them, and the generator
  * (tools/enc/table_scan.py) emits these names into the family table. */
@@ -87,6 +114,24 @@ uint64_t gbuc_cpu_run(struct gbuc_ctx *ctx, uint64_t cycles);
  * the modelled flag bits; gbuc_cpu_step() takes the vector. Exported for tests
  * and for the models that raise an interrupt (plan.md §6.5's OCR2B path). */
 int gbuc_cpu_check_interrupts(struct gbuc_ctx *ctx);
+
+/* plan2-port §3 P0.7: upstream's UpdateInterruptFlags() (AtmelContext.cs:
+ * 118-141) — recompute ctx->interrupt_pending + the two upstream pending bits
+ * (ctx->irq_pending_udre / ctx->irq_pending_spi) from the register state. Every
+ * model that raises an interrupt flag calls it, exactly as SPI.cs / USART.cs do,
+ * and gbuc_cpu_step() calls it after a serviced vector. Harmless at any
+ * GBUC_IRQ_QUEUE: at 0 the queue is informational (the dispatcher reads the
+ * registers), at 1 it is the gate. */
+void gbuc_irq_rearm(struct gbuc_ctx *ctx);
+
+/* Interrupt census (GBUC_EXEC_CENSUS = 1 only; zero cost in the shipped build).
+ * Rows are indexes into src/cpu.c's gbuc_irq_table, in table order. */
+int gbuc_cpu_irq_rows(void);
+const char *gbuc_cpu_irq_row_name(unsigned row);
+uint64_t gbuc_cpu_irq_fire_census(unsigned row);   /* vectors taken on that row */
+uint64_t gbuc_cpu_irq_gated(void);      /* ready sources the queue gate skips */
+uint64_t gbuc_cpu_irq_rearm_calls(void);
+void gbuc_cpu_irq_census_reset(void);
 
 /* Decode-table access for the verification harness only (T7/T13: the host-only
  * decode_probe #includes src/cpu.c and prints id/mnemonic/size/cycles per

@@ -36,6 +36,13 @@
  *          applies (SLEEP/SPM become the golden crash path, XCH executes upstream's
  *          body), the halt tag, and — when built with GBUC_EXEC_CENSUS=1 — the
  *          per-family execution census of the corpus words on that axis.
+ * stage 9  interrupt re-arm + queue gate (plan2-port §3 P0.7): the port of
+ *          AtmelContext.UpdateInterruptFlags() (AtmelContext.cs:118-141), its call
+ *          sites (SPI.cs:58, :73 and Step()'s post-vector call, AtmelProcessor.cs:132)
+ *          and the queue gate knob GBUC_IRQ_QUEUE (AtmelProcessor.cs:130). The bar
+ *          plan2 §3 P0.7 sets — "SPIF + SPIE + SREG.I -> vector at the next step,
+ *          SPIE off -> no vector" — is asserted on BOTH knob values, and the cases
+ *          where the two sides differ are asserted knob-aware.
  *
  * NOT in this test: frame hashes / smoke (plan.md §10.1) — that is M1-c and
  * tests/run-tests.sh stage 4 stays SKIP until then.
@@ -51,6 +58,7 @@
 #include "../src/timer.h"
 #include "../src/ihex.h"
 #include "../src/bus.h"
+#include "../src/spi.h"
 
 static int g_fails;
 static int g_checks;
@@ -915,6 +923,161 @@ static void test_legality(const char *games_dir)
 	(void)games_dir;
 }
 
+/* ---- stage 9: interrupt re-arm + queue gate (plan2-port §3 P0.7) ------------
+ *
+ * gbuc_irq_rearm() is the line-for-line port of AtmelContext
+ * .UpdateInterruptFlags() (AtmelContext.cs:118-141); the queue gate is upstream's
+ * `if (AtmelContext.InterruptPending && CheckInterrupts())` (AtmelProcessor.cs:130)
+ * behind GBUC_IRQ_QUEUE. Expectations are written so they hold on BOTH knob
+ * values where upstream and hardware agree, and are knob-aware where they do not
+ * (progress.txt's BUILDDIR trap: a knob build that did not relink the test runs
+ * the default objects, so the stage prints the knob value it was built with).
+ */
+static void irq_arm_spif(struct gbuc_ctx *ctx, int spie, int i_set)
+{
+	gbuc_ctx_init(ctx);
+	ctx->io[GBUC_IO_SPCR] = (uint8_t)((1u << GBUC_SPCR_SPE) |
+		(spie ? (1u << GBUC_SPCR_SPIE) : 0u));
+	ctx->io[GBUC_IO_SPSR] = (uint8_t)(1u << GBUC_SPSR_SPIF);
+	ctx->sreg = (uint8_t)(i_set ? GBUC_FLAG_I : 0u);
+}
+
+static void test_irq_rearm(void)
+{
+	static struct gbuc_ctx ctx;
+	static struct gbuc_spi spi;
+	const int q = GBUC_IRQ_QUEUE;
+	int fired;
+
+	printf("stage 9: interrupt re-arm + queue gate (GBUC_IRQ_QUEUE=%d, plan2-port P0.7)\n", q);
+
+	/* A. P0.7's bar, armed the upstream way: the flag is raised inside a handler
+	 * (SREG.I clear), the model re-arms, then RETI re-enables the global gate. */
+	irq_arm_spif(&ctx, 1, 0);
+	gbuc_irq_rearm(&ctx);
+	CHECK(ctx.irq_pending_spi == 1u,
+	      "SPIF + SPIE with SREG.I == 0 arms the SPI queue bit (AtmelContext.cs:129-130)");
+	CHECK(ctx.interrupt_pending == 1u, "the queue bit propagates to the single pending flag (:134-135)");
+	ctx.sreg = GBUC_FLAG_I;
+	CHECK(gbuc_cpu_check_interrupts(&ctx) == 4, "SPIF + SPIE + SREG.I takes the vector, 4 cycles (§8.4)");
+	CHECK(ctx.pc == 0x0022u, "SPI_STC = __vector_17 = word 0x22 (avr-libc numbering)");
+	CHECK((ctx.io[GBUC_IO_SPSR] & (1u << GBUC_SPSR_SPIF)) == 0u,
+	      "the vector clears SPSR.SPIF (DS40011 §17.4, not upstream's SPCR write)");
+	CHECK(ctx.interrupt_pending == 0u, "servicing empties the queue");
+
+	/* B. P0.7's other half: SPIE off -> no vector, on both sides of the knob. */
+	irq_arm_spif(&ctx, 0, 0);
+	gbuc_irq_rearm(&ctx);
+	CHECK(ctx.irq_pending_spi == 0u, "SPIF without SPIE queues nothing (AtmelContext.cs:129)");
+	ctx.sreg = GBUC_FLAG_I;
+	CHECK(gbuc_cpu_check_interrupts(&ctx) == 0, "SPIE off -> no vector (both knob values)");
+	CHECK(ctx.pc == 0u, "no vector, no PC move");
+	CHECK((ctx.io[GBUC_IO_SPSR] & (1u << GBUC_SPSR_SPIF)) != 0u,
+	      "and the flag the guest set is left standing");
+
+	/* C. the axis the knob moves: a flag raised with SREG.I already set. Hardware
+	 * takes it on its flag + enable pair; upstream never queues it, because its
+	 * SPI condition ends in `&& (SREG.I == 0)` (AtmelContext.cs:130). */
+	irq_arm_spif(&ctx, 1, 1);
+	fired = gbuc_cpu_check_interrupts(&ctx);
+	CHECK(fired == (q ? 0 : 4), q
+	      ? "queue=1: an unqueued SPIF takes no vector (AtmelProcessor.cs:130)"
+	      : "queue=0: flag + enable + I takes the vector with no queue (plan.md OD-7)");
+	CHECK(ctx.pc == (q ? 0u : 0x0022u), q ? "queue=1 leaves PC alone" : "queue=0 lands on word 0x22");
+	gbuc_irq_rearm(&ctx);
+	CHECK(ctx.irq_pending_spi == 0u, "upstream's SREG.I == 0 test: with I set the SPI queue never arms");
+	CHECK(ctx.interrupt_pending == 0u, "and nothing else feeds the queue here");
+
+	/* D. the sources upstream has NO queue entry for (D6's whole content): INT0 and
+	 * the ADC completion. Hardware fires them, the golden queue never does. */
+	gbuc_ctx_init(&ctx);
+	ctx.sreg = GBUC_FLAG_I;
+	ctx.io[GBUC_IO_EIFR] = (uint8_t)(1u << 0);    /* INTF */
+	ctx.io[GBUC_IO_EIMSK] = (uint8_t)(1u << 0);   /* INT0 */
+	fired = gbuc_cpu_check_interrupts(&ctx);
+	CHECK(fired == (q ? 0 : 4), q ? "queue=1: upstream knows no INT0 source (CheckInterrupts, 1473-1554)"
+	      : "queue=0: INT0 fires on EIFR.INTF + EIMSK.INT0");
+	if (!q)
+		CHECK(ctx.pc == 0x0002u, "INT0 = __vector_1 = word 0x02");
+
+	gbuc_ctx_init(&ctx);
+	ctx.sreg = GBUC_FLAG_I;
+	ctx.io[GBUC_IO_ADCSRA] = (uint8_t)((1u << 4) | (1u << 3));   /* ADIF + ADIE */
+	fired = gbuc_cpu_check_interrupts(&ctx);
+	CHECK(fired == (q ? 0 : 4), q ? "queue=1: no ADC source upstream either" : "queue=0: ADIF + ADIE fires");
+	if (!q)
+		CHECK(ctx.pc == 0x002Au, "ADC = __vector_21 = word 0x2A");
+
+	/* E. the re-arm is a RECOMPUTE (its first three lines clear) and the three
+	 * timer flags feed it (AtmelContext.cs:120, :136-141). */
+	gbuc_ctx_init(&ctx);
+	ctx.interrupt_pending = 7u;
+	gbuc_irq_rearm(&ctx);
+	CHECK(ctx.interrupt_pending == 0u, "a stale pending flag dies at AtmelContext.cs:120");
+	ctx.t1_ovf = 1u;
+	gbuc_irq_rearm(&ctx);
+	CHECK(ctx.interrupt_pending == 1u, "the timer flags feed the pending flag (:136-141)");
+	ctx.t1_ovf = 0u;
+
+	ctx.io[GBUC_IO_UCSR0A] = (uint8_t)(1u << 6);   /* TXC0 */
+	ctx.io[GBUC_IO_UCSR0B] = (uint8_t)(1u << 5);   /* UDRIE0 */
+	gbuc_irq_rearm(&ctx);
+	CHECK(ctx.irq_pending_udre == 1u, "TXC0 + UDRIE0 + I == 0 arms the UDRE queue bit (:125-126)");
+	ctx.io[GBUC_IO_UCSR0B] = 0u;
+	gbuc_irq_rearm(&ctx);
+	CHECK(ctx.irq_pending_udre == 0u, "TXC0 without UDRIE0 queues nothing");
+
+	/* F. the models call it: the two SPI event sites upstream calls it from. */
+	gbuc_ctx_init(&ctx);
+	gbuc_spi_attach(&spi, &ctx, NULL);
+	ctx.sreg = 0u;                                /* inside a handler */
+	ctx.io[GBUC_IO_SPCR] = (uint8_t)((1u << GBUC_SPCR_SPE) | (1u << GBUC_SPCR_SPIE));
+	gbuc_io_write(&ctx, GBUC_IO_SPDR, 0x3Cu);
+	CHECK(spi.writes_active == 1u, "the SPDR write ran the transfer");
+	CHECK((ctx.io[GBUC_IO_SPSR] & (1u << GBUC_SPSR_SPIF)) != 0u, "the transfer raised SPSR.SPIF");
+	CHECK(ctx.irq_pending_spi == 1u, "the SPDR write site calls gbuc_irq_rearm (SPI.cs:73)");
+	ctx.io[GBUC_IO_SPSR] = (uint8_t)(ctx.io[GBUC_IO_SPSR] & ~(1u << GBUC_SPSR_SPIF));
+	ctx.irq_pending_spi = 0u;
+	gbuc_spi_receive_byte(&spi, &ctx, 0x5Au);
+	CHECK(ctx.irq_pending_spi == 1u, "gbuc_spi_receive_byte() calls gbuc_irq_rearm (SPI.cs:58)");
+	CHECK(ctx.irq_pending_udre == 0u, "and no other queue bit moved");
+
+	/* G. Step() calls it after a serviced vector (AtmelProcessor.cs:130-134). Two
+	 * timer sources are ready: the dispatcher takes the higher-priority one and the
+	 * re-arm KEEPS the other queued; with one source the queue empties. */
+	gbuc_ctx_init(&ctx);
+	ctx.flash[0] = 0x0000u;                       /* nop */
+	ctx.sreg = GBUC_FLAG_I;
+	ctx.t1_ovf = 1u; ctx.t0_ocf = 1u;
+	ctx.io[GBUC_IO_TIFR1] = (uint8_t)(1u << 0);   /* TOV1 */
+	ctx.io[GBUC_IO_TIMSK1] = (uint8_t)(1u << 0);  /* TOIE1 */
+	ctx.io[GBUC_IO_TIFR0] = (uint8_t)(1u << 0);   /* TOV0 */
+	ctx.io[GBUC_IO_TIMSK0] = (uint8_t)(1u << 0);  /* TOIE0 */
+	gbuc_irq_rearm(&ctx);
+	CHECK(gbuc_cpu_step(&ctx) == 0, "step() returns 0 on a serviced vector (upstream's Step() convention)");
+	CHECK(ctx.pc == 0x001Au, "Timer1 OVF = __vector_13 = word 0x1A (priority 13 beats Timer0's 16)");
+	CHECK(ctx.t1_ovf == 0u, "the serviced source's flag is cleared");
+	CHECK(ctx.t0_ocf == 1u, "the other source is untouched");
+	CHECK(ctx.interrupt_pending == 1u, "step() re-arms after the vector: the second source stays queued");
+
+	gbuc_ctx_init(&ctx);
+	ctx.flash[0] = 0x0000u;
+	ctx.sreg = GBUC_FLAG_I;
+	ctx.t0_ocf = 1u;
+	ctx.io[GBUC_IO_TIFR0] = (uint8_t)(1u << 0);
+	ctx.io[GBUC_IO_TIMSK0] = (uint8_t)(1u << 0);
+	gbuc_irq_rearm(&ctx);
+	CHECK(gbuc_cpu_step(&ctx) == 0, "one source: step() takes it");
+	CHECK(ctx.pc == 0x0020u, "Timer0 OVF = __vector_16 = word 0x20");
+	CHECK(ctx.interrupt_pending == 0u, "one source: the re-arm leaves the queue empty");
+
+	if (GBUC_EXEC_CENSUS) {
+		printf("  census: rearm_calls=%llu (this stage), rows=%d, gated=%llu\n",
+		       (unsigned long long)gbuc_cpu_irq_rearm_calls(),
+		       gbuc_cpu_irq_rows(), (unsigned long long)gbuc_cpu_irq_gated());
+	}
+}
+
 int main(int argc, char **argv)
 {
 	printf("GBUC cpu_test\n");
@@ -926,6 +1089,7 @@ int main(int argc, char **argv)
 	test_regfile_alias();
 	test_illegal();
 	test_legality(argc > 1 ? argv[1] : "tests/games");
+	test_irq_rearm();
 
 	printf("cpu_test: %d checks, %d failures\n", g_checks, g_fails);
 	return g_fails ? 1 : 0;

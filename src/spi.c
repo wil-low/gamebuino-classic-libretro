@@ -26,15 +26,16 @@
  *     functions as a general purpose I/O register"). Upstream has no SPE gate
  *     on the read path at all (its read answers the MISO buffer whatever SPE
  *     says) — divergence row in THIRD-PARTY.md.
- *   SPSR.SPIF is bit 7, SPCR.SPE is bit 6 (avr/iom328p.h), and cpu.c's
- *     GBUC_IRQ_SPDR row already gates the transfer-complete vector (word 0x22)
- *     on that pair, so raising the flag is all the interrupt wiring needs:
- *     cpu.c's dispatcher re-reads ctx->io[] every step, which is upstream's
- *     CheckInterrupts + UpdateInterruptFlags pair collapsed into one poll.
+ *   SPSR.SPIF is bit 7, SPCR.SPE is bit 6 (avr/iom328p.h). The transfer-complete
+ *     vector (word 0x22) is gated on SPSR.SPIF + SPCR.SPIE by cpu.c's
+ *     GBUC_IRQ_SPDR row, and both SPI event sites call gbuc_irq_rearm()
+ *     (plan2-port §3 P0.7): SPI.cs:58 and :73 call AtmelContext
+ *     .UpdateInterruptFlags() and that call is ported, not collapsed.
  */
 #include "spi.h"
 
 #include "bus.h"
+#include "cpu.h"
 #include "ctx.h"
 #include "diag.h"
 #include "log.h"
@@ -137,6 +138,10 @@ static void spi_spdr_write(void *user, struct gbuc_ctx *ctx, unsigned addr,
 	s->fanout += delivered;                     /* total subscriber deliveries */
 
 	spif_raise(s, ctx);
+	gbuc_irq_rearm(ctx);      /* SPI.cs:73 — upstream calls UpdateInterruptFlags()
+	                           * on the same line as the SPIF set. plan2-port P0.7:
+	                           * the call is ported, and at GBUC_IRQ_QUEUE=1 the
+	                           * queue it fills is what arms the vector. */
 
 	if (!s->logged) {
 		s->logged = 1;
@@ -225,12 +230,10 @@ void gbuc_spi_receive_byte(struct gbuc_spi *s, struct gbuc_ctx *ctx,
 	s->read_buffer = value;   /* SPI.cs:15 SPDR_ReadBuffer */
 	s->rx++;
 	spif_raise(s, ctx);       /* SPI.cs:57 "set the SPIF flag" */
+	gbuc_irq_rearm(ctx);      /* SPI.cs:58 — see spi_spdr_write(): the re-arm call */
 	if (s->diag != NULL) {
 		gbuc_diag_spi_rx(s->diag, value);
 	}
-	/* SPI.cs:58's UpdateInterruptFlags() has no call to make here: cpu.c's
-	 * dispatcher reads ctx->io[SPSR] on every step (handoff §8.4), so raising
-	 * the flag bit is the wake. */
 }
 
 /* --------------------------------------------------- the bit-bang path (knob) */

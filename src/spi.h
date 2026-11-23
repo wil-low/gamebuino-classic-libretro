@@ -15,6 +15,9 @@
  *   - SPI.cs:29-38  constructor's SPDR hooks      -> gbuc_spi_attach()
  *   - SPI.cs:40-50  SPDR_OnRegisterRead           -> spi_spdr_read()
  *   - SPI.cs:52-59  static ReceiveByte(val)       -> gbuc_spi_receive_byte()
+ *     (both event sites call AtmelContext.UpdateInterruptFlags(), SPI.cs:58 and
+ *      :73: that call is ported as gbuc_irq_rearm() from src/cpu.c, plan2-port
+ *      §3 P0.7 — it is NOT collapsed into the dispatcher poll)
  *   - SPI.cs:61-74  SPDR_OnRegisterChanged        -> spi_spdr_write()
  *   - SPI.cs:76-106 OnClkChanged (PORTB bit-bang) -> gbuc_spi_port_write()
  * See THIRD-PARTY.md "C# source -> C module" for the divergence rows.

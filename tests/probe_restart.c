@@ -524,6 +524,39 @@ int main(int argc, char **argv)
 	       (unsigned long long)b.lcd.cmd_grp[GBUC_LCD_GRP_H0_UNMODELLED],
 	       (unsigned long long)b.lcd.cmd_grp[GBUC_LCD_GRP_H1_UNMODELLED],
 	       (unsigned long long)b.lcd.sety_oob);
+
+	/* plan2-port §3 P0.7: the interrupt census of this run. `rearm` counts the
+	 * UpdateInterruptFlags() calls (model sites + Step()'s post-vector call),
+	 * `fires` lists the table rows that took a vector, and `gated` counts the
+	 * ready sources the GBUC_IRQ_QUEUE=1 gate would have suppressed — i.e. what
+	 * upstream's 5-source queue misses on this title (plan.md OD-7).
+	 *   make tests/probe_restart BUILDDIR=build/irqc \
+	 *        EXTRA_CFLAGS="-DGBUC_EXEC_CENSUS=1 -DGBUC_IRQ_QUEUE=<0|1>" */
+	printf("irq: GBUC_IRQ_QUEUE=%d GBUC_EXEC_CENSUS=%d rearm=%llu gated=%llu pending=%u "
+	       "udre=%u spi=%u\n", GBUC_IRQ_QUEUE, GBUC_EXEC_CENSUS,
+	       (unsigned long long)gbuc_cpu_irq_rearm_calls(),
+	       (unsigned long long)gbuc_cpu_irq_gated(),
+	       (unsigned)b.ctx.interrupt_pending,
+	       (unsigned)b.ctx.irq_pending_udre, (unsigned)b.ctx.irq_pending_spi);
+#if GBUC_EXEC_CENSUS
+	{
+		uint64_t fires_total = 0u;
+
+		for (int r = 0; r < gbuc_cpu_irq_rows(); r++) {
+			uint64_t fv = gbuc_cpu_irq_fire_census((unsigned)r);
+
+			if (fv == 0u)
+				continue;
+			printf("  fires %-11s = %llu\n", gbuc_cpu_irq_row_name((unsigned)r),
+			       (unsigned long long)fv);
+			fires_total += fv;
+		}
+		printf("  fires total=%llu gated=%llu rearm=%llu\n",
+		       (unsigned long long)fires_total,
+		       (unsigned long long)gbuc_cpu_irq_gated(),
+		       (unsigned long long)gbuc_cpu_irq_rearm_calls());
+	}
+#endif
 #if GBUC_EXEC_CENSUS
 	{
 		static const uint16_t watch[] = {

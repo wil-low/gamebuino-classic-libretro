@@ -44,7 +44,7 @@ frameskip (plan.md §6.10).
 | D3 | **SP width** (P0.3): datasheet 11-bit vs measured 12-bit (flaws F4) | keep 12-bit default, 11-bit as the measured alternate, SPL/SPH per-byte (non-atomic) semantics kept | P0.3 (**measured 2026-11-24, awaiting ratification**: the 12-bit default kept — it is the only width that can hold RAMEND 0x08FF, and the datasheet's 11-bit row is self-contradictory; `GBUC_SP_11BIT` shipped, all four variant/census numbers in plan.md §13) |
 | D4 | **PINx idle-input level** (P0.4): pull-up-high (ours, hardware) vs golden's zeroed register file | hardware default; golden-level knob for A/B (it is the F3 "floating line" axis) | P0.4 (**shipped 2026-11-24, awaiting ratification**: `GBUC_PIN_IDLE_LOW` 0 = hardware default, 1 = upstream's level, whose reset reads `0x03/0x08/0xD4`; both values measured — 131 072 DDR×PORT×key cases per port swept against upstream's own rules with the XOR asserted case by case (`tests/board_test` stage 12), the corpus census is diag's `pin` column, numbers in plan.md §13. Two divergences survive the knob, named and measured: a keypad bit wired as an OUTPUT (upstream writes the key level into it, §6.3 mirrors PORT) and the PIN **update order** (upstream mirrors only on a PORT write, we recompute from DDR) |
 | D5 | **LCD CE gate** (D8, `src/lcd.h` header): keep "CE is a record, not a gate" | ratify as a divergence (the panel's SCE is tied low), no code | P0.6 **RATIFIED 2026-11-24 as plan.md OD-6**: measured census `bytes_ce_high = 0` on all five titles (120 frames + keys), so upstream's gate (`LcdDevice.cs:238`) drops nothing on this corpus; pinned by `tests/lcd_test` 1/3/6(iii) |
-| D6 | **Interrupt enable gating**: we gate on TIMSK/EIMSK/SPCR/UCSR0B, upstream gates only on `SREG.I` + its 5 sources | ratify as a divergence (hardware-first), no code | P0.7 |
+| D6 | **Interrupt enable gating**: we gate on TIMSK/EIMSK/SPCR/UCSR0B, upstream gates only on `SREG.I` + its 5 sources | ratify as a divergence (hardware-first), no code | P0.7 **RATIFIED 2026-11-24 as plan.md OD-7** (the re-arm shipped + measured, the gate shipped as a knob): `gbuc_irq_rearm()` = `AtmelContext.cs:118-141` verbatim, called from upstream's sites (`SPI.cs:58`, `:73`, `AtmelProcessor.cs:132`); upstream's `InterruptPending &&` test is the knob `GBUC_IRQ_QUEUE`, default 0. Census 600 frames + keys: the corpus takes only `oca1` + `ovf0`; `gated = 1` on blocks and moumou (the EEPROM-ready vector, the one source upstream has no entry for), 0 on a2k/braverats/sndfx; at queue=1 moumou moves (159 999 807 vs 159 999 808) and escapes the `PC=0x3FFE` tail, the other four are byte-identical; at 120 frames the axis is inert (`gated = 0` ×5). Numbers + commands: plan.md §13, `THIRD-PARTY.md` §6 D14/D15 |
 | D7 | EEPROM write timing: golden-instant (upstream's own TODO "need a delay") vs datasheet ~1.8 ms/byte | instant default + `GBUC_EE_DELAY` knob, both measured | P2 |
 | D8 | SD: plan.md §6.7 freeze only, or also the read-only card port? | freeze first; card only if a title needs it (`braverats cs=506`, `moumou cs=910`, none active today) | P4 |
 | D9 | START/SELECT (flaws F6) | document "unsupported" + `default.cfg` binds A/B/C/X (plan.md §6.9) | P6 |
@@ -215,14 +215,31 @@ the `H==0` page/column commands) and the horizontal auto-increment wrap at 84; a
 `src/lcd.h` header note stays the D8 record (ratify = D5). No behaviour change expected.
 
 ### P0.7 interrupt-model parity (`AtmelProcessor.CheckInterrupts` + `AtmelContext.UpdateInterruptFlags`)
-Measured: upstream knows **five** sources (Timer1 COMPA gated on `OCR1A == 280`, Timer1 OVF,
+**EXECUTED 2026-11-24** — acceptance bar met and recorded (`progress.txt` 2026-11-24, plan.md §12
+**OD-7** + §13, `THIRD-PARTY.md` §6 D14/D15, gaps §2 rows re-dated). `gbuc_irq_rearm()`
+(`src/cpu.c`) is the line-for-line port of `UpdateInterruptFlags()` (`AtmelContext.cs:118-141`): it
+**recomputes** `ctx->interrupt_pending` + the two queue bits `ctx->irq_pending_udre` /
+`ctx->irq_pending_spi` (`:27-28`). Call sites are upstream's: `SPI.cs:58` + `:73` in `src/spi.c`,
+`AtmelProcessor.cs:132` in `gbuc_cpu_step()`; `USART.cs:87`/`:100` join at P1. The queue gate
+(`AtmelProcessor.cs:130`) is the knob `GBUC_IRQ_QUEUE`, default 0, **both** values measured.
+`tests/cpu_test` stage 9 is the unit stage (249 checks 0 failures at queue 0, 247 at queue 1);
+the census is `GBUC_EXEC_CENSUS=1` (`tests/board_test` stage 8 + `tests/probe_restart`'s `irq:` line).
+The default gate is unchanged (rc=1, stalls 503/501/383) and the shipped shape is untouched: the
+20-row table, its priorities, its flag/enable pairing and the 4-cycle latency are **not** changed,
+because D6 is ratified, not fixed. ADC.cs calls no re-arm upstream, so `src/adc.c` keeps raising its
+own flag and does not call the helper.
+
+Measured upstream state: upstream knows **five** sources (Timer1 COMPA gated on `OCR1A == 280`, Timer1 OVF,
 Timer0 OVF, USART UDRE, SPI STC), gates only on `SREG.I` + its internal flags + the TIFR bit, and
 never reads TIMSK. Ours has 20 rows, gates on TIMSK0/1/2 + EIMSK + SPCR.SPIE + UCSR0B + EECR.EERE,
 services one source per step, charges 4 cycles. The `UpdateInterruptFlags()` re-arm (which
-`SPI.cs`/`USART.cs`/`ADC.cs` call after every event) is the piece P0.1/P1/P2 must reproduce, so
-add one engine call point (`gbuc_irq_rearm(ctx)`) now, used by the SPI model in P0.1.
+`SPI.cs`/`USART.cs` call after every event — ADC.cs does not call it) is the piece P0.1/P1/P2 must
+reproduce, so add one engine call point (`gbuc_irq_rearm(ctx)`) now, used by the SPI model in P0.1.
 *Acceptance:* ratify D6 in `plan.md §13`; add the re-arm helper with a unit check (SPIF + SPIE +
-`SREG.I` → vector at the next step; SPIE off → no vector).
+`SREG.I` → vector at the next step; SPIE off → no vector). → **met 2026-11-24**: D6 is plan.md OD-7,
+and `tests/cpu_test` stage 9 asserts exactly that bar on both knob values. One finding goes to P2:
+the EERDY row's flag/enable shortcut (`EECR.EERE` for both), measured as the only source the queue
+gate suppresses on this corpus.
 
 **Phase P0 exit:** all seven items closed (implemented+measured, or ratified), the
 `doc/port-simbuino-gaps.md` §2 table re-dated with the closure column, `THIRD-PARTY.md`'s four
@@ -247,6 +264,12 @@ Same per-phase ship list as P0. Upstream source named per phase; MIT headers + p
   unit stage + tg5040 "high score survives reboot" (plan.md §9 M2) + D7 knob numbers.
   P0.2 deferred one thing to here: the model's `EECR`/`EEDR` hooks take `ctx->active` (side
   effects only — the read answers stay ungated, as the ADCH/ADCL hooks do).
+  P0.7 deferred one thing to here too, measured not suspected: our EERDY row (`src/cpu.c`) uses
+  `EECR.EERE` as **both** flag and enable, where the chip's enable is `EERIE` (EECR bit 3) and
+  EERDY has no readable flag bit. It is the only source the `GBUC_IRQ_QUEUE=1` gate suppresses on
+  this corpus (`gated = 1` on blocks and moumou, 600 frames + keys), and that single vector is what
+  moves moumou (159 999 808 → 159 999 807) and lands it in the `PC=0x3FFE` tail. P2's acceptance
+  bar must re-run the stage-8 census after the row is paired with `EERIE`.
 * **P3 `src/audio.c`** (JS `AudioPlayer.js`, 72 lines) plan.md §6.5: `y = (OCR2B-128)/512` held
   from each write, one sample per `16 000 000/44 100 ≈ 362` cycles, 735 samples/frame,
   `gbuc_audio_volume`/`gbuc_audio_enabled`; second cut = mode-aware duty from `TCCR2A/B` +

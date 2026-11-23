@@ -258,6 +258,8 @@ void gbuc_ctx_reset(struct gbuc_ctx *ctx)
 	ctx->frames = 0u;
 	ctx->interrupt_pending = 0u;
 	ctx->interrupt_flags = 0u;
+	ctx->irq_pending_udre = 0u;   /* AtmelContext.cs:108-109 (Reset) */
+	ctx->irq_pending_spi = 0u;
 	ctx->halted = 0;
 	ctx->illegal_opcode = 0u;
 	ctx->illegal_count = 0;
