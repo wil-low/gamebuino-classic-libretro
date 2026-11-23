@@ -740,7 +740,7 @@ photographed/recorded on the real Gamebuino and matched via the core options
 
 | ID | Risk | Impact | Mitigation |
 |---|---|---|---|
-| **R1** | **MEASURED, REAL (2026-11-21).** tg5040 runs `braverats.ino.hex` at 5.26–5.97 M AVR cycles/s = **33–37 % of 16 MHz** (device log `doc/device-logs/GBUC-2026-11-21-braverats-freeze.txt.xz`, 4 perf lines at frames 120/180/240) | Core runs at ~1/3 speed on device, no user remedy shipped yet | Turn #51 contingency is now **authorised by measurement**: ship `gbuc_cpu_speed` (10/25/50/75/100 %) + `gbuc_turbo` on L2 and record the measured percentage in README (frameskip stays out). Not yet built: `doc/plan2-port.md` §7 |
+| **R1** | **MEASURED, REAL (2026-11-21).** tg5040 runs `braverats.ino.hex` at 5.26–5.97 M AVR cycles/s = **33–37 % of 16 MHz** (device log `doc/device-logs/GBUC-2026-11-21-braverats-freeze.txt.xz`, 4 perf lines at frames 120/180/240) | Core runs at ~1/3 speed on device, no user remedy shipped yet | Turn #51 contingency is now **authorised by measurement**: ship `gbuc_cpu_speed` (10/25/50/75/100 %) + `gbuc_turbo` on L2 and record the measured percentage in README (frameskip stays out). Not yet built: `doc/plan2-port.md` §7. **Re-dated 2026-11-25 (owner report, no log captured):** the P2 core now plays `moumou.ino.hex` correctly on TrimUI/tg5040, **with reduced performance** — which is this row's shape, not a moumou-specific fault (2026-11-21 measured 33–37 % on braverats). The device AVR cycles/s of the P2 build is **not measured**, so no percentage exists for it, and the §6.10 speed menu + `gbuc_turbo` remains the answer |
 | **R2** | Licence provenance: simavr/gbsim are GPLv3, Simbuino is MIT; core ships MIT (OD-1) | Mixing GPL code into an MIT core | Resolved by OD-1 = Option A: no simavr/gbsim code in the build; ship Simbuino `LICENSE.TXT` + `NOTICE` attribution and a `THIRD-PARTY.md` provenance table |
 | **R3** | **closed** by OD-1 (simavr is not used) | none | n/a (kept for the audit trail) |
 | **R4** | **MEASURED, REAL.** Host 66.4 M AVR cycles/s (`blocks.hex`, 415 % of 16 MHz) vs device 33–37 %: the device/host ratio is ~7-8x | R1 | Opcode dispatch is lean (generated word-indexed table, no C# object indirection); the shortfall is the device, so the answer is R1's knob, not the interpreter |
@@ -1374,6 +1374,18 @@ Local material
   (libc+libm, max `GLIBC_2.17`, 25 `retro_` symbols) → `out/nextui.gbuc.tg5040.pakz` 122 972 B.
   **Open:** the §9 M2 device leg ("high score survives reboot" run on tg5040) and the §6.11 state
   body (plan2-port P5), which must carry the array and re-open the file after `retro_unserialize`.
+
+- **2026-11-25 (owner device report, no log captured).** **`moumou.ino.hex` runs correctly on
+  TrimUI/tg5040** with the P2 build, **with reduced performance.** This is the title whose host run
+  ended in the `PC=0x3FFE` tail until plan2-port P2 unit 1 gave the EEPROM-ready vector its chip
+  pairing (now 600 frames, no halt: 159 999 869 cycles, PC 0x0016), so host and device now agree on
+  moumou, and the tail is confirmed as a shape of our engine rather than of the game. The
+  performance half belongs to §9 **R1/R4**: the only device measurement on record is the 2026-11-21
+  braverats run at 5.26–5.97 M AVR cycles/s = 33–37 % of 16 MHz, and **no device cycles/s is
+  measured for this build**, so the percentage of the P2 core is unrecorded; the remedy stays §6.10's
+  four-option speed menu + `gbuc_turbo` (plan2-port §7), not built. Recorded in
+  `doc/simulation-flaws.md` §F2 (device note) and in the §9 R1 row (re-dated). blocks/a2k keep their
+  host tails (503/501) and hardware plays a2k, so §F2's acceptance question is unchanged.
 
 - `/home/willow/Arduino/Simbuino4Web-patched/` — JS engine + 6 test `.hex` games.
 - `/home/willow/Downloads/simavr/simavr-master` + gbsim clone

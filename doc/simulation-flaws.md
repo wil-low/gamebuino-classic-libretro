@@ -325,6 +325,16 @@ node tests/golden/golden_trace.js tests/games/blocks.hex 120 0x100
 
 ## F2. `PC=0x3FFE` tails: a2k and moumou play on real hardware
 
+> **Device note (owner report, 2026-11-25, no log captured): `moumou.ino.hex` now runs correctly on
+> TrimUI/tg5040, with reduced performance.** The tail is a shape of *our* engine, not a property of
+> the game: hardware always played it, and since plan2-port P2 unit 1 (the EEPROM model + its EERDY
+> vector row) the host run plays moumou 600 frames with **no halt** (159 999 869 cycles, PC 0x0016)
+> — so host and device now agree on moumou. The performance half of the report belongs to plan.md
+> §9 **R1/R4**, not to this row: the device AVR cycles/s of the P2 build is **not measured**, and the
+> remedy (the §6.10 four-option speed menu + turbo, plan2-port §7) is not built. blocks and a2k keep
+> their host tails (503/501) and hardware plays a2k, so this row and its acceptance question stay
+> open.
+
 Our engine ends at `PC=0x3FFE` in blocks/a2k/moumou and spends most of a 600-frame run stalled
 (503/501/383 frames). Real hardware plays a2k and moumou. `0x3FFE` is the tail of a 4-word `jmp`
 built from erased-flash words (`0xFFFF` = `ijmp` into `0xFFFF` = halt, `ret` → `PC=0`), i.e. our
