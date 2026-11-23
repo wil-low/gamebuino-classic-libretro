@@ -25,20 +25,25 @@ state.c` do not exist). The licence baseline is OD-1 Option A: MIT→MIT transla
   deleted, moved or pruned. Corpus build root: `~/Arduino/libraries/Gamebuino`
   = `Rodot/Gamebuino @ 599123a` (2015-07-29).
 - Layout: `src/*.c` engine · `src/libretro.c` thin glue · `tests/*.c` dev probes (never linked into
-  the library) · `tools/packdev` host tar, `tools/tg5040` device pack · `build/` + `out/` never
-  committed · corpus `tests/games/*.hex` **read-only**.
+  the library) · `./build-tg5040.sh` + `./make-pakz.sh` + `tools/audit-so.sh` (§8 audit) +
+  `tools/enc/` (Python opcode harness) · `build/` + `out/` + `dist/` never committed · corpus
+  `tests/games/*.hex` **read-only**.
 - References are **read-only, never copied** (plan.md §4): Simbuino4Web JS at
   `~/Arduino/Simbuino4Web-patched/Index_files/` (driven by `tests/golden/golden_trace.js`),
   Simbuino C# + datasheet PDFs at `~/prj/simbuino`, gbsim/simavr behaviour notes only.
-- Device toolchain: `no_std/no_std.h` + `examples/hello_world` (pack format); cross
-  compiler/binutils under `~/deploy` and `~/tools`.
+- Device toolchain: the docker image `ghcr.io/loveretro/tg5040-toolchain:latest` that
+  `./build-tg5040.sh` runs (repo mounted at `/src/gbuc`, `aarch64-nextui-linux-gnu-gcc` 8.3,
+  glibc 2.28 sysroot, symbols ≤ GLIBC_2.17) → `build/cross/tg5040/gbuc_libretro.so` →
+  `out/nextui.gbuc.tg5040.pakz`. NextUI's pack shape: `no_std/no_std.h` + `examples/hello_world`
+  (read-only reference). No `~/deploy`, no `~/tools`.
 
 ## Rules earned by measurement here
 
 - **Gates:** `make -j8` (warning-free) then `tests/run-tests.sh`; `rc=0` all games full speed,
   `rc=1` halt lines + tally. Today the only expected failures are the three `PC=0x3FFE` halts
-  (blocks/a2k/moumou — erased-flash tail past the loaded image). Never weaken a gate to get green;
-  changing what a gate accepts is the user's call.
+  (blocks/a2k/moumou — erased-flash tail past the loaded image), and the frame-hash stage SKIPs
+  (`tests/smoke` + `tools/freeze-golden.sh` land with plan2 P3). Baseline numbers: plan2 §0.
+  Never weaken a gate to get green; changing what a gate accepts is the user's call.
 - **Measure, then design:** name the failing PC + opcode + registers first
   (`tests/probe_restart <hex> 120 8=256 20=0 --watchpc=… --deep=… --stream=…`), and record what a
   hypothesis is **not** with the command that shows it.
@@ -62,8 +67,8 @@ state.c` do not exist). The licence baseline is OD-1 Option A: MIT→MIT transla
 - **New features get a device-visible switch** (`RST low -> reset`, `Set VOP = 60`); wire only real
   signals.
 - **Fidelity order:** real hardware > golden engine > invent. Unmodelled says so in code and docs;
-  datasheet facts bind even when golden ignores them (11-bit SP via `sp_mask()`, non-atomic
-  `out SPL/SPH`, SRAM < 0x0100 = register file, 0xFFFF = erased flash).
+  datasheet facts bind even when golden ignores them (11-bit SP via `GBUC_SP_MASK`, today 0xFFF —
+  plan2 D3; non-atomic `out SPL/SPH`, SRAM < 0x0100 = register file, 0xFFFF = erased flash).
 - **Host disassembly:** plain `objcopy` has no `-I ihex` here — use `avr-objcopy`, then
   `avr-objdump -b binary -m avr5 -D --start-address=…`; objdump is **word-addressed**; vector words
   0x00–0x32 say which ISR a reset lands in (0x16 = Timer1 COMPA, 0x20 = Timer0 OVF, 0x2A = ADC).
