@@ -495,6 +495,35 @@ int main(int argc, char **argv)
 	       "word=0x%04X\n", gbuc_cpu_legality_golden(), GBUC_EXEC_CENSUS,
 	       b.ctx.illegal_tag ? "golden-throw" : "328p", (unsigned)b.ctx.illegal_tag,
 	       (unsigned)b.ctx.illegal_opcode);
+
+	/* plan2-port §3 P0.6: the panel census of this run — the byte census the panel
+	 * keeps (data/command/ignored/CE-high/RST-low/frame signatures) plus which
+	 * decode branch each command byte took. It is what says whether a panel
+	 * divergence is exercised by a title or only reachable in a unit test. */
+	printf("panel: RST_GATE=%d data=%llu cmd=%llu ignored=%llu ce_high=%llu "
+	       "rst_low=%llu frames=%llu lit=%u mode=%s vop=%u y=%u x=%u "
+	       "groups nop00=%llu funcset=%llu display=%llu sety=%llu setx=%llu "
+	       "vop=%llu bias=%llu temp=%llu unmod=%llu+%llu sety_oob=%llu\n",
+	       GBUC_LCD_RST_GATE,
+	       (unsigned long long)b.lcd.bytes_data,
+	       (unsigned long long)b.lcd.bytes_cmd,
+	       (unsigned long long)b.lcd.bytes_ignored,
+	       (unsigned long long)b.lcd.bytes_ce_high,
+	       (unsigned long long)b.lcd.bytes_rst_low,
+	       (unsigned long long)b.lcd.frames_sent,
+	       (unsigned)gbuc_lcd_lit_pixels(&b.lcd), gbuc_lcd_mode_name(&b.lcd),
+	       (unsigned)b.lcd.vop, (unsigned)b.lcd.y, (unsigned)b.lcd.x,
+	       (unsigned long long)b.lcd.cmd_grp[GBUC_LCD_GRP_NOP00],
+	       (unsigned long long)b.lcd.cmd_grp[GBUC_LCD_GRP_FUNCSET],
+	       (unsigned long long)b.lcd.cmd_grp[GBUC_LCD_GRP_DISPLAY],
+	       (unsigned long long)b.lcd.cmd_grp[GBUC_LCD_GRP_SETY],
+	       (unsigned long long)b.lcd.cmd_grp[GBUC_LCD_GRP_SETX],
+	       (unsigned long long)b.lcd.cmd_grp[GBUC_LCD_GRP_VOP],
+	       (unsigned long long)b.lcd.cmd_grp[GBUC_LCD_GRP_BIAS],
+	       (unsigned long long)b.lcd.cmd_grp[GBUC_LCD_GRP_TEMP],
+	       (unsigned long long)b.lcd.cmd_grp[GBUC_LCD_GRP_H0_UNMODELLED],
+	       (unsigned long long)b.lcd.cmd_grp[GBUC_LCD_GRP_H1_UNMODELLED],
+	       (unsigned long long)b.lcd.sety_oob);
 #if GBUC_EXEC_CENSUS
 	{
 		static const uint16_t watch[] = {

@@ -750,14 +750,24 @@ comment-stripped census of 14 live throws, the corpus executes none of the delta
 11-bit reading shipped as the `GBUC_SP_11BIT` knob, both sides measured, §13; the datasheet line is
 self-contradictory, see §13), the idle-PIN level (D4: measured 2026-11-24 — the hardware level kept,
 `GBUC_PIN_IDLE_LOW` ships upstream's zeroed-register-file level, 131 072 DDR/PORT/key cases per port
-swept against upstream's own rules, §13), the LCD CE gate, the interrupt-enable gating,
+swept against upstream's own rules, §13), the interrupt-enable gating,
 EEPROM write timing, SD scope, START/SELECT, what clears `SPSR.SPIF` (D10: shipped as upstream's
 read-clears-SPIF with the datasheet side behind `GBUC_SPIF_CLEAR_ON_READ`, measured 2026-11-23,
 §13), and the bus chain bound + `Active` widening (D11: chain bound 4 with an idempotent re-attach
 and a counted refusal; `ctx->active` ported verbatim at `SPI.cs:45` and widened to the ADC
 conversion start, measured 2026-11-24, §13). Ratify each here as OD-n; until then they are
 proposals and the phases do not start on them. D11 is exercised by shipped code (P0.2 ran with
-both knob values measured); it stays open only for ratification.
+both knob values measured); it stays open only for ratification. (D5, the LCD CE gate, is
+**resolved below as OD-6**, 2026-11-24.)
+
+**OD-6 — RESOLVED (2026-11-24, plan2-port P0.6; was D5 of plan2-port §2): the LCD CE gate is a
+record, not a gate.** The panel takes every MOSI byte whatever `PC1` says and counts the CE-high
+ones in `bytes_ce_high`. Rationale (§13, measured 2026-11-24): the console's Nokia 5110 module ties
+SCE low, both Gamebuino libraries pulse the MCU's CS around each `SPI.transfer()`, and on today's
+corpus the gate upstream applies (`LcdDevice.cs:238`) drops **nothing** — `ce_high = 0` on all five
+titles (`tests/probe_restart tests/games/<title>.hex 120 8=256 20=0`, the `panel census:` line). Pinned by
+`tests/lcd_test` stages 1, 3 and 6(iii); carried as divergence **D8** in `THIRD-PARTY.md` §6. No
+knob, no code change: a ratified divergence from the reference engine, with its census.
 
 Immediate next actions, in order (`doc/plan2-port.md` §5):
 
@@ -1030,6 +1040,49 @@ Local material
   tg5040` → 117 619 B); the tg5040 AVR cycles/s number for this build is not measured (device run
   pending). `tests/cpu_test` stage 1 stays the shipped table on purpose, so the knob's delta is
   visible as 3 named failures instead of silently absorbed.
+- **Measured 2026-11-24 (plan2-port P0.6 — panel parity: decode order, the horizontal wrap, the
+  RST edge; decision D5 → **OD-6** §12, THIRD-PARTY §6 D8/D12/D13)**. `tests/lcd_test` stage 6 runs a
+  transcription of the golden panel (`LcdDevice.cs:132-143` + `:235-283`, the same rules as
+  Simbuino4Web `Lcd.js:51-62` + `:97-160`) byte-for-byte beside ours; the transcription lives in the
+  test, never in `src/`. **Decode order: parity** — 512 cases (2 addressing modes × 256 command
+  bytes) compared on the axis the golden panel has (`CurrentX`, `CurrentY`, `ExtendedMode`): 510 of
+  512 agree; the 2 exceptions are the Set-Y clamp row below. Upstream decodes four groups out of 256
+  (NOP `0x00`, Function Set `0x2x`, and in H==0 only Set Y `0x4x` and Set X `0x8x`) and its H==1
+  branch is empty, so the 161 cases where we set a plan.md §6.4 field (display control, TD/PD, Set
+  VOP, bias, temp) have no upstream counterpart — counted, not called a divergence, in the new
+  `gbuc_lcd::cmd_grp` census. **Horizontal wrap: parity, pixel-exact** — one 504-byte frame paints
+  the identical 4032 pixels and ends at the same (x, y) in both engines; 1008 bytes wrap the page to
+  0 in both; upstream's page wrap also forces `Refresh(true)` (`:256`), i.e. its frame clock is the
+  byte count while ours is the trailing `SETYADDR` (blocks.hex 120 frames: `frames=50` against 21168
+  data bytes = 42 page wraps). **The RST edge is a divergence, shipped as the knob
+  `GBUC_LCD_RST_GATE`** (1 = plan.md §6.4 + the chip: low level resets, rising edge ends it, MOSI
+  ignored while low; 0 = upstream: rising edge only, gate on CE alone) — the begin() pulse with a
+  byte injected mid-pulse ends in parity on both knob values (the rising edge is a reset in both
+  models), and a falling edge alone is where they part: ours 8 lit → 0 and the next byte dropped,
+  upstream keeps 8 lit and decodes it. **Divergences are inert on the corpus**: the new `panel census:`
+  census line (`tests/probe_restart tests/games/<title>.hex 120 8=256 20=0`) reads `ignored = 0`,
+  `ce_high = 0`, `rst_low = 0`, `nop00 = 0`, `sety_oob = 0` on all five titles, and the two knob
+  values give byte-identical panel censuses (blocks data=21168 cmd=556 frames=50 lit=986, a2k
+  20664/538/49/597, braverats …/422, moumou …/319, sndfx 20160/525/48/465). The command groups the
+  corpus does use: sety 280-294, setx 240-252, funcset 2-4, display 1-2, vop 1-2, bias 1-2,
+  temp 0, unmodelled 0 — which is what makes D8 (CE), D12 (RST edge) and the 0x00 NOP all inert.
+  **New divergence D13**: upstream clamps the page to `Height-1` = 47 **rows**
+  (`Math.Min(data & 7, Height - 1)`, `:273`), so `0x46`/`0x47` give it CurrentY 6/7 and its SetPixel
+  then writes past the panel (`Target[]` is fixed at 4032 → C# `IndexOutOfRangeException`; the JS
+  `Pixels` array grows). We clamp to page 5 and count it (`sety_oob`); those two bytes are the whole
+  divergence set of the 512-case sweep, and no title sends them. **D8 re-dated + ratified as OD-6**:
+  `ce_high = 0` on every title today, and the corpus `a2k.hex` (the §10.4 rebuild) drives the §2
+  lines — `tests/probe_lcdpins tests/games/a2k.hex 60` shows PC0 RST high from frame 0
+  (`PORTC 08->09`, DDRC=07 DDRB=2C) and the CE pulse around every transfer, so the 2026-11-21 "a2k is
+  census only, 522 bytes/frame dropped" paragraph in `tests/lcd_test` stage 5 is superseded: a2k
+  renders (lit 686 at 20 frames, 597 at 120 with keys). Gates: `make -j8` warning-free (default,
+  `-DGBUC_LCD_RST_GATE=0`); `tests/run-tests.sh` rc=1 with the same three by-design halts (stalls
+  503/501/383); `tests/lcd_test` all checks passed **on both knob values**; `tests/board_test` 206
+  checks 3 failures on both knob values (its stage 9 + stage 11 panel expectations are knob-aware);
+  the 600-frame corpus numbers unchanged (159 999 934/0x152C, 159 999 854/0x095A, 159 999 866/0x0A5A,
+  159 999 808/0x222E, 159 999 833/0x09B7); host perf blocks 73.3 M / a2k 69.1 M AVR cycles/s; cross
+  build AUDIT PASS (NEEDED libc/libm, max GLIBC_2.17, 25 `retro_` symbols), `out/nextui.gbuc.tg5040.pakz`
+  117 766 B; the tg5040 AVR cycles/s number for this build is not measured (device run pending).
 - `/home/willow/Arduino/Simbuino4Web-patched/` — JS engine + 6 test `.hex` games.
 - `/home/willow/Downloads/simavr/simavr-master` + gbsim clone
   `/tmp/pi-github-repos/.../240f0644...` (gbsim README, `main.c:40-46` keydefs,

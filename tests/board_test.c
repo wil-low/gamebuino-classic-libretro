@@ -778,7 +778,13 @@ static void test_lcd_pins(void)
 	gbuc_io_write(ctx, GBUC_IO_PORTC, GBUC_LCD_BIT_RST | GBUC_LCD_BIT_CE);
 	CHECK(l->ce == 1 && l->dc == 0, "PORTC PC1 is CE, PC2 low = commands");
 	gbuc_io_write(ctx, GBUC_IO_PORTC, 0x00u);
+#if GBUC_LCD_RST_GATE
 	CHECK(l->in_reset == 1, "PORTC PC0 low = reset (plan.md §6.4)");
+#else
+	CHECK(l->in_reset == 0 && l->rst == 0,
+	      "PC0 low resets nothing at RST_GATE=0 (upstream acts on the rising edge, "
+	      "LcdDevice.cs:132-137)");
+#endif
 	gbuc_io_write(ctx, GBUC_IO_PORTC, GBUC_LCD_BIT_RST);
 	CHECK(l->in_reset == 0, "PORTC PC0 rising edge ends the reset");
 
@@ -945,11 +951,15 @@ static void test_bus_active(void)
 	CHECK(gbuc_bus_detach_write(ctx, GBUC_IO_PORTC, &board.lcd) == 1,
 	      "the panel's PORTC listener detaches by user pointer");
 	gbuc_io_write(ctx, GBUC_IO_PORTC, 0x00u);        /* RST low */
-	CHECK(l->in_reset == 0, "the detached panel no longer reacts to PORTC");
+	CHECK(l->rst == 1 && l->in_reset == 0,
+	      "the detached panel no longer follows PC0 (its rst level is unchanged)");
 	CHECK(board.diag.portc_w == 2u, "the ioport mirror and diag still take PORTC writes");
 	gbuc_lcd_attach(l, ctx);                          /* re-attach, the P5 shape */
 	gbuc_io_write(ctx, GBUC_IO_PORTC, 0x00u);
-	CHECK(l->in_reset == 1, "re-attached, the panel reacts again (plan.md §6.11 shape)");
+	CHECK(l->rst == 0, "re-attached, the panel follows PC0 again (plan.md §6.11 shape)");
+#if GBUC_LCD_RST_GATE
+	CHECK(l->in_reset == 1, "re-attached at RST_GATE=1: the low level resets");
+#endif
 
 	/* --- 2. ctx->active: the side effects stop, the bytes keep answering.
 	 * The stage drives both levels explicitly, so it measures the mechanism under

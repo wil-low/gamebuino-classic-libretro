@@ -43,13 +43,15 @@ frameskip (plan.md §6.10).
 | D2 | **Opcode legality set** (P0.5): 328P-true (current), golden-parity, or a per-family knob | 328P-true default + `GBUC_LEGALITY_GOLDEN` build knob for golden-parity A/B. P0.5 (**shipped 2026-11-24, awaiting ratification**): the golden side is the **comment-stripped** census of `AtmelProcessor.cs` = 14 live throws (405/594/600/606/612/618/624/644/650/715/721/727/1271/1277); the raw grep's extra 841/1382 are commented-out `OpCode_LDS16`/`OpCode_STS16` stubs, so upstream implements `lds`/`sts` and **this plan's premise "we implement LDS16/STS16 where upstream throws" is false** for the 328P forms. The knob maps only the delta (SLEEP + SPM → the golden crash path, XCH → upstream's body at 1460-1468), every illegal-path halt is tagged (`ctx->illegal_tag` 0/1 = `328p`/`golden-throw`), and the census (`GBUC_EXEC_CENSUS=1`) measured that the corpus executes **none** of the delta rows and reaches the illegal path only on the erased-flash `0xFFFF` tail; both knob values give the same five 600-frame corpus numbers. Numbers + commands: plan.md §13 |
 | D3 | **SP width** (P0.3): datasheet 11-bit vs measured 12-bit (flaws F4) | keep 12-bit default, 11-bit as the measured alternate, SPL/SPH per-byte (non-atomic) semantics kept | P0.3 (**measured 2026-11-24, awaiting ratification**: the 12-bit default kept — it is the only width that can hold RAMEND 0x08FF, and the datasheet's 11-bit row is self-contradictory; `GBUC_SP_11BIT` shipped, all four variant/census numbers in plan.md §13) |
 | D4 | **PINx idle-input level** (P0.4): pull-up-high (ours, hardware) vs golden's zeroed register file | hardware default; golden-level knob for A/B (it is the F3 "floating line" axis) | P0.4 (**shipped 2026-11-24, awaiting ratification**: `GBUC_PIN_IDLE_LOW` 0 = hardware default, 1 = upstream's level, whose reset reads `0x03/0x08/0xD4`; both values measured — 131 072 DDR×PORT×key cases per port swept against upstream's own rules with the XOR asserted case by case (`tests/board_test` stage 12), the corpus census is diag's `pin` column, numbers in plan.md §13. Two divergences survive the knob, named and measured: a keypad bit wired as an OUTPUT (upstream writes the key level into it, §6.3 mirrors PORT) and the PIN **update order** (upstream mirrors only on a PORT write, we recompute from DDR) |
-| D5 | **LCD CE gate** (D8, `src/lcd.h` header): keep "CE is a record, not a gate" | ratify as a divergence (the panel's SCE is tied low), no code | P0.6 |
+| D5 | **LCD CE gate** (D8, `src/lcd.h` header): keep "CE is a record, not a gate" | ratify as a divergence (the panel's SCE is tied low), no code | P0.6 **RATIFIED 2026-11-24 as plan.md OD-6**: measured census `bytes_ce_high = 0` on all five titles (120 frames + keys), so upstream's gate (`LcdDevice.cs:238`) drops nothing on this corpus; pinned by `tests/lcd_test` 1/3/6(iii) |
 | D6 | **Interrupt enable gating**: we gate on TIMSK/EIMSK/SPCR/UCSR0B, upstream gates only on `SREG.I` + its 5 sources | ratify as a divergence (hardware-first), no code | P0.7 |
 | D7 | EEPROM write timing: golden-instant (upstream's own TODO "need a delay") vs datasheet ~1.8 ms/byte | instant default + `GBUC_EE_DELAY` knob, both measured | P2 |
 | D8 | SD: plan.md §6.7 freeze only, or also the read-only card port? | freeze first; card only if a title needs it (`braverats cs=506`, `moumou cs=910`, none active today) | P4 |
 | D9 | START/SELECT (flaws F6) | document "unsupported" + `default.cfg` binds A/B/C/X (plan.md §6.9) | P6 |
 | D11 | **Bus chain bound + `Active` scope** (found by P0.2's measurement): upstream's event lists are unbounded and `+=` on the same handler fires twice; upstream gates one site with `Active` (`SPI.cs:45`) | chain bound 4 (`GBUC_BUS_HOOKS`), re-attaching a (hook, user) pair already in the chain is a **no-op** (measured: every reset re-issues the timer's 8 addresses + ~30 model subscriptions), only a full chain refuses and that is counted+logged; `Active` ported verbatim at `SPI.cs:45` and widened to the ADC conversion start (EEPROM at P2) | P0.2 (shipped 2026-11-24, awaiting ratification) |
 | D10 | **What clears `SPSR.SPIF`** (found by P0.1's measurement): upstream's read-clears-SPIF (`SPI.cs:45-49`) vs the datasheet's vector / read-SPDR-then-write-SPSR (DS40011 §17.4) | ship upstream as default (`GBUC_SPIF_CLEAR_ON_READ = 1`, P0.1's bar) with the datasheet side as the measured knob; `braverats` differs by one poll iteration (159 999 866/PC 0A5A vs 159 999 867/PC 0B15) | P0.1 (shipped, awaiting ratification); **P0.2 (shipped 2026-11-24, awaiting ratification)** |
+| D12 | **The RST edge + what gates a MOSI byte** (found by P0.6's measurement): upstream acts on the RST **rising** edge only and gates on CE alone (`LcdDevice.cs:132-143` + `:235-241`) vs plan.md §6.4 + the chip (low level = reset, bytes while low ignored) | keep §6.4 as default (`GBUC_LCD_RST_GATE = 1`), ship upstream verbatim as the knob; both values measured, byte-identical on the corpus (`rst_low = 0`, `ignored = 0` ×5) | P0.6 (shipped 2026-11-24, awaiting ratification) |
+| D13 | **The Set-Y page clamp** (found by P0.6's 512-case sweep): upstream clamps the page to `Height-1` = 47 rows (`:273`), so `0x46`/`0x47` put CurrentY at 6/7 and its SetPixel writes past the 84x48 panel (C# `IndexOutOfRange`, JS grows the array) | clamp to the last page (5) and count it (`sety_oob`); the corpus sends neither byte (`sety_oob = 0` ×5), so it is a legality fix with no corpus effect | P0.6 (shipped 2026-11-24, awaiting ratification) |
 
 ## 3. Phase P0 — close the gaps in the ported modules (first step)
 
@@ -190,6 +192,21 @@ plus a census command proving which of these words the corpus executes.
 path today are the erased-flash `0xFFFF` tail (flaws F2) — matches stage 5's `illegal_count=0`.
 
 ### P0.6 panel parity (`LcdDevice.cs` vs `src/lcd.c`)
+**EXECUTED 2026-11-24** — acceptance bar met and recorded (`progress.txt` 2026-11-24, plan.md §12
+OD-6 + §13, `THIRD-PARTY.md` §6 D8/D12/D13, gaps §2 row closed). `tests/lcd_test` **stage 6** drives a
+transcription of the golden panel (`LcdDevice.cs:132-143` + `:235-283`, kept in the test, never in
+`src/`) byte-for-byte beside our model: **decode order** 512 cases (2 modes × 256 bytes) on the
+(`x`, `y`, `extended`) axis → 510 parity, the 2 exceptions are D13 (`0x46`/`0x47`); **the wrap** →
+one 504-byte frame paints the identical 4032 pixels, 1008 bytes wrap the page to 0 in both, and
+upstream's page-wrap `Refresh(true)` is recorded as its frame clock vs our `SETYADDR` signature;
+**both RST edges** asserted, with the divergence (upstream acts on the rising edge only and gates
+on CE alone) shipped as the knob `GBUC_LCD_RST_GATE` with **both values measured** (byte-identical
+corpus census and 600-frame numbers). New census in `struct gbuc_lcd`: `cmd_grp[10]` + `sety_oob` +
+`bytes_rst_low`, printed by `tests/lcd_test` stage 5 and by `tests/probe_restart`'s new `panel census:`
+line; it shows every P0.6 divergence axis is inert on the corpus (`ignored/ce_high/rst_low/nop00/
+sety_oob` all 0 on all five titles). The `src/lcd.h` header note keeps the D8 record, now ratified
+as plan.md **OD-6**. No behaviour change: the corpus is byte-identical to the plan2 §0 baseline.
+
 Audit says ported; the open item is **D8** (CE recorded, not gating) = D5 above, plus two
 parity checks worth pinning in tests: the upstream command decode order (data, function set, then
 the `H==0` page/column commands) and the horizontal auto-increment wrap at 84; and the upstream

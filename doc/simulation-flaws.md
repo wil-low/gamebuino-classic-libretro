@@ -299,7 +299,18 @@ stack pointer, not a second timer (it is the `cli`/`out SPL`/`out SREG` sequence
 probe means "the word at SP was erased flash", not a PC. `0x412E` and `0x2182` in blocks.hex are
 erased flash, not code. `0x4170 = malloc + 96`. Epilogue offsets count **words**; "flash tail 0x4618"
 is byte 0x8C30. In `src/cpu.c` the `out SPL/SPH` path calls `gbuc_sp_set` and **returns** — do not add
-an SRAM mirror on the generic io write path (`sp_min` lives in `struct gbuc_ctx`).
+an SRAM mirror on the generic io write path (`sp_min` lives in `struct gbuc_ctx`). **New 2026-11-24
+(P0.6):** the panel census (lit pixels, data/command bytes, command groups, CE/RST/D-C edges, the
+new `ce_high`/`rst_low`/`ignored`/`sety_oob`) is read from `struct gbuc_lcd` through `tests/probe_*`
+tools that call `gbuc_lcd_attach()` after `gbuc_load_ihex()` — the board attaches the panel *before*
+`gbuc_reset()`, which zeroes the census, so a probe that wants real census numbers registers the
+panel itself; `tests/probe_restart`'s `panel census:` line is the census and its `lcd pins:` line is
+the PC0/PC1/PC2 edge count from the board's own panel subscriber. `tests/probe_lcdpins` (the 2026-11-21
+dev probe, host-only, a Makefile target outside `all`) is the tool that answers "does this title drive
+PC0/PC1/PC2 at all?", which a census-only claim cannot settle: it prints every PORTC/DDRC/PORTB/DDRB
+write with the PC and the line states, plus a PC histogram per event kind. `stderr` is line-buffered and
+`stdout` is **not** (AGENTS): a tool that traces to `stderr` and summarises on `stdout` must flush
+`stderr` first, or the log order lies.
 
 **11. Repro block for this item.**
 
@@ -454,6 +465,19 @@ Simbuino4Web (`Index_files/MCU.js`, interrupt wiring commented out) takes **no i
 it cannot arbitrate anything on the interrupt path (F1, F2). Its per-frame picture also differs: for
 blocks its `lit = 1021` vs our `986` (its own panel model). Golden is a behaviour reference
 (plan §4), not an authority for these two items.
+
+**Re-dated 2026-11-24 (plan2-port P0.6): the panel model is not the residual.** `tests/lcd_test`
+stage 6 pins the golden panel's own rules byte-for-byte against ours: one 504-byte frame paints the
+**identical 4032 pixels** and ends at the same (x, y); the page wrap agrees (upstream's
+`Refresh(true)` there is its frame clock, ours is the trailing `SETYADDR`); 510 of 512 (mode ×
+command) decode cases agree on the (`x`, `y`, `extended`) axis — the 2 exceptions are upstream's
+Set-Y clamp to 47 rows (`0x46`/`0x47`, divergence D13). Its three panel divergences (D8 CE gate,
+D12 RST edge, D13 clamp) are **inert on this corpus**: `ignored=0`, `ce_high=0`, `rst_low=0`,
+`sety_oob=0` on all five titles. So the 1021-vs-986 gap is a **byte-stream** difference: upstream's
+engine takes no interrupts, so the game state producing its `Display::update()` bytes diverges from
+ours at the first Timer1 tick — F1's ground. Per-frame numbers (`node tests/golden/golden_trace.js
+tests/games/blocks.hex 8 20 120`): lit 1021 on frames 1-10, 1165 at frame 11, 685 at frame 119; our
+120-frame run is 986.
 
 ## F9. Unmodelled / simplified (the standing short list)
 

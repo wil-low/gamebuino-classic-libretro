@@ -13,6 +13,22 @@
  * Gamebuino library's utility/Display.h. No GPL emulator source is included,
  * translated or copied (plan.md §4).
  *
+ * plan2-port P0.6 (measured 2026-11-24) compared those upstream rules against a
+ * transcription of LcdDevice.cs in tests/lcd_test stage 6:
+ *   - decode order: parity on every byte the guest can send, on the axis the panel
+ *     addressing has (x, y, extended) - 512 cases (2 modes x 256 bytes). Upstream
+ *     decodes NOP / Function Set / (H==0 only) Set Y / Set X and its H==1 branch
+ *     is empty (LcdDevice.cs:262-280), so every plan.md §6.4 addition (display
+ *     control, TD, PD, Set VOP, bias, temp) is a field upstream has no counterpart
+ *     for; gbuc_lcd::cmd_grp is the census of which of them a real title reaches.
+ *   - horizontal auto-increment: parity - x wraps at 84 and advances the page, the
+ *     page wraps at 6 (LcdDevice.cs:247-257). Upstream also forces a Refresh()
+ *     there, which is its frame clock; ours is the trailing SETYADDR (§6.4).
+ *   - the RST edge: divergence D12, shipped behind GBUC_LCD_RST_GATE. Upstream
+ *     acts on the rising edge only (LcdDevice.cs:132-143 returns while the bit is
+ *     low) and gates a MOSI byte on CE alone (:238); the chip and plan.md §6.4
+ *     reset when RST goes low and ignore bytes while it is low.
+ *
  * Wiring (plan.md §6.2 puts device wiring in board.c, not in the CPU):
  *   - MOSI bytes: src/spi.c is the SPI.cs port (plan2-port P0.1) and owns the SPDR
  *     hooks; board.c registers gbuc_lcd_mosi() on its subscriber list, which is
@@ -33,6 +49,7 @@
 
 #include <stddef.h>
 #include <stdio.h>
+#include <string.h>
 
 static uint16_t pack5(int v)
 {
@@ -80,6 +97,9 @@ void gbuc_lcd_init(struct gbuc_lcd *l)
 	l->bytes_cmd = 0u;
 	l->bytes_ignored = 0u;
 	l->bytes_ce_high = 0u;
+	l->bytes_rst_low = 0u;
+	l->sety_oob = 0u;
+	memset(l->cmd_grp, 0, sizeof(l->cmd_grp));
 	l->frames_sent = 0u;
 	l->data_since_frame = 0u;
 }
@@ -88,10 +108,14 @@ void gbuc_lcd_init(struct gbuc_lcd *l)
  *
  * Upstream reacts to the RST *rising* edge only (LcdDevice_OnResetChanged
  * returns early while the line is low). The Gamebuino library's begin() pulses
- * RST low for 10 ms and then high, so both edges are resets here: low starts the
- * reset (plan.md §6.4 "RST(PC0) low = reset") and the rising edge ends it,
- * which is the edge upstream acts on. Bytes arriving while RST is low are
- * ignored, as on the real chip.
+ * RST low for 10 ms and then high, so with GBUC_LCD_RST_GATE = 1 (the default,
+ * plan.md §6.4 + the chip) both edges are resets here: low starts the reset and
+ * the rising edge ends it, which is the edge upstream acts on. Bytes arriving
+ * while RST is low are ignored, as on the real chip.
+ *
+ * With GBUC_LCD_RST_GATE = 0 the panel takes upstream's shape verbatim
+ * (LcdDevice.cs:132-143 + 235-241): only the rising edge resets, the MOSI byte is
+ * gated on CE alone, so RST drops nothing.
  *
  * The byte is PORTC, the only control-line port in this core (plan.md §2). */
 void gbuc_lcd_port_write(struct gbuc_lcd *l, uint8_t port)
@@ -102,6 +126,7 @@ void gbuc_lcd_port_write(struct gbuc_lcd *l, uint8_t port)
 	l->ce = (port & GBUC_LCD_BIT_CE) != 0;
 	l->dc = (port & GBUC_LCD_BIT_DC) != 0;
 
+#if GBUC_LCD_RST_GATE
 	if (!rst) {
 		if (!l->in_reset) {
 			gbuc_lcd_reset(l);
@@ -118,6 +143,14 @@ void gbuc_lcd_port_write(struct gbuc_lcd *l, uint8_t port)
 		LOGD("lcd: RST high -> out of reset");
 	}
 	l->rst = rst;
+#else
+	if (rising) {
+		gbuc_lcd_reset(l);
+		l->in_reset = 0;
+		LOGD("lcd: RST rising -> reset (upstream edge, LcdDevice.cs:132-143)");
+	}
+	l->rst = rst;
+#endif
 }
 
 /* The panel's own PORTC chain entry (plan2-port P0.2): upstream's LcdDevice
@@ -202,7 +235,14 @@ void gbuc_lcd_command(struct gbuc_lcd *l, uint8_t b)
 {
 	l->bytes_cmd++;
 
+	/* plan2-port P0.6: the branch census. Every branch below is one of the ten
+	 * groups of enum gbuc_lcd_cmd_group, so a divergence from upstream can be
+	 * called exercised or inert on a real title (tests/lcd_test stage 5 prints
+	 * the census, stage 6 asserts the branch set against the transcribed model). */
+#define LCD_GRP(g) (l->cmd_grp[(g)]++)
+
 	if ((b & 0xF8u) == GBUC_LCD_CMD_FUNCTIONSET) {
+		LCD_GRP(GBUC_LCD_GRP_FUNCSET);
 		/* Function Set (H is bit0, PD bit1, TD bit2 — plan.md §6.4). Handled
 		 * before the extended branch because it is the command that LEAVES
 		 * extended mode (the library's setContrast ends with it). */
@@ -214,6 +254,7 @@ void gbuc_lcd_command(struct gbuc_lcd *l, uint8_t b)
 
 	if (!l->extended) {
 		if ((b & 0xF8u) == GBUC_LCD_CMD_SETYADDR) {
+			LCD_GRP(GBUC_LCD_GRP_SETY);
 			/* plan.md §6.4 frame signature: the library's Display::update() ends
 			 * with a trailing SETYADDR after the 6 pages. A SETYADDR that arrives
 			 * after at least 5 pages of data closes a frame. Video itself is
@@ -226,43 +267,62 @@ void gbuc_lcd_command(struct gbuc_lcd *l, uint8_t b)
 			}
 			l->y = (uint8_t)(b & 0x07u);
 			if (l->y >= GBUC_LCD_PAGES) {
-				l->y = GBUC_LCD_PAGES - 1u;   /* upstream clamps the page too */
+				l->sety_oob++;
+				l->y = GBUC_LCD_PAGES - 1u;   /* upstream clamps to row 47, not to
+				                             * the 6 pages: P0.6 divergence D13 */
 			}
 			return;
 		}
 		if ((b & 0x80u) == GBUC_LCD_CMD_SETXADDR) {
+			LCD_GRP(GBUC_LCD_GRP_SETX);
 			l->x = (uint8_t)(b & 0x7Fu);
 			if (l->x >= GBUC_LCD_W) {
 				l->x = GBUC_LCD_W - 1u;
 			}
 			return;
 		}
-	if ((b & 0xF0u) == 0x00u) {
-		/* Display Control group = the 0x0X/0x0X range, plan.md §6.4's "0x0x".
-		 * The library's DISPLAYCONTROL base is 0x08, so the base bit must be
-		 * accepted: begin() sends 0x0C and setContrast/clear send 0x08..0x0D. */
-		display_control(l, b);
-		return;
-	}
+		if ((b & 0xF0u) == 0x00u) {
+			/* Display Control group = the 0x0X/0x0X range, plan.md §6.4's "0x0x".
+			 * The library's DISPLAYCONTROL base is 0x08, so the base bit must be
+			 * accepted: begin() sends 0x0C and setContrast/clear send 0x08..0x0D.
+			 *
+			 * plan2-port P0.6 divergence, named + counted (group NOP00): upstream
+			 * treats 0x00 as a NOP (LcdDevice.cs:262-264), and the PCD8544 display
+			 * control instruction needs its base bit (0x08), so 0x00 is not a command
+			 * the chip acts on; ours decodes it as display-control 0 = blank.
+			 * The census row NOP00 + the ending mode name measure how often it is
+			 * sent and whether the blank survives (tests/lcd_test stage 5). */
+			LCD_GRP(b == 0x00u ? GBUC_LCD_GRP_NOP00 : GBUC_LCD_GRP_DISPLAY);
+			display_control(l, b);
+			return;
+		}
+		LCD_GRP(GBUC_LCD_GRP_H0_UNMODELLED);
 		LOGD("lcd: H==0 command 0x%02X unmodelled", (unsigned)b);
 		return;
 	}
 
-	/* Extended instruction set (H==1), plan.md §6.4. */
+	/* Extended instruction set (H==1), plan.md §6.4. Upstream has no H==1 branch
+	 * at all (LcdDevice.cs:277-280, `else { // H == 1 }`), so every byte here is a
+	 * plan.md §6.4 addition, and the census row says how often each is sent. */
 	if ((b & 0x80u) == GBUC_LCD_CMD_SETVOP) {
+		LCD_GRP(GBUC_LCD_GRP_VOP);
 		l->vop = (uint8_t)(b & 0x7Fu);
 		LOGD("lcd: Set VOP = %u (contrast)", (unsigned)l->vop);
 		return;
 	}
 	if ((b & 0xF0u) == 0x10u) {
+		LCD_GRP(GBUC_LCD_GRP_BIAS);
 		l->bias = (uint8_t)(b & 0x0Fu);      /* Set bias, 0x1x (0x14 = the library's) */
 		return;
 	}
 	if ((b & 0xF8u) == 0x00u) {
+		LCD_GRP(GBUC_LCD_GRP_TEMP);
 		l->temp = (uint8_t)(b & 0x07u);      /* temp control + OCP1/OTC, 0x04/0x06 */
 		return;
 	}
+	LCD_GRP(GBUC_LCD_GRP_H1_UNMODELLED);
 	LOGD("lcd: H==1 command 0x%02X unmodelled", (unsigned)b);
+#undef LCD_GRP
 }
 
 /* plan.md §6.4: "D/C(PC2) level, RST(PC0) low = reset, bytes from SPI MOSI".
@@ -284,7 +344,12 @@ void gbuc_lcd_command(struct gbuc_lcd *l, uint8_t b)
  * the §6.11 payload and this census counter). */
 void gbuc_lcd_mosi(struct gbuc_lcd *l, uint8_t data)
 {
-	if (l->in_reset) {
+	if (!l->rst) {
+		l->bytes_rst_low++;   /* plan2-port P0.6 census: what the chip's reset gate
+		                       * would drop. At GBUC_LCD_RST_GATE = 1 these are the
+		                       * ignored bytes; at 0 (upstream shape) they are taken. */
+	}
+	if (GBUC_LCD_RST_GATE && l->in_reset) {
 		l->bytes_ignored++;
 		return;
 	}

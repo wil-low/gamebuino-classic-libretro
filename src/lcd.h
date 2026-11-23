@@ -11,7 +11,17 @@
  * horizontal auto-increment rule (x wraps at 84 and advances the page), the
  * RST-edge reset rule. What is NOT taken from upstream is its "CE high -> ignore
  * the byte" gate: the Gamebuino's panel ties SCE low, so CE is a record here, not
- * a gate (divergence D8, see src/lcd.c:gbuc_lcd_mosi).
+ * a gate (divergence D8 = plan2-port decision D5, ratified 2026-11-24 as
+ * plan.md OD-6, see src/lcd.c:gbuc_lcd_mosi).
+ *
+ * P0.6 (plan2-port §3, measured 2026-11-24) pinned the three parity axes named
+ * above against a transcribed reference model of LcdDevice.cs:132-143 + 235-283
+ * (tests/lcd_test stage 6): the decode order is exact parity on the
+ * (x, y, extended) axis for all 512 mode x command cases, the horizontal wrap is
+ * exact parity including the page wrap at 504 bytes, and the RST edge is a
+ * divergence carried behind the knob GBUC_LCD_RST_GATE (divergence D12 in
+ * THIRD-PARTY.md §6): upstream acts on the RST rising edge only and never gates
+ * a MOSI byte on RST, the chip and plan.md §6.4 reset when RST goes low.
  * What plan.md §6.4 adds on top of upstream (which decodes commands only and
  * keeps no shift RAM): the 84x6 page RAM itself, the display-control modes
  * (normal / inverted / all-on / blank), the TD and PD bits of Function Set, the
@@ -46,6 +56,38 @@ struct gbuc_ctx;
 #define GBUC_LCD_CMD_SETXADDR     0x80u   /* column address, H==0 */
 #define GBUC_LCD_CMD_SETVOP       0x80u   /* contrast, H==1 (7 bits) */
 
+/* RST edge direction + MOSI gating (plan2-port P0.6, divergence D12).
+ *   1 (default, plan.md §6.4 "RST(PC0) low = reset" + the chip): the low level
+ *     resets and the rising edge ends the reset; MOSI bytes that arrive while
+ *     RST is low are ignored.
+ *   0 (upstream, LcdDevice.cs:132-143 + 235-241): ONLY the rising edge resets
+ *     (CurrentX/CurrentY/ExtendedMode, and the panel is cleared) and a MOSI byte
+ *     is gated on CE alone, so RST never drops a byte.
+ * Both values are measured (plan.md §13, 2026-11-24): the corpus never delivers
+ * a MOSI byte while RST is low, so the axis is inert on all five titles. */
+#ifndef GBUC_LCD_RST_GATE
+#define GBUC_LCD_RST_GATE 1
+#endif
+
+/* Command-group census (plan2-port P0.6): which decode branch each command byte
+ * took. Upstream decodes four groups out of 256 (NOP, Function Set, and in H==0
+ * only: Set Y and Set X) and ignores the rest, its H==1 branch is empty
+ * (LcdDevice.cs:262-280), so this census is what separates a parity divergence
+ * from a branch no title ever reaches. */
+enum gbuc_lcd_cmd_group {
+	GBUC_LCD_GRP_NOP00 = 0,       /* 0x00: upstream's NOP, our display-control blank */
+	GBUC_LCD_GRP_FUNCSET,         /* 0x2x Function Set (V/V, PD, TD) */
+	GBUC_LCD_GRP_DISPLAY,         /* 0x0x display control, the library's 0x08 base */
+	GBUC_LCD_GRP_SETY,            /* 0x4x Set Y, accepted in H==0 only */
+	GBUC_LCD_GRP_SETX,            /* 0x8x Set X, accepted in H==0 only */
+	GBUC_LCD_GRP_VOP,             /* 0x80-0xFF in the extended set: Set VOP */
+	GBUC_LCD_GRP_BIAS,            /* 0x1x extended: Set bias */
+	GBUC_LCD_GRP_TEMP,            /* 0x0x extended: temp control */
+	GBUC_LCD_GRP_H0_UNMODELLED,
+	GBUC_LCD_GRP_H1_UNMODELLED,   /* upstream's empty `else // H == 1` */
+	GBUC_LCD_GRP_N
+};
+
 /* Display-control modes (the low 3 bits), plan.md §6.4's table, == the
  * PCD8544_DISPLAY* constants of the Gamebuino library's Display.h. */
 #define GBUC_LCD_MODE_NORMAL   0x04u
@@ -70,7 +112,8 @@ struct gbuc_lcd {
 	uint8_t bias;               /* extended set: bias record */
 
 	int rst, ce, dc;            /* last observed control-line levels */
-	int in_reset;               /* RST line is low now: MOSI is ignored */
+	int in_reset;               /* RST line is low now: MOSI is ignored
+	                             * (GBUC_LCD_RST_GATE = 1, plan2-port P0.6) */
 
 	uint64_t bytes_data;        /* MOSI bytes taken as display data */
 	uint64_t bytes_cmd;         /* MOSI bytes taken as commands */
@@ -78,6 +121,16 @@ struct gbuc_lcd {
 	uint64_t bytes_ce_high;     /* MOSI bytes taken with CE high (divergence D8):
 	                             * count only - the discrete-module gate upstream
 	                             * applies here, the Gamebuino's panel does not. */
+	uint64_t bytes_rst_low;     /* MOSI bytes delivered while RST was low
+	                             * (plan2-port P0.6): at GBUC_LCD_RST_GATE = 1 they
+	                             * are the ignored ones, at 0 they are accepted and
+	                             * this is the census of what the chip would drop. */
+	uint64_t cmd_grp[GBUC_LCD_GRP_N]; /* command-group census, P0.6 */
+	uint64_t sety_oob;      /* SETYADDR with page >= 6, clamped to the last page.
+	                         * Upstream clamps to Height-1 = 47 ROWS, not to the 6
+	                         * pages (LcdDevice.cs:273), so 0x46/0x47 give it a page
+	                         * outside the panel and its SetPixel then writes past
+	                         * Target[]/Pixels[] (plan2-port P0.6, stage 6). */
 	uint64_t frames_sent;       /* Display::update() signatures seen (§6.4) */
 	uint64_t data_since_frame;  /* data bytes since the last frame signature */
 };

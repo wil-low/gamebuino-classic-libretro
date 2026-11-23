@@ -28,6 +28,12 @@
  *   5 corpus: the pinned tests/games hex files through the board, census printed
  *     and asserted (plan.md §9 M1's "1-bit picture" bar on all five titles;
  *     a2k.hex is the 2026-11-21 arduino-cli rebuild, plan.md §10.4)
+ *   6 upstream panel parity (plan2-port P0.6): a transcription of LcdDevice.cs
+ *     (the golden panel's own rules, the same ones Simbuino4Web's Lcd.js runs)
+ *     driven byte-for-byte beside our model — the decode order over all 512
+ *     mode x command cases, one 504-byte frame compared pixel by pixel, the
+ *     horizontal wrap and the page wrap, and the RST edge trio. Divergences are
+ *     asserted as an exact set, never absorbed.
  *
  * A failing check exits non-zero and names itself.
  */
@@ -76,14 +82,25 @@ static void stage_panel_state(void)
 	CHECK_EQ(l.in_reset, 1u, "panel starts in reset (RST line low)");
 	for (i = 0; i < 8; i++)
 		gbuc_lcd_mosi(&l, (uint8_t)i);
+#if GBUC_LCD_RST_GATE
 	CHECK_EQ(l.bytes_ignored, 8u, "reset: MOSI is ignored and counted");
+#else
+	CHECK_EQ(l.bytes_ignored, 0u,
+	       "RST_GATE=0: upstream never drops a byte on RST (LcdDevice.cs:235-241)");
+	CHECK_EQ(l.bytes_rst_low, 8u, "RST_GATE=0: the census counts all 8 RST-low bytes");
+#endif
 	CHECK_EQ(gbuc_lcd_lit_pixels(&l), 0u, "reset: the page RAM is clear");
 
 	/* The control lines come from PORTC (plan.md §2: PC0 RST, PC1 CE, PC2 DC). */
 	gbuc_lcd_port_write(&l, GBUC_LCD_BIT_RST);            /* RST high, CE low, DC low */
 	CHECK_EQ(l.in_reset, 0u, "RST(PC0) high leaves reset");
 	gbuc_lcd_port_write(&l, 0u);                          /* RST low */
+#if GBUC_LCD_RST_GATE
 	CHECK_EQ(l.in_reset, 1u, "RST(PC0) low = reset (plan.md §6.4)");
+#else
+	CHECK_EQ(l.in_reset, 0u,
+	       "RST_GATE=0: a low RST line is not a reset (LcdDevice.cs:132-137)");
+#endif
 	gbuc_lcd_port_write(&l, GBUC_LCD_BIT_RST);            /* rising edge ends it */
 	CHECK_EQ(l.in_reset, 0u, "the RST rising edge ends the reset");
 
@@ -535,19 +552,22 @@ static uint8_t *read_file(const char *path, size_t *len_out)
  * plan.md §6.4's boundary claim ("the byte stream reaches the panel from
  * SPI.transfer").
  *
- * ASSERTED (the four titles that drive the plan.md §2 pin map: PC0 RST, PC1 CE,
- * PC2 D/C): every one of them must run without halting, deliver MOSI bytes and
- * light a picture.
+ * ASSERTED, all five titles: run without halting, deliver MOSI bytes, see the
+ * Display::update() frame signature and light a picture. The plan2-port P0.6
+ * census lines printed here name the decode branch of every command byte, so a
+ * panel divergence can be called exercised or inert on a real title.
  *
- * CENSUS ONLY: a2k.hex. Its PORTC stream is 0x18, 0x1A, 0x1C, 0x3A, 0x3B, 0x3F,
- * i.e. it drives PC3/PC4/PC5 as its RST/CE/D/C lines - the pre-R2 Gamebuino
- * wiring. plan.md §2 (frozen, R2 schematics) assigns PC3 = BTN C, PC4 = SDA,
- * PC5 = SCL, so under the plan's pin map a2k holds the panel in reset (PC0 low)
- * and its 522 MOSI bytes are ignored. That is a corpus/hardware-generation
- * mismatch, not a panel-model finding: it is recorded in progress.txt against
- * plan.md §2 + §10.4 (the §10.4 substitution mechanism) and in the README
- * compatibility table. The check below pins the behaviour the §2 map produces,
- * so a silent change of it shows up.
+ * RE-DATED 2026-11-24 (plan2-port P0.6), the a2k paragraph this stage carried
+ * from 2026-11-21 is superseded by measurement. The corpus a2k.hex is the
+ * arduino-cli rebuild of plan.md §10.4, and it drives the plan.md §2 lines:
+ * tests/probe_lcdpins tests/games/a2k.hex 60 shows PORTC 00->08 (CE low),
+ * 08->09 (PC0 RST high, DDRC=07 DDRB=2C), then 09->0B / 0B->09 = the CE pulse
+ * around each SPDR byte (21, 14, BC = Set VOP 60, 20, ...). So under the frozen
+ * pin map the panel is out of reset from frame 0 and renders: lit=686 at 20
+ * frames, 597 at 120 frames with the §10.4 key sequence, ignored = 0,
+ * ce_high = 0. The pre-R2 PC3/PC4/PC5 wiring is the 2015 binary's, not this
+ * image's; the §10.4 substitution mechanism stands, its census numbers are the
+ * ones above.
  */
 static void stage_corpus(void)
 {
@@ -596,7 +616,7 @@ static void stage_corpus(void)
 		ctx = gbuc_board_ctx(&b);
 		l = gbuc_board_lcd(&b);
 		printf("  %-20s halt=%u cycles=%llu pc=0x%04X data=%llu cmd=%llu "
-		       "ignored=%llu ce_high=%llu frames=%llu lit=%u mode=%s vop=%u "
+		       "ignored=%llu ce_high=%llu rst_low=%llu frames=%llu lit=%u mode=%s vop=%u "
 		       "y=%u x=%u lines rst=%d ce=%d dc=%d in_reset=%d\n",
 		       titles[t], (unsigned)ctx->halted,
 		       (unsigned long long)b.cycles_ran, (unsigned)ctx->pc,
@@ -604,6 +624,7 @@ static void stage_corpus(void)
 		       (unsigned long long)l->bytes_cmd,
 		       (unsigned long long)l->bytes_ignored,
 		       (unsigned long long)l->bytes_ce_high,
+		       (unsigned long long)l->bytes_rst_low,
 		       (unsigned long long)l->frames_sent,
 		       gbuc_lcd_lit_pixels(l), gbuc_lcd_mode_name(l),
 		       (unsigned)l->vop, (unsigned)l->y, (unsigned)l->x,
@@ -615,9 +636,336 @@ static void stage_corpus(void)
 		      "6500: Display::update() frame signatures are seen (plan.md §6.4)");
 		CHECK(gbuc_lcd_lit_pixels(l) > 0u,
 		      "6500: the title paints a 1-bit picture (plan.md §9 M1)");
+
+		/* plan2-port P0.6 census: which decode branch each command byte took. */
+		printf("  %-20s cmd groups: nop00=%llu funcset=%llu display=%llu sety=%llu "
+		       "setx=%llu vop=%llu bias=%llu temp=%llu unmodelled=%llu+%llu "
+		       "sety_oob=%llu (RST_GATE=%d)\n", titles[t],
+		       (unsigned long long)l->cmd_grp[GBUC_LCD_GRP_NOP00],
+		       (unsigned long long)l->cmd_grp[GBUC_LCD_GRP_FUNCSET],
+		       (unsigned long long)l->cmd_grp[GBUC_LCD_GRP_DISPLAY],
+		       (unsigned long long)l->cmd_grp[GBUC_LCD_GRP_SETY],
+		       (unsigned long long)l->cmd_grp[GBUC_LCD_GRP_SETX],
+		       (unsigned long long)l->cmd_grp[GBUC_LCD_GRP_VOP],
+		       (unsigned long long)l->cmd_grp[GBUC_LCD_GRP_BIAS],
+		       (unsigned long long)l->cmd_grp[GBUC_LCD_GRP_TEMP],
+		       (unsigned long long)l->cmd_grp[GBUC_LCD_GRP_H0_UNMODELLED],
+		       (unsigned long long)l->cmd_grp[GBUC_LCD_GRP_H1_UNMODELLED],
+		       (unsigned long long)l->sety_oob, GBUC_LCD_RST_GATE);
+		/* The blank a 0x00 opens must be closed by a later display-control byte, on
+		 * every title: upstream treats 0x00 as NOP (LcdDevice.cs:262-264) and the
+		 * PCD8544 display-control instruction needs its 0x08 base bit, so a title
+		 * that ended blank would be our invention showing on screen. */
+		if (l->cmd_grp[GBUC_LCD_GRP_NOP00] > 0u)
+			CHECK(strcmp(gbuc_lcd_mode_name(l), "normal") == 0,
+			      "6600: a title that sends 0x00 ends in normal mode, not blank");
+		CHECK_EQ(l->sety_oob, 0u,
+		       "6600: no title sends SETYADDR 0x46/0x47 (the page-out-of-panel form)");
+		CHECK_EQ(l->bytes_rst_low, 0u,
+		       "6600: no MOSI byte is delivered while RST is low (D12 is inert here)");
 	}
 }
 
+
+/* ------------------------------------------------------------------ */
+/* 6: upstream panel parity (plan2-port P0.6)                             */
+/* ------------------------------------------------------------------ */
+/* A transcription of the golden panel's own rules, kept here (never in src/) so
+ * the comparison is a gate and not a second model. MIT->MIT translation of
+ * Simbuino.Emulator/LcdDevice.cs (plan.md §4, OD-1 Option A): the reset edge is
+ * LcdDevice.cs:132-143, the byte decode is :235-283; Simbuino4Web's Lcd.js:51-62
+ * and :97-160 run the same rules. Only the state the parity question has:
+ * CurrentX / CurrentY / ExtendedMode, the panel pixels, and the two counters that
+ * make upstream's side of the divergences visible (the SCE drop, the Refresh()).
+ */
+struct up_lcd {
+	int x, y, ext;                      /* CurrentX, CurrentY, ExtendedMode */
+	uint8_t px[GBUC_LCD_W * GBUC_LCD_H];/* Target[] (Pixels[] == Target when Persistence is off) */
+	uint64_t drop_ce;                   /* bytes the SCE gate dropped (:238) */
+	uint64_t refreshes;                 /* Refresh(true) at the page wrap (:256) */
+	uint64_t oob_pixels;                /* SetPixel past the last row (:246 with CurrentY >= 6) */
+};
+
+static void up_init(struct up_lcd *u)
+{
+	memset(u, 0, sizeof(*u));
+}
+
+/* LcdDevice.cs:132-143 — the RST bit's rising edge, and nothing else. */
+static void up_reset_changed(struct up_lcd *u, uint8_t oldv, uint8_t newv)
+{
+	int changed = oldv ^ newv;
+	int i;
+
+	if ((changed & 0x01) == 0)
+		return;
+	if ((newv & 0x01) == 0)
+		return;
+	u->x = 0;
+	u->y = 0;
+	u->ext = 0;
+	for (i = 0; i < (int)sizeof(u->px); i++)
+		u->px[i] = 0u;
+}
+
+/* LcdDevice.cs:245-246 + 158-166 (Target[] write). The panel is 84x48, so a
+ * CurrentY of 6 or 7 indexes past the array: C# throws IndexOutOfRange, the JS
+ * build grows its Pixels[] array. Counted here, not simulated. */
+static void up_set_pixel(struct up_lcd *u, int x, int y, int color)
+{
+	if (y < 0 || y >= GBUC_LCD_H || x < 0 || x >= GBUC_LCD_W) {
+		u->oob_pixels++;
+		return;
+	}
+	u->px[y * GBUC_LCD_W + x] = color ? 255u : 0u;
+}
+
+/* LcdDevice.cs:235-283. ce/dc are the levels of the panel's lines at the moment
+ * the byte arrives, which is what upstream reads (SCE_PORT.WriteRegister.Value,
+ * DC_PORT.WriteRegister.Value). */
+static void up_byte(struct up_lcd *u, int ce_high, int dc_high, uint8_t data)
+{
+	if (ce_high) {
+		u->drop_ce++;
+		return;
+	}
+	if (dc_high) {
+		int i;
+
+		for (i = 0; i < 8; i++)
+			up_set_pixel(u, u->x, u->y * 8 + i, (data >> i) & 1);
+		u->x++;
+		if (u->x >= GBUC_LCD_W) {
+			u->x = 0;
+			u->y++;
+			if (u->y >= GBUC_LCD_PAGES) {
+				u->y = 0;
+				u->refreshes++;
+			}
+		}
+		return;
+	}
+	if (data == 0x00u)
+		return;
+	if ((data & 0xf8u) == 0x20u) {
+		u->ext = (data & 1) != 0;
+		return;
+	}
+	if (!u->ext) {
+		if ((data & 0xf8u) == 0x40u)
+			u->y = (data & 7) < (GBUC_LCD_H - 1) ? (data & 7) : (GBUC_LCD_H - 1);
+		else if ((data & 0x80u) == 0x80u)
+			u->x = (data & 0x7f) < (GBUC_LCD_W - 1) ? (data & 0x7f) : (GBUC_LCD_W - 1);
+	}
+}
+
+static int up_lit(const struct up_lcd *u)
+{
+	int n = 0, i;
+
+	for (i = 0; i < (int)sizeof(u->px); i++)
+		n += u->px[i] != 0u ? 1 : 0;
+	return n;
+}
+
+/* Put both engines in the same, explicit state: out of reset, CE low, DC low,
+ * column 10, page 2, addressing mode `ext`. */
+static void parity_state(struct gbuc_lcd *l, struct up_lcd *u, int ext)
+{
+	gbuc_lcd_init(l);
+	gbuc_lcd_port_write(l, GBUC_LCD_BIT_RST);
+	l->x = 10u;
+	l->y = 2u;
+	l->extended = ext;
+	up_init(u);
+	u->x = 10;
+	u->y = 2;
+	u->ext = ext;
+}
+
+static void stage_upstream_parity(void)
+{
+	struct gbuc_lcd l;
+	struct up_lcd u;
+	int pre, b, i;
+	int div = 0, clamp = 0, we_act_upstream_ignores = 0;
+
+	printf("== stage 6: upstream panel parity (plan2-port P0.6, GBUC_LCD_RST_GATE=%d)\n",
+	       GBUC_LCD_RST_GATE);
+
+	/* --- 6a: the decode order, all 512 (mode x command byte) cases.
+	 * The axis is (x, y, extended): that is the state the golden panel has. Our
+	 * plan.md §6.4 additions (display modes, TD, PD, VOP, bias, temp) have no
+	 * upstream counterpart, so they are counted, not called a failure. */
+	for (pre = 0; pre < 2; pre++) {
+		for (b = 0; b < 256; b++) {
+			uint64_t cmd0, sety0;
+			int touched;
+
+			parity_state(&l, &u, pre);
+			cmd0 = l.bytes_cmd;
+			sety0 = l.sety_oob;
+			gbuc_lcd_mosi(&l, (uint8_t)b);
+			up_byte(&u, l.ce, l.dc, (uint8_t)b);
+			(void)cmd0;
+
+			if (l.x != u.x || l.y != u.y || l.extended != u.ext) {
+				div++;
+				printf("   diverge ext=%d cmd=0x%02X: ours x=%u y=%u ext=%d / "
+				       "upstream x=%d y=%d ext=%d\n", pre, b,
+				       l.x, l.y, l.extended, u.x, u.y, u.ext);
+			}
+			clamp += l.sety_oob > sety0;
+			touched = (l.powerdown != 0) + (l.allon != 0) + (l.blank != 0) +
+				(l.invert != 0) + (l.vop != 0) + (l.bias != 0) + (l.temp != 0);
+			if (touched && u.x == 10 && u.y == 2 && u.ext == pre)
+				we_act_upstream_ignores++;
+		}
+	}
+	printf("   512 (mode x command) cases: (x, y, extended) divergences = %d, "
+	       "SETYADDR clamped = %d, bytes we decode into plan.md §6.4 fields "
+	       "upstream has no counterpart for = %d\n", div, clamp,
+	       we_act_upstream_ignores);
+	CHECK_EQ(div, 2, "the addressing axis diverges on exactly 2 of 512 cases");
+	CHECK_EQ(clamp, 2, "the clamp fires on exactly the two page-out-of-panel forms");
+
+	/* --- 6b: one full 504-byte frame, compared pixel by pixel (per frame, never
+	 * per instruction: plan2-port §6). */
+	{
+		uint32_t seed = 12345u;
+		int diff = 0;
+
+		gbuc_lcd_init(&l);
+		gbuc_lcd_port_write(&l, GBUC_LCD_BIT_RST);      /* RST high, CE low, DC low */
+		up_init(&u);
+		gbuc_lcd_command(&l, 0x40u);                    /* page 0 */
+		gbuc_lcd_command(&l, 0x80u);                    /* column 0 */
+		gbuc_lcd_port_write(&l, GBUC_LCD_BIT_RST | GBUC_LCD_BIT_DC);
+		for (i = 0; i < GBUC_LCD_PAGES * GBUC_LCD_W; i++) {
+			uint8_t v;
+
+			seed = seed * 1103515245u + 12345u;
+			v = (uint8_t)(seed >> 16);
+			gbuc_lcd_mosi(&l, v);
+			up_byte(&u, l.ce, l.dc, v);
+		}
+		for (i = 0; i < GBUC_LCD_W * GBUC_LCD_H; i++) {
+			int col = i % GBUC_LCD_W;
+			int row = i / GBUC_LCD_W;
+			int ours = (l.ram[row / 8][col] >> (row % 8)) & 1;
+			int theirs = u.px[i] != 0u;
+
+			diff += ours != theirs;
+		}
+		CHECK_EQ(diff, 0, "one 504-byte frame paints the identical 4032 pixels");
+		CHECK_EQ(gbuc_lcd_lit_pixels(&l), (unsigned)up_lit(&u), "the lit count agrees");
+		CHECK_EQ(l.x, u.x, "the frame ends at the same column");
+		CHECK_EQ(l.y, u.y, "the frame ends at the same page");
+		CHECK_EQ(u.refreshes, 1u, "upstream's frame clock is the page wrap (1 Refresh)");
+		CHECK_EQ(l.frames_sent, 0u,
+		       "our frame clock is the trailing SETYADDR: 0 frames in a data-only stream");
+	}
+
+	/* --- 6c: the horizontal wrap and the page wrap, two full panels in a row. */
+	{
+		int at_wrap_x = -1, at_wrap_y = -1;
+
+		gbuc_lcd_init(&l);
+		gbuc_lcd_port_write(&l, GBUC_LCD_BIT_RST | GBUC_LCD_BIT_DC);
+		up_init(&u);
+		for (i = 0; i < 2 * GBUC_LCD_PAGES * GBUC_LCD_W; i++) {
+			gbuc_lcd_mosi(&l, 0xA5u);
+			up_byte(&u, l.ce, l.dc, 0xA5u);
+			if (i == GBUC_LCD_PAGES * GBUC_LCD_W - 1) {
+				at_wrap_x = l.x;
+				at_wrap_y = l.y;
+				CHECK_EQ(l.x, u.x, "first page wrap: same column as upstream");
+				CHECK_EQ(l.y, u.y, "first page wrap: same page as upstream");
+			}
+		}
+		CHECK_EQ(at_wrap_x, 0, "the column wrap lands on 0 (mid-stream)");
+		CHECK_EQ(at_wrap_y, 0, "the page wrap lands on 0 (mid-stream)");
+		CHECK_EQ(l.x, u.x, "after 1008 bytes both engines are at the same column");
+		CHECK_EQ(l.y, u.y, "after 1008 bytes both engines are at the same page");
+		CHECK_EQ(l.x, 0u, "the column wrap lands on 0");
+		CHECK_EQ(l.y, 0u, "the page wrap lands on 0");
+		CHECK_EQ(u.refreshes, 2u, "upstream refreshed twice, at both page wraps");
+	}
+
+	/* --- 6d: the RST edge trio (divergence D12, the knob's axis). */
+	{
+		uint64_t ig0, rl0;
+
+		/* (i) The library's begin() pulse, with a byte injected while RST is low.
+		 * The rising edge is a reset in both models, so it erases the injected
+		 * byte's effect: the state at the end of the pulse is parity. */
+		gbuc_lcd_init(&l);
+		up_init(&u);
+		gbuc_lcd_port_write(&l, GBUC_LCD_BIT_RST);
+		up_reset_changed(&u, 0x00u, GBUC_LCD_BIT_RST);
+		gbuc_lcd_port_write(&l, 0x00u);                 /* begin(): RST low */
+		ig0 = l.bytes_ignored;
+		rl0 = l.bytes_rst_low;
+		gbuc_lcd_mosi(&l, 0x21u);
+		up_byte(&u, 0, 0, 0x21u);
+		CHECK_EQ(l.in_reset, GBUC_LCD_RST_GATE ? 1u : 0u,
+		       "mid-pulse: our model gates on RST, upstream does not");
+#if GBUC_LCD_RST_GATE
+		CHECK_EQ(l.bytes_ignored - ig0, 1u, "mid-pulse: the byte is ignored (chip)");
+#else
+		CHECK_EQ(l.bytes_ignored - ig0, 0u, "mid-pulse: RST drops nothing (upstream)");
+#endif
+		CHECK_EQ(l.bytes_rst_low - rl0, 1u, "mid-pulse: the census counts it on both knobs");
+		CHECK_EQ(u.ext, 1, "mid-pulse: upstream decoded the byte it accepted");
+		CHECK_EQ(l.extended, GBUC_LCD_RST_GATE ? 0 : 1,
+		       "mid-pulse: our model never decoded it (knob 1) / upstream did (knob 0)");
+		gbuc_lcd_port_write(&l, GBUC_LCD_BIT_RST);      /* begin(): RST high */
+		up_reset_changed(&u, 0x00u, GBUC_LCD_BIT_RST);
+		CHECK_EQ(l.x, u.x, "end of the begin() pulse: same column");
+		CHECK_EQ(l.y, u.y, "end of the begin() pulse: same page");
+		CHECK_EQ(l.extended, u.ext, "end of the begin() pulse: both in basic mode");
+		CHECK_EQ(up_lit(&u), 0, "end of the begin() pulse: upstream's panel is clear");
+		CHECK_EQ(gbuc_lcd_lit_pixels(&l), 0u, "end of the begin() pulse: ours is clear");
+
+		/* (ii) The falling edge alone: the chip clears the panel and drops bytes,
+		 * upstream keeps both. This is the divergence the knob selects. */
+		gbuc_lcd_init(&l);
+		up_init(&u);
+		gbuc_lcd_port_write(&l, GBUC_LCD_BIT_RST);
+		up_reset_changed(&u, 0x00u, GBUC_LCD_BIT_RST);
+		gbuc_lcd_port_write(&l, GBUC_LCD_BIT_RST | GBUC_LCD_BIT_DC);
+		up_byte(&u, 0, 1, 0xFFu);
+		gbuc_lcd_mosi(&l, 0xFFu);
+		CHECK_EQ(gbuc_lcd_lit_pixels(&l), 8u, "before the falling edge: 8 pixels");
+		CHECK_EQ(up_lit(&u), 8, "before the falling edge: upstream has the same 8");
+		gbuc_lcd_port_write(&l, 0x00u);                 /* RST low, no rising edge */
+		ig0 = l.bytes_ignored;
+		rl0 = l.bytes_rst_low;
+		gbuc_lcd_mosi(&l, 0x5Au);
+		up_byte(&u, l.ce, l.dc, 0x5Au);
+		CHECK_EQ(l.bytes_rst_low - rl0, 1u, "the census counts the RST-low byte on both knobs");
+		CHECK_EQ(gbuc_lcd_lit_pixels(&l), GBUC_LCD_RST_GATE ? 0u : 8u,
+		       GBUC_LCD_RST_GATE ?
+		       "falling edge resets the panel and the next byte is dropped (knob 1)" :
+		       "falling edge clears nothing here, as upstream (knob 0)");
+		CHECK_EQ(up_lit(&u), 8, "upstream: the falling edge changes nothing, and 0x5A "
+		       "is a command it does not decode");
+		CHECK_EQ(l.bytes_ignored - ig0, GBUC_LCD_RST_GATE ? 1u : 0u,
+		       "the drop is the knob's axis (D12)");
+
+		/* (iii) A byte delivered with CE high: upstream drops it, we record it
+		 * (divergence D8, the plan.md OD-6 record; stage 1 pins it too). */
+		gbuc_lcd_init(&l);
+		gbuc_lcd_port_write(&l, GBUC_LCD_BIT_RST);
+		up_init(&u);
+		gbuc_lcd_port_write(&l, GBUC_LCD_BIT_RST | GBUC_LCD_BIT_CE);
+		gbuc_lcd_mosi(&l, 0x21u);
+		up_byte(&u, 1, 0, 0x21u);
+		CHECK_EQ(u.ext, 0, "CE high: upstream dropped the byte");
+		CHECK_EQ(l.extended, 1, "CE high: we took it (D8 / plan.md OD-6)");
+		CHECK_EQ(l.bytes_ce_high, 1u, "CE high: counted, not silently taken");
+	}
+}
 
 int main(void)
 {
@@ -627,6 +975,7 @@ int main(void)
 	stage_spi_module();
 	stage_library();
 	stage_corpus();
+	stage_upstream_parity();
 
 	if (g_fails != 0) {
 		printf("lcd_test: %d check(s) failed\n", g_fails);
