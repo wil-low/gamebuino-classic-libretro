@@ -45,7 +45,7 @@ frameskip (plan.md §6.10).
 | D4 | **PINx idle-input level** (P0.4): pull-up-high (ours, hardware) vs golden's zeroed register file | hardware default; golden-level knob for A/B (it is the F3 "floating line" axis) | P0.4 (**shipped 2026-11-24, awaiting ratification**: `GBUC_PIN_IDLE_LOW` 0 = hardware default, 1 = upstream's level, whose reset reads `0x03/0x08/0xD4`; both values measured — 131 072 DDR×PORT×key cases per port swept against upstream's own rules with the XOR asserted case by case (`tests/board_test` stage 12), the corpus census is diag's `pin` column, numbers in plan.md §13. Two divergences survive the knob, named and measured: a keypad bit wired as an OUTPUT (upstream writes the key level into it, §6.3 mirrors PORT) and the PIN **update order** (upstream mirrors only on a PORT write, we recompute from DDR) |
 | D5 | **LCD CE gate** (D8, `src/lcd.h` header): keep "CE is a record, not a gate" | ratify as a divergence (the panel's SCE is tied low), no code | P0.6 **RATIFIED 2026-11-24 as plan.md OD-6**: measured census `bytes_ce_high = 0` on all five titles (120 frames + keys), so upstream's gate (`LcdDevice.cs:238`) drops nothing on this corpus; pinned by `tests/lcd_test` 1/3/6(iii) |
 | D6 | **Interrupt enable gating**: we gate on TIMSK/EIMSK/SPCR/UCSR0B, upstream gates only on `SREG.I` + its 5 sources | ratify as a divergence (hardware-first), no code | P0.7 **RATIFIED 2026-11-24 as plan.md OD-7** (the re-arm shipped + measured, the gate shipped as a knob): `gbuc_irq_rearm()` = `AtmelContext.cs:118-141` verbatim, called from upstream's sites (`SPI.cs:58`, `:73`, `AtmelProcessor.cs:132`); upstream's `InterruptPending &&` test is the knob `GBUC_IRQ_QUEUE`, default 0. Census 600 frames + keys: the corpus takes only `oca1` + `ovf0`; `gated = 1` on blocks and moumou (the EEPROM-ready vector, the one source upstream has no entry for), 0 on a2k/braverats/sndfx; at queue=1 moumou moves (159 999 807 vs 159 999 808) and escapes the `PC=0x3FFE` tail, the other four are byte-identical; at 120 frames the axis is inert (`gated = 0` ×5). Numbers + commands: plan.md §13, `THIRD-PARTY.md` §6 D14/D15 |
-| D7 | EEPROM write timing: golden-instant (upstream's own TODO "need a delay") vs datasheet ~1.8 ms/byte | instant default + `GBUC_EE_DELAY` knob, both measured | P2 |
+| D7 | EEPROM write timing: golden-instant (upstream's own TODO "need a delay", `EEPROM.cs:9`) vs datasheet 3.3 ms (DS40011 Table 7-2: 26 368 calibrated RC cycles) | instant default + `GBUC_EE_DELAY` knob, both measured | P2 unit 1 **shipped 2026-11-24, awaiting ratification (plan.md §12)**: `GBUC_EE_DELAY = 0` (default) and `52800` measured on the same binary tree (`BUILDDIR=build/<knob>`). Default: `tests/board_test` 287 checks 2 failures, moumou 159 999 869 cycles / PC 0x0016 / halts 0. At 52 800: 290 checks **3** failures — moumou is back in the `PC=0x3FFE` tail with `stalls = 383`, the pre-P2 number. The gate bar (three by-design halts, §0) is now met by two: moumou left the tail with the model. Numbers + commands: plan.md §13 |
 | D8 | SD: plan.md §6.7 freeze only, or also the read-only card port? | freeze first; card only if a title needs it (`braverats cs=506`, `moumou cs=910`, none active today) | P4 |
 | D9 | START/SELECT (flaws F6) | document "unsupported" + `default.cfg` binds A/B/C/X (plan.md §6.9) | P6 |
 | D11 | **Bus chain bound + `Active` scope** (found by P0.2's measurement): upstream's event lists are unbounded and `+=` on the same handler fires twice; upstream gates one site with `Active` (`SPI.cs:45`) | chain bound 4 (`GBUC_BUS_HOOKS`), re-attaching a (hook, user) pair already in the chain is a **no-op** (measured: every reset re-issues the timer's 8 addresses + ~30 model subscriptions), only a full chain refuses and that is counted+logged; `Active` ported verbatim at `SPI.cs:45` and widened to the ADC conversion start (EEPROM at P2) | P0.2 (shipped 2026-11-24, awaiting ratification) |
@@ -126,7 +126,10 @@ checks, 0 failures) and fixed a real bug: the SPL write's "keep the high byte" m
 2. **`AtmelContext.RAM` above RAMEND**: upstream C# throws, golden JS grows a sparse array, we
    read 0 / drop writes (flaws F5, `-DGBUC_SRAM_WRAP=1` keeps the old mirror). Ratify + keep knob.
 3. **EEPROM reset value**: `ctx.c:252` zeroes 1 KB at reset; upstream `ClearEEPROM()` is 0xFF and
-   constructor-only. Land with P2 (it changes what games read at first boot) — recorded here so it
+   constructor-only. **CLOSED by P2 unit 1 (2026-11-24)**: the erased level is the default
+   (`GBUC_EE_RESET_ZERO = 0`, board_test stage 14 asserts slot 9 reads `0xFF`), the M1-b zeros are
+   kept as the measured alternate — where moumou's census is `w = 57, ok = 2` against the default's
+   `w = 123, ok = 13`, because avr-libc skips a write whose value is already in the slot. Recorded here so it
    is not lost.
 4. **Register file vs I/O window split** (the a2k `Y`-aliases-PORTC finding): ratify as a
    divergence from upstream's flat `R[]` (it is a fix, and `tests/cpu_test` owns the gate).
@@ -283,6 +286,29 @@ Same per-phase ship list as P0. Upstream source named per phase; MIT headers + p
   this corpus (`gated = 1` on blocks and moumou, 600 frames + keys), and that single vector is what
   moves moumou (159 999 808 → 159 999 807) and lands it in the `PC=0x3FFE` tail. P2's acceptance
   bar must re-run the stage-8 census after the row is paired with `EERIE`.
+  **EXECUTED 2026-11-24 (unit 1: the model, its four knobs, the vector row, the census, stage 14;
+  persistence + the device test are the second unit).** `src/eeprom.c` + `src/eeprom.h` port
+  `EEPROM.cs:14-56` behind `GBUC_EE_GOLDEN` and ship the datasheet register as the default: `EERE`
+  loads `eeprom[EEAR]` into the EEDR register byte (the corpus read has no poll: moumou word 0x2232),
+  `EEPE` needs `EEMPE` in the byte and inside its four-cycle window (state read **before** the byte,
+  so the one-write `EEMPE|EEPE` is refused — "must be written to one before"), `EEMPE` self-clears
+  after four cycles, `EEPE` self-clears at the completion, the busy bit is `EEPE` standing, and every
+  completed access raises `ctx->eeardy`. Four knobs, every value measured: `GBUC_EE_GOLDEN`,
+  `GBUC_EE_DELAY` (0 / 52 800), `GBUC_EE_RESET_ZERO` (0 = erased 0xFF, P0.3 item 3 closed / 1 = the
+  M1-b fill), `GBUC_EE_EERIE` (0 = P0.7's row kept, 1 = `ctx->eeardy` + `io[EECR].EERIE`). The write
+  deadline is serviced by the machine clock — `gbuc_eeprom_flush()` on every `EECR` access **and**
+  once per slice in `gbuc_board_run_frame()`, 4096 cycles = 0.7 % of the window — because the guest's
+  poll is `sbic EECR,EEPE`, which `src/cpu.c` evaluates on `ctx->io[]` with no bus access.
+  `ctx->active` gates the side effects only (the D11 promise kept). The row P0.7 deferred is
+  measured, not suspected, and the corpus cannot decide it: **no title on this corpus writes EERIE**
+  (`ee_eerie = 0` ×5, 600 frames + keys; the `0x1f` scan of all five `.hex`), so at knob 1 the only
+  vector is the unit probe's (`tools/enc/probes/eeprom-p2.s`, vectors 0 → 1, one handler run, EERIE
+  cleared in the handler). Census: `EECR` is a two-claimant chain (model then diag, `w_n = 2`,
+  `r_n = 2`, asserted), the outcomes (ok/no/held/busy/eardy) come from the model, and the summary
+  line is 410 B (→ `GBUC_DIAG_SUMMARY_LEN` 448). Stage 14 + the re-dated stage 7 are the unit bar;
+  plan.md §13 has the matrix. **Open for unit 2:** §6.6 persistence + tg5040 "high score survives
+  reboot" (§9 M2), the Table 7-1 `EEPM1/EEPM0` mode bits (counted, not honoured), and the ratify
+  rows D7 + the EERIE pairing (plan.md §12).
 * **P3 `src/audio.c`** (JS `AudioPlayer.js`, 72 lines) plan.md §6.5: `y = (OCR2B-128)/512` held
   from each write, one sample per `16 000 000/44 100 ≈ 362` cycles, 735 samples/frame,
   `gbuc_audio_volume`/`gbuc_audio_enabled`; second cut = mode-aware duty from `TCCR2A/B` +

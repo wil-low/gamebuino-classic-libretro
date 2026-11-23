@@ -10,6 +10,9 @@ make -j8                 # warning-free, "nothing to do"
 tests/run-tests.sh       # rc=1, exactly the three PC=0x3FFE halts (blocks/a2k/moumou), stalls 503/501/383
                          # host perf: blocks 66 384 227 AVR cycles/s (414.9 % of 16 MHz), a2k 392.6 %
                          # stage 7 diag: eeprom w=1 r=3 199 999  adc w=1 r=3 199 999  sd cs=2 active=yes  usart tx=0
+                         # re-dated 2026-11-24 by plan2-port P2 unit 1 (src/eeprom.c): rc=1 with TWO
+                         # halts (blocks 503, a2k 501) — moumou left the PC=0x3FFE tail; stage 7's
+                         # EEPROM half is now w=1 r=3 199 999 ok=0 no=1 eardy=1 (the model, not the spin)
 ```
 
 The stage-7 line is the whole argument of this file: **`r=3 199 999`** means games are burning
@@ -51,7 +54,7 @@ should be re-dated with the rows below.
 | `SPI.cs` | 110 | **`src/spi.c`** (plan2-port P0.1, 2026-11-23): SPDR write/read hooks, the subscriber list (panel registered by `board.c`), `SPSR.SPIF`, `gbuc_spi_receive_byte()`, the PB5/PB3 bit-bang behind `GBUC_SPI_BITBANG` | **closed (P0.1)** | done: write → fan-out + `SPIF`; read → the MISO byte **and clear `SPIF`**; `SPE = 0` → plain register on both paths (datasheet, upstream gates the write only); the `SPI.ReceiveByte()` entry point exists for the SD (P4). Measured: `spi w/r/bytes` census in the diag line, `rx = 0` (no slave yet), `bitbang = 0` on the corpus with both knob values; the knobs and the corpus numbers are `plan.md §13` 2026-11-23 |
 | `ADC.cs` | 77 | `adc.c` 147 | **ported** (+ADIE/ADEN gates) | nothing material; corpus never sets `ADSC` (flaws F7) |
 | `USART.cs` | 114 | `src/usart.c` (+ the `usart` columns of `diag.c`, fed by the model) | **ported** (plan2-port P1, 2026-11-24) | All four contracts hold and are pinned by `tests/board_test` stage 13: the `UCSR0A` read (the knob: `GBUC_USART_GOLDEN = 1` answers `UDRE0|TXC0` verbatim, `= 0` answers the live register), a `UDR0` write sets `TXC0` + re-arms, `UCSR0B.UDRIE0` arms the UDRE vector and **its handler runs** (probe `tools/enc/probes/usart-p1.s`: words 0x26 + 0x28 once each in frame 0, 0 more in 16 frames), the TX character count is device-visible in the log. Open axis, recorded not modelled (plan.md §12 D16): the 10 bit times per character (10 420 cycles at UBRR0 = 103) and upstream's constant-register shape |
-| `EEPROM.cs` | 58 | **no module**: `ctx->eeprom[1024]` array + `diag.c` counters | **missing** | `EECR` read must answer "ready" (games spin on it: `r=3 199 999`); `EEDR` **read** must return `eeprom[EEAR]`; `EEMPE`+`EEPE` handshake must write; plan.md §6.6 file persistence is absent; the `EEERE` vector is in the table with nothing raising it |
+| `EEPROM.cs` | 58 | `src/eeprom.c` + `src/eeprom.h` (plan2-port **P2 unit 1, 2026-11-24**) | **ported** (model + 4 knobs measured; persistence open) | the port side is `EEPROM.cs:14-56` verbatim behind `GBUC_EE_GOLDEN = 1` (`EECR` read answers the constant 0 `:25`, `EEDR` read answers `eeprom[EEAR]` `:28-35`, `EEPE` alone writes with the guard left as upstream's comment `:39-43`, instant `:9`, nothing self-clears, no interrupt); the default is the chip: `EERE` loads `eeprom[EEAR]` into the EEDR register byte and self-clears, `EEPE` needs `EEMPE` in the byte **and** inside its 4-cycle window (the one-write `EEMPE|EEPE` is refused), `EEMPE` self-clears after 4 cycles, `EEPE` at the completion, every completed access raises `ctx->eeardy`, `ctx->active` gates side effects only. `EECR` is a two-claimant chain with `diag.c` (`w_n = 2`, `r_n = 2`). Stage 14 + the re-dated stage 7 are the unit bar; the spin census it kills is measured per knob (moumou `r` 41, golden `r` 8 with 1 write instead of 13). **Open:** plan.md §6.6 file persistence + tg5040 "high score survives reboot", the `EEPM1/EEPM0` mode bits (counted, not honoured), and the two ratify rows (D7, the EERIE pairing) |
 | `SdDevice.cs` | 230 | **no module**: PB2 counter in `diag.c` | **missing** | plan.md §6.7 freeze (`sd_freeze`, notice, silent audio) is not implemented; the read-only CMD0/8/16/17/23/55/58 model is not ported. Corpus census today: `braverats cs=506`, `moumou cs=910`, a2k/blocks/sndfx small counts, none reported active |
 | `Buttons.cs` | 87 | `input.c` 143 (map + `gbuc_key_mask()`) + `board.c` PIN rule (plan2-port P0.4, 2026-11-24: `pin_compute()` split into the keypad bits and the IDLE bits, the level of the latter is the knob `GBUC_PIN_IDLE_LOW`) | **closed (P0.4)** | swept against upstream's own rules, case by case (`tests/board_test` stage 12, 131 072 DDR×PORT×key cases per port): at the default knob the divergence is exactly the idle-input bits (0xFC/0xF7/0x2B) + the keypad bits wired as outputs (0x03/0x08/0xD4); at `GBUC_PIN_IDLE_LOW=1` the idle divergence is 0x00 and the reset byte is upstream's (`0x03/0x08/0xD4`). The order divergence (upstream mirrors PIN only on a PORT write) is measured in the same stage. Census `pin r/obs/first` in the diag line. START/SELECT have no Gamebuino key (flaws F6) — a mapping decision, not a port gap |
 | `ParameterHandler.cs` | 474 | not ported (GUI disassembly text) | n/a | optional: it is a readable operand formatter for `diag`'s disassembler; `cpu.c` already carries mnemonics |
@@ -59,8 +62,8 @@ should be re-dated with the rows below.
 | *(JS)* `AudioPlayer.js` | 72 | **no module**: silent 735-sample frames | **missing** | plan.md §6.5 + M2: golden model is `y = (OCR2B-128)/512`, held from each write, one sample per `16 000 000/44 100 ≈ 362` cycles |
 | *(UI)* `ContextSerializer.cs` | — | header-only in `libretro.c` | **missing** | plan.md §6.11 body: CPU/SRAM/flash/EEPROM/io/timer/lcd/audio blocks |
 
-Summary: **the CPU, bus, timer, loader, panel, ADC and keypad are ported; EEPROM, USART, SD,
-audio and state are not. The SPI model was split across `lcd.c`/`board.c` with two upstream
+Summary: **the CPU, bus, timer, loader, panel, ADC, keypad, USART (`src/usart.c`, P1) and EEPROM
+model (`src/eeprom.c`, P2 unit 1) are ported; EEPROM persistence, SD, audio and state are not. The SPI model was split across `lcd.c`/`board.c` with two upstream
 rules missing — **closed by plan2-port P0.1 (2026-11-23, `src/spi.c`)**.**
 
 ## 3. Prerequisites — the C seams the remaining port needs
@@ -94,11 +97,15 @@ which is how its GUI reads registers without disturbing state: the gate exists a
 upstream, `SPI.cs:45` (the SPDR-read SPIF clear). We have `ctx->active` (default `GBUC_ACTIVE = 1`)
 with that site ported verbatim, widened to the ADC conversion start (plan2-port §3 P3), and a
 census per model (`spi held=`, `adc held=`). Probe attach/detach stays the AGENTS rule and is what
-`gbuc_bus_detach_write()/gbuc_bus_detach_read()` serve. The EEPROM model takes the gate at P2.
+`gbuc_bus_detach_write()/gbuc_bus_detach_read()` serve. The EEPROM model took the gate at P2
+(2026-11-24, side effects only — the `EECR`/`EEDR` read answers stay ungated, the ADC shape).
 
-**P4. EEPROM reset value.** `ctx.c:252` zeroes the array at reset; upstream erases to 0xFF and
-plan.md §6.6 says "0xFF-initialised if absent". This changes what games read at first boot
-(high-score slots), so it lands **with** `eeprom.c`, measured on the corpus, not as a drive-by.
+**P4. EEPROM reset value. CLOSED by plan2-port P2 unit 1 (2026-11-24).** `ctx.c` zeroes the array
+at reset; upstream erases to 0xFF and plan.md §6.6 says "0xFF-initialised if absent". The erased
+level is the shipped default (`GBUC_EE_RESET_ZERO = 0`) and it was measured on the corpus, not
+decided: moumou's census is `w = 123, ok = 13` on an erased array and `w = 57, ok = 2` on the
+zeroed one (`GBUC_EE_RESET_ZERO = 1`, kept as the measured alternate) — avr-libc skips a write whose
+value is already in the slot, so the reset fill changes how many writes a save costs.
 
 ## 4. Sequenced port plan
 
@@ -137,13 +144,25 @@ running on the real board); corpus A/B per game on the `usart tx=` counter
 both knob values; device-visible: the TX character count + the first-character log line. The
 "phantom USART Rx" fact stands: `RXC0` reads 0 on both sides, and blocks.hex installs no Rx handler.
 
-**Step 3 — `src/eeprom.c` (`EEPROM.cs`) + plan.md §6.6 persistence.** Acceptance: `board_test`
-stage (EECR ready handshake ends the spin loop; `EEDR` read returns `eeprom[EEAR]`; `EEMPE`+`EEPE`
-writes; 0xFF erase default), stage-7 diag line drops from `r=3 199 999` to a real count, the §9 M2
-acceptance "high score survives reboot" on tg5040, and `retro_serialize` flushes the file.
-Fidelity knob: `EEPROM.cs` writes instantly (its own TODO says "need to add a delay"); the
-datasheet says ~1.8 ms/byte. Default = golden (instant, keeps frames honest), knob = datasheet
-timing, measured on `sndfx`/`blocks` (the two games that write).
+**Step 3 — `src/eeprom.c` (`EEPROM.cs`) + plan.md §6.6 persistence. EXECUTED 2026-11-24, unit 1
+(the model); persistence is unit 2.** Shipped: `EECR` read/write, `EERE` loading EEDR, the
+`EEMPE`+`EEPE` handshake with its guard and its four-cycle window, `ctx->active`, the erased 0xFF
+default, the EEPROM Ready row (P0.7's pairing kept, the datasheet pairing as `GBUC_EE_EERIE`) and
+`tests/board_test` stage 14 (bare machine + `tools/enc/probes/eeprom-p2.s` on the real board, whose
+write sequence is copied from `moumou.ino.hex` words 0x222E-0x2243). Stage 7's EEPROM half is
+re-dated: its `out EECR,0xFF` is the datasheet's refused one-write case, and it now census-counts
+`no = 1` with the poll loop counted at 3 199 999 reads.
+**The audit's corpus claim was wrong and the measurement corrected it:** Step 3 said the games that
+write are `sndfx`/`blocks`. They are not. An instruction scan of all five `.hex` for the `0x1f`
+(EECR) accesses finds EEPROM code in **`moumou.ino.hex` only** (`eeprom w = 123, ok = 13` at 600
+frames + keys; the other four are `w = 0`), and no title writes `EERIE` (`ee_eerie = 0` ×5), so the
+EERIE pairing is a unit-stage axis, not a corpus one.
+Fidelity knob: `EEPROM.cs` writes instantly (its own TODO says "need to add a delay"); the datasheet
+says 3.3 ms (Table 7-2). Default = instant, knob = `GBUC_EE_DELAY = 52800`, both measured — and the
+measurement is moumou: at 0 it runs 600 frames clean, at 52 800 it is back in the `PC=0x3FFE` tail
+(`stalls = 383`, the pre-P2 number).
+**Open (unit 2):** the §6.6 file, flush on unload/serialize/every ~10 s, `retro_serialize` flushing
+it, and the §9 M2 acceptance "high score survives reboot" on tg5040.
 
 **Step 4 — `src/audio.c` (JS `AudioPlayer` + plan.md §6.5).** Default = the golden mapping
 `y = (OCR2B-128)/512`, one sample per 362 cycles, held between writes, volume from
@@ -189,7 +208,8 @@ the M2 acceptance bar; 5–7 are the M3/M4 bars.
    on a self-resetting machine), or peripherals first?
 2. **SD**: plan §6.7 freeze only, or also the read-only card (needs an image path on argv)?
 3. **EEPROM timing**: golden-instant as default with a datasheet-timing knob, or datasheet timing
-   as default?
+   as default? **Both measured 2026-11-24 (P2 unit 1)** — the choice is open in plan.md §12: instant
+   keeps moumou out of the `PC=0x3FFE` tail, 3.3 ms puts it back (`stalls = 383`).
 4. **SP width**: keep the measured 12-bit default (`GBUC_SP_MASK 0xFFF`) with the datasheet
    11-bit variant as a knob (flaws F4), i.e. accept the recorded deviation?
 5. **Above-RAMEND**: unwired (current, F5) stays, with golden-JS's "memory grows" behaviour out?

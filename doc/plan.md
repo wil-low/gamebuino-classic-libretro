@@ -411,6 +411,12 @@ permitted (§4); the C is ours, the behaviour and opcode semantics are Simbuino'
   gameplay; write via temp file + rename.
 - EEPROM is *not* stored in the state file body twice: it is part of the state (so
   savestates work) and flushed to the file (so power cycles work).
+- **Status (plan2-port P2 unit 1, 2026-11-24)**: the model is in — `src/eeprom.c` with four
+  measured knobs (`GBUC_EE_GOLDEN`, `GBUC_EE_DELAY`, `GBUC_EE_RESET_ZERO`, `GBUC_EE_EERIE`),
+  the erased-0xFF fill, the `EEMPE`+`EEPE` guard, EERDY as model state, and
+  `tests/board_test` stage 14. **The file, the flush rule and the ~10 s tick above are not
+  built**: they land as P2 unit 2, with the §6.11 state body (`src/state.c`) and the §9 M2
+  tg5040 "high score survives reboot" test. Numbers and the knob matrix: §13.
 
 ### 6.7 `sd_stub.c`
 - Watch `PB2` (SD CS). If a game drives CS active, the core sets `sd_freeze = 1`
@@ -799,6 +805,32 @@ U2X0/MPCM0 pass through; RXC0 never set — plan.md §6.8) and upstream's consta
 an interrupt-driven `Serial` print lands early by ~10 420 cycles per character. Ratify as OD-n:
 the choice is whether the corpus needs a 10-bit-time transmitter at all (the corpus transmits
 nothing: `usart tx = 0` on all five titles, 600 frames).
+
+**Open (measured 2026-11-24, plan2-port P2 unit 1): D7 of `doc/plan2-port.md` §2 — the EEPROM
+write takes 3.3 ms or it takes none, and moumou's halt is the measurement that says which one the
+corpus wants.** The model ships the instant write (`GBUC_EE_DELAY = 0`, upstream's own state:
+`EEPROM.cs:9` "need to add a delay"), and the datasheet side is the knob at `52 800` cycles
+(DS40011 Table 7-2, 26 368 calibrated RC cycles, 3.3 ms typ.). Both sides are measured
+(`tests/board_test` 287 checks 2 failures at 0, 290 checks **3** failures at 52 800;
+`tests/probe_restart tests/games/moumou.ino.hex 600` + board_test's key-driven stage 5): at 0
+moumou runs 600 frames clean (159 999 869 cycles, PC 0x0016, halts = 0), at 52 800 it is back in the
+`PC=0x3FFE` tail with `stalls = 383` — the pre-P2 number, because the 3.3 ms window puts the save
+loop's polls into the frame budget. Ratifying the 0 side is ratifying "the corpus runs, and a write
+that real hardware needs 3.3 ms for lands on the spot"; the 52 800 side is what a title that
+measures the write (a `sbic` loop counting cycles) would see. Same shape as D7's own framing: the
+instant default, the datasheet as a measured knob.
+
+**Open (same measurement): the EEPROM Ready row's pairing, `GBUC_EE_EERIE`.** P0.7 measured that the
+only source `GBUC_IRQ_QUEUE = 1` suppresses on this corpus is our EEPROM-ready vector, and that the
+vector is what moves moumou out of the tail. The chip gives that source an enable (`EERIE`) and no
+flag bit, so the flag is model state (`ctx->eeardy`). The shipped row keeps P0.7's pairing
+(`EEMPE` as flag **and** enable); the knob at 1 pairs `ctx->eeardy` with `EERIE`, which is the
+datasheet's. The corpus cannot decide it: **no title on this corpus writes EERIE**
+(`ee_eerie = 0` on all five, 600 frames + keys, and the `0x1f` scan of all five `.hex`), so at 1 the
+only vector seen is the unit probe's (`tests/board_test` stage 14: vectors 0 → 1, one handler
+execution, EERIE cleared in the handler to end the datasheet's constant-interrupt condition).
+Ratify as OD-n with that evidence: the pairing is unobservable on this corpus, so it is a
+fidelity choice, not a corpus choice.
 
 Immediate next actions, in order (`doc/plan2-port.md` §5):
 
@@ -1211,6 +1243,83 @@ Local material
   Gates: `make -j8` warning-free (default, `-DGBUC_USART_GOLDEN=1`); `tests/run-tests.sh` rc=1 with
   the same three by-design halts (stalls 503/501/383); `tests/board_test` 246/3 and 245/3; the
   device number for this build is measured in the same day's entry below.
+- **Measured 2026-11-24 (plan2-port P2 unit 1 — the EEPROM model, `src/eeprom.c`; decision D7
+  §12/§2, closes the gaps audit's EEPROM row and P0.3 item 3, THIRD-PARTY §6 D17/D18)**.
+  `gbuc_eeprom_attach()` (from `EEPROM.cs:14-56`) owns `EECR` read + write and, on the golden side
+  only, the `EEDR` read. `GBUC_EE_GOLDEN = 1` is upstream verbatim: the `EECR` read answers the
+  constant 0 (`:25`, "eeprom is alreadys ready to read and write" — it answers EERIE = 0 too, so a
+  reader of the enable bit sees it always clear), the `EEDR` read answers `eeprom[EEAR]` whatever the
+  register byte holds (`:28-35`), `EEPE` alone writes with the datasheet guard left as upstream's
+  own commented-out block (`:39-43`), the data is `R[EEDR]` (`:50`), the write is instantaneous
+  (`:9`, "need to add a delay"), and nothing self-clears, raises a flag or re-arms (upstream's
+  EEPROM model calls no `UpdateInterruptFlags` at all). The default side is the chip (DS40011 §7,
+  measured against the corpus sequence, not invented): `EERE` loads `eeprom[EEAR]` **into the EEDR
+  register byte** and self-clears — the corpus read (`moumou.ino.hex` word 0x2232) issues
+  `sbi EECR,EERE` then `in r24,EEDR` with **no poll between them**, which is only legal because
+  "the requested data is available immediately"; `EEPE` needs `EEMPE` in the written byte **and**
+  inside its four-cycle window, and the window state is read **before** this byte is applied,
+  because "The EEMPE bit must be written to one BEFORE a logical one is written to EEPE" — so the
+  one-write `EEMPE|EEPE` is refused (board_test stage 7's `out EECR,0xFF` is exactly that case and
+  now census-counts `no = 1`); `EEMPE` self-clears four cycles after being written; `EEPE` self-clears
+  at the completion; a poll while `EEPE` stands is counted as busy; every completed access raises
+  EERDY. `EEAR` is **10 bits** (`EEARH & 0x03`, note 5 on its row) — the row moumou's save exercises:
+  `out EEARH,0x01` is address 1024 in a 1 KB array. `ctx->active` gates the side effects only
+  (D11, the ADC shape): the `EECR` READ answer stays ungated.
+  **The vector row (the P0.7 finding, closed here).** Table 12-1 #23 gives EEPROM Ready an enable
+  (`EERIE`, EECR bit 3) and **no flag bit**, so the flag is model state: `ctx->eeardy`, raised by
+  the model at every completed access, cleared by the dispatcher when the vector is taken. The knob
+  `GBUC_EE_EERIE` picks the pairing: `0` (default) keeps P0.7's measured row (`EEMPE` as flag
+  **and** enable), `1` is the datasheet's (`ctx->eeardy` + `io[EECR].EERIE`). `gbuc_irq_rearm()`
+  never raises EEPROM — `AtmelContext.cs:118-141` has no EEPROM source — so the model arms
+  `ctx->interrupt_pending` itself, exactly `src/adc.c`'s ADIF precedent.
+  **The clock, not the traffic, commits a delayed write.** The guest's write poll is
+  `sbic EECR,EEPE` + `rjmp`, and `src/cpu.c`'s `GBUC_OP_SBIC` evaluates it on `ctx->io[]` directly
+  (a skip-if-bit-clear is not a bus access), so the busy bit has to live in the register byte and
+  `gbuc_eeprom_flush()` has to be reached without EEPROM traffic: it runs on every `EECR` access
+  **and** once per slice in `gbuc_board_run_frame()` — `GBUC_SLICE_CYCLES` = 4096 cycles = 256 µs of
+  the 3.3 ms window at 16 MHz (0.7 %), and it is a first-test return when no write is in flight.
+  **The knob matrix, both values of each** (`make -j8 BUILDDIR=build/<knob>
+  EXTRA_CFLAGS=-D<knob>=<value> tests/board_test tests/probe_restart`, each binary copied out of
+  `tests/` because same-second timestamps made `make` consider `tests/board_test` up to date — the
+  first matrix run silently measured the same binary five times, the lesson plan.md §8 wants
+  written down):
+  - `0/0/0/0` (shipped): `tests/board_test` 287 checks 2 failures; stage 14 `ok=1 no=0 busy=0
+    held=0 eardy=3`, erased slot reads `0xFF`, the corpus write sequence reads back `0x5A`, 0 vectors.
+  - `GBUC_EE_GOLDEN=1`: 276 checks 2 failures; `eardy = 0`, `r = 7` (the EEDR reads are the access
+    there), 0 vectors, and **moumou moves**: 159 999 807 / PC 0x222E with panel bytes 34 776 and
+    `spi w = 35 678` (the default: 159 999 869 / PC 0x0016, 98 784 bytes, `spi w = 101 337`), with
+    `eeprom w` 15 vs 123 and `ok` 1 vs 13 — answered "always ready", its save loop does one write
+    instead of thirteen.
+  - `GBUC_EE_DELAY=52800` (Table 7-2's 26 368 calibrated RC cycles = 3.3 ms typ.): 290 checks
+    **3** failures — moumou is back in the `PC=0x3FFE` tail, `stalls = 383`, the exact pre-P2
+    number. D7's datasheet side reproduces the halt; the instant side is what removes it.
+  - `GBUC_EE_RESET_ZERO=1` (the M1-b fill P0.3 item 3 kept as the alternate): the slot reads `0x00`,
+    and moumou's census drops to `w = 57`, `ok = 2` — avr-libc skips a write whose value is already
+    in the slot, so an erased (0xFF) array costs 13 writes and a zeroed one 2.
+  - `GBUC_EE_EERIE=1`: stage 14's vectors go 0 → 1 — the probe arms EERIE, the handler at word 0x2C
+    runs once, and clearing EERIE inside it is what stops the datasheet's "generates a constant
+    interrupt when EEPE is cleared" storm. moumou is identical to the default, because **no title on
+    this corpus ever writes EERIE** (`ee_eerie = 0` on all five, 600 frames + keys; the `0x1f`
+    instruction scan of all five `.hex` finds no `sbi/ori EERIE`), so this axis is a unit-stage
+    measurement, not a corpus one.
+  **The gate-bar consequence is the user's call, not mine.** With the model in, moumou leaves the
+  `PC=0x3FFE` tail: `tests/run-tests.sh` rc=1 with **two** by-design halts (blocks 503, a2k 501)
+  where the plan2-port §0 baseline records three (503/501/383). Nothing was weakened: stage 5 and
+  stage 8 assert the same bar; the third halt stopped happening.
+  **Census plumbing.** `src/diag.c` keeps its own chain entries on `EEDR`/`EEARL`/`EEARH` (no model
+  owns those writes) and feeds nothing for `EECR`; `EECR` is now a **two-claimant chain** — the
+  model's hook first, diag's counter last, `w_n = 2`, `r_n = 2`, asserted in stage 14 (the ADCSRA
+  shape P1 named) — and the outcomes only the model knows (accepted/rejected/held/busy/EERDY) arrive
+  through `gbuc_diag_eeprom_commit/_reject/_held/_busy/_eardy`, and the two raw-touch feeds
+  `gbuc_diag_eeprom_write/_poll` are **removed** (no caller — the rule, not commented). The summary
+  line grew to **405 B** on moumou (402 B on the other four, 381 B on stage 7's synthetic program,
+  whose counters reach 3.2 M) → `GBUC_DIAG_SUMMARY_LEN` 448, claim re-dated in `src/diag.h`.
+  **Not built here (open):** plan.md §6.6 persistence (`$SAVES_PATH/GBUC/<rom>.eeprom`, flush on
+  unload/serialize/every ~10 s, temp+rename) with the tg5040 "high score survives reboot" test
+  (§9 M2), which needs P5's `state.c` body; the Table 7-1 mode bits `EEPM1/EEPM0` are counted by
+  diag and not honoured (this model always does the atomic erase+write, the shape the 3.3 ms figure
+  is quoted for); the 10-bit `EEAR` clamp is applied, not faulted.
+
 - `/home/willow/Arduino/Simbuino4Web-patched/` — JS engine + 6 test `.hex` games.
 - `/home/willow/Downloads/simavr/simavr-master` + gbsim clone
   `/tmp/pi-github-repos/.../240f0644...` (gbsim README, `main.c:40-46` keydefs,

@@ -15,6 +15,7 @@
 #include "adc.h"
 #include "bus.h"
 #include "cpu.h"
+#include "eeprom.h"
 #include "log.h"
 #include "spi.h"
 #include "timer.h"
@@ -196,6 +197,9 @@ static void models_attach(struct gbuc_board *b)
 	gbuc_adc_attach(&b->ctx, &b->diag);     /* §6.8: ADCSRA + ADCL/ADCH */
 	gbuc_usart_attach(&b->usart, &b->ctx, &b->diag);   /* §6.8 + plan2-port P1:
 	                                     * UCSR0A read+write, UCSR0B, UDR0 */
+	gbuc_eeprom_attach(&b->eeprom, &b->ctx, &b->diag); /* §6.6 + plan2-port P2:
+	                                     * EECR read+write (+ EEDR read at
+	                                     * GBUC_EE_GOLDEN); diag is fed by it */
 	gbuc_diag_attach(&b->diag, &b->ctx);   /* counters, last in every chain */
 	for (p = 0; p < 3; p++) {
 		pin_publish(b, p);
@@ -331,7 +335,17 @@ uint64_t gbuc_board_run_frame(struct gbuc_board *b)
 		}
 		zero_streak = 0u;
 		b->slices_ran++;
+
+		/* plan2-port §4 P2: an EEPROM write in flight is committed by the machine
+		 * clock, not by EEPROM traffic - a guest that strobes EEPE and then runs an
+		 * idle loop must still see the write land. Slice granularity is
+		 * GBUC_SLICE_CYCLES = 4096 cycles = 256 us of the 3.3 ms window at 16 MHz
+		 * (0.7 %), and it costs nothing when no write is in flight (the model's
+		 * flush returns on the first test). */
+		gbuc_eeprom_flush(&b->eeprom, &b->ctx);
 	}
+
+	gbuc_eeprom_flush(&b->eeprom, &b->ctx);   /* the frame end catches a halted CPU */
 
 	b->frames_ran++;
 	b->ctx.frames = b->frames_ran;
@@ -387,6 +401,11 @@ struct gbuc_diag *gbuc_board_diag(struct gbuc_board *b)
 struct gbuc_usart *gbuc_board_usart(struct gbuc_board *b)
 {
 	return b ? &b->usart : NULL;
+}
+
+struct gbuc_eeprom *gbuc_board_eeprom(struct gbuc_board *b)
+{
+	return b ? &b->eeprom : NULL;
 }
 
 /* plan.md §6.4: paint the panel. The 1-bit stream is composed every libretro

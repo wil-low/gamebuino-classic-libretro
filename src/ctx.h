@@ -285,6 +285,14 @@ struct gbuc_ctx {
 	 * GBUC_IRQ_QUEUE=1. Part of the §6.11 payload with interrupt_pending (P5). */
 	uint8_t irq_pending_udre;
 	uint8_t irq_pending_spi;
+	/* plan2-port §4 P2 unit 1 (2026-11-24): the EEPROM Ready flag (EERDY). The ATmega328P gives this
+	 * source an enable (EECR.EERIE) and NO flag bit in any register (Table 12-1 #23,
+	 * "EE READY"), so the flag lives here and src/eeprom.c raises it at every
+	 * completed access; src/cpu.c's EEPROM row reads it at GBUC_EE_EERIE = 1 and
+	 * clears it when the vector is taken. gbuc_irq_rearm() does NOT touch it:
+	 * AtmelContext.cs:118-141 has no EEPROM source (the same shape as adc.c/ADIF).
+	 * Part of the plan.md §6.11 payload with interrupt_pending (plan2-port P5). */
+	uint8_t eeardy;
 
 	int halted;             /* non-zero: stop stepping, keep the core alive */
 	uint16_t illegal_opcode;
@@ -350,6 +358,16 @@ struct gbuc_ctx {
 	uint32_t bus_attach_refused;/* 5th subscriber, or a duplicate (bus.c) */
 	uint16_t bus_refused_addr;  /* address of the first refusal, 0xFFFF = none */
 };
+
+/* GBUC_EE_RESET_ZERO — plan2-port §3 P0.3 item 3, closed with the P2 model
+ * (src/eeprom.c): the byte gbuc_ctx_reset() fills the 1 KB EEPROM array with.
+ * 0 (default): 0xFF, an ERASED EEPROM — what an ATmega328P reads after factory
+ *   programming, what upstream's ClearEEPROM() writes, and what a "no high score
+ *   yet" sentinel compares against.
+ * 1: the M1-b zero fill, kept for the A/B measurement. */
+#ifndef GBUC_EE_RESET_ZERO
+#define GBUC_EE_RESET_ZERO 0
+#endif
 
 /* GBUC_ACTIVE — plan2-port P0.2's knob: the reset value of ctx->active.
  * 1 (default): a bus access spends its side effect, the running machine.

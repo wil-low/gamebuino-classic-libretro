@@ -237,9 +237,10 @@ void gbuc_ctx_set_active(struct gbuc_ctx *ctx, int on)
  * accumulators and flags, the interrupt flags, the halt/illegal counters, the SPM
  * page buffer and lock bits, and the EEPROM array. Upstream's Reset() does not
  * touch EEPROM (ClearEEPROM is constructor-only, EEPROM.cs) — the EEPROM array is
- * cleared here as M1-b's documented choice, and the plan.md §6.6 EEPROM model
- * loads the persisted $SAVES_PATH/GBUC/<rom>.eeprom bytes *after* the reset in M2,
- * so persistence is unaffected.
+ * refilled here on every reset, ERASED (0xFF) by default (plan2-port §3 P0.3 item 3,
+ * closed with the P2 model), and the plan.md §6.6 EEPROM model loads the persisted
+ * $SAVES_PATH/GBUC/<rom>.eeprom bytes *after* the reset when persistence lands
+ * (plan2-port §4 P2's second unit).
  *
  * What it does NOT clear: the bus hook tables. AtmelContext wires its hooks in the
  * static constructor and Register.Reset() only zeroes the byte, so device models
@@ -276,7 +277,19 @@ void gbuc_ctx_reset(struct gbuc_ctx *ctx)
 	memset(ctx->regfile, 0, sizeof(ctx->regfile));   /* was shared with io[0..31] */
 	memset(ctx->sram, 0, sizeof(ctx->sram));
 	memset(ctx->spm_page, 0, sizeof(ctx->spm_page));
+	ctx->eeardy = 0u;   /* plan2-port §4 P2, see ctx.h: EERDY has no register bit */
+	/* plan2-port §3 P0.3 item 3 (lands with P2): an ATmega328P EEPROM reads ERASED
+	 * (0xFF) - that is what factory programming leaves behind, what the datasheet's
+	 * "Preventing EEPROM Corruption" section assumes, and what upstream's
+	 * ClearEEPROM() writes (AtmelContext.cs, constructor-only: the 328P EEPROM is
+	 * never cleared by a reset, so a reset must not invent zeros either). A game's
+	 * "no high score yet" sentinel is exactly this byte, which is why the fill is a
+	 * knob and not a drive-by: GBUC_EE_RESET_ZERO = 1 keeps the M1-b zero fill. */
+#if GBUC_EE_RESET_ZERO
 	memset(ctx->eeprom, 0, sizeof(ctx->eeprom));
+#else
+	memset(ctx->eeprom, 0xFF, sizeof(ctx->eeprom));
+#endif
 	gbuc_sp_set(ctx, GBUC_SP_RESET);
 }
 

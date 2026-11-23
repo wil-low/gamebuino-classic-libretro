@@ -27,9 +27,10 @@
  *     model, the panel, the SPI model and diag's counters each subscribe to the
  *     port bytes they need; board.c attaches its own mirror first and is no longer
  *     a fan-out dispatcher. See THIRD-PARTY.md.
- * What is NOT here yet: OCR2B audio (§6.5, M2), EEPROM file (§6.6, M2),
- * the PB2/SD CS freeze watch (§6.7, M3). The ADC stub (§6.8) and the USART0/Serial
- * model (§6.8, plan2-port P1) are attached.
+ * What is NOT here yet: OCR2B audio (§6.5, M2), the EEPROM **file** (§6.6, M2 -
+ * plan2-port §4 P2 ships the model, the persistence is its second unit),
+ * the PB2/SD CS freeze watch (§6.7, M3). The ADC stub (§6.8), the USART0/Serial
+ * model (§6.8, plan2-port P1) and the EEPROM model (§6.6, plan2-port P2) are attached.
  */
 #ifndef GBUC_BOARD_H
 #define GBUC_BOARD_H
@@ -42,6 +43,7 @@
 #include "lcd.h"    /* struct gbuc_lcd, the PCD8544 model (plan.md §6.4) */
 #include "spi.h"    /* struct gbuc_spi, the SPI model (plan2-port P0.1) */
 #include "usart.h"  /* struct gbuc_usart, the USART0/Serial model (plan2-port §4 P1) */
+#include "eeprom.h" /* struct gbuc_eeprom, the EEPROM model (plan.md §6.6, plan2-port §4 P2) */
 
 /* plan.md §5 frame budget: 16 MHz AVR / 60 fps = 266 666 cycles per frame,
  * stepped in 4096-cycle slices so the LCD/audio side effects drain as they
@@ -82,6 +84,7 @@ struct gbuc_board {
 	struct gbuc_lcd lcd;      /* the PCD8544 panel (plan.md §6.4) */
 	struct gbuc_spi spi;      /* SPI: SPDR/SPSR/SPCR + the MOSI fan-out (spi.h) */
 	struct gbuc_usart usart;  /* USART0: UCSR0A/UCSR0B/UDR0 + the TX log (usart.h) */
+	struct gbuc_eeprom eeprom; /* EEPROM: EECR handshake + the 1 KB array (eeprom.h) */
 	struct gbuc_diag diag;    /* counters only: EEPROM/ADC/SD CS/USART touches */
 
 	/* Frame/clock counters. cycles_ran is the plan.md §10.2 perf numerator:
@@ -145,5 +148,9 @@ struct gbuc_diag *gbuc_board_diag(struct gbuc_board *b);
 /* The USART0/Serial model (plan.md §6.8, plan2-port §4 P1): the TX character
  * count and the collected TransmitLog. */
 struct gbuc_usart *gbuc_board_usart(struct gbuc_board *b);
+
+/* The EEPROM model (plan.md §6.6, plan2-port §4 P2): the read strobes, the writes
+ * that landed, the EEMPE-guard rejections, the busy polls and the EERDY raises. */
+struct gbuc_eeprom *gbuc_board_eeprom(struct gbuc_board *b);
 
 #endif /* GBUC_BOARD_H */

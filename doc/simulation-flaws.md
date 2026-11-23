@@ -496,8 +496,14 @@ tests/games/blocks.hex 8 20 120`): lit 1021 on frames 1-10, 1165 at frame 11, 68
 
 ## F9. Unmodelled / simplified (the standing short list)
 
-USART: modelled 2026-11-24 (plan2-port P1, `src/usart.c`) — TXC0 is raised by the `UDR0` write, the `UCSR0A` byte is live (`GBUC_USART_GOLDEN` ships upstream's constant), UDRIE0 arms the vector; what stays unmodelled is the **10 bit times per character** (10 420 cycles at UBRR0 = 103, U2X0 halves it) and the receiver (`RXC0` reads 0, no Rx on PD0, plan.md §6.8) — plan.md §12 **D16** · SD card (stub) · EEPROM
-timing (`EEWE`/`EEMWE` accepted, no write delay; plan §6.6) · backlight (writes ignored) · I2C ·
+USART: modelled 2026-11-24 (plan2-port P1, `src/usart.c`) — TXC0 is raised by the `UDR0` write, the `UCSR0A` byte is live (`GBUC_USART_GOLDEN` ships upstream's constant), UDRIE0 arms the vector; what stays unmodelled is the **10 bit times per character** (10 420 cycles at UBRR0 = 103, U2X0 halves it) and the receiver (`RXC0` reads 0, no Rx on PD0, plan.md §6.8) — plan.md §12 **D16** · SD card (stub) · EEPROM:
+modelled 2026-11-24 (plan2-port P2 unit 1, `src/eeprom.c`) — `EERE` loads `eeprom[EEAR]` into the
+EEDR register byte, the `EEMPE`+`EEPE` handshake with its four-cycle window and its guard is enforced
+(one-write `EEMPE|EEPE` refused), the strobes self-clear, every completed access raises EERDY, and the
+reset fill is the erased 0xFF; what stays unmodelled is **the 3.3 ms write window** (shipped as the
+measured knob `GBUC_EE_DELAY`, default 0 = instantaneous, plan.md §12 **D7**), the **Table 7-1 erase
+modes** (`EEPM1/EEPM0` are counted by `diag.c`, never honoured — the model always does the atomic
+erase+write), §6.6 **file persistence**, and the `EEAR` above 1 KB (clamped, not faulted) · backlight (writes ignored) · I2C ·
 `SLEEP`/`WDR` treated as NOP (no power management) · `spm` decoded with minimal behaviour · no
 watchdog · interrupt latency fixed at 7/8 cycles · `out SPL`/`out SPH` non-atomicity per datasheet
 (the pair is applied per byte, which F1's chain depends on) · SRAM below `0x0100` is the register

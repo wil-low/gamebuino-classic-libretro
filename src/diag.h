@@ -3,15 +3,21 @@
  * MIT — Gamebuino Classic (GBUC) libretro core contributors, 2026.
  * See LICENSE (MIT), NOTICE and THIRD-PARTY.md.
  *
- * Why this exists: plan.md §6.6 (EEPROM), §6.7 (SD CS) and §6.8 (ADC, backlight,
- * I2C, USART) are M2-M4 work, so in the M1 build a game that touches those
- * registers talks to nothing. The failure mode is a guest busy-wait: avr-libc's
- * eeprom_write()/analogRead() poll EECR.EEWE / ADCSRA.ADSC until the hardware
- * clears the bit, and no model clears it, so the game spins forever with a
- * perfectly healthy CPU - no halt, nothing in the log. That is the shape of the
- * braverats "hangs after the 1st turn" device report (progress.txt 2026-11-21),
- * and it needs specific inputs, so it cannot be reproduced with hostview's
- * scripted presses.
+ * Why this exists: a game that touches a register the engine does not model talks
+ * to nothing. The failure mode is a guest busy-wait: avr-libc's eeprom_write()
+ * and analogRead() poll EECR.EEPE / ADCSRA.ADSC until the hardware clears the
+ * bit, and while no model clears it the game spins forever with a perfectly
+ * healthy CPU - no halt, nothing in the log. That is the shape of the braverats
+ * "hangs after the 1st turn" device report (progress.txt 2026-11-21), and it
+ * needs specific inputs, so it cannot be reproduced with hostview's scripted
+ * presses.
+ *
+ * The census outlived the stubs: §6.8 ADC and §6.6 EEPROM have models now
+ * (plan2-port P1, P2), §6.7 SD CS, I2C and the backlight do not. The counters
+ * stay because they are what a device log quotes, and because a model that
+ * self-clears a strobe changes how far a game gets - moumou.ino.hex reaches the
+ * high-score save and halts with the stub (stalls=383) and runs clean with the
+ * EEPROM model (halts=0), which is a measurement only the counters name.
  *
  * This module counts those touches (and the reads that poll them) and watches for
  * a panel that stops changing, so a device log says WHERE a game is stuck
@@ -29,11 +35,21 @@
 struct gbuc_ctx;
 
 struct gbuc_diag {
-	/* EEPROM (§6.6): writes to EECR/EEDR/EEARL/EEARH and the EECR polls.
-	 * A huge eeprom_r with eewe_stuck != 0 is the busy-wait signature. */
-	uint64_t eeprom_w, eeprom_r, eewe_set, eemwe_set, eepe_set;
+	/* EEPROM (§6.6 + plan2-port §4 P2, src/eeprom.c). Writes to EEDR/EEARL/EEARH are
+	 * counted by diag's own chain entries; EECR is OWNED by the model, so its writes
+	 * and its polls are fed by the model (the spi.c/usart.c precedent: a hook on an
+	 * address a model owns counts the model's own stores as guest writes).
+	 *
+	 * Before P2 the busy-wait signature was a huge eeprom_r with eewe_stuck != 0 -
+	 * no model cleared EEPE, so avr-libc's `sbic EECR,EEPE` loop spun (the shape of
+	 * the braverats device report). With the model attached the bit self-clears, so
+	 * the signature of a stuck EEPROM is now a big ee_busy with ee_ok == 0 (a write
+	 * in flight that never commits, GBUC_EE_DELAY > 0) or a big ee_no (EEPE strobes
+	 * the EEMPE guard rejected). */
+	uint64_t eeprom_w, eeprom_r, eepe_set, eemwe_set, ee_eerie;
+	uint64_t ee_ok, ee_no, ee_busy, ee_eardy, ee_held;   /* no ee_read: the raw
+	 * read census is eeprom_r, diag's own hook counts it on both knob values */
 	uint8_t  eecr_last, eearl_last, eearh_last, eedr_last;
-	int      eewe_stuck;      /* last EECR write set EEWE; never cleared */
 	uint32_t eeprom_pc;       /* PC (word address) of the first EEPROM touch */
 
 	/* ADC (§6.8): writes to ADCSRA/ADMUX, the ADSC polls and the conversions the
@@ -120,6 +136,19 @@ void gbuc_diag_attach(struct gbuc_diag *d, struct gbuc_ctx *ctx);
  * census, the PC/PD census). */
 void gbuc_diag_adc_held(struct gbuc_diag *d);
 void gbuc_diag_spi_held(struct gbuc_diag *d);
+
+/* Feed the EEPROM census from the src/eeprom.c model (plan2-port §4 P2). It owns
+ * EECR, so the outcome columns can only come from it: one call per write that
+ * landed on the array, per EEPE strobe the EEMPE guard rejected, per EECR read
+ * answered with EEPE set (the busy window), per EERDY raised, and per side effect
+ * ctx->active refused (D11). The raw touch counts are NOT here: diag has its own
+ * chain entries on EEDR/EEARL/EEARH/EECR, so a guest EECR write, an EECR read (a
+ * poll) and the golden-side EEDR read all count through eeprom_w/eeprom_r. */
+void gbuc_diag_eeprom_commit(struct gbuc_diag *d);
+void gbuc_diag_eeprom_reject(struct gbuc_diag *d);
+void gbuc_diag_eeprom_busy(struct gbuc_diag *d);
+void gbuc_diag_eeprom_eardy(struct gbuc_diag *d);
+void gbuc_diag_eeprom_held(struct gbuc_diag *d);
 
 /* Feed the ADC watch from the adc.c model (it owns ADCSRA, so diag has no hook
  * there): one call per guest ADCSRA write, one per completed conversion. */

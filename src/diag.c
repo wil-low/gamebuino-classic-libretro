@@ -19,10 +19,12 @@
 #include "input.h"   /* GBUC_PORT_B/C/D for the PINx read census (plan2-port P0.4) */
 #include "log.h"
 
-/* Register bit numbers, per avr/iom328p.h. */
+/* Register bit numbers, per avr/iom328p.h (EECR is numbered from the LSB at both
+ * spellings: EERE 0, EEPE 1, EEMPE 2, EERIE 3 - plan2-port §4 P2 names them). */
 #define EECR_EERE   0u
-#define EECR_EEWE   1u
-#define EECR_EEMWE  2u
+#define EECR_EEPE   1u   /* the 328P name; EEWE is the legacy ATmega8 spelling */
+#define EECR_EEMPE  2u
+#define EECR_EERIE  3u
 #define ADCSRA_ADSC 6u   /* avr/iom328p.h: ADCSRA = ADEN7 ADSC6 ADATE5 ADIF4 ADIE3 */
 #define PORTB_CS    2u   /* PB2 = SD CARD ENABLE (CS), plan.md §2 */
 
@@ -35,6 +37,12 @@ static uint32_t at(struct gbuc_ctx *ctx)
 
 /* ------------------------------------------------------------------ EEPROM */
 
+/* The EEPROM census: diag's own chain entries on all four addresses. Since
+ * plan2-port §4 P2 src/eeprom.c owns EECR's writes and fires LAST in that chain,
+ * so `newv` here is the byte the GUEST wrote, not the byte the model stored (it
+ * self-clears the strobes it consumed): the census is of the guest's touches.
+ * The outcomes only the model knows (accepted / rejected / held / busy / EERDY)
+ * arrive through gbuc_diag_eeprom_commit, _reject, _held, _busy and _eardy. */
 static void eeprom_write(void *user, struct gbuc_ctx *ctx, unsigned addr,
 	uint8_t oldv, uint8_t newv)
 {
@@ -46,32 +54,54 @@ static void eeprom_write(void *user, struct gbuc_ctx *ctx, unsigned addr,
 		d->eeprom_pc = at(ctx);
 
 	switch (addr) {
-	case GBUC_IO_EECR:
-		d->eecr_last = newv;
-		if (BIT_(newv, EECR_EEWE))  { d->eewe_set++;  d->eewe_stuck = 1; }
-		if (BIT_(newv, EECR_EEMWE)) { d->eemwe_set++; }
-		if (BIT_(newv, EECR_EERE))  { /* a read request: nothing to model here */ }
-		break;
 	case GBUC_IO_EEDR:  d->eedr_last  = newv; break;
 	case GBUC_IO_EEARL: d->eearl_last = newv; break;
 	case GBUC_IO_EEARH: d->eearh_last = newv; break;
+	case GBUC_IO_EECR:
+		d->eecr_last = newv;
+		if (BIT_(newv, EECR_EEPE))  { d->eepe_set++;  }
+		if (BIT_(newv, EECR_EEMPE)) { d->eemwe_set++; }
+		if (BIT_(newv, EECR_EERIE)) { d->ee_eerie++;  }
+		break;
 	default: break;
 	}
 }
 
-/* An EECR read is a poll. avr-libc's eeprom_write()/eeprom_read() spin on
- * EECR.EEWE/EEPE until the hardware clears it; with no §6.6 model it never
- * clears, so eeprom_r climbing into the millions is the signature of a game
- * stuck in that loop. */
 static uint8_t eeprom_read(void *user, struct gbuc_ctx *ctx, unsigned addr,
 	uint8_t cur)
 {
 	struct gbuc_diag *d = (struct gbuc_diag *)user;
 
-	(void)ctx;
 	(void)addr;
 	d->eeprom_r++;
-	return cur;   /* the stored byte, exactly as an unhooked read returns */
+	if (d->eeprom_pc == 0u)
+		d->eeprom_pc = at(ctx);
+	return cur;   /* a census never changes the byte (ctx.c's depth-1 rule) */
+}
+
+void gbuc_diag_eeprom_commit(struct gbuc_diag *d)
+{
+	if (d != NULL) d->ee_ok++;
+}
+
+void gbuc_diag_eeprom_reject(struct gbuc_diag *d)
+{
+	if (d != NULL) d->ee_no++;
+}
+
+void gbuc_diag_eeprom_busy(struct gbuc_diag *d)
+{
+	if (d != NULL) d->ee_busy++;
+}
+
+void gbuc_diag_eeprom_eardy(struct gbuc_diag *d)
+{
+	if (d != NULL) d->ee_eardy++;
+}
+
+void gbuc_diag_eeprom_held(struct gbuc_diag *d)
+{
+	if (d != NULL) d->ee_held++;
 }
 
 /* --------------------------------------------------------------------- ADC */
@@ -389,11 +419,28 @@ void gbuc_diag_attach(struct gbuc_diag *d, struct gbuc_ctx *ctx)
 	 * Attach order is the firing order: board.c's ioport mirror first, then the
 	 * device models, then these counters (a counter never vetoes, ctx.c's depth-1
 	 * rule, so its position in the chain cannot change a byte). */
-	gbuc_bus_attach_write(ctx, GBUC_IO_EECR,  eeprom_write, d);
 	gbuc_bus_attach_write(ctx, GBUC_IO_EEDR,  eeprom_write, d);
 	gbuc_bus_attach_write(ctx, GBUC_IO_EEARL, eeprom_write, d);
 	gbuc_bus_attach_write(ctx, GBUC_IO_EEARH, eeprom_write, d);
+	/* EECR since plan2-port §4 P2: src/eeprom.c owns the address and fires LAST in
+	 * the chain, so this counter sees the byte the GUEST wrote, not the byte the
+	 * model ended up storing (the strobes it self-cleared) - the census is of the
+	 * guest's touches, which is what the stub-era columns meant. The outcomes the
+	 * guest cannot report (accepted/rejected/held/busy/EERDY) come from the model
+	 * through gbuc_diag_eeprom_* below. */
+	gbuc_bus_attach_write(ctx, GBUC_IO_EECR,  eeprom_write, d);
 	gbuc_bus_attach_read (ctx, GBUC_IO_EECR,  eeprom_read,  d);
+#if GBUC_EE_GOLDEN
+	/* The read EEPROM.cs hooks (its EEDR read answering EEPROM[EEAR], :28-35). On
+	 * the datasheet side EEDR has no read hook anywhere: the EERE strobe loads the
+	 * array byte INTO the register (src/eeprom.c), so a read of it is not a model
+	 * event. */
+	gbuc_bus_attach_read (ctx, GBUC_IO_EEDR,  eeprom_read,  d);
+#endif
+
+	/* A poll written as SBIC/SBIS is invisible to both counters: src/cpu.c reads
+	 * io[] directly for those two, so it is the EECR READ (IN, LDS) census that
+	 * counts a busy-wait. */
 
 	gbuc_bus_attach_write(ctx, GBUC_IO_ADMUX,  adc_write, d);
 	gbuc_bus_attach_read (ctx, GBUC_IO_ADCSRA, adc_read,  d);
@@ -423,7 +470,8 @@ void gbuc_diag_summary(const struct gbuc_diag *d, char *buf, size_t len)
 		return;
 
 	snprintf(buf, len,
-		"eeprom w=%llu r=%llu EEWE=%d EEMWE=%d addr=0x%02X%02X pc=0x%X"
+		"eeprom w=%llu r=%llu ok=%llu no=%llu busy=%llu held=%llu eardy=%llu "
+		"EEPE=%d EEMPE=%d EERIE=%d addr=0x%02X%02X pc=0x%X"
 		" | adc w=%llu r=%llu ADSC=%d conv=%llu adcsra w=%llu held=%llu mux=0x%02X pc=0x%X"
 		" | sd cs=%llu active=%s pc=0x%X"
 		" | usart tx=%llu rd=%llu w=%llu/%llu ubrr=%llu held=%llu last=0x%02X f%u@0x%X"
@@ -431,7 +479,10 @@ void gbuc_diag_summary(const struct gbuc_diag *d, char *buf, size_t len)
 		" | ports c=%llu d=%llu"
 		" | pin r=%llu/%llu/%llu obs=%02X/%02X/%02X first=%c@f%u %02X ddr=%02X pc=%X",
 		(unsigned long long)d->eeprom_w, (unsigned long long)d->eeprom_r,
-		d->eewe_stuck, (int)d->eemwe_set,
+		(unsigned long long)d->ee_ok,
+		(unsigned long long)d->ee_no, (unsigned long long)d->ee_busy,
+		(unsigned long long)d->ee_held, (unsigned long long)d->ee_eardy,
+		(int)d->eepe_set, (int)d->eemwe_set, (int)d->ee_eerie,
 		(unsigned)d->eearh_last, (unsigned)d->eearl_last, (unsigned)d->eeprom_pc,
 		(unsigned long long)d->adc_w, (unsigned long long)d->adc_r,
 		d->adsc_stuck, (unsigned long long)d->adc_conv,

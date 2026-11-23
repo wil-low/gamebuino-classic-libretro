@@ -44,6 +44,12 @@
  *          UDRIE0 write arming the queue bit, and the two vectors running on the
  *          real board (tools/enc/probes/usart-p1.s), once per transmitted
  *          character over five frames.
+ * stage 14 the EEPROM model (plan.md §6.6, plan2-port §4 P2, src/eeprom.c): the
+ *          EERE strobe loading EEDR, the EEMPE+EEPE handshake with its four-cycle
+ *          window and its guard, the busy window of GBUC_EE_DELAY, the erased reset
+ *          fill, ctx->active, and the corpus write sequence + the EEPROM Ready vector
+ *          on the real board (tools/enc/probes/eeprom-p2.s) - on both values of every
+ *          knob (GBUC_EE_GOLDEN / GBUC_EE_DELAY / GBUC_EE_RESET_ZERO / GBUC_EE_EERIE).
  *
  * Exit code: 0 = all good, 1 = any failure.
  */
@@ -56,6 +62,7 @@
 #include "../src/board.h"
 #include "../src/bus.h"
 #include "../src/cpu.h"
+#include "../src/eeprom.h"
 #include "../src/ctx.h"
 #include "../src/ihex.h"
 #include "../src/input.h"
@@ -582,13 +589,41 @@ static void test_diag(void)
 
 	run_frames(&board, 60u, 0);
 
-	/* EEPROM: written with EEWE, and the loop below polls EECR forever. */
-	CHECK(board.diag.eeprom_w >= 1u, "eeprom writes counted");
-	CHECK(board.diag.eewe_set >= 1u, "EEWE write seen");
-	CHECK(board.diag.eewe_stuck == 1, "EEWE never cleared (no §6.6 model)");
-	CHECK(board.diag.eeprom_r > 1000u, "EECR poll loop counted");
+	/* EEPROM: written with the full strobe set (EERE|EEPE|EEMPE|EERIE), and the loop
+	 * below polls EECR forever. RE-DATED by plan2-port §4 P2: the §6.6 model is
+	 * attached now, so the busy-wait signature this stage used to assert (EEPE
+	 * standing, eeprom_r in the millions, "EEWE=1" in the summary) is the shape of
+	 * the PRE-model build - the same re-dating the ADC part of this stage went
+	 * through when §6.8 landed. What is asserted now is the MODEL's contract on
+	 * both sides of GBUC_EE_GOLDEN, plus the counters naming it. */
+	CHECK(board.diag.eeprom_w >= 1u, "eeprom writes counted (EECR fed by the model, EEDR/EEAR by diag's hooks)");
+	CHECK(board.diag.eepe_set >= 1u, "the EEPE strobe is seen");
+	CHECK(board.diag.eemwe_set >= 1u, "the EEMPE strobe is seen");
+	CHECK(board.diag.ee_eerie >= 1u, "the EERIE write is seen");
+#if GBUC_EE_GOLDEN
+	CHECK((board.ctx.io[GBUC_IO_EECR] & (1u << GBUC_EE_EEPE)) != 0u,
+	      "golden: the byte stands (EEPROM.cs clears nothing) - the busy bit a poll reads is the guest's own");
+	CHECK(board.diag.ee_ok >= 1u, "golden: EEPE alone wrote, no EEMPE guard (:39-43)");
+	CHECK(board.diag.ee_no == 0u, "golden: nothing was rejected");
+#else
+	CHECK(board.diag.ee_no >= 1u,
+	      "this program arms and strobes in ONE write, which the datasheet refuses: 'The EEMPE bit "
+	      "must be written to one BEFORE a logical one is written to EEPE'");
+	CHECK(board.diag.ee_ok == 0u, "and a refused strobe writes nothing");
+	CHECK((board.ctx.io[GBUC_IO_EECR] & (1u << GBUC_EE_EEPE)) == 0u,
+	      "the rejected EEPE does not stay in the byte, so the pre-P2 busy-wait is gone");
+#endif
+	CHECK(board.diag.eeprom_r > 1000u, "EECR poll loop counted (the census, not a gate)");
 	CHECK(board.diag.eeprom_pc != 0u, "first EEPROM touch PC recorded");
-	CHECK(board.ctx.io[GBUC_IO_EECR] == 0xFFu, "guest write reaches io[]");
+#if !GBUC_EE_GOLDEN
+	CHECK((board.ctx.io[GBUC_IO_EECR] & (1u << GBUC_EE_EERE)) == 0u,
+	      "the EERE strobe self-cleared on the shipped side");
+	CHECK(gbuc_board_eeprom(&board)->eardy >= 1u, "the completed access raised EERDY");
+#else
+	CHECK((board.ctx.io[GBUC_IO_EECR] & (1u << GBUC_EE_EERE)) != 0u,
+	      "golden: nothing self-clears, the guest's byte stands (EEPROM.cs has no EERE case)");
+	CHECK(gbuc_board_eeprom(&board)->eardy == 0u, "golden: upstream's EEPROM model raises no interrupt");
+#endif
 
 	/* ADC: the §6.8 model answers conversions, so the ADSC busy-wait is gone.
 	 * That is a statement about an ACTIVE machine (plan2-port P0.2):
@@ -618,7 +653,12 @@ static void test_diag(void)
 	CHECK(board.ctx.illegal_count == 0, "no illegal opcode from diag hooks");
 
 	gbuc_diag_summary(&board.diag, sum, sizeof(sum));
-	CHECK(strstr(sum, "EEWE=1") != NULL, "summary names the stuck EEWE");
+#if GBUC_EE_GOLDEN
+	CHECK(strstr(sum, "ok=1") != NULL, "summary names the write that landed");
+#else
+	CHECK(strstr(sum, "no=1") != NULL, "summary names the strobe the guard refused");
+#endif
+	CHECK(strstr(sum, "EERIE=1") != NULL, "summary names the EERIE write");
 	CHECK(strstr(sum, "active=yes") != NULL, "summary names the active SD CS");
 	printf("  diag: %s\n", sum);
 
@@ -1461,6 +1501,301 @@ static void test_usart(void)
 	       GBUC_USART_GOLDEN);
 }
 
+/* --------- stage 14: the EEPROM model (plan.md §6.6, plan2-port §4 P2, src/eeprom.c)
+ *
+ * Part A drives the addresses EEPROM.cs subscribes to (its constructor, :14-20:
+ * EECR read + write, and the EEDR read on the golden side) on a bare machine, and
+ * asserts on BOTH values of every knob of the model:
+ *   GBUC_EE_GOLDEN   the live datasheet register vs upstream verbatim (the EECR
+ *                    read answering the constant 0, :25; the EEDR read answering
+ *                    EEPROM[EEAR], :31-34; EEPE alone writing, the EEMPE guard
+ *                    being upstream's commented-out block :39-43),
+ *   GBUC_EE_DELAY    the instantaneous write of plan2-port §2 D7's default
+ *                    (EEPROM.cs:9 "need to add a delay") vs the datasheet's window
+ *                    (Table 7-2: 26 368 calibrated RC cycles = 3.3 ms = 52 800),
+ *   GBUC_EE_RESET_ZERO  an erased (0xFF) EEPROM array at reset vs the M1-b zeros,
+ *   GBUC_EE_EERIE    which pairing src/cpu.c's EEPROM Ready row uses (EEMPE as
+ *                    flag+enable, the P0.7 measurement, vs EERDY + EERIE, the
+ *                    datasheet's).
+ *
+ * Part B runs tools/enc/probes/eeprom-p2.s on the real board. Its write sequence
+ * is copied from the corpus, not invented: tests/games/moumou.ino.hex words
+ * 0x222E-0x2243 = avr-libc's eeprom_write_byte for the ATmega328P (sbic poll,
+ * out EECR,r1, EEARH/EEARL/EEDR, in SREG, cli, sbi EEMPE, sbi EEPE, out SREG).
+ * The three SRAM counters are what a guest sees: the byte read out of an erased
+ * slot, the read-BACK of the byte the handshake wrote, and how many times the
+ * EEPROM Ready handler ran.
+ *
+ * Words are the linked binutils output (avr-as + avr-ld -e 0 + avr-objdump -D,
+ * byte addresses halved), from tools/enc/probes/eeprom-p2.s.
+ */
+static void test_eeprom(void)
+{
+	static struct gbuc_ctx ctx;
+	static struct gbuc_eeprom e;
+	struct gbuc_diag d;
+	const uint8_t EERE  = (uint8_t)(1u << GBUC_EE_EERE);
+	const uint8_t EEPE  = (uint8_t)(1u << GBUC_EE_EEPE);
+	const uint8_t EEMPE = (uint8_t)(1u << GBUC_EE_EEMPE);
+	const uint8_t EERIE = (uint8_t)(1u << GBUC_EE_BIT_EERIE);
+	const uint8_t erased = (uint8_t)((GBUC_EE_RESET_ZERO) ? 0x00u : 0xFFu);
+	uint8_t before;
+	unsigned i;
+#if !GBUC_EE_GOLDEN
+	uint8_t v;   /* the byte an SBI-shaped write puts on the bus */
+#endif
+
+	/* tools/enc/probes/eeprom-p2.s, linked (word address <- word). */
+	static const struct { uint16_t w; uint16_t v; } prog[] = {
+		{ 0x0000u, 0xC03Fu },   /* rjmp main (word 0x40)                     */
+		{ 0x002Cu, 0xC05Bu },   /* __vector_22 EEPROM READY -> word 0x88     */
+		{ 0x0040u, 0x94F8u },   /* cli                                       */
+		{ 0x0041u, 0xE090u },   /* ldi r25, 0x00  (EEARH)                    */
+		{ 0x0042u, 0xE089u },   /* ldi r24, 9     (EEARL)                    */
+		{ 0x0043u, 0xBD92u },   /* out 0x22, r25  (EEARH)                    */
+		{ 0x0044u, 0xBD81u },   /* out 0x21, r24  (EEARL)                    */
+		{ 0x0045u, 0x9AF8u },   /* sbi 0x1f, 0    (EECR.EERE: the read strobe)*/
+		{ 0x0046u, 0xB580u },   /* in  r24, 0x20  (EEDR)                     */
+		{ 0x0047u, 0x9380u },   /* sts 0x0100, r24 : the erased-slot byte     */
+		{ 0x0048u, 0x0100u },
+		{ 0x0049u, 0xE52Au },   /* ldi r18, 0x5A                             */
+		{ 0x004Au, 0xE089u },   /* ldi r24, 9                                */
+		{ 0x004Bu, 0xE090u },   /* ldi r25, 0                                */
+		{ 0x004Cu, 0x99F9u },   /* sbic 0x1f, 1 (EECR.EEPE) : the guest poll  */
+		{ 0x004Du, 0xCFFEu },   /* rjmp .-4 -> word 0x4C                     */
+		{ 0x004Eu, 0xBA1Fu },   /* out 0x1f, r1  (EERE, EEPE/EEMPE clear)    */
+		{ 0x004Fu, 0xBD92u },   /* out 0x22, r25                             */
+		{ 0x0050u, 0xBD81u },   /* out 0x21, r24                             */
+		{ 0x0051u, 0xBD20u },   /* out 0x20, r18 (EEDR = 0x5A)               */
+		{ 0x0052u, 0xB60Fu },   /* in  r0, 0x3f  (SREG)                      */
+		{ 0x0053u, 0x94F8u },   /* cli                                       */
+		{ 0x0054u, 0x9AFau },   /* sbi 0x1f, 2   (EECR.EEMPE)                */
+		{ 0x0055u, 0x9AF9u },   /* sbi 0x1f, 1   (EECR.EEPE, in the window)  */
+		{ 0x0056u, 0xBE0Fu },   /* out 0x3f, r0  (SREG back)                 */
+		{ 0x0057u, 0xE089u },   /* ldi r24, 9                                */
+		{ 0x0058u, 0xE090u },   /* ldi r25, 0                                */
+		{ 0x0059u, 0xBD92u },   /* out 0x22, r25                             */
+		{ 0x005Au, 0xBD81u },   /* out 0x21, r24                             */
+		{ 0x005Bu, 0x9AF8u },   /* sbi 0x1f, 0   (read it back)              */
+		{ 0x005Cu, 0xB580u },   /* in  r24, 0x20                             */
+		{ 0x005Du, 0x9380u },   /* sts 0x0101, r24 : the read-back            */
+		{ 0x005Eu, 0x0101u },
+		{ 0x005Fu, 0xB38Fu },   /* in  r24, 0x1f                             */
+		{ 0x0060u, 0x6088u },   /* ori r24, 0x08  (EERIE)                    */
+		{ 0x0061u, 0xBB8Fu },   /* out 0x1f, r24                             */
+		{ 0x0062u, 0x9478u },   /* sei                                       */
+		{ 0x0063u, 0xCFFFu },   /* rjmp .-2  : the idle loop                 */
+		{ 0x0088u, 0x9180u },   /* lds r24, 0x0102 : the vector counter       */
+		{ 0x0089u, 0x0102u },
+		{ 0x008Au, 0x9583u },   /* inc r24                                   */
+		{ 0x008Bu, 0x9380u },   /* sts 0x0102, r24                           */
+		{ 0x008Cu, 0x0102u },
+		{ 0x008Du, 0xE080u },   /* ldi r24, 0x00 : EERIE off in the handler   */
+		{ 0x008Eu, 0xBB8Fu },   /* out 0x1f, r24                             */
+		{ 0x008Fu, 0x9518u }    /* reti                                      */
+	};
+
+	/* ------------------------------ part A: the register, on a bare machine */
+	memset(&d, 0, sizeof(d));
+	gbuc_ctx_init(&ctx);
+	gbuc_eeprom_attach(&e, &ctx, &d);
+	gbuc_ctx_set_active(&ctx, 1);
+
+	CHECK(ctx.io[GBUC_IO_EECR] == 0u, "EECR resets to 0x00 (datasheet Register Summary)");
+	CHECK(ctx.eeprom[9] == erased, "the reset fill is the EEPROM's erased level (P0.3 item 3)");
+
+	/* A1. The read strobe, the corpus shape: `sbi EECR,EERE` then `in r24,EEDR`,
+	 * with NO poll between them (moumou.ino.hex word 0x2232). So the model loads
+	 * eeprom[EEAR] INTO the register byte at the strobe - "the requested data is
+	 * available immediately" (the EERE row). */
+	gbuc_io_write(&ctx, GBUC_IO_EEARL, 9u);
+	gbuc_io_write(&ctx, GBUC_IO_EEARH, 0u);
+	gbuc_io_write(&ctx, GBUC_IO_EECR, EERE);
+#if GBUC_EE_GOLDEN
+	CHECK((ctx.io[GBUC_IO_EECR] & EERE) != 0u,
+	      "golden: the strobe stands - EEPROM.cs has no EERE case at all");
+	CHECK(ctx.io[GBUC_IO_EEDR] == 0u, "golden: EEDR's own byte is untouched by the strobe");
+	CHECK(gbuc_io_read(&ctx, GBUC_IO_EEDR) == erased,
+	      "golden: the EEDR READ answers EEPROM[EEAR] (EEPROM.cs:31-34)");
+	CHECK(gbuc_io_read(&ctx, GBUC_IO_EECR) == 0u,
+	      "golden: the EECR read answers the constant 0 (:25) - EERIE included");
+	CHECK(e.read_op == 1u, "census: the golden side counts the EEDR read as the access");
+	CHECK(e.eardy == 0u, "golden: upstream raises no interrupt (EEPROM.cs raises nothing)");
+#else
+	CHECK(ctx.io[GBUC_IO_EEDR] == erased,
+	      "the strobe loads eeprom[EEAR] into the EEDR register byte");
+	CHECK((ctx.io[GBUC_IO_EECR] & EERE) == 0u, "EERE self-clears: the read is done");
+	CHECK(gbuc_io_read(&ctx, GBUC_IO_EECR) == 0u,
+	      "the reader sees an idle, ready register (the byte, not a constant)");
+	CHECK(e.read_op == 1u && e.eardy == 1u, "census: one access, one EERDY raise");
+#endif
+
+	/* A2. The write handshake, driven the way src/cpu.c's SBI drives it: a
+	 * read-modify-write through the bus. The byte written for EEPE is THE ANSWER
+	 * this model gave at the read, EEMPE included - which is why the four-cycle
+	 * window is what makes the corpus sequence work. */
+	gbuc_io_write(&ctx, GBUC_IO_EEARL, 6u);
+	gbuc_io_write(&ctx, GBUC_IO_EEARH, 0u);
+	gbuc_io_write(&ctx, GBUC_IO_EEDR, 0xA5u);
+#if GBUC_EE_GOLDEN
+	gbuc_io_write(&ctx, GBUC_IO_EECR, EEPE);
+	CHECK(ctx.eeprom[6] == 0xA5u,
+	      "golden: EEPE alone writes - the EEMPE guard is upstream's commented-out block (:39-43)");
+	CHECK((ctx.io[GBUC_IO_EECR] & EEPE) != 0u,
+	      "golden: the byte stands (EEPROM.cs clears no strobe), so a poll reads the guest's own bit");
+	CHECK(e.write_ok == 1u && e.write_no == 0u, "golden: the guard rejects nothing");
+#else
+	v = (uint8_t)(gbuc_io_read(&ctx, GBUC_IO_EECR) | EEMPE);      /* sbi EECR,EEMPE */
+	gbuc_io_write(&ctx, GBUC_IO_EECR, v);
+	v = (uint8_t)(gbuc_io_read(&ctx, GBUC_IO_EECR) | EEPE);      /* sbi EECR,EEPE */
+	CHECK((v & EEMPE) != 0u,
+	      "the window: the reader still sees EEMPE four cycles on, so the guard is satisfiable");
+	gbuc_io_write(&ctx, GBUC_IO_EECR, v);
+# if GBUC_EE_DELAY
+	CHECK((ctx.io[GBUC_IO_EECR] & EEPE) != 0u,
+	      "in flight: EEPE stands in the byte - the bit the guest's own poll reads (Table 7-2)");
+	CHECK(ctx.eeprom[6] == erased,
+	      "the write is in flight (Table 7-2's 3.3 ms): the array is untouched");
+	CHECK(e.write_ok == 0u, "nothing is committed while the window runs");
+	ctx.cycles += GBUC_EE_DELAY;
+	gbuc_eeprom_flush(&e, &ctx);   /* the machine clock, not the traffic, commits it */
+	CHECK(ctx.eeprom[6] == 0xA5u, "the write lands at the end of the window");
+	CHECK((ctx.io[GBUC_IO_EECR] & EEPE) == 0u, "EEPE self-clears at the commit");
+	CHECK(e.write_ok == 1u && e.write_no == 0u, "census: one accepted write, no rejection");
+	CHECK(e.busy_poll == 0u, "no EECR read was asked while the window ran in this part");
+# else
+	CHECK((ctx.io[GBUC_IO_EECR] & (EEPE | EEMPE)) == 0u,
+	      "both strobes self-cleared at the write (the byte a poll reads)");
+	CHECK(e.write_ok == 1u && e.write_no == 0u, "census: one accepted write, no rejection");
+	CHECK(ctx.eeprom[6] == 0xA5u,
+	      "instant write (EEPROM.cs:9, plan2-port §2 D7's default): the array is updated on the spot");
+	CHECK(e.busy_poll == 0u, "instant: no EECR read ever answered busy");
+# endif
+	CHECK(e.eardy >= 1u, "the completed write raised EERDY");
+
+	/* A3. The guard, both halves. (a) No EEMPE in the byte at all. */
+	gbuc_io_write(&ctx, GBUC_IO_EEARL, 7u);
+	gbuc_io_write(&ctx, GBUC_IO_EEDR, 0x5Au);
+	gbuc_io_write(&ctx, GBUC_IO_EECR, EEPE);
+	CHECK(ctx.eeprom[7] == erased, "no EEMPE: 'setting EEPE will have no effect'");
+	CHECK(e.write_no == 1u, "the rejection is counted");
+	CHECK((ctx.io[GBUC_IO_EECR] & EEPE) == 0u, "the rejected strobe does not stay in the byte");
+	CHECK(ctx.eeprom[7] == erased, "the rejected write landed nowhere");
+
+	/* (b) EEMPE set, window expired: "hardware clears the bit to zero after four
+	 * clock cycles", and an interrupt landing in that window is exactly the
+	 * datasheet's Caution ("this will make the write cycle fail"). */
+	gbuc_io_write(&ctx, GBUC_IO_EECR, EEMPE);
+	CHECK((ctx.io[GBUC_IO_EECR] & EEMPE) != 0u, "EEMPE stands inside its window");
+	ctx.cycles += GBUC_EE_EEMPE_WINDOW;
+	gbuc_eeprom_flush(&e, &ctx);
+	CHECK((ctx.io[GBUC_IO_EECR] & EEMPE) == 0u,
+	      "hardware cleared EEMPE after four cycles");
+	gbuc_io_write(&ctx, GBUC_IO_EECR, (uint8_t)(EEMPE | EEPE));
+	CHECK(ctx.eeprom[7] == erased, "the window expired: the write is refused");
+	CHECK(e.write_no == 2u, "the expired-window rejection is counted too");
+#endif
+
+	/* A4. ctx->active (plan2-port §2 D11): the side effect is refused, the READ
+	 * ANSWER is not (the ADCH/ADCL precedent). Upstream has no EERE handling at
+	 * all, so on the golden side there is exactly one side effect to refuse. */
+	before = ctx.eeprom[6];
+	gbuc_ctx_set_active(&ctx, 0);
+	gbuc_io_write(&ctx, GBUC_IO_EEARL, 6u);
+	gbuc_io_write(&ctx, GBUC_IO_EEDR, 0x11u);
+	gbuc_io_write(&ctx, GBUC_IO_EECR, EERE);
+	gbuc_io_write(&ctx, GBUC_IO_EECR, (uint8_t)(EEMPE | EEPE));
+#if GBUC_EE_GOLDEN
+	CHECK(e.held == 1u, "golden: the one side effect (the array write) was refused");
+#else
+	CHECK(e.held == 2u, "two side effects refused: the read strobe and the write");
+#endif
+	CHECK(ctx.eeprom[6] == before, "inactive: nothing reached the array");
+#if !GBUC_EE_GOLDEN
+	CHECK(ctx.io[GBUC_IO_EECR] == (uint8_t)(EEMPE | EEPE),
+	      "inactive: the guest's byte stands exactly as written - no self-clear was spent");
+#endif
+	gbuc_ctx_set_active(&ctx, 1);
+
+	/* A5. EERIE: the enable bit, read back on both sides. Upstream's reader answers
+	 * the constant 0, so EERIE is invisible there (EEPROM.cs:25 - which is also why
+	 * upstream needs a flag at all). On the datasheet side the bit is a normal
+	 * read/write bit: hardware clears it only when the EEPROM Ready interrupt is
+	 * executed (the EERIE row), and src/cpu.c's row does exactly that on taking
+	 * the vector. */
+	gbuc_io_write(&ctx, GBUC_IO_EECR, EERIE);
+#if GBUC_EE_GOLDEN
+	CHECK(gbuc_io_read(&ctx, GBUC_IO_EECR) == 0u,
+	      "golden: EERIE is unreadable, the reader answers 0 whatever is in the register");
+	CHECK((ctx.io[GBUC_IO_EECR] & EERIE) != 0u, "golden: the written byte is still there");
+#else
+	CHECK((ctx.io[GBUC_IO_EECR] & EERIE) != 0u, "EERIE stands: no interrupt ran");
+	CHECK(gbuc_io_read(&ctx, GBUC_IO_EECR) == EERIE,
+	      "shipped: EERIE reads back (the enable bit the interrupt logic needs)");
+	CHECK(e.eardy >= 1u, "every completed access on the shipped side raised EERDY");
+#endif
+
+	/* ------------------------- part B: the sequence, on the real board */
+	gbuc_board_init(&board);
+	memset(board.ctx.flash, 0, GBUC_FLASH_WORDS * sizeof(uint16_t));
+	for (i = 0u; i < sizeof(prog) / sizeof(prog[0]); i++) {
+		board.ctx.flash[prog[i].w] = prog[i].v;
+	}
+	gbuc_board_reset(&board);          /* re-attaches the models */
+	CHECK(board.ctx.io_hook_w_n[GBUC_IO_EECR] == 2u &&
+	      board.ctx.io_hook_r_n[GBUC_IO_EECR] == 2u,
+	      "EECR is a two-claimant chain: src/eeprom.c's model plus diag's census on the same "
+	      "address (the ADCSRA shape plan2-port §3 P1 names), the model registered first");
+#if GBUC_EE_GOLDEN
+	CHECK(board.ctx.io_hook_r_n[GBUC_IO_EEDR] == 2u,
+	      "golden: the EEDR READ is a chain - diag's census first, the model's answer last "
+	      "(EEPROM.cs:28-35 answers EEPROM[EEAR])");
+#else
+	CHECK(board.ctx.io_hook_r_n[GBUC_IO_EEDR] == 0u,
+	      "shipped: EEDR has no read hook - the strobe loads the register byte");
+#endif
+	CHECK(board.ctx.io_hook_w_n[GBUC_IO_EEDR] == 1u,
+	      "EEDR keeps diag's write counter (no model hook on that direction)");
+
+	run_frames(&board, 1u, 0);   /* one frame of the program (266 666 AVR cycles) */
+	CHECK(gbuc_mem_read(&board.ctx, 0x0100u) == erased,
+	      "what the guest read out of an erased slot");
+	CHECK(gbuc_mem_read(&board.ctx, 0x0101u) == 0x5Au,
+	      "the read-BACK of the byte the corpus write sequence stored");
+#if GBUC_EE_EERIE
+	CHECK(gbuc_mem_read(&board.ctx, 0x0102u) == 1u,
+	      "the datasheet pairing: EERDY + EERIE armed the vector once, and the handler's "
+	      "EERIE clear ended it (no constant-interrupt storm, the EERIE row)");
+#else
+	CHECK(gbuc_mem_read(&board.ctx, 0x0102u) == 0u,
+	      "the shipped row (EEMPE as flag+enable): the EEMPE strobe self-cleared at the "
+	      "write, so nothing armed the vector - moumou's EEPROM=1 census came from EEMPE "
+	      "standing in the byte, which the model no longer leaves standing");
+#endif
+	CHECK(board.ctx.halted == 0 && board.ctx.illegal_count == 0,
+	      "no halt, no illegal opcode in the EEPROM path");
+	CHECK(gbuc_board_eeprom(&board)->write_ok >= 1u,
+	      "the model committed the write on the board");
+	CHECK(board.diag.eeprom_w >= 4u && board.diag.eeprom_r >= 1u,
+	      "diag's EEPROM columns were fed by the board run");
+
+	printf("  ok: eeprom w=%llu poll=%llu ok=%llu no=%llu busy=%llu held=%llu "
+	       "eardy=%llu, slot9=0x%02X readback=0x%02X vectors=%u, "
+	       "GOLDEN=%d DELAY=%lu RESET_ZERO=%d EERIE=%d\n",
+	       (unsigned long long)board.diag.eeprom_w,
+	       (unsigned long long)board.diag.eeprom_r,
+	       (unsigned long long)board.diag.ee_ok,
+	       (unsigned long long)board.diag.ee_no,
+	       (unsigned long long)board.diag.ee_busy,
+	       (unsigned long long)board.diag.ee_held,
+	       (unsigned long long)board.diag.ee_eardy,
+	       (unsigned)gbuc_mem_read(&board.ctx, 0x0100u),
+	       (unsigned)gbuc_mem_read(&board.ctx, 0x0101u),
+	       (unsigned)gbuc_mem_read(&board.ctx, 0x0102u),
+	       GBUC_EE_GOLDEN, (unsigned long)GBUC_EE_DELAY,
+	       GBUC_EE_RESET_ZERO, GBUC_EE_EERIE);
+}
+
 int main(int argc, char **argv)
 {
 	const char *games_dir = (argc > 1) ? argv[1] : "tests/games";
@@ -1505,6 +1840,7 @@ int main(int argc, char **argv)
 
 	printf("== stage 13: USART0/Serial model (plan.md §6.8, plan2-port P1, GBUC_USART_GOLDEN)\n");
 	test_usart();
+	test_eeprom();
 
 	printf("board_test: %d checks, %d failures\n", g_checks, g_fails);
 	return g_fails ? 1 : 0;

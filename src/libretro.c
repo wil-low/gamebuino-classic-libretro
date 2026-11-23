@@ -398,7 +398,8 @@ void retro_init(void)
 void retro_deinit(void)
 {
 	TRACE("retro_deinit");
-	LOGI("unloading (EEPROM flush lands with eeprom.c, plan.md §6.6)");
+	LOGI("unloading (the EEPROM array flush to $SAVES_PATH/GBUC/<rom>.eeprom lands "
+		"with plan2-port §4 P2's second unit, plan.md §6.6)");
 	free(g_conv32);
 	free(g_conv16);
 	g_conv32 = NULL;
@@ -731,12 +732,15 @@ void retro_run(void)
 			 * climbs with a pixel-identical picture and this never fires.
 			 * Disambiguate with PC (a drawing sequence wanders through the
 			 * library's drawing code; a busy-wait sits on one small range) and
-			 * with the stub counters (millions of EECR/ADCSRA reads = a poll). */
+			 * with the counters (millions of EECR/ADCSRA reads = a poll; plan2-port §4 P2
+			 * named the EEPROM shape: eeprom busy= with ok=0, not eeprom r= in the
+			 * millions). */
 			LOGW("no panel refresh for ~3 s (Display::update() sent nothing, "
 				"lit=%u): PC=0x%X halted=%d pad=0x%04X. Could be a hang, could be "
 				"the library's grayscale drawing (4 dithered passes per pixel "
-				"between updates). Check the counters after the bar: eeprom r= "
-				"millions = stuck polling EECR (§6.6 model not written), adc r= "
+				"between updates). Check the counters after the bar: eeprom busy= with ok=0 = a "
+				"write in flight that never commits (§6.6 model, GBUC_EE_DELAY > 0), "
+				"eeprom no= = EEPE strobes the EEMPE guard rejected, adc r= "
 				"millions = stuck polling ADCSRA.ADSC (§6.8), sd active=yes = the "
 				"game enabled the card (§6.7). A menu waiting for a key press is "
 				"NOT this - a menu keeps refreshing the panel",

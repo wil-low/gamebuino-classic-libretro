@@ -1785,6 +1785,14 @@ static const struct gbuc_irq_ent gbuc_irq_table[] = {
 	{ GBUC_IRQ_STCU,  19,  GBUC_IO_UCSR0A, 5, GBUC_IO_UCSR0B, 5, 0, 0x0026 },
 	{ GBUC_IRQ_TXC,   20,  GBUC_IO_UCSR0A, 6, GBUC_IO_UCSR0B, 6, 0, 0x0028 },
 	{ GBUC_IRQ_ADC,   21,  GBUC_IO_ADCSRA, 4, GBUC_IO_ADCSRA, 3, 0, 0x002A },
+	/* The EEPROM Ready row ("EE READY", Table 12-1 #23, vector 0x002C, priority 25).
+	 * It is the only source on this chip with an ENABLE and NO FLAG BIT in any
+	 * register, and the row below is the shortcut plan2-port §3 P0.7 measured: flag
+	 * and enable both read EECR bit 2 (EEMPE), so the vector fires on the guest's
+	 * own master-write strobe — moumou's EEPROM write is the corpus site (census
+	 * `eeprom=1`). The datasheet pairing is the knob GBUC_EE_EERIE (see eeprom.h:
+	 * flag = the model-raised ctx->eeardy, enable = EECR.EERIE bit 3), and the
+	 * dispatcher honours it in two places — the flag/enable test and the clear. */
 	{ GBUC_IRQ_EEREADY, 25, GBUC_IO_EECR,   2, GBUC_IO_EECR,   2, 0, 0x002C },
 };
 #define GBUC_IRQ_ROWS ((int)(sizeof(gbuc_irq_table) / sizeof(gbuc_irq_table[0])))
@@ -1796,6 +1804,14 @@ static const struct gbuc_irq_ent gbuc_irq_table[] = {
 #define IRQ_SPIE   7u   /* SPCR bit 7 */
 #define IRQ_TXC0   6u   /* UCSR0A bit 6 */
 #define IRQ_UDRIE0 5u   /* UCSR0B bit 5 */
+#define IRQ_EERIE  3u   /* EECR bit 3 (plan2-port §4 P2, GBUC_EE_EERIE = 1 side) */
+
+/* The EEPROM Ready pairing knob, the same macro src/eeprom.h declares with the same
+ * default: a legal C11 redefinition (6.10.2p2), the pattern timer.h/ctx.h use for
+ * the shared constants. */
+#ifndef GBUC_EE_EERIE
+#define GBUC_EE_EERIE 0
+#endif
 
 #if GBUC_EXEC_CENSUS
 static uint64_t gbuc_irq_fires[GBUC_IRQ_ROWS];
@@ -1956,6 +1972,22 @@ int gbuc_cpu_check_interrupts(struct gbuc_ctx *ctx)
 
 		flag = ctx->io[e->flag_reg];
 		en = ctx->io[e->en_reg];
+#if GBUC_EE_EERIE
+		if (e->flag_index == GBUC_IRQ_EEREADY) {
+			/* The datasheet pairing: the flag is the model's EERDY (raised by
+			 * src/eeprom.c at every completed access, because the chip exposes no
+			 * readable bit for it) and the enable is EERIE. The row's EEMPE pair is
+			 * bypassed entirely: EEMPE is a write-protect strobe, not an interrupt
+			 * enable. Measured: no title in the corpus ever writes EERIE, so at this
+			 * knob value no title takes this vector — which is the moumou tail finding
+			 * of plan2-port §3 P0.7, with its gate-tally consequence (flaws F2: the
+			 * halt count is the user's call, so the shipped default keeps the pair
+			 * the census measured). */
+			if (ctx->eeardy == 0u ||
+			    (ctx->io[GBUC_IO_EECR] & (1u << IRQ_EERIE)) == 0u)
+				continue;
+		} else
+#endif
 		if (((flag >> e->flag_bit) & 1u) == 0 || ((en >> e->en_bit) & 1u) == 0)
 			continue;
 
@@ -1999,7 +2031,17 @@ int gbuc_cpu_check_interrupts(struct gbuc_ctx *ctx)
 		 * (datasheet §12.6.2); upstream does the same in CheckInterrupts
 		 * (`RAM[TIFR0][TOV0] = 0`). Plain store: the bus veto path belongs
 		 * to the IN/OUT instruction handlers, not to the dispatcher. */
+#if GBUC_EE_EERIE
+		if (e->flag_index == GBUC_IRQ_EEREADY) {
+			/* The knob-1 side has no register bit to clear — clearing EECR bit 2
+			 * here would eat the guest's EEMPE. The model's flag is the source. */
+			ctx->eeardy = 0u;
+		} else {
+			ctx->io[e->flag_reg] = (uint8_t)(ctx->io[e->flag_reg] & ~(1u << e->flag_bit));
+		}
+#else
 		ctx->io[e->flag_reg] = (uint8_t)(ctx->io[e->flag_reg] & ~(1u << e->flag_bit));
+#endif
 		ctx->interrupt_flags &= ~(1u << e->flag_index);
 		ctx->interrupt_pending = 0;
 		if (e->internal == 1)
