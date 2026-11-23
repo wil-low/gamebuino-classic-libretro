@@ -325,15 +325,22 @@ node tests/golden/golden_trace.js tests/games/blocks.hex 120 0x100
 
 ## F2. `PC=0x3FFE` tails: a2k and moumou play on real hardware
 
-> **Device note (owner report, 2026-11-25, no log captured): `moumou.ino.hex` now runs correctly on
-> TrimUI/tg5040, with reduced performance.** The tail is a shape of *our* engine, not a property of
+> **Device note (`doc/device-logs/GBUC-2026-11-23-moumou.txt.xz`, P2 build, 249 frames):
+> `moumou.ino.hex` runs correctly on TrimUI/tg5040, with reduced performance — `stalls=0 halted=0`
+> on all 8 `perf:` lines, 6.00 / 5.81 / 5.68 M AVR cycles/s = 37 / 36 / 35 % of 16 MHz at frames
+> 120 / 180 / 240, panel moving (lit 319 → 603, 41 328 data bytes, 98 page frames sent,
+> `0 ignored (in reset)`, `0 with CE high`).** The tail is a shape of *our* engine, not a property of
 > the game: hardware always played it, and since plan2-port P2 unit 1 (the EEPROM model + its EERDY
 > vector row) the host run plays moumou 600 frames with **no halt** (159 999 869 cycles, PC 0x0016)
-> — so host and device now agree on moumou. The performance half of the report belongs to plan.md
-> §9 **R1/R4**, not to this row: the device AVR cycles/s of the P2 build is **not measured**, and the
-> remedy (the §6.10 four-option speed menu + turbo, plan2-port §7) is not built. blocks and a2k keep
-> their host tails (503/501) and hardware plays a2k, so this row and its acceptance question stay
-> open.
+> — so host and device now agree on moumou. Host cross-check at the same length
+> (`tests/probe_restart tests/games/moumou.ino.hex 248`, no keys): `data=41832 frames=99 lit=319`
+> against the device's `41328 / 98 / 603` — one page refresh (504 B) apart, and the `lit` gap is the
+> device's first key press at **frame 36 (C, PIND 0xF7 → 0xE7)** that the host run did not have.
+> The performance half belongs to plan.md §9 **R1/R4**, not to this row, and the remedy (the §6.10
+> four-option speed menu + turbo, plan2-port §7) is not built: at 35–37 % a 60 s wall run is ~22 s of
+> gameplay, so the owner cannot finish moumou in it. blocks and a2k keep their host tails (503/501)
+> and hardware plays a2k, so this row and its acceptance question stay open — and the device evidence
+> that would pin them (a blocks run, logging on, ~60 s) is **parked**: see `doc/device_runs.md`.
 
 Our engine ends at `PC=0x3FFE` in blocks/a2k/moumou and spends most of a 600-frame run stalled
 (503/501/383 frames). Real hardware plays a2k and moumou. `0x3FFE` is the tail of a 4-word `jmp`

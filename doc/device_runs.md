@@ -1,0 +1,60 @@
+# Device-run protocol (TrimUI / tg5040) — parked 2026-11-23
+
+> **Status: PARKED by the owner (2026-11-23).** At the measured device speed — moumou at
+> 6.00 / 5.81 / 5.68 M AVR cycles/s = **37 / 36 / 35 %** of the 16 MHz the ATmega328P runs at
+> (`doc/device-logs/GBUC-2026-11-23-moumou.txt`, perf lines at frames 120/180/240) — 60 s of wall
+> time is only ~22 s of gameplay, and **moumou cannot be finished inside that window**, which is
+> what the §9 M2 "play to a score, exit, reboot, score survives" leg needs. So the runs below are
+> not scheduled: work continues on the host, and the §9 M2 device leg + the per-title device
+> numbers stay open. They come back with the plan.md §6.10 speed menu (risk **R1** —
+> `gbuc_cpu_speed` 10/25/50/75/100 % + `gbuc_turbo` on L2, plan2-port §7), whose own bar is a
+> measured device percentage per setting.
+>
+> Evidence the protocol is built on, from the run above: `stalls=0 halted=0` on all 8 perf lines,
+> panel moving (lit 319 → 272 → 483 → 611 → 603, data bytes 10 584 → 41 328, 98 page frames sent,
+> 0 ignored, 0 with CE high), first key press locatable at frame 36 (C), the §6.6 file live on
+> device (`loaded 1024 B … fnv1a 0xEEC126D2` at load, `saved 1024 B … fnv1a 0x3B2BA0A3, 1 write`
+> at unload, path `/mnt/SDCARD/Saves/GBUC/MOUMOU.eeprom`), the guest's Serial text arriving
+> (`LEDS_applyRules called before PWR_init/InitSettings`), and `no frontend perf interface: the
+> speed line uses libc clock()` (the perf denominator is CPU time — true only while nothing sleeps).
+
+Yes — the log format is exactly the artifact I need, and the biggest gaps are the ones a longer run with deliberate presses closes. Here's the protocol, in priority order:
+
+## Must-have run: moumou, persistence + M2 (this is §9 M2, the open device leg)
+1. Core options → **logging = on before you start** (last time it went on at line 351, so frames 1-35 had no census lines and the first press was only locatable by luck).
+2. Play until you **set a score** (die), then exit with **Menu** (that fires the `retro_unload_game` flush).
+3. **Reboot the device**, re-enter moumou, and get to the score screen.
+4. Keep the log; also copy `/mnt/SDCARD/Saves/GBUC/MOUMOU.eeprom` off the SD.
+
+That buys: the load/save hash chain (`loaded … fnv1a 0x…` / `saved … fnv1a 0x…`) plus the score on screen = the M2 verdict; the `.eeprom` file lets me load **the device's array on the host** and compare the two engines from a byte-identical EEPROM state.
+
+## High-value run: key presses I can reproduce frame-exactly
+One key at a time, slow and separated: **press, hold ~1 s, release, wait ~2 s** — order `START, A, B, C, UP, DOWN, LEFT, RIGHT`, ~20 s total. With logging on, the log interleaves `gbuc: frame N: …` census lines with `gbuc: keys: …` lines, so every press lands in a known frame and I can replay the exact sequence on the host (`tests/probe_restart tests/games/<title>.hex <frames> <frame>=<bits>`) and diff **per frame**: `lit`, `data bytes`, `frames sent`, `x`, `y`. Last time only one press (C at frame 36) was locatable.
+
+## High-value run: blocks.hex, ~60 s
+blocks is the title that halts on host at `PC=0x3FFE` with `stalls=503`. On device I need to know if the panel keeps moving and `stalls=` stays 0 (the perf line prints both). If it plays, the flaw is a **state divergence in our engine**, and the perf line's `PC=0x…` tells me which region to disassemble. That is F1/F2's missing half.
+
+## Nice-to-have: braverats / sndfx, ~30 s each
+Pure perf: one number per title (we have a real number for moumou now — 6.00/5.81/5.68 M AVR cycles/s = 37/36/35 % at frames 120/180/240 — and braverats from 2026-11-21; blocks/sndfx have never been measured on device). R1's speed menu needs a per-title baseline.
+
+Two notes: keep the raw `.txt` (I compress it), and say which `.pakz` you installed — `out/nextui.gbuc.tg5040.pakz` from `make-pakz.sh` **after** the P2 unit-2 commit, so the log is attributable to a build.
+
+| Run | Raw log | xz -9 |
+|---|---|---|
+| 249 frames (last moumou run, logging **on**) | 82 758 B = **332 B/frame** | **7 040 B** (11.7×) |
+| 30 s play ≈ 660 frames, logging on | ≈ 220 KB | ≈ 19 KB |
+| 60 s play ≈ 1320 frames, logging on | ≈ 440 KB | ≈ 37 KB |
+| 60 s play, logging **off** (perf line only, every 60 frames) | ≈ 10 KB | ≈ 2 KB |
+
+So even the longest run I asked for is a ~40 KB artifact. I compress with `xz -9` before committing (the 2026-11-21 logs are `.xz` for exactly this reason); the current `GBUC-2026-11-23-moumou.txt` is the only uncompressed one and I'll fold it.
+
+Where the bytes go (measured from your log): `gbuc:` stderr writes 63 014 B, `[INFO]` frontend writes 14 251 B, minarch chatter the rest. The per-frame cost is dominated by the two census lines + the `keys:` line — and they are written **twice** (our `stderr` copy *and* the frontend log callback: 498 `gbuc: frame` occurrences = 2 per frame).
+
+Two cheap code changes if you plan long runs (both are measured knobs, I'd do them as a small unit — say the word):
+1. **Stop the double write** when `GET_LOG_INTERFACE` gives us a callback: one writer, log halves (≈ −50 %), zero fidelity loss.
+2. **`GBUC_LOG_CENSUS_EVERY = N`** (default 1 = today): print the per-frame panel/cycle census every N-th frame. With N = 10, a 60 s run costs ~45 KB raw / ~4 KB xz, and a 1 s key press still lands in a known 10-frame window — enough for frame-window replay on the host.
+
+Practical rules for the recording itself:
+- Decide logging **before** starting (last run it went on at line 351, so frames 1-35 had no census and the first press was located by luck).
+- For pure-perf runs (braverats/sndfx/blocks): logging **off** — the `perf:` line carries cycles/s, PC, stalls, `lit`, sent bytes on its own.
+- Name it `GBUC-<date>-<title>-<what>.txt` and I'll compress + index it in `doc/simulation-flaws.md` / plan.md §13.

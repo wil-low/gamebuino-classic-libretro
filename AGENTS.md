@@ -17,7 +17,8 @@ state.c` do not exist). The licence baseline is OD-1 Option A: MIT→MIT transla
   never committed). History is frozen in **`doc/journal/2026-11.md`**.
 - **`doc/simulation-flaws.md`** — live defect ledger F1-F9, each with its repro command; §F1a is
   the blocks.hex kit (probes, key encodings, gotchas). Logs of our core on tg5040:
-  `doc/device-logs/*.txt.xz`.
+  `doc/device-logs/*.txt.xz`. How to record the next one, the log-size budget and the parked status
+  (at 35–37 % of real time a 60 s wall run is ~22 s of gameplay): **`doc/device_runs.md`**.
 - **`doc/HANDOFF-M1b.md`** — CPU/ctx/bus/timer port ground truth; the `handoff §N` comments in
   `src/cpu.c`, `src/ctx.*`, `src/bus.*`, `src/timer.h`, `tests/cpu_test.c` point here.
 - **`doc/source_comparison.md`** — which host Gamebuino tree is which version, the binary
