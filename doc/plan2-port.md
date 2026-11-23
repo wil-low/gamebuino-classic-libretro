@@ -218,3 +218,23 @@ its skipped semantics are implemented or ratified — a green gate alone is not 
 Flaws F2's gate acceptance (user's call); the F9 stub list beyond P1-P4 (backlight, I2C,
 watchdog, real `spm`); the corpus SD audit outcome (P4b is conditional); the F3 hardware test at
 level 9 (owner's DIY board, visual only).
+
+## 8. P-doc — docs hygiene, executed 2026-11-23
+
+Run first, no gate impact. Rules that applied: no `src/` edit (one comment-only exception,
+`tests/probe_restart.c`'s log filename), every doc claim keeps its repro command, nothing deleted
+before its content was verifiably present elsewhere.
+
+| Step | Result (measured) |
+|---|---|
+| Journal freeze | `doc/journal/2026-11.md` = 1107 lines / 100 351 B, header says "FROZEN 2026-11-23"; `progress.txt` restarted with the format header + source-of-truth pointers |
+| HANDOFF-M1b | `doc/HANDOFF-M1b.md` restored (13 867 B, §1-§11); verified with `grep -rhoE "handoff §[0-9]+(\.[0-9]+)?" src tests tools \| sort -u` — every cited section (§2 §3 §4 §6 §7.1 §7.2 §7.3 §7.5 §8 §8.1-§8.6 §9 §11) resolves |
+| Flaws fold | `doc/simulation-flaws.md` §F1a; `doc/handoff-blocks-a-press.md` (18 960 B) removed; 22/22 unique claims verified present (`grep -c "blocks.hex"`) |
+| Device logs | `xz -9`: 76 063→6 176, 52 024→5 472, 28 894→4 464 B; `GBUC-2026-11-21-crash.txt` kept plain (cited by `src/libretro.c` + `src/options.c`) |
+| GRILL-ME | 32 170→28 239 B: 51 "Recommended answer" paragraphs dropped, 51 "User answer" blocks kept verbatim |
+| plan.md | options table → prose; module-status line (not written: `audio.c eeprom.c sd_stub.c state.c`); milestone-status line; §11 R1/R4 carry measured speeds (host 66.4 M = 415 %, tg5040 5.26-5.97 M = 33-37 %); §12 lists the open decisions D1-D9 of §2 |
+| AGENTS.md | routing now points at `doc/journal/`, `doc/HANDOFF-M1b.md`, `doc/plan2-port.md`, `doc/port-simbuino-gaps.md`, `doc/simulation-flaws.md` |
+| Gates | `make -j8` warning-free; `tests/run-tests.sh` rc=1 with only the three PC=0x3FFE halts (503/501/383 stalls) — identical to the pre-P-doc baseline |
+
+Not done on purpose: the §12 decision ledger of plan.md is **not** renumbered (code cites
+`plan.md §N`); D1-D9 are listed there as open, awaiting ratification as OD-2…OD-10.

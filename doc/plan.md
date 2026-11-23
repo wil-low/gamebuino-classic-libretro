@@ -151,23 +151,16 @@ Simbuino engine coverage/limits (from `README.TXT`, `TODO.TXT`, code inspection)
 
 Engine options:
 
-| Option | Description | Core licence | Work | Speed risk on tg5040 |
-|---|---|---|---|---|
-| **A. Port Simbuino C# → C11 — ✅ CHOSEN (OD-1, turn #50)** (per-instruction interpreter + observable bus) | Mechanical port of `AtmelProcessor`, `AtmelContext`, `LcdDevice`, `SPI`, `EEPROM`, `ADC`, `HexDecoder`, `Buttons` with a flat C design (arrays + inline register access) | **MIT** (keep `LICENSE.TXT` + copyright notice) | Highest (CPU port ≈ 2-3 sessions) | Medium — needs a lean opcode dispatch; 16 MHz AVR ≈ 4-6 M instr/s, so ~150-250 M instr/s headroom needed |
-| **B. Port Simbuino4Web JS → C11** | Same engine, JS is already closer to C (typed arrays, plain objects) | **MIT** | High, slightly less than A | Same as A |
-| **C. simavr + clean-room board glue** | Vendor simavr, write LCD/keypad/audio/EEPROM glue from datasheets | **GPLv3** (combined work) | Lowest (glue only) | Low-medium — simavr interpreter is fast, but it is 2012-era API in the gbsim copy; modern simavr needs API work |
-| **D. Hybrid (the pre-OD-1 interview choice, turns #8/#25 — superseded by #50)** | simavr CPU + Simbuino-derived peripherals | **GPLv3** (GPL propagation, MIT code merges fine, gbsim code must stay out) | Medium | Low-medium |
-| **E. Clean-room CPU from scratch** | Own ATmega328 interpreter | MIT | Highest, no licence exposure | High until measured |
-
-Notes recorded when the decision was open (all five rows are now closed except A):
-
-- v1 needs: a CPU, ioport + pull-ups, SPI + LCD, OCR2B audio, EEPROM, a stubbed SD/ADC.
-  Simbuino's MIT engine covers all of it (SD is stubbed in v1 anyway), so
-  **Option A removes the GPL question entirely** and gives a Gamebuino-shaped core.
-- Option D/C ship a GPLv3 core: fine legally (publish the source alongside the `.pakz`),
-  and it is the fastest path to pixels on the device.
-- Option A/B are MIT and self-contained, and their LCD/SD/audio semantics are
-  Gamebuino-calibrated, which is exactly what the acceptance bar measures.
+**The five options considered (2026-11-20), now all closed except A.** A = port the Simbuino C#
+(→ C11, per-instruction interpreter + observable bus, **MIT**, most work, medium speed risk);
+B = port Simbuino4Web's JS (same engine, MIT, slightly less work); C = simavr + clean-room glue
+(**GPLv3** core, least work); D = simavr CPU + Simbuino peripherals (**GPLv3**, the pre-OD-1
+interview choice, turns #8/#25); E = clean-room CPU (MIT, most work, no licence benefit over A).
+A wins because v1 needs exactly what the Simbuino engine already models — CPU, ioport + pull-ups,
+SPI + LCD, OCR2B audio, EEPROM, stubbed SD/ADC — so **Option A removes the GPL question entirely**
+and its LCD/SD/audio semantics are Gamebuino-calibrated, which is what the acceptance bar measures.
+The rejected rows stay in the git history of this file (and in `doc/GRILL-ME.md` turns #8/#25/#50).
+For their recorded speed notes see `§10.2` + the measured numbers in `§11` R1/R4.
 
 **OD-1 — RESOLVED (turn #50): Option A.** Port Myndale/Simbuino's C#
 `Simbuino.Emulator` to C11 behind the thin `board.h` interface; the core ships **MIT**.
@@ -251,6 +244,12 @@ gamebuino-classic-libretro/
     state.c/.h             # serialize format v1
     options.c/.h           # core options table
     log.c/.h               # $LOGS_PATH/GBUC.txt (host: stderr)
+    diag.c/.h              # counters + breadcrumbs (added M1-c, not in the original layout)
+
+Module status measured 2026-11-23 (`ls src/*.c`): written = `ihex cpu ctx bus timer board lcd input
+adc options log diag pattern libretro`; **not written = `audio.c` `eeprom.c` `sd_stub.c` `state.c`**
+(their §6.5/§6.6/§6.7/§6.11 specs are intact and become plan2 phases P3/P2/P4/P5). `adc.c` exists
+(2026-11-22, §6.8) and is not in the tree sketch above.
   vendor/
     simbuino/              # Myndale/Simbuino C# sources + LICENSE.TXT (reference only,
                            # never compiled/linked, not shipped in the .pakz, gitignored;
@@ -617,6 +616,15 @@ not linked and not translated — the audit list below is the enforcement).
 
 ## 9. Milestones
 
+Status 2026-11-23 (measured gates): **M0 ✅** (pakz installs, minarch shows the card, log file
+created). **M1 ✅** host: 600-frame corpus green, `blocks.hex` 66.4 M AVR cycles/s (415 %),
+`a2k.hex` 62.8 M (393 %); device: 1-bit picture + dpad/A/B/C confirmed, speed **33–37 %**
+(R1/R4 → turn #51 contingency authorised, knob not yet built). **M2 ⏳ not started** — gray blend
+not shipped (`gbuc_lcd_gray_blend` has "no effect until then" in `src/libretro.c`), `audio.c` and
+`eeprom.c` do not exist. **M3 ⏳** SD freeze not implemented (only `diag` counters). **M4 ◐**
+core options wired + device-verified; state format is header-only; README compat table pending.
+**M5 ⏳.** The work is sequenced in `doc/plan2-port.md`.
+
 **M0 — skeleton + packaging proof (½ day)**
 Repo + git init, `LICENSE`, `THIRD-PARTY.md`; `libretro.c` with static test-pattern
 framebuffer; `Makefile` host + docker cross; `build-tg5040.sh`; `make-pakz.sh`;
@@ -713,17 +721,17 @@ photographed/recorded on the real Gamebuino and matched via the core options
 
 | ID | Risk | Impact | Mitigation |
 |---|---|---|---|
-| **R1** | No CPU%/turbo knobs by default (turn #38) and tg5040 falls short of 16 MHz AVR emulation | Unplayable core with no user remedy | Measure AVR cycles/s on tg5040 in the M1 perf spike; if short, turn #51 authorises shipping `gbuc_cpu_speed` + `gbuc_turbo` (frameskip stays out) |
+| **R1** | **MEASURED, REAL (2026-11-21).** tg5040 runs `braverats.ino.hex` at 5.26–5.97 M AVR cycles/s = **33–37 % of 16 MHz** (device log `doc/device-logs/GBUC-2026-11-21-braverats-freeze.txt.xz`, 4 perf lines at frames 120/180/240) | Core runs at ~1/3 speed on device, no user remedy shipped yet | Turn #51 contingency is now **authorised by measurement**: ship `gbuc_cpu_speed` (10/25/50/75/100 %) + `gbuc_turbo` on L2 and record the measured percentage in README (frameskip stays out). Not yet built: `doc/plan2-port.md` §7 |
 | **R2** | Licence provenance: simavr/gbsim are GPLv3, Simbuino is MIT; core ships MIT (OD-1) | Mixing GPL code into an MIT core | Resolved by OD-1 = Option A: no simavr/gbsim code in the build; ship Simbuino `LICENSE.TXT` + `NOTICE` attribution and a `THIRD-PARTY.md` provenance table |
-| **R3** | ~~simavr API drift~~ — **closed** by OD-1 (simavr is not used) | none | n/a (kept for the audit trail) |
-| **R4** | Simbuino-derived interpreter too slow on cortex-a53 | R1 | Profile early (M1 spike: run `blocks.hex` cycles/s on aarch64); optimise opcode dispatch, kill C#-style object indirection |
+| **R3** | **closed** by OD-1 (simavr is not used) | none | n/a (kept for the audit trail) |
+| **R4** | **MEASURED, REAL.** Host 66.4 M AVR cycles/s (`blocks.hex`, 415 % of 16 MHz) vs device 33–37 %: the device/host ratio is ~7-8x | R1 | Opcode dispatch is lean (generated word-indexed table, no C# object indirection); the shortfall is the device, so the answer is R1's knob, not the interpreter |
 | **R5** | Pull-up/input semantics mismatch (gbsim's documented "pull-up hack") | Games read stuck buttons | Explicit PIN computation rule (§6.3); verify with `blocks.hex` dpad on device |
 | **R6** | Gray appearance mismatch (temporal blend vs real panel) | Visibly wrong art | Calibrate on the real unit (§10.5); keep `gbuc_lcd_gray_blend` option incl. off = pure 1-bit |
 | **R7** | Audio timbre/level off (RC filter + piezo unknown) | Quiet/harsh sound | Calibrate against real hardware; use Simbuino's mapping as the reference curve |
 | **R8** | Games that need SD become unplayable (no SD in v1) | Compatibility loss | Freeze + notice (§6.7), README table, corpus substitution (turn #31); SD read-only as the natural M6 follow-up |
 | **R9** | `.hex` files that embed the Arduino/Gamebuino bootloader confuse the loader | Blank screen / bad vectors | Loader rules §6.1 + explicit error messages |
 | **R10** | State files exchanged across games silently corrupting a save | Data loss | CRC + size gate in header (§6.11) |
-| **R11** | minarch/core-options/preset directory naming mismatch (`GBUC-gbuc`) | Options not applied | Verify the directory name on device in M0 acceptance |
+| **R11** | **CLOSED on device (2026-11-21).** `GBUC-gbuc` option dir works; the real frontend failure was `categories == NULL` in `SET_CORE_OPTIONS_V2`, root-caused and fixed (log `doc/device-logs/GBUC-2026-11-21-crash.txt`), reproduced in `tests/hostview.c` stage 2b | Options not applied | Device-verified: "core options registered: SET_CORE_OPTIONS_V2 (version 2), 6 options" |
 | **R12** | Simbuino lacks Timer2/`spm`/watchdog semantics (its own TODO list) | Games using them misbehave | Stub deterministically (§6.8), log, list in README |
 
 ---
@@ -735,7 +743,12 @@ to C11; core ships **MIT** with Simbuino attribution. Rejected: B (JS port, same
 but further from the maintained upstream), C/D (GPLv3 propagation via simavr),
 E (clean-room CPU, highest cost, no licence benefit over A).
 
-**No open decisions remain.** Immediate next actions, in order:
+**Open decisions (2026-11-23): D1-D9 of `doc/plan2-port.md` §2** — parity-first ordering, the
+opcode-legality knob, SP width, the idle-PIN level, the LCD CE gate, the interrupt-enable gating,
+EEPROM write timing, SD scope, START/SELECT. Ratify each here as OD-n; until then they are
+proposals and the phases do not start on them.
+
+Immediate next actions, in order (`doc/plan2-port.md` §5):
 
 1. `git init` (done); `LICENSE` (our MIT) + `LICENSE.TXT` (Simbuino, verbatim) + `NOTICE` +
    `THIRD-PARTY.md` (incl. the pinned Simbuino commit + fetch URL); `tools/fetch-simbuino.sh`
@@ -803,7 +816,7 @@ Local material
   vendored** — 75 of the 95 app `.hex` there have no source, so deletion is provenance roulette;
   the single source of truth is the build recipe (the `libraries/Gamebuino` tree above) plus
   cite-by-path discipline. `doc/source_comparison.md` §8.
-- Measured 2026-11-22 (blocks.hex "press A → console restarts", `doc/handoff-blocks-a-press.md`):
+- Measured 2026-11-22 (blocks.hex "press A → console restarts", `doc/simulation-flaws.md` §F1/§F1a):
   the fatal instruction is `out SPH, r29` at word `0x22EA` (byte `0x45D4`, inside libgcc's
   `__epilogue_restores__`) with `r29 = 0x94` → `SP = 0x0494`; the next instruction, `ret` at word
   `0x22EE`, pops `0x0000` → `PC = 0` → `setup()`/`Display::begin()` runs again = the device log's

@@ -3,13 +3,21 @@
 - **`doc/plan.md`** — the single source of truth: scope, corpus, hardware facts, toolchain, numbered
   decisions, and the dated record (§13). Cite it as `plan.md §N`; decisions made in chat count only
   once they are written there.
+- **`doc/plan2-port.md`** + **`doc/port-simbuino-gaps.md`** — the implementation plan (phases P0-P6)
+  and the C# module audit it implements: what is ported, what is partial, what is missing.
 - **`progress.txt`** — the working journal (gitignored, never committed): date-ordered entries with
-  the commands and measured numbers behind the current state; newest at the end.
+  the commands and measured numbers behind the *current* state; newest at the end. History is frozen
+  in `doc/journal/2026-11.md` (2026-11-20 … 2026-11-22) — read it for the older ground truth.
 - **`doc/source_comparison.md`** — the host's Gamebuino sources: which library tree is which version,
   the whole A/B/C delta, the binary fingerprint that dates each corpus `.hex`, and the standing rule
   that nothing under `~/Arduino` is deleted, moved or pruned (its 75 source-less app `.hex` make
   deletion provenance roulette). The corpus build root is `~/Arduino/libraries/Gamebuino`
   = `Rodot/Gamebuino @ 599123a` (2015-07-29), 0.5.1 generation.
+- **`doc/simulation-flaws.md`** — the live defect ledger (F1-F9), each with its repro command;
+  §F1a is the blocks.hex investigation kit (probes, key encodings, gotchas). Device logs of **our
+  core on tg5040** are in `doc/device-logs/` (xz-compressed; `xzcat` to read).
+- **`doc/HANDOFF-M1b.md`** — the CPU/ctx/bus/timer port ground truth that the `handoff §N` comments
+  in `src/cpu.c`, `src/ctx.*`, `src/bus.*`, `src/timer.h`, `tests/cpu_test.c` cite.
 - Gates: `make -j8` then `tests/run-tests.sh`. Corpus: `tests/games/*.hex` (read-only).
 - Code map: `src/*.c` engine · `src/libretro.c` thin glue · `tests/*.c` dev probes (never linked into
   the library) · `tools/packdev` host tar · `tools/tg5040` device pack · `build/` objects and `out/`
@@ -39,9 +47,9 @@ your own unpushed commits; shared history stays as is.
 **Measure, then design.** Name the exact failing instruction (PC + opcode + register state) before
 writing a fix: `tests/probe_restart <hex> 120 8=256 20=0` with `--watchpc=<word list>`,
 `--deep=<addr>`, `--stream=from,to`. Hypotheses are cheap to hold and expensive to trust: several
-"confirmed" ideas died to one measurement (SP width — the 12-bit and 16-bit models crash
-identically; the key map — identical to the golden engine's; `std/ldd` sign — blocks.hex contains
-zero negative displacements). Record what a hypothesis is **not**, with the command that shows it.
+"confirmed" ideas died to one measurement (SP width — the 12-bit and 16-bit models crash identically;
+the key map — identical to the golden engine's; `std/ldd` sign — blocks.hex contains zero negative
+displacements). Record what a hypothesis is **not**, with the command that shows it.
 
 **Compare engines per frame, never per instruction.** Simbuino4Web's `RunTo` advances
 `Clock += 4` per instruction, so a golden frame is ~66 666 instructions vs our cycle-exact

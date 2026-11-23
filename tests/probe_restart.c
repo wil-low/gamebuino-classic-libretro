@@ -4,7 +4,8 @@
  * MIT — Gamebuino Classic (GBUC) libretro core contributors, 2026.
  *
  * Why: on tg5040 blocks.hex shows its title, and pressing A makes it blink and
- * return to the title (doc/device-logs/GBUC-blocks.txt, 2026-11-21). The log's
+ * return to the title (doc/device-logs/GBUC-blocks.txt.xz, 2026-11-21; read with
+ * xzcat). The log's
  * signature is the boot sequence running a second time: frames 28-30 have BTN A
  * pressed (PIND bit 4), frame 31 logs "lcd: RST low -> reset" with vop=0 and 0
  * lit pixels, frame 32 logs "RST high -> out of reset" + "Set VOP = 60" — that is

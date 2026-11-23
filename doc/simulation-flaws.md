@@ -1,7 +1,8 @@
 # Simulation flaws — the open list (parked 2026-11-22, to be addressed later)
 
-Why this file exists: the blocks.hex "press A → console restarts" investigation (`
-`doc/handoff-blocks-a-press.md`) produced a **named** crash chain and a set of model gaps, and real
+Why this file exists: the blocks.hex "press A → console restarts" investigation (journal entries
+2026-11-22 in `doc/journal/2026-11.md`, kit in §F1a below) produced a **named** crash chain and a
+set of model gaps, and real
 hardware evidence arrived that reclassified several of them. Rather than keep digging, the blocks
 struggle is parked here: every item below is a measured defect with its repro command, the evidence
 that convicts it, and what is still missing. Nothing here is a fix, and **no gate was weakened**.
@@ -102,7 +103,8 @@ word 0x1259 = byte 0x24B2  __vector_16 + 134         (its `reti`)
 byte 0x48B4                                        vfprintf  (the `ldi r26,0x0B; ldi r27,0x01` exit stub)
 ```
 
-The `__fpcmp_parts_flt_cmp` / `__udivmodsi4` attributions in `doc/handoff-blocks-a-press.md` §2 came
+The `__fpcmp_parts_flt_cmp` / `__udivmodsi4` attributions in the 2026-08/11 notes (the removed
+`doc/handoff-blocks-a-press.md`, folded into §F1a) came
 from word/byte confusion and are **superseded by this table**; re-measure the 360 000-instruction loop
 identity before reusing any of those names.
 
@@ -115,7 +117,7 @@ frame 12; with **no key at all** it lands there at frame 33 (`tests/probe_restar
 tests/games/blocks.hex 600`, `reset-area landings=1 (first at frame 33, PC=0x0000)`, `SP range
 0x48C..0x8FF`). So the engine produces a crash that real hardware does not have.
 
-The chain is fully named (`doc/handoff-blocks-a-press.md` §2, symbol names in §0c above): `adiw r28,
+The chain is fully named (§2 table in §F1a, symbol names in §0c above): `adiw r28,
 0x0E` (word `0x22E6`, `SP 0x0486->0x0494`) -> `jmp __epilogue_restores__` (word `0x22E8`) -> `out
 SPH, r29` with `r29 = 0x94` (word `0x22EA`) -> `SP = 0x0494` -> `ret` (word `0x22EE`) pops `0x00 0x00`
 -> `PC = 0` -> `setup()` + `Display::begin()` run again (the tg5040 log's `RST low -> reset` +
@@ -129,7 +131,7 @@ that follows hands `Y` to `SP`. Because the corpus binary now rebuilds byte-for-
 involved (the exit stub at byte `0x48B4` is `vfprintf`), and an instrumented rebuild in `/tmp` can
 print the exact `Y` at each epilogue entry.
 
-Leads already killed, each by one measurement (`doc/handoff-blocks-a-press.md` §3): no phantom USART
+Leads already killed, each by one measurement (§F1a item 3): no phantom USART
 Rx (blocks.hex has **no** USART Rx handler — vector word `0x24` = `jmp 0x536`, the default bad-ISR;
 the 16/frame landing at word `0x20` is the Timer0-overflow row whose handler is `__vector_16`, byte
 `0x242C` = Arduino's `millis` ISR, ending in `reti` at byte `0x24B2`); `r15`/`r31` irrelevant (the
@@ -140,9 +142,175 @@ changes nothing; the 11-bit SP (F4) is worse.
 
 What is still missing: the first state difference from real hardware. Golden (no interrupts at all)
 plays 120 frames with A held, keeps `SP = 0x8CC..0x8DC`, never resets — so the trigger is
-interrupt-path-bound and golden cannot arbitrate it (F8). Next move (handoff §9): walk outward from
+interrupt-path-bound and golden cannot arbitrate it (F8). Next move (§F1a item 9): walk outward from
 the callee at word `0x22EA` and find the first epilogue that returns a wild `Y`, now with names
 attached and an instrumented rebuild available.
+
+## F1a. The blocks investigation kit
+
+Folded 2026-11-23 from `doc/handoff-blocks-a-press.md`, which was removed the same day (its
+history is in `doc/journal/2026-11.md`). Everything below is measured on the current build; re-run
+the probe before trusting any number. Origin: the tg5040 device log of 2026-08-06 (blocks.hex,
+gbuc 0.2.0 + LOADER + SETTINGS): menu → Gamebuino Classic → blocks → title → gameplay → **press A →
+console restarts** (battery icon, "TIME GET READY", the blocks title again). The 2026-08-10 chain
+(`SP = 0x0400` → the `.data` wrap → `0xC22 ret`) is **refuted**: the host probe reaches the reset in
+120 frames with no wrap, and the fatal `ret` pops from `SP = 0x0494`, inside SRAM.
+
+**1. The chain, four instructions, all inside libgcc's `__epilogue_restores__`**
+(blocks.hex word `0x22D4` = byte `0x45A8`), from an exit stub that freed a big frame:
+
+```
+tests/probe_restart tests/games/blocks.hex 120 8=256 20=0
+reset-area landings=1 (first at frame 12, PC=0x0000)   SP range 0x494..0x8FF   (RAMEND = 0x8FF)
+```
+
+| word | byte | instruction | effect |
+|---|---|---|---|
+| `0x22E6` | `0x45CC` | `adiw r28, 0x0E` | `SP 0x0486 → 0x0494` |
+| `0x22E8` | `0x45D0` | `jmp 0x22D4` | into `__epilogue_restores__` |
+| `0x22EA` | `0x45D4` | `out SPH, r29` (`r29 = 0x94`) | **`SP = 0x0494`** |
+| `0x22EE` | `0x45DC` | `ret` | pops `0x00 0x00` → **`PC = 0`** → `setup()` reruns |
+
+With `SP = 0x0892` the same `ret` 13 instructions earlier lands at byte `0x4170` = **`malloc + 96`**
+(the rebuild's symbol table; the older note called it `__fpcmp_parts_flt_cmp`). From there ~360 000
+instructions of `sbiw r30,1` + `breq` (31 passes, each a landing at word `0x2066` = byte `0x40CC`)
+before the epilogue tail, then **word** `0x4618` = **byte** `0x8C30`, past the image end (byte
+`0x4E6D`): the core fills the rest of the 32 768-word flash with `0xFFFF`, and `0xFFFF` = `ijmp`
+into erased flash (halt) / `ret` to `0x0000` (reset) — which is why a 4-word erased `jmp` terminates
+at `PC = 0x3FFE` (F2). Byte `0x4618..0x463A` is **real code** (`ret`/`movw`, the epilogue ladder), so
+never read a probe word as a byte. The chain is deterministic: the 13-instruction gap `0x22EE →
+0x22E6` repeats identically in frames 4, 7, 9 and 12; only the last one pops zeros.
+
+**2. Why `Y` decides it.** `__prologue_saves__` (word `0x22B8` = byte `0x4570`) pushes
+`r2..r17, r28, r29`, sets `Y = SP − X` (`X` = frame size), allocates by writing `SPL`/`SPH`, then
+`ijmp` to the skip table at `0x4592 + 2k`. `__epilogue_restores__` restores `r2..r17` from
+`Y+18..Y+3`, `r26` from `Y+2`, `r27` from `Y+1`, then `movw r28, r26` — the *caller's* `Y` returns as
+the callee's `(r17, r28)`, and the following `adiw r28, k` sets `SP = Y + k`. Measured healthy side:
+`SP = 0x0892`, restore area `Y+1..Y+18 = 0x881..0x892` (one byte above the 18 bytes the prologue
+pushed at `SP = 0x89A..0x8AB`), `r26 = M[0x891] = 0x94`, `r27 = M[0x892] = 0x82` → `Y = 0x9482` →
+`SP = 0x0494`. The bytes that feed it are the app's own; no engine write touches that area then. Exit
+stubs that free a big frame (`ldi r26,0x0B; ldi r27,0x01; adiw r28,0x0E; jmp
+__epilogue_restores__+32`, byte `0x48B4`) are the fatal shape: they hand `Y` straight to `SP`.
+
+**3. Leads A/B/C, each killed by one measurement.** (A) phantom USART Rx: `grep -n
+"RXC\|USART\|GBUC_IRQ_UDR" src/*.c` shows no model raises a USART flag; blocks.hex has **no** USART
+Rx handler (vector word `0x24` = `jmp 0x536`, the default bad-ISR); the 16-per-frame landing at word
+`0x20` (4 096-cycle period) is the **Timer0 overflow** row (`GBUC_IRQ_OVF0`) whose handler at byte
+`0x242C` is Arduino's `millis()` ISR (32-bit counter at SRAM `0x0287..0x028B`, `cpi r24,0x7D`, `reti`
+at `0x24B2`) — it never reaches the trampoline. (B) `r15 = 0xFF` feeding `adiw r28, r31`: the
+epilogue frees the frame with `add r28, r30` + `adc r29, r1` (word `0x22D6`, byte `0x45AC`) and the
+exit stubs use literal `k` (0x0E, 0x0C, 0x07, 0x03, 0x02). (C) battery/ADC → `randomSeed`: blocks
+performs 8 `ADCSRA` writes + 8 reads in 120 frames, **none with `ADSC`** (`diag: adc w=8 r=8 conv=0`),
+the battery code is compiled out of the corpus builds (`ENABLE_BATTERY 0`), and the RNG seed reads the
+cached `battery.voltage`. Also measured: the 11-bit `SP` (`GBUC_SP_MASK 0x7FF`, `GBUC_SPH_MASK 0x07`)
+does **not** fix it and is worse (`SP 0x075..0x496`, into the register file) — the 12-bit default
+stays (F4).
+
+**4. Wild `Y` is routine app behaviour, not an engine event.**
+`tests/probe_restart tests/games/blocks.hex 120 8=256 20=0 --ywatch=20` → 2432 `Y > RAMEND`
+transitions in 120 frames: frame 0 = 45, 1 = 31, 2 = 41, 3 = 20, 4 = 19, 7 = 30, 12 = 19. The title
+lives with a wild `Y` from frame 0; the fatal one is the one an exit stub turns into `SP`. The
+finding is *which* `Y` reaches `SP` and why the words popped there are `0x0000`.
+`--dumpwild` sample (16 words around a reset-area landing):
+
+```
+  sp=0x890  Y=0x9482  r26=0x94 r27=0x82 r28=0x89 r29=0x08
+  0x416e: 60 2f 0f b6 0f b6 0f b6 0f b6 0f b6 3f d9 | 00 00 00 00   <- the ret popped 0x0000
+  0x415e: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+```
+
+The same window was already zeros with `-DGBUC_SRAM_WRAP=1` (`0x415e: 80 00 00 00 20 91 9f ef …`),
+so the old mirror masked nothing and removing it (F5) leaves the chain byte-for-byte identical.
+
+**5. Probe menu** (probe-only, `make tests/probe_restart`; never an engine API):
+
+```
+tests/probe_restart <hex> <frames> [bit=mask ...] [--deep=ADDR] [--watchpc=w1,w2,...] \
+                                              [--stream=from,to] [--ywatch=N] [--dumpwild]
+```
+
+`bit=mask` are **joypad bit ids**; `--deep=0x22EA` decodes the landing PC at every execution of that
+**word**; `--stream` prints (word, byte, opcode, SP, the word at SP, `pc=SP` overlap) with `... (n
+same)` collapsing; `--ywatch=N` prints every N-th `Y > RAMEND` transition; `--watchpc` counts
+prologue/epilogue/`adiw`/`out SPH` (each exactly 1 in the 120-frame press run, all at frame 12);
+the tail lines that matter are `reset-area landings`, the `SP range` line, `diag: … conv=`, `illegal=`.
+Host disassembly (plain `objcopy` has no `-I ihex`): `avr-objcopy -I ihex -O binary
+tests/games/blocks.hex /tmp/gb/b.bin` then `avr-objdump -b binary -m avr5 -D
+--start-address=0x… --stop-address=0x… /tmp/gb/b.bin`; vector words 0x00–0x32 say which ISR a reset
+lands in (0x16 = Timer1 COMPA, 0x20 = Timer0 OVF, 0x24 = USART Rx, 0x2A = ADC).
+
+**6. Key encodings — two systems (this trap has fired twice).** Probe masks are joypad bit ids
+(B=0 A=8 UP=4 DOWN=5 LEFT=6 RIGHT=7 X=9), so `8=256` is the A press that reproduces the device.
+tg5040 pads are 10 GPIOs → bits 2,3,4,5,6,7,9,10,11,13: UP = **bit 4** (probe bit 3 is dead), START =
+**bit 13**, which has **no joypad bit** in `src/input.c` → a START press does nothing (F6). Pad wiring:
+`tools/tg5040/gamebuino-classic_*/launch.sh` (`K_UP=26 K_A=25 …`, `GPIOS=26,24,21,13,6,5,4,3,2,1`).
+Consequence: "no crash in 120 frames with UP held" is not evidence — UP was never delivered.
+
+**7. Device logs prove our engine resets; they cannot prove hardware restarts.**
+`doc/device-logs/GBUC-blocks.txt.xz` (785 lines) and `GBUC-blocks2.txt.xz` (507) are logs of **our
+core on tg5040**; `RST low -> reset` is our own breadcrumb (`src/log.c`, the §6.4 RST wiring):
+
+```
+gbuc: frame 31: 266666 AVR cycles (budget 266666), PC=0xB76
+gbuc: keys: B=00 C=00 D=10 -> PINB=D7 PINC=FB PIND=E7      <- tg5040 bit 4 held (= UP pad bit)
+gbuc: lcd: RST low -> reset                                <- the core resets the CPU
+gbuc: frame 32: 266666 AVR cycles (budget 266666), PC=0x550 <- setup()/Display::begin() again
+gbuc: lcd: Set VOP = 60 (contrast)                          <- title redraw follows
+```
+
+Battery lines (`battery ADC raw=510 mV=1991 level=3/3 (max=5000)`) are the **app's own** ADC loop on
+the device build, not our model (ours fixes the battery at max, §6.8). So: there is no
+real-Gamebuino evidence on this host, and "real hardware is the tiebreaker" has no data behind it
+for this bug — say that plainly before arguing from it.
+
+**8. The golden engine does not restart.**
+`node tests/golden/golden_trace.js tests/games/blocks.hex 120 0x100` (block 8 = A = 256; golden's
+`ButtonA` is bit 8 of the 16-bit `joypad`, `Index_files/Gamebuino.js:105`):
+
+```
+frame 47: PC=16C8 SP=8D2 x=0 y=0 lit=1021 v16=0 v20=0
+frame 52: PC=16   SP=8CC x=0 y=0 lit=1021 v16=1 v20=0
+frame 59: PC=16D1 SP=8D2 x=0 y=0 lit=1021 v16=0 v20=0
+landing PC histogram: 0x16D1=3 0x16C9=3 0x175C=2 0x20C5=2 0x16A9=2 0x1758=2 0x20C8=2 0x133D=1
+```
+
+Golden keeps `SP = 0x8CC..0x8DC` and never reaches `PC = 0`; we reach it at frame 12. Golden takes
+**no interrupts at all** (wiring commented out in `Index_files/MCU.js`), so the trigger is
+interrupt-path-bound and golden cannot arbitrate it (F8). Golden's `lit = 1021` vs our 986 is its own
+LCD-model difference. Both engines run off the end of the image: golden's tail PC is `0x3FFE`, and
+the image tail `0x4618..0x463A` is 19 pairs of `0xFFFF`.
+
+**9. Next moves.** (i) Use the source: blocks.hex is a byte-identical rebuild of
+`~/Arduino/gb/BlocksBuino @ 436ae7e` (§0a) — build instrumented variants in `/tmp` (print `Y` at each
+epilogue entry, log `game_prevTime`/`millis`) and diff engine state against the source's intent;
+`avr-nm` on `/tmp/gb/out/BlocksBuino.ino.elf` names every address in item 1. (ii) Interrupt-path diff, since golden (no interrupts) survives: we take Timer0-overflow 16/frame
+(`millis`) + Timer1-COMPA 16/frame (Sound); count the ISR call depth — the fatal `SP = 0x494` is
+~1000 bytes below the legit range `0x8AA..0x8D4`, i.e. the ISR→draw chain is entered with a frame
+already pointing at a scratch `Y`. (iii) Accept-or-chase is the **user's** call: the app's own frame
+bookkeeping lands `SP` in SRAM that is 0x00 on any faithful model (nothing ever writes to `0x0494`),
+so the reset may be a faithful reproduction of a 2015 app bug rather than an engine defect — say so
+with the measurement. (iv) START pad bit (F6). (v) **Do not weaken any gate**: the `PC=0x3FFE` halts
+are the only expected failures today, and their acceptance is the user's to change (F2).
+
+**10. Gotchas that cost hours.** `avr-objdump -d` is **word-addressed**: `--start-address=0x2200` is
+**byte** 0x4400 — convert `word*2` or you compare two different windows. `SPL` is I/O 0x24 = global
+addr **0x64** (`bus.h`'s 0x60..0x7F note), so "`in r0, 0x64`" near `__epilogue_restores__` is the
+stack pointer, not a second timer (it is the `cli`/`out SPL`/`out SREG` sequence). `sr==0x3ffe` in the
+probe means "the word at SP was erased flash", not a PC. `0x412E` and `0x2182` in blocks.hex are
+erased flash, not code. `0x4170 = malloc + 96`. Epilogue offsets count **words**; "flash tail 0x4618"
+is byte 0x8C30. In `src/cpu.c` the `out SPL/SPH` path calls `gbuc_sp_set` and **returns** — do not add
+an SRAM mirror on the generic io write path (`sp_min` lives in `struct gbuc_ctx`).
+
+**11. Repro block for this item.**
+
+```
+make -j8 && tests/run-tests.sh
+# rc=0 = every game ran at full speed; rc=1 = per-game halt lines + the tally. Today rc=1 with ONLY
+# the three by-design PC=0x3FFE halts (blocks/a2k/moumou) + board_test stage 8's copy of the same.
+tests/probe_restart tests/games/blocks.hex 120 8=256 20=0
+tests/probe_restart tests/games/blocks.hex 120 8=256 20=0 --ywatch=20 --dumpwild
+node tests/golden/golden_trace.js tests/games/blocks.hex 120 0x100
+```
 
 ## F2. `PC=0x3FFE` tails: a2k and moumou play on real hardware
 
