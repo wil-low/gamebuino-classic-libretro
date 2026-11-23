@@ -131,7 +131,7 @@ int main(int argc, char **argv)
 	       b.ctx.illegal_count, (unsigned)gbuc_lcd_lit_pixels(&b.lcd),
 	       (unsigned long long)b.lcd.bytes_data);
 	{
-		char sum[320];
+		char sum[GBUC_DIAG_SUMMARY_LEN];
 		gbuc_diag_summary(&b.diag, sum, sizeof(sum));
 		printf("diag: %s\n", sum);
 	}

@@ -30,6 +30,13 @@
  * stage 10 the ADC model (§6.8, src/adc.c): a conversion start with ADEN on
  *          self-clears ADSC and sets ADIF, channel 6 answers 0x308 and channel 7
  *          answers 0, split per ADLAR; ADEN off starts nothing.
+ * stage 12 ioport PARITY sweep (plan2-port §3 P0.4, §2 D4, flaws F3): every
+ *          (DDRx, PORTx, keys) case on all three ports evaluated against upstream's
+ *          own rules (AtmelRegisters.cs:36-44 PORT->PIN mirror of the OUTPUT bits,
+ *          Buttons.cs:33-84 writing the seven key bits of PIN directly), with the
+ *          divergence mask predicted bit by bit; the reset level; and the ORDER
+ *          divergence (upstream writes PIN only on a PORT write, we recompute).
+ *          The knob under test is GBUC_PIN_IDLE_LOW (src/board.h).
  *
  * Exit code: 0 = all good, 1 = any failure.
  */
@@ -100,9 +107,18 @@ static void test_ioport(void)
 	gbuc_board_set_keys(&board, &keys);
 	CHECK(ctx->io[GBUC_IO_DDRB] == 0 && ctx->io[GBUC_IO_DDRD] == 0
 		&& ctx->io[GBUC_IO_DDRC] == 0, "reset: all pins are inputs");
+#if GBUC_PIN_IDLE_LOW
+	/* The golden level (plan2-port P0.4): ClearRAM(0) + Buttons.Reset(), which writes 1
+	 * to EXACTLY the seven key bits (Buttons.cs:33-42). */
+	CHECK(board.pin_level[GBUC_PORT_B] == gbuc_key_mask(GBUC_PORT_B)
+		&& board.pin_level[GBUC_PORT_C] == gbuc_key_mask(GBUC_PORT_C)
+		&& board.pin_level[GBUC_PORT_D] == gbuc_key_mask(GBUC_PORT_D),
+		"GBUC_PIN_IDLE_LOW=1: released key bits high, idle inputs low (upstream level)");
+#else
 	CHECK(board.pin_level[GBUC_PORT_B] == 0xFFu
 		&& board.pin_level[GBUC_PORT_D] == 0xFFu,
 		"released inputs read high (§6.3)");
+#endif
 
 	/* The Gamebuino library's button setup: input + internal pull-up. */
 	gbuc_io_write(ctx, GBUC_IO_DDRB, 0x00u);
@@ -162,7 +178,12 @@ static void test_ioport(void)
 		"pull-up off, pressed -> 0");
 
 	/* Every key on its own pin, no crosstalk: press one, exactly that bit of
-	 * that PIN register goes 0 with the rest of the pulled group at 1. */
+	 * that PIN register goes 0 with the rest of the keypad group at 1.
+	 *
+	 * The group is the keypad footprint from input.c (gbuc_key_mask: 0x03 / 0x08 /
+	 * 0xD4), NOT a run of adjacent bits: PD3 is not a key, and at
+	 * GBUC_PIN_IDLE_LOW=1 an idle bit reads 0 (plan2-port P0.4), so a group that
+	 * included PD3 would assert an idle bit as pulled and fail on that knob. */
 	{
 		static const struct {
 			int key;
@@ -174,10 +195,10 @@ static void test_ioport(void)
 			{ GBUC_KEY_UP,    GBUC_IO_PINB, 0x03u, 1, "UP   clears PB1 only"   },
 			{ GBUC_KEY_LEFT,  GBUC_IO_PINB, 0x03u, 0, "LEFT clears PB0 only"   },
 			{ GBUC_KEY_C,     GBUC_IO_PINC, 0x08u, 3, "C    clears PC3 only"   },
-			{ GBUC_KEY_B,     GBUC_IO_PIND, 0xDCu, 2, "B    clears PD2 only"   },
-			{ GBUC_KEY_A,     GBUC_IO_PIND, 0xDCu, 4, "A    clears PD4 only"   },
-			{ GBUC_KEY_DOWN,  GBUC_IO_PIND, 0xDCu, 6, "DOWN clears PD6 only"   },
-			{ GBUC_KEY_RIGHT, GBUC_IO_PIND, 0xDCu, 7, "RIGHT clears PD7 only"  },
+			{ GBUC_KEY_B,     GBUC_IO_PIND, 0xD4u, 2, "B    clears PD2 only"   },
+			{ GBUC_KEY_A,     GBUC_IO_PIND, 0xD4u, 4, "A    clears PD4 only"   },
+			{ GBUC_KEY_DOWN,  GBUC_IO_PIND, 0xD4u, 6, "DOWN clears PD6 only"   },
+			{ GBUC_KEY_RIGHT, GBUC_IO_PIND, 0xD4u, 7, "RIGHT clears PD7 only"  },
 		};
 		size_t i;
 
@@ -529,7 +550,7 @@ static void test_perf(const char *games_dir)
 static void test_diag(void)
 {
 	uint16_t prog[10];
-	char sum[320];
+	char sum[GBUC_DIAG_SUMMARY_LEN];
 	unsigned i;
 
 	gbuc_board_init(&board);
@@ -669,7 +690,7 @@ static void test_corpus_keyseq(const char *games_dir)
 			       (unsigned long long)board.stalls);
 			g_fails++;
 		} else {
-			char sum[320];
+			char sum[GBUC_DIAG_SUMMARY_LEN];
 			gbuc_diag_summary(&board.diag, sum, sizeof(sum));
 			printf("  ok: %s %u frames no halt, panel bytes=%llu, %s\n", games[g],
 			       frames, (unsigned long long)board.lcd.bytes_data, sum);
@@ -946,6 +967,185 @@ static void test_bus_active(void)
 	       (unsigned long long)board.diag.adc_held);
 }
 
+/* --------- stage 12: ioport parity sweep (plan2-port §3 P0.4, §2 D4, flaws F3)
+ *
+ * Two models of the same PIN byte, evaluated case by case.
+ *
+ *   OURS     - src/board.c's pin_compute(): PIN = DDR ? PORT : (closed switch ? 0 : 1),
+ *              with the level of the IDLE input bits (the ones no keypad key occupies)
+ *              chosen by GBUC_PIN_IDLE_LOW (src/board.h).
+ *   UPSTREAM - AtmelRegisters.cs:36-44: a PORT write mirrors into PIN only the bits DDR
+ *              says are outputs (`readVal &= ~direction; readVal |= direction & newVal`),
+ *              on top of a register file that ClearRAM() zeroed; plus Buttons.cs:33-84:
+ *              Reset() writes 1 to EXACTLY the seven key bits, and each key setter writes
+ *              its PIN bit directly (0 pressed, 1 released) whatever DDR says.
+ *
+ * The sweep reproduces upstream's event order (DDR write: no subscription upstream; PORT
+ * write: the mirror fires; the keys write last). The predicted XOR is asserted per case:
+ *   - idle inputs (DDR=0, not a key bit): the level axis - present at GBUC_PIN_IDLE_LOW=0,
+ *     gone at 1 (that is the whole point of D4);
+ *   - a PRESSED keypad bit wired as an OUTPUT: upstream forces 0 into the output,
+ *     plan.md §6.3 forbids it ("Never force a level into an output pin"), so this one is
+ *     a divergence on both knob values and is measured, not argued.
+ * Key bits with DDR=0 never differ: released 1 / pressed 0 is the same rule in both.
+ * A key bit wired as an OUTPUT differs twice over, and the sweep states it per bit:
+ *   pressed      upstream writes 0 into the output, we mirror PORT;
+ *   released     upstream writes 1 into the output, we mirror PORT.
+ * i.e. for a key bit with DDR=1 the divergence mask is (keys ? PORT : ~PORT).
+ */
+static uint8_t u8(int v)
+{
+	return (uint8_t)(v & 0xFF);
+}
+
+static uint8_t golden_pin(uint8_t ddr, uint8_t port, uint8_t keys, uint8_t keymask)
+{
+	uint8_t pin = 0u;                        /* AtmelContext.ClearRAM: every PINx is 0 */
+
+	pin = u8(pin | keymask);                 /* Buttons.Reset(): released = 1, keys only */
+	pin = u8((pin & ~ddr) | (ddr & port));   /* AtmelRegisters.cs:41-42, outputs mirror */
+	pin = u8(pin | keymask);                 /* Buttons setters: released = 1 ... */
+	pin = u8(pin & ~keys);                   /* ... and 0 pressed, whatever DDR says */
+	return pin;
+}
+
+static void test_ioport_parity(void)
+{
+	struct gbuc_ctx *ctx = gbuc_board_ctx(&board);
+	static const uint8_t ddr_a[3]  = { GBUC_IO_DDRB, GBUC_IO_DDRC, GBUC_IO_DDRD };
+	static const uint8_t port_a[3] = { GBUC_IO_PORTB, GBUC_IO_PORTC, GBUC_IO_PORTD };
+	static const uint8_t pin_a[3]  = { GBUC_IO_PINB, GBUC_IO_PINC, GBUC_IO_PIND };
+	static const char nm[3] = { 'B', 'C', 'D' };
+	uint8_t keymask[3];
+	struct gbuc_keys kk;
+	int p;
+
+	keymask[GBUC_PORT_B] = gbuc_key_mask(GBUC_PORT_B);
+	keymask[GBUC_PORT_C] = gbuc_key_mask(GBUC_PORT_C);
+	keymask[GBUC_PORT_D] = gbuc_key_mask(GBUC_PORT_D);
+
+	CHECK(keymask[GBUC_PORT_B] == 0x03u, "keypad footprint port B = PB0/PB1");
+	CHECK(keymask[GBUC_PORT_C] == 0x08u, "keypad footprint port C = PC3");
+	CHECK(keymask[GBUC_PORT_D] == 0xD4u, "keypad footprint port D = PD2/PD4/PD6/PD7");
+	CHECK(u8(keymask[0] | keymask[1] | keymask[2]) == 0xDFu, "7 keys, no bit twice");
+
+	/* The reset level, which is where the two models start apart: upstream's Buttons.Reset()
+	 * only lifts the seven key bits of a zeroed register file. */
+	gbuc_board_init(&board);
+	printf("  reset PINB/PINC/PIND: ours %02X/%02X/%02X  upstream %02X/%02X/%02X"
+	       "  (GBUC_PIN_IDLE_LOW=%d)\n",
+	       (unsigned)ctx->io[GBUC_IO_PINB], (unsigned)ctx->io[GBUC_IO_PINC],
+	       (unsigned)ctx->io[GBUC_IO_PIND],
+	       (unsigned)golden_pin(0u, 0u, 0u, keymask[GBUC_PORT_B]),
+	       (unsigned)golden_pin(0u, 0u, 0u, keymask[GBUC_PORT_C]),
+	       (unsigned)golden_pin(0u, 0u, 0u, keymask[GBUC_PORT_D]),
+	       GBUC_PIN_IDLE_LOW);
+#if GBUC_PIN_IDLE_LOW
+	CHECK(ctx->io[GBUC_IO_PINB] == golden_pin(0u, 0u, 0u, keymask[GBUC_PORT_B])
+		&& ctx->io[GBUC_IO_PINC] == golden_pin(0u, 0u, 0u, keymask[GBUC_PORT_C])
+		&& ctx->io[GBUC_IO_PIND] == golden_pin(0u, 0u, 0u, keymask[GBUC_PORT_D]),
+		"GBUC_PIN_IDLE_LOW=1 reproduces upstream's reset level (ClearRAM + Buttons.Reset)");
+#else
+	CHECK(ctx->io[GBUC_IO_PINB] == 0xFFu && ctx->io[GBUC_IO_PINC] == 0xFFu
+		&& ctx->io[GBUC_IO_PIND] == 0xFFu, "default reset level: all inputs released high");
+	CHECK(golden_pin(0u, 0u, 0u, keymask[GBUC_PORT_D]) == 0xD4u,
+		"upstream's reset PIND is 0xD4, i.e. PD0/PD1/PD3/PD5 read pressed-low");
+#endif
+
+	/* The sweep: every DDRx x PORTx byte, keys all released then all pressed. */
+	for (p = 0; p < 3; p++) {
+		unsigned ddr_v, port_v, k, cases = 0u, bad = 0u;
+		uint8_t idle_diff = 0u, force_diff = 0u;
+		uint8_t idle_only = u8(~keymask[p]);
+		unsigned b_ddr = 0u, b_port = 0u, b_keys = 0u, b_ours = 0u, b_gold = 0u, b_xr = 0u, b_want = 0u;
+
+		for (ddr_v = 0u; ddr_v < 256u; ddr_v++) {
+			for (port_v = 0u; port_v < 256u; port_v++) {
+				for (k = 0u; k < 2u; k++) {
+					uint8_t keys = k ? keymask[p] : 0u;
+					uint8_t ours, gold, xr, want;
+					int d = (int)ddr_v;
+					int o = (int)port_v;
+					int km = (int)keymask[p];
+					int idle, force;
+
+					gbuc_keys_zero(&kk);
+					kk.pressed[p] = keys;
+					gbuc_board_set_keys(&board, &kk);
+					gbuc_io_write(ctx, ddr_a[p], u8(d));
+					gbuc_io_write(ctx, port_a[p], u8(o));
+					ours = gbuc_io_read(ctx, pin_a[p]);
+					gold = golden_pin(u8(d), u8(o), keys, keymask[p]);
+					xr = u8(ours ^ gold);
+					/* the idle-input level axis (the knob) + the output-wired key bits */
+					idle = (~d) & idle_only & (GBUC_PIN_IDLE_LOW ? 0 : 0xFF);
+					force = d & km & (keys ? o : ((~o) & 0xFF));
+					want = u8(idle | force);
+					if (xr != want) {
+						if (bad == 0u) {
+							b_ddr = ddr_v; b_port = port_v; b_keys = keys;
+							b_ours = ours; b_gold = gold; b_xr = xr; b_want = want;
+						}
+						bad++;
+					}
+					idle_diff = u8(idle_diff | (xr & ~ddr_v));
+					force_diff = u8(force_diff | (xr & ddr_v));
+					cases++;
+				}
+			}
+		}
+		if (bad != 0u) {
+			printf("   first unpredicted case port %c: DDR=0x%02X PORT=0x%02X keys=0x%02X "
+			       "-> ours 0x%02X upstream 0x%02X, xor 0x%02X, predicted 0x%02X\n",
+			       nm[p], (unsigned)b_ddr, (unsigned)b_port, (unsigned)b_keys,
+			       (unsigned)b_ours, (unsigned)b_gold, (unsigned)b_xr, (unsigned)b_want);
+		}
+		CHECK(bad == 0u, "sweep: ours XOR upstream == the predicted mask, every case");
+		CHECK(idle_diff == (GBUC_PIN_IDLE_LOW ? 0u : idle_only),
+		      "sweep: the idle-input level is the ONLY input-bit divergence, and the knob erases it");
+		CHECK(force_diff == keymask[p],
+		      "sweep: a keypad bit wired as an OUTPUT is the only key-bit divergence");
+		printf("  sweep port %c: %u cases (DDR x PORT x {released,pressed}): "
+		       "idle-bit divergence 0x%02X, key-bit divergence 0x%02X (keymask 0x%02X)\n",
+		       nm[p], cases, (unsigned)idle_diff, (unsigned)force_diff, (unsigned)keymask[p]);
+	}
+
+	/* The ORDER divergence the sweep cannot show: upstream touches PIN only when PORT is
+	 * written, so a DDR 1->0 flip with no PORT write leaves it HOLDING the mirrored level,
+	 * while we recompute from the new DDR at every read. Two legs (PORT=0xFF, PORT=0x00),
+	 * which are complementary: at the default knob the 0x00 leg differs, at
+	 * GBUC_PIN_IDLE_LOW=1 the 0x0FF leg does. */
+	for (p = 0; p < 3; p++) {
+		static const uint8_t pv[2] = { 0xFFu, 0x00u };
+		unsigned i;
+
+		for (i = 0u; i < 2u; i++) {
+			uint8_t gpin = keymask[p];   /* ClearRAM(0) + Buttons.Reset(): released = 1 */
+			uint8_t ours, xr, want;
+
+			gbuc_board_init(&board);
+			gbuc_keys_zero(&kk);
+			gbuc_board_set_keys(&board, &kk);
+			gbuc_io_write(ctx, ddr_a[p], 0xFFu);              /* all outputs */
+			gbuc_io_write(ctx, port_a[p], pv[i]);             /* the PORT write mirrors them */
+			gpin = u8((gpin & ~0xFFu) | (0xFFu & pv[i]));     /* AtmelRegisters.cs:41-42 */
+			gbuc_io_write(ctx, ddr_a[p], 0x00u);              /* inputs now, NO PORT write */
+			gpin = u8(gpin | keymask[p]);                     /* Buttons: released = 1 */
+			ours = gbuc_io_read(ctx, pin_a[p]);
+			xr = u8(ours ^ gpin);
+			want = ((pv[i] == 0xFFu) == (GBUC_PIN_IDLE_LOW != 0)) ? u8(~keymask[p]) : 0u;
+			CHECK(xr == want, "stale-mirror leg: upstream holds the PORT level, we recompute");
+			printf("  stale mirror port %c: PORT=0x%02X then DDR 1->0 -> ours 0x%02X, "
+			       "upstream holds 0x%02X, diff 0x%02X\n",
+			       nm[p], (unsigned)pv[i], (unsigned)ours, (unsigned)gpin, (unsigned)xr);
+		}
+	}
+
+	printf("  ok: ioport parity swept (reset level + %u DDR/PORT/key cases per port + "
+	       "the stale-mirror order), GBUC_PIN_IDLE_LOW=%d\n", 256u * 256u * 2u,
+	       GBUC_PIN_IDLE_LOW);
+}
+
 int main(int argc, char **argv)
 {
 	const char *games_dir = (argc > 1) ? argv[1] : "tests/games";
@@ -984,6 +1184,9 @@ int main(int argc, char **argv)
 
 	printf("== stage 11: bus fan-out + ctx->active (plan2-port P0.2)\n");
 	test_bus_active();
+
+	printf("== stage 12: ioport parity sweep (plan2-port P0.4, GBUC_PIN_IDLE_LOW)\n");
+	test_ioport_parity();
 
 	printf("board_test: %d checks, %d failures\n", g_checks, g_fails);
 	return g_fails ? 1 : 0;

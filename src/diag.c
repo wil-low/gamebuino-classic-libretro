@@ -16,6 +16,7 @@
 
 #include "bus.h"
 #include "ctx.h"
+#include "input.h"   /* GBUC_PORT_B/C/D for the PINx read census (plan2-port P0.4) */
 #include "log.h"
 
 /* Register bit numbers, per avr/iom328p.h. */
@@ -208,6 +209,55 @@ static void port_write(void *user, struct gbuc_ctx *ctx, unsigned addr,
 	}
 }
 
+/* PINx READ census (plan2-port §3 P0.4). A read hook of the same address as
+ * board.c's pin model, attached LAST in the read chain, so it observes the byte the
+ * guest actually gets: it returns `cur` untouched, which is the chain's identity
+ * (src/ctx.c's gbuc_io_read pipeline), so the census cannot change what a game sees.
+ * It answers the P0.4 question: does any title read PINx at all, which bits does it
+ * ever observe, and what does it read on the FIRST read after reset (the level the
+ * GBUC_PIN_IDLE_LOW axis moves). */
+static int pin_index(unsigned addr)
+{
+	if (addr == GBUC_IO_PINB) {
+		return GBUC_PORT_B;
+	}
+	if (addr == GBUC_IO_PINC) {
+		return GBUC_PORT_C;
+	}
+	if (addr == GBUC_IO_PIND) {
+		return GBUC_PORT_D;
+	}
+	return -1;
+}
+
+static uint8_t pin_read(struct gbuc_diag *d, struct gbuc_ctx *ctx, int p, uint8_t cur)
+{
+	static const uint8_t ddr_of[3] = { GBUC_IO_DDRB, GBUC_IO_DDRC, GBUC_IO_DDRD };
+
+	d->pin_r[p]++;
+	d->pin_obs[p] = (uint8_t)(d->pin_obs[p] | cur);
+	if (!d->pin_first_seen) {
+		d->pin_first_seen = 1;
+		d->pin_first_port = (uint8_t)p;
+		d->pin_first_val = cur;
+		d->pin_first_ddr = ctx->io[ddr_of[p]];
+		d->pin_first_frame = ctx->frames;
+		d->pin_first_pc = ctx->pc;
+	}
+	return cur;
+}
+
+static uint8_t pin_read_hook(void *user, struct gbuc_ctx *ctx, unsigned addr,
+	uint8_t cur)
+{
+	int p = pin_index(addr);
+
+	if (p < 0 || ctx == NULL) {
+		return cur;
+	}
+	return pin_read((struct gbuc_diag *)user, ctx, p, cur);
+}
+
 static void usart_write(void *user, struct gbuc_ctx *ctx, unsigned addr,
 	uint8_t oldv, uint8_t newv)
 {
@@ -219,7 +269,6 @@ static void usart_write(void *user, struct gbuc_ctx *ctx, unsigned addr,
 	d->usart_tx++;
 	d->usart_last = newv;
 }
-
 /* --------------------------------------------------------------------- SPI */
 
 /* Counter feeds from src/spi.c, the module that owns SPDR/SPSR. It stays a
@@ -301,6 +350,12 @@ void gbuc_diag_attach(struct gbuc_diag *d, struct gbuc_ctx *ctx)
 	gbuc_bus_attach_write(ctx, GBUC_IO_DDRB,  port_write, d);
 	gbuc_bus_attach_write(ctx, GBUC_IO_PORTC, port_write, d);
 	gbuc_bus_attach_write(ctx, GBUC_IO_PORTD, port_write, d);
+
+	/* plan2-port §3 P0.4: the PINx READ census. Second in the read chain, after
+	 * board.c's pin model (models_attach runs first), and it answers with `cur`. */
+	gbuc_bus_attach_read (ctx, GBUC_IO_PINB,  pin_read_hook, d);
+	gbuc_bus_attach_read (ctx, GBUC_IO_PINC,  pin_read_hook, d);
+	gbuc_bus_attach_read (ctx, GBUC_IO_PIND,  pin_read_hook, d);
 }
 
 /* ------------------------------------------------------------------ report */
@@ -316,7 +371,8 @@ void gbuc_diag_summary(const struct gbuc_diag *d, char *buf, size_t len)
 		" | sd cs=%llu active=%s pc=0x%X"
 		" | usart tx=%llu"
 		" | spi w=%llu active=%llu r=%llu bytes=%llu rx=%llu held=%llu bitbang=%llu sub=%u"
-		" | ports c=%llu d=%llu",
+		" | ports c=%llu d=%llu"
+		" | pin r=%llu/%llu/%llu obs=%02X/%02X/%02X first=%c@f%u %02X ddr=%02X pc=%X",
 		(unsigned long long)d->eeprom_w, (unsigned long long)d->eeprom_r,
 		d->eewe_stuck, (int)d->eemwe_set,
 		(unsigned)d->eearh_last, (unsigned)d->eearl_last, (unsigned)d->eeprom_pc,
@@ -331,7 +387,15 @@ void gbuc_diag_summary(const struct gbuc_diag *d, char *buf, size_t len)
 		(unsigned long long)d->spi_rx, (unsigned long long)d->spi_held,
 		(unsigned long long)d->spi_bitbang,
 		d->spi_sub_last,
-		(unsigned long long)d->portc_w, (unsigned long long)d->portd_w);
+		(unsigned long long)d->portc_w, (unsigned long long)d->portd_w,
+		(unsigned long long)d->pin_r[GBUC_PORT_B],
+		(unsigned long long)d->pin_r[GBUC_PORT_C],
+		(unsigned long long)d->pin_r[GBUC_PORT_D],
+		(unsigned)d->pin_obs[GBUC_PORT_B], (unsigned)d->pin_obs[GBUC_PORT_C],
+		(unsigned)d->pin_obs[GBUC_PORT_D],
+		d->pin_first_seen ? "BCD"[d->pin_first_port] : '-',
+		(unsigned)d->pin_first_frame, (unsigned)d->pin_first_val,
+		(unsigned)d->pin_first_ddr, (unsigned)d->pin_first_pc);
 }
 
 /* Progress = the panel is being REFRESHED, i.e. the game's Display::update() is

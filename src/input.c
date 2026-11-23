@@ -124,3 +124,19 @@ int gbuc_key_bit(int key)
 	}
 	return (int)key_bit[key];
 }
+
+uint8_t gbuc_key_mask(int port)
+{
+	uint8_t mask = 0u;
+	int k;
+
+	if (port < 0 || port > GBUC_PORT_D) {
+		return 0u;
+	}
+	for (k = 0; k < GBUC_KEY_COUNT; k++) {
+		if (key_port[k] == port) {
+			mask |= (uint8_t)(1u << key_bit[k]);
+		}
+	}
+	return mask;
+}

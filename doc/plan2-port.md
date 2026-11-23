@@ -42,7 +42,7 @@ frameskip (plan.md §6.10).
 | D1 | Parity first, then models (this plan's ordering) | accepted as written | — |
 | D2 | **Opcode legality set** (P0.5): 328P-true (current), golden-parity, or a per-family knob | 328P-true default + `GBUC_LEGALITY_GOLDEN` build knob for golden-parity A/B | P0.5 |
 | D3 | **SP width** (P0.3): datasheet 11-bit vs measured 12-bit (flaws F4) | keep 12-bit default, 11-bit as the measured alternate, SPL/SPH per-byte (non-atomic) semantics kept | P0.3 (**measured 2026-11-24, awaiting ratification**: the 12-bit default kept — it is the only width that can hold RAMEND 0x08FF, and the datasheet's 11-bit row is self-contradictory; `GBUC_SP_11BIT` shipped, all four variant/census numbers in plan.md §13) |
-| D4 | **PINx idle-input level** (P0.4): pull-up-high (ours, hardware) vs golden's zeroed register file | hardware default; golden-level knob for A/B (it is the F3 "floating line" axis) | P0.4 |
+| D4 | **PINx idle-input level** (P0.4): pull-up-high (ours, hardware) vs golden's zeroed register file | hardware default; golden-level knob for A/B (it is the F3 "floating line" axis) | P0.4 (**shipped 2026-11-24, awaiting ratification**: `GBUC_PIN_IDLE_LOW` 0 = hardware default, 1 = upstream's level, whose reset reads `0x03/0x08/0xD4`; both values measured — 131 072 DDR×PORT×key cases per port swept against upstream's own rules with the XOR asserted case by case (`tests/board_test` stage 12), the corpus census is diag's `pin` column, numbers in plan.md §13. Two divergences survive the knob, named and measured: a keypad bit wired as an OUTPUT (upstream writes the key level into it, §6.3 mirrors PORT) and the PIN **update order** (upstream mirrors only on a PORT write, we recompute from DDR) |
 | D5 | **LCD CE gate** (D8, `src/lcd.h` header): keep "CE is a record, not a gate" | ratify as a divergence (the panel's SCE is tied low), no code | P0.6 |
 | D6 | **Interrupt enable gating**: we gate on TIMSK/EIMSK/SPCR/UCSR0B, upstream gates only on `SREG.I` + its 5 sources | ratify as a divergence (hardware-first), no code | P0.7 |
 | D7 | EEPROM write timing: golden-instant (upstream's own TODO "need a delay") vs datasheet ~1.8 ms/byte | instant default + `GBUC_EE_DELAY` knob, both measured | P2 |
@@ -132,6 +132,18 @@ checks, 0 failures) and fixed a real bug: the SPL write's "keep the high byte" m
 above-RAMEND variants, all four numbers in `plan.md §13`.
 
 ### P0.4 ioport parity (`AtmelRegisters.cs` `PortRegister` vs `src/board.c`)
+**EXECUTED 2026-11-24** — acceptance bar met and recorded (`progress.txt` 2026-11-24, plan.md §13,
+`THIRD-PARTY.md` §6 D10, gaps §2 Buttons row re-dated). The sweep is `tests/board_test` stage 12
+(every DDRx × every PORTx × {all released, all pressed} per port = 131 072 cases, the XOR against
+upstream asserted case by case: default knob → idle-input divergence 0xFC/0xF7/0x2B + key-bit
+divergence 0x03/0x08/0xD4, `GBUC_PIN_IDLE_LOW=1` → idle-input divergence 0x00 on all three ports and
+upstream's reset byte exactly); the knob is `GBUC_PIN_IDLE_LOW` with **both** values measured; the
+census is the new `pin` column of the diag line (`tests/probe_restart tests/games/<title> 120 8=256
+20=0` → `pin r=86/43/172 obs=FF/FF/FF first=B@f0 FF ddr=00 pc=0x4C5` on blocks, `obs=07/0B/F4
+first=B@f0 03` at knob 1 — every title reads PINx in frame 0 with DDR=0); the corpus gate is
+unchanged (blocks/a2k/moumou/sndfx byte-identical, braverats 159 999 866/PC 0x0A5A → 159 999 871/
+PC 0x0A38 at knob 1, the three `PC=0x3FFE` stalls 503/501/383). Binding choices are §2 **D4**.
+
 Upstream rule: writing `PORT` mirrors into `PIN` only the bits that are outputs
 (`readVal = (readVal & ~dir) | (dir & new)`); keys write the `PIN` register bits directly, and
 `Buttons.Reset()` writes **released = 1 to the seven key bits only** — every other input bit

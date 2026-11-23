@@ -55,6 +55,20 @@ struct gbuc_diag {
 	 * fan-out delivered, not what a dispatcher forwarded. */
 	uint64_t portc_w, portd_w;
 
+	/* PINx READ census (plan2-port §3 P0.4): which of the three pin bytes the guest
+	 * reads at all, which bits it ever observes, and the FIRST read after reset (the
+	 * value, the DDRx that made those bits inputs, the frame, the PC). This is the
+	 * census P0.4's acceptance bar asks for: it says whether any title can see the
+	 * GBUC_PIN_IDLE_LOW difference at all. Indexed by GBUC_PORT_B/C/D. */
+	uint64_t pin_r[3];
+	uint8_t  pin_obs[3];        /* OR of every value the guest read from PINx */
+	uint8_t  pin_first_port;    /* the earliest PINx read after reset */
+	uint8_t  pin_first_val;
+	uint8_t  pin_first_ddr;
+	uint32_t pin_first_frame;
+	uint32_t pin_first_pc;
+	int      pin_first_seen;
+
 	/* SD card enable, PB2 (§6.7 + §2 pin map): CS driven active while PB2 is
 	 * an output. Counted; the M3 freeze policy will act on it. */
 	uint64_t sd_cs_w, sd_cs_active;
@@ -114,7 +128,12 @@ void gbuc_diag_spi_rx(struct gbuc_diag *d, uint8_t value);
 void gbuc_diag_spi_bitbang(struct gbuc_diag *d, uint8_t byte);
 
 /* One-line summary for the log: "eeprom w=.. r=.. EEWE=1 pc=0x.. | adc ... |
- * sd ... | usart ...". Returns buf for chaining. */
+ * sd ... | usart ...". Returns buf for chaining.
+ * GBUC_DIAG_SUMMARY_LEN is the buffer callers must pass: the longest line the
+ * counters can print is measured at 316 bytes (moumou.ino.hex, 120 frames,
+ * plan2-port P0.4), and every column added since (spi, ports, pin) has grown it,
+ * so the call sites use the constant rather than a local guess. */
+#define GBUC_DIAG_SUMMARY_LEN 384
 void gbuc_diag_summary(const struct gbuc_diag *d, char *buf, size_t len);
 
 /* Called once per watched frame (every 60 frames from libretro.c).

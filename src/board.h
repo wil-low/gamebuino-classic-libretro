@@ -23,8 +23,10 @@
  *     4096-cycle slices (§5);
  *   - the timer scheduler attached (src/timer.c);
  *   - the PCD8544 panel: SPI MOSI bytes + the PC0/PC1/PC2 control lines (§6.4).
- *     src/bus.c keeps one hook slot per address and the ioport model owns the
- *     PORTC slot, so board.c is the fan-out point that feeds both models.
+ *     src/bus.c is a CHAIN per address+direction (plan2-port P0.2), so the ioport
+ *     model, the panel, the SPI model and diag's counters each subscribe to the
+ *     port bytes they need; board.c attaches its own mirror first and is no longer
+ *     a fan-out dispatcher. See THIRD-PARTY.md.
  * What is NOT here yet: OCR2B audio (§6.5, M2), EEPROM file (§6.6, M2),
  * the PB2/SD CS freeze watch (§6.7, M3), ADC/backlight stubs (§6.8, M4).
  */
@@ -46,6 +48,31 @@
  * risk R1) and none is recorded. */
 #define GBUC_CYCLES_PER_FRAME 266666u
 #define GBUC_SLICE_CYCLES        4096u
+
+/* GBUC_PIN_IDLE_LOW — plan2-port §2 D4 + §3 P0.4: the level of an INPUT bit that no
+ * keypad key occupies (an "idle" bit: PB2..PB5, PC0..PC2, PC4..PC7, PD0/PD1/PD3/PD5).
+ *
+ * 0 (default, hardware-faithful, plan.md §6.3 + risk R5): the Gamebuino keypad is wired
+ *   for internal pull-ups and plan.md §6.3 models a released input as high, so an idle
+ *   input reads 1. Real Gamebuino input lines that are not keys are either outputs
+ *   (PB2 CS, PB4 MOSI, PB5 SCK, PC0/1/2 panel lines, PD5 speaker) or externally pulled
+ *   (PC4/PC5 SDA/SCL, PD0/PD1 RX/TX) — nothing on this console floats low.
+ * 1 (golden parity): upstream's PINx bytes live in a zeroed register file, and the ONLY
+ *   writer of an input bit is Buttons: Reset() writes 1 to exactly the seven key bits and
+ *   nothing else (Buttons.cs:33-42), AtmelRegisters.cs:41-42 mirrors only the OUTPUT bits
+ *   on a PORT write. So a released board reads PINB=0x03 PINC=0x08 PIND=0xD4 and every
+ *   other input bit is 0, i.e. a floating line in golden reads 0 == "pressed". That is
+ *   the axis doc/simulation-flaws.md §F3 ("a direction line that reads as pressed
+ *   suppresses the auto-drop") lives on, so the level is a knob, measured on both sides.
+ *
+ * Measured 2026-11-24 (plan.md §13, progress.txt): tests/board_test stage 12 sweeps every
+ * (DDRx, PORTx, keys) combination on all three ports and asserts the exact XOR against
+ * the upstream formula for both knob values; the corpus census is diag's `pin` column.
+ * Key bits behave identically under both values (released 1 / pressed 0): the knob moves
+ * only the idle bits. */
+#ifndef GBUC_PIN_IDLE_LOW
+#define GBUC_PIN_IDLE_LOW 0
+#endif
 
 struct gbuc_board {
 	struct gbuc_ctx ctx;      /* the machine: flash/SRAM/EEPROM/io/PC/SP/cycles */

@@ -746,7 +746,9 @@ E (clean-room CPU, highest cost, no licence benefit over A).
 **Open decisions (2026-11-24): D1-D11 of `doc/plan2-port.md` §2** — parity-first ordering, the
 opcode-legality knob, SP width (D3: measured 2026-11-24 — the 12-bit default kept, the datasheet's
 11-bit reading shipped as the `GBUC_SP_11BIT` knob, both sides measured, §13; the datasheet line is
-self-contradictory, see §13), the idle-PIN level, the LCD CE gate, the interrupt-enable gating,
+self-contradictory, see §13), the idle-PIN level (D4: measured 2026-11-24 — the hardware level kept,
+`GBUC_PIN_IDLE_LOW` ships upstream's zeroed-register-file level, 131 072 DDR/PORT/key cases per port
+swept against upstream's own rules, §13), the LCD CE gate, the interrupt-enable gating,
 EEPROM write timing, SD scope, START/SELECT, what clears `SPSR.SPIF` (D10: shipped as upstream's
 read-clears-SPIF with the datasheet side behind `GBUC_SPIF_CLEAR_ON_READ`, measured 2026-11-23,
 §13), and the bus chain bound + `Active` widening (D11: chain bound 4 with an idempotent re-attach
@@ -952,6 +954,43 @@ Local material
   `GBUC_SP_16BIT` exists to keep; it is now derived from `GBUC_SPH_MASK`.
   P0.3 item 3 (EEPROM reset value 0 vs upstream 0xFF) deliberately lands with P2, item 4 (the
   register-file/I/O-window split) is a ratified fix already pinned by `tests/cpu_test`.
+- **Measured 2026-11-24 (plan2-port P0.4 — the ioport parity: the idle-input PIN level knob,
+  the keypad footprint, and the PINx read census; decision D4, flaws F3, THIRD-PARTY §6 D10)**.
+  Upstream's PIN byte is written by exactly two things: a PORT write, which mirrors **only the
+  output bits** onto a ClearRAM-zeroed register file (`AtmelRegisters.cs:36-44`), and Buttons, which
+  writes 1 released / 0 pressed to **the seven key bits only** (`Buttons.cs:33-42`, the reset writes
+  `PINB 0x03 PINC 0x08 PIND 0xD4` and nothing else). Ours recomputes PIN from DDR/PORT/keys at every
+  read (plan.md §6.3), so the two differ on (a) the **idle** input bits — the ones no key occupies:
+  PB2..PB5, PC0..PC2, PC4..PC7, PD0/PD1/PD3/PD5, which upstream leaves at 0 and §6.3 reads as pulled
+  up; (b) a keypad bit wired as an **output**, where upstream forces the key level (0 pressed, 1
+  released) and §6.3 mirrors PORT ("Never force a level into an output pin"); (c) the **order** —
+  upstream updates PIN only when PORT is written, so a DDR 1→0 flip with no PORT write leaves it
+  holding the mirrored level. (a) is the knob `GBUC_PIN_IDLE_LOW` (0 hardware = default, 1 =
+  upstream's level); (b) and (c) stay on both knob values. Measured by a sweep that asserts the exact
+  XOR per case (`tests/board_test` stage 12, 131 072 cases per port = every DDRx × every PORTx ×
+  {all released, all pressed}): default → idle divergence 0xFC/0xF7/0x2B (ports B/C/D, keymask
+  0x03/0x08/0xD4) and key-bit divergence 0x03/0x08/0xD4; `GBUC_PIN_IDLE_LOW=1` → idle divergence
+  **0x00 on all three ports**, reset byte equal to upstream's, key-bit divergence unchanged. Order
+  legs: `PORT=0xFF` then DDR 1→0 → ours 0xFF, upstream holds 0xFF (diff 0x00 at knob 0, 0xFC/0xF7/0x2B
+  at knob 1); `PORT=0x00` then DDR 1→0 → ours 0xFF, upstream holds 0x03/0x08/0xD4 (diff 0xFC/0xF7/0x2B
+  at knob 0, 0x00 at knob 1). New census column, `tests/probe_restart tests/games/<title> 120 8=256
+  20=0`: every title reads PINx in frame 0 with DDR=0 — `pin r=86/43/172 obs=FF/FF/FF first=B@f0 FF
+  ddr=00 pc=0x4C5` (blocks; a2k 82/41/164 pc=0x4D2, braverats pc=0x667, moumou pc=0x5A7, sndfx
+  pc=0x2B9), and at knob 1 the same run reads `obs=07/0B/F4 first=B@f0 03`, so the difference is
+  directly visible to the guest (the bus census gains the PINx read chain: `bus rmax 1→2,
+  multi=5/3`). Corpus A/B (`tests/board_test` stage 5, 600 frames): **braverats** is the only title
+  that moves — 159 999 866 / PC 0x0A5A (knob 0) → 159 999 871 / PC 0x0A38 (knob 1); blocks
+  159 999 934/0x152C, a2k 159 999 854/0x095A, moumou 159 999 808/0x222E, sndfx 159 999 833/0x09B7 are
+  byte-identical, as are the three `PC=0x3FFE` halts (stalls 503/501/383) and stage 8's key-sequence
+  stalls. Gates with the shipped (default) build are unchanged: `make -j8` warning-free, `make -j8
+  BUILDDIR=build/knob1 EXTRA_CFLAGS=-DGBUC_PIN_IDLE_LOW=1` warning-free, `tests/run-tests.sh` rc=1
+  with the three by-design halts, `tests/cpu_test` 183 checks 0 failures, `tests/board_test` 205
+  checks 3 failures (default) / 204 checks 3 failures (knob 1); host perf blocks 76.3 M / a2k 70.6 M
+  AVR cycles/s. Cross build audited (`./build-tg5040.sh tg5040` → AUDIT PASS: NEEDED libc/libm, max
+  GLIBC_2.17, 25 `retro_` symbols; `./make-pakz.sh tg5040` → 117 063 B); the tg5040 AVR cycles/s
+  number for this build is not measured (device run pending). The hardware reading is kept: the
+  keypad lines are pull-up driven on the console and F3's "a direction line reads as pressed" needs
+  the golden level to exist at all, which the knob now reproduces.
 - `/home/willow/Arduino/Simbuino4Web-patched/` — JS engine + 6 test `.hex` games.
 - `/home/willow/Downloads/simavr/simavr-master` + gbsim clone
   `/tmp/pi-github-repos/.../240f0644...` (gbsim README, `main.c:40-46` keydefs,

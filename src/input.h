@@ -93,4 +93,15 @@ int gbuc_keys_pressed(const struct gbuc_keys *keys, int key);
 int gbuc_key_port(int key);
 int gbuc_key_bit(int key);
 
+/* The keypad's footprint on one port: the OR of the bits the seven keys occupy
+ * there (PB0/PB1, PC3, PD2/PD4/PD6/PD7 -> 0x03, 0x08, 0xD4). Derived from the same
+ * key_port[]/key_bit[] tables, never a second copy of the map.
+ *
+ * plan2-port §3 P0.4 uses it to separate the two classes of input bit:
+ * a KEY bit (upstream's Buttons writes it: 1 released / 0 pressed, Buttons.cs:44-84)
+ * and an IDLE bit, which upstream leaves at the value its zeroed register file has
+ * and which plan.md §6.3 reads as pulled up. That is the GBUC_PIN_IDLE_LOW axis
+ * (board.h, plan2-port §2 D4). Returns 0 for an out-of-range port. */
+uint8_t gbuc_key_mask(int port);
+
 #endif /* GBUC_INPUT_H */

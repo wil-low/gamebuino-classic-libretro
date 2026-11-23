@@ -476,7 +476,7 @@ int main(int argc, char **argv)
 	       n_jmp, n_call, n_ret, n_reti, n_ijmp, n_icall);
 	printf("Y-out-of-SRAM transitions: %u\n", y_bad_total);
 	{
-		char sum[320];
+		char sum[GBUC_DIAG_SUMMARY_LEN];
 		char bus[96];
 		gbuc_diag_summary(&b.diag, sum, sizeof(sum));
 		gbuc_bus_summary(&b.ctx, bus, sizeof(bus));

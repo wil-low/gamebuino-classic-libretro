@@ -55,6 +55,19 @@ static int port_of_addr(unsigned addr)
  *                          with pull modelled present. Documented simplification
  *                          of the (unused) floating case.
  *
+ * plan2-port §3 P0.4 adds the second class of input bit and the knob that names it.
+ * A port byte holds the seven keypad bits (input.c's gbuc_key_mask(): 0x03 / 0x08 /
+ * 0xD4) and the IDLE bits. For a keypad bit both models agree (released 1, pressed 0:
+ * Buttons.cs:44-84 writes 1 released / 0 pressed, which is the closed-switch rule).
+ * For an idle bit the models differ, and GBUC_PIN_IDLE_LOW selects which one:
+ *   0 (default, hardware): released -> 1, as above (plan.md §6.3's pull-up rule).
+ *   1 (golden parity): released -> 0, which is upstream's zeroed register file -
+ *     AtmelRegisters.cs starts every PINx at 0, Buttons.Reset() (Buttons.cs:33-42)
+ *     sets only the seven key bits, and a PORT write mirrors only the output bits
+ *     (AtmelRegisters.cs:41-42), so nothing ever writes an idle input.
+ * The sweep that measures both is tests/board_test stage 12; the level axis is
+ * flaws F3. See THIRD-PARTY.md.
+ *
  * The switch mask (b->keys) is the closed-switch set from input.c; the result is
  * the PIN byte the game reads with IN, LDS, SBIC/SBIS. */
 static uint8_t pin_compute(const struct gbuc_board *b, int port)
@@ -62,6 +75,7 @@ static uint8_t pin_compute(const struct gbuc_board *b, int port)
 	uint8_t ddr = b->ctx.io[addr_ddr[port]];
 	uint8_t out = b->ctx.io[addr_port[port]];
 	uint8_t key = b->keys.pressed[port];
+	uint8_t keymask = gbuc_key_mask(port);
 	uint8_t pin = 0u;
 	unsigned bit;
 
@@ -70,10 +84,13 @@ static uint8_t pin_compute(const struct gbuc_board *b, int port)
 
 		if (ddr & m) {
 			pin |= (uint8_t)(out & m);          /* output mode: PIN == PORT */
-		} else if (!(key & m)) {
-			pin |= m;                            /* released switch -> high   */
+		} else if (key & m) {
+			/* input + closed switch -> 0 (bit stays clear), both models */
+		} else if (keymask & m) {
+			pin |= m;                            /* released keypad bit -> high */
+		} else if (!GBUC_PIN_IDLE_LOW) {
+			pin |= m;   /* idle input: pull-up modelled present (default side) */
 		}
-		/* input + closed switch -> 0 (bit stays clear) */
 	}
 	return pin;
 }

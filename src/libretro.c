@@ -698,7 +698,7 @@ void retro_run(void)
 	if (g_have_rom && (g_frame % GBUC_PERF_LOG_FRAMES) == 0u) {
 		struct gbuc_lcd *l = gbuc_board_lcd(&g_board);
 		struct gbuc_diag *d = gbuc_board_diag(&g_board);
-		char sum[320];
+		char sum[GBUC_DIAG_SUMMARY_LEN];
 		char bus[96];
 		const uint64_t cycles = gbuc_board_cycles_ran(&g_board);
 		const double t = wall_seconds();

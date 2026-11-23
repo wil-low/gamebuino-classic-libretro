@@ -364,6 +364,21 @@ Engine-side note: our core cannot observe F3 at all while F1 is alive — F1 res
 (0.55 s), *before* the first drop (800 ms at level 1), which is why our engine only ever shows the
 "board just appeared" state. Golden plays it falling because golden never dies.
 
+**Measured 2026-11-24 (plan2-port P0.4, decision D4): the "reads as pressed" level is reproducible
+now, in the engine, as a knob.** A floating line reading 0 is not a state our default model has:
+plan.md §6.3 reads every released input as high. Upstream's does have it — `ClearRAM()` zeroes the
+register file, `Buttons.Reset()` (Buttons.cs:33-42) lifts only the seven key bits, and a PORT write
+mirrors only the output bits (`AtmelRegisters.cs:36-44`), so a released board reads
+`PINB 0x03 / PINC 0x08 / PIND 0xD4` and every other input bit is 0. `-DGBUC_PIN_IDLE_LOW=1` reproduces
+that level; swept case by case against upstream's own formulas in `tests/board_test` stage 12
+(131 072 DDR×PORT×key cases per port, idle-input divergence 0xFC/0xF7/0x2B at the default knob,
+**0x00** at knob 1). What the corpus reads: diag's new `pin` census shows every title reading PINB in
+frame 0 with DDR=0 (`first=B@f0 FF ddr=00 pc=0x4C5` on blocks; `obs=FF/FF/FF` default vs
+`07/0B/F4` at knob 1), and 600 frames move on braverats only (159 999 866/PC 0x0A5A → 159 999 871/
+PC 0x0A38). So F3 stays a hardware diagnosis (the DIY board's unpopulated pins), and the knob is the
+tool that can now ask the engine the question F3 asks: with a direction line reading 0, does the
+piece fall?
+
 ## F4. SP width: modelled 12-bit, datasheet says 11 bits
 
 `src/ctx.h`: `GBUC_SP_MASK 0xFFF`, `GBUC_SPH_MASK 0x0F` (12-bit), with `-DGBUC_SP_16BIT` for the
