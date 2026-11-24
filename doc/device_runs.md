@@ -124,6 +124,12 @@ frontend consumes, **95 %** with `gbuc_audio_pace = on`.
 3. **`Emulator → Options → Audio pacing` off → on:** the game sounds should get smoother/slower (tempo stretched,
    pitch kept); record `cycles/s` and the buzz count for both sides.
 
+**Run 2026-11-26 (owner, this build): 1 = the buzz is GONE; 3 = `pacing = off` sounds MORE accurate than `on`.**
+So the framing was the whole buzz (flaws §F11 items 9-11, decision D28), the shipped default stays `off`, and
+`on` remains only as a mitigation for a title whose frame rate makes the gaps audible. Observation 2 (is the
+startup jingle an octave higher than on the old build?) is the one still to report: it is the direct check of the
+channel-split claim, and the host stream that produced it is `tests/probe_audio --wav=…` at 130/259/525 Hz.
+
 ## Nice-to-have: braverats / sndfx, ~30 s each
 Pure perf: one number per title (we have a real number for moumou now — 6.00/5.81/5.68 M AVR cycles/s = 37/36/35 % at frames 120/180/240 — and braverats from 2026-11-21; blocks/sndfx have never been measured on device). R1's speed menu needs a per-title baseline.
 

@@ -596,7 +596,7 @@ watchdog · interrupt latency fixed at 7/8 cycles · `out SPL`/`out SPH` non-ato
 (the pair is applied per byte, which F1's chain depends on) · SRAM below `0x0100` is the register
 file (measured as a consequence of F4: the 11-bit experiment put `SP = 0x075` there).
 
-## F11. braverats buzzes on tg5040: the core handed MONO samples to a contract that counts STEREO frames (cause found 2026-11-26, plan2-port §4 P3 units 5-6)
+## F11. RESOLVED 2026-11-26 (device): braverats buzzed because the core handed MONO samples to a contract that counts STEREO frames (plan2-port §4 P3 units 5-6, D28)
 
 Report (owner, 2026-11-26): braverats in Simbuino4Web, no key presses, sitting on the title —
 **no sound** ("correct"); the same title on the TrimUI/tg5040 — **repeating short buzzes, faster
@@ -760,6 +760,16 @@ Pacing duplicates each frame's 735 samples over the wall time the frame really t
 `pace=off` on the same run. The pacing clock is `CLOCK_MONOTONIC` (`mono_seconds()`), NOT `wall_seconds()`:
 measured, the perf interface is absent in the host harness, so `clock()` stood still during the dwell and pacing
 stayed clamped.
+
+**11. Device confirmation: the buzz is GONE, and the exact frame stream sounds better than the paced one
+(owner, 2026-11-26, new pakz).** Installed the build with the stereo pairing: **no buzz** on braverats (the symptom
+that survived every audio knob, every DCBLOCK side, volume 0, audio disabled, logging off). With
+**`gbuc_audio_pace = off`** (735 stereo frames per frame, the plan.md §5 stream) the sound is **more accurate** than
+with `pace = on`, which is the expected direction: pacing duplicates samples to fill the ring, so it trades accuracy
+for continuity. Shipped default stays **off**; the option stays as the mitigation for a title whose frame rate is
+low enough that the gaps matter. What remains is the frame-rate axis (R1: ~22 fps on tg5040), which shows as game
+speed, not as buzz. F11's cause is closed on device evidence; the D27 DC-block ruling and §10.5's `k` stay open
+as fidelity calls, untouched by this.
 
 What it convicts: plan2-port §12 **D18**'s "measured why it must be the default" (it measured DC and
 rms at idle, not the per-frame SHAPE) → see the new **D27**. It convicts nothing in the gates: the frozen

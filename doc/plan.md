@@ -522,7 +522,8 @@ frontend exactly 735 stereo frames per frame, the §5 contract; `on` hands the n
 measured wall time represents, so a core that cannot reach 60 fps stops starving the frontend's audio ring
 (measured at the reproduced tg5040 rate: 37 % → 95 % of the audio consumed, flaws §F11 item 10). It changes
 delivery only — the machine's 735 samples per frame and their order are untouched, so pitch is preserved and
-the tempo stretches.
+the tempo stretches. **Device verdict (2026-11-26): `off` sounds more accurate than `on`,** so the default is
+`off` and `on` is only for a title whose frame rate makes the gaps audible (§F11 item 11).
 
 Explicitly **not** shipped (turns #38, #51): frameskip, and CPU % / turbo **unless** the
 M1 aarch64 perf spike shows tg5040 cannot sustain 16 MHz — turn #51 authorises adding
@@ -1755,6 +1756,10 @@ Local material
   census. **Gate-constant change to ratify:** stage 2b now expects **8** options, not 7. Device leg to run:
   `doc/device_runs.md` (the buzz should now be gone at 60 fps-target titles; the 22 fps residual is R1's speed
   axis, `gbuc_audio_pace` is the mitigation on one build).
+  **Confirmed on device the same day (owner, this build): the buzz is gone, and `gbuc_audio_pace=off` — the exact
+  735-stereo-frame stream — sounds MORE accurate than `on`,** which is the expected direction (pacing duplicates
+  samples to keep the ring fed). The shipped default stays `off`; §F11 is closed on device evidence, and the
+  remaining symptom is game speed = the R1 speed axis, not audio.
 
 - `/home/willow/Arduino/Simbuino4Web-patched/` — JS engine + 6 test `.hex` games.
 - `/home/willow/Downloads/simavr/simavr-master` + gbsim clone
