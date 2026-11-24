@@ -864,6 +864,27 @@ execution, EERIE cleared in the handler to end the datasheet's constant-interrup
 Ratify as OD-n with that evidence: the pairing is unobservable on this corpus, so it is a
 fidelity choice, not a corpus choice.
 
+**Open (measured 2026-11-25, plan2-port P3 unit 3): D25 of `doc/plan2-port.md` §2 — the golden
+audio comparison protocol, and what it says about the engines.** The harness side is a choice, so it
+is written down: the engine's `onaudioprocess` is called once per frame boundary (its real cadence is
+a 4096-sample buffer = 1 484 352 cycles = **5.56 frames**, so a frame's stream is a slice, and the
+measured `pad` on blocks is `filled_sum=22519 pad_sum=65801`), and the engine emits 736 samples per
+266 666-cycle frame against our 735 (362 cycles/sample against 362.81, D17's 0.22 %). Ratifying this
+protocol ratifies the parity claim it produced: with the four parity knobs (`GOLDEN=1 DCBLOCK=0
+MODE=0 RC=0`) our frame's 735 samples equal the engine's first 735 **sample for sample** on a scripted
+write stream (`tests/board_test` stage 18), so every remaining corpus difference is engine state, not
+the audio model — a2k/braverats/moumou 87 of 120 frames identical, blocks the F1 restart axis (854
+writes against golden's 441), sndfx the instruction-cost axis (112 of 120 frames differ in transition
+positions). Recommend: keep the protocol, keep the shipped knobs, and treat the corpus residue as F1/
+cycle-cost evidence.
+
+**Open (2026-11-25, plan.md §13 + flaws §F10): the golden-side re-audit.** `tests/golden/golden_trace.js`
+decoded no app before this date, so F1 item 8, §F8's `lit` numbers and §0's golden repro lines are
+bootloader runs; with the app in flash golden's blocks `lit` is **986 = ours** and its Timer1 vector
+fires (`v16=1`, PC=0x16). No gate, no corpus number and no ratified decision of ours depends on those
+claims — the evidence is removed, not contradicted — and re-opening F1/F2/F8 on the fixed harness is
+open work, listed in flaws §F10.
+
 Immediate next actions, in order (`doc/plan2-port.md` §5):
 
 1. `git init` (done); `LICENSE` (our MIT) + `LICENSE.TXT` (Simbuino, verbatim) + `NOTICE` +
@@ -1554,6 +1575,54 @@ Local material
   comparison against golden (`tests/golden/golden_trace.js`), `tests/smoke.c` +
   `tools/freeze-golden.sh` (§10.1), `k` calibrated on the unit (§10.5), and the ratification queue
   (plan.md §12: plan2-port D19/D20).
+
+- **2026-11-25 — plan2-port §4 P3 unit 3: the audio model compared with the golden engine, PER
+  FRAME, and the golden harness found to have decoded no app.** Ships
+  `tests/golden/golden_trace.js --audio` (it instantiates the engine's own `AudioPlayer`,
+  `Simulation.js:41`, whose ctor subscribes to `AtmelContext.RAM[AtmelIO.OCR2B]`, `AudioPlayer.js:44`,
+  and flushes its own 4096-sample window at every frame boundary, `:26-41`), its `--script=c:v,…`
+  mode (write OCR2B at given cycles, no CPU — the only comparison where both sides share values,
+  cycles, anchor and step), `tests/probe_audio --perframe` (the same columns from our model) and
+  `tools/audio-compare.sh` (join per frame, exact on first/last/min/max/peak/chg/tr, mean/rms as a
+  delta). **(a) Parity, sample for sample.** Scripted six writes `(t0+0:252, +3620:0, +7241:140,
+  +33000:0, +100000:252, +266665:112)`, `t0 = 10 000 000`, 735 samples: golden
+  `AF f=0 n=735 filled=735 pad=0 first=-8192 last=-1024 min=-8192 max=7936 mean=465.7 rms=4889.9
+  peak=8192 chg=4 tr=10:768 20:-8192 91:7936 276:-1024`; our parity build
+  (`-DGBUC_AUDIO_GOLDEN=1 -DGBUC_AUDIO_DCBLOCK=0 -DGBUC_AUDIO_MODE=0 -DGBUC_AUDIO_RC=0`) prints the
+  same line, and `tests/board_test` **stage 18** asserts it in integers (`sum == 342272`,
+  `sq == 17574330368`, the four transitions with their positions/values). So P3's mapping and the
+  backward fill are the golden engine's, not an approximation. Same six writes, other axes, measured:
+  plan.md §6.5's forward grid → `chg=5 tr=9:-8192 19:768 90:-8192 275:7936 734:-1024` (mean 2952.5,
+  rms 7613.4 — one grid point ahead of golden's, 362.81 against 362 cycles/sample); the shipped axis
+  (`GOLDEN=0 DCBLOCK=1 MODE=1 RC=0`) → `chg=727`, −16128..13287, mean 3601.0, rms 7044.8 (the DC
+  mean moves every sample). **(b) Corpus, per frame** (`tools/audio-compare.sh
+  tests/games/<t>.hex 120`, keys A@30/A@42; parity build; our writes vs golden's:
+  854/441, 435/433, 445/442, 441/439, 712/710 for blocks/a2k/braverats/moumou/sndfx): frames
+  **identical** on first/last/min/max/peak/chg/tr = 20/87/87/87/8 of 120, mean/rms within
+  (40, 60) = 25/93/90/94/23, mean-delta averages 1874.7/128.1/171.7/143.3/1524.5. a2k, braverats and
+  moumou agree on 87 of 120 frames; blocks is the F1 axis (our core restarts the title, golden does
+  not: 854 writes against 441), sndfx is the instruction-cost axis (a continuous tone, so its every
+  transition position moves: 112 of 120 frames differ in `tr`). Golden's own window census explains
+  its `pad`: blocks `filled_sum=22519 pad_sum=65801` — a real 4096-sample callback is
+  1 484 352 cycles = **5.56 frames**, so the engine's own per-frame buffer is ~70 % `LastSample`.
+  The shipped build is 0/120 identical on all five titles, which is what its three knobs mean.
+  **(c) The harness bug (flaws §F10).** `golden_trace.js` passed the file as ONE string where
+  `HexDecoder.Decode` walks LINES (`HexDecoder.js:31`, `Simulation.js:138`), so `byteCount !=
+  data.length` (`:59`) returned on the first iteration and **no app word ever entered flash**: the
+  golden side ran the BOOTLOADER for its whole history. Proof: five titles printed an identical
+  `landing PC histogram: 0xFB7=5 0x16=3 0xFB9=3 …` and identical `writes_seen=448`; after the fix the
+  decode census is per title (10039/5633/8980/3436 words) and the write counts differ per title. With
+  the app in flash, golden's blocks `lit` is **986 = ours** (so F8's 1021-vs-986 gap is the
+  bootloader's logo, not a panel divergence) and its per-frame lines show `v16=1` landings at PC=0x16
+  (Timer1 COMPA), so "golden takes no interrupts" is void. F1 item 8 and §F8 carry re-dating notes;
+  the golden-side re-audit of F1/F2/F8 is open work. Gates unchanged: `make -j8` warning-free on five
+  builds, `./tests/run-tests.sh` rc=1 with the same two by-design `PC=0x3FFE` stalls (blocks 503, a2k
+  501), `tests/board_test` on five knob builds, each in a **fresh** `BUILDDIR` (two combos in one dir
+  reuse stale `.o` and give a mixed-knob binary — the unit-2 trap, measured again): 432 checks 2 failures
+  shipped, 418 parity, 426 forward, 431 at `RC = 14 490`, 421 at `MODE = 0 RC = 0`; the frame-hash stage is
+  unchanged. **Open:** flaws §F10's re-audit list, `tests/smoke.c` +
+  `tools/freeze-golden.sh` (§10.1), `k` on the unit (§10.5), the device leg (parked), and the
+  ratification queue (plan2-port D17-D20 + D25).
 
 - `/home/willow/Arduino/Simbuino4Web-patched/` — JS engine + 6 test `.hex` games.
 - `/home/willow/Downloads/simavr/simavr-master` + gbsim clone

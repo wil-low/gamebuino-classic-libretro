@@ -59,7 +59,7 @@ should be re-dated with the rows below.
 | `Buttons.cs` | 87 | `input.c` 143 (map + `gbuc_key_mask()`) + `board.c` PIN rule (plan2-port P0.4, 2026-11-24: `pin_compute()` split into the keypad bits and the IDLE bits, the level of the latter is the knob `GBUC_PIN_IDLE_LOW`) | **closed (P0.4)** | swept against upstream's own rules, case by case (`tests/board_test` stage 12, 131 072 DDR×PORT×key cases per port): at the default knob the divergence is exactly the idle-input bits (0xFC/0xF7/0x2B) + the keypad bits wired as outputs (0x03/0x08/0xD4); at `GBUC_PIN_IDLE_LOW=1` the idle divergence is 0x00 and the reset byte is upstream's (`0x03/0x08/0xD4`). The order divergence (upstream mirrors PIN only on a PORT write) is measured in the same stage. Census `pin r/obs/first` in the diag line. START/SELECT have no Gamebuino key (flaws F6) — a mapping decision, not a port gap |
 | `ParameterHandler.cs` | 474 | not ported (GUI disassembly text) | n/a | optional: it is a readable operand formatter for `diag`'s disassembler; `cpu.c` already carries mnemonics |
 | `HiPerfTimer.cs`, `HelperExtensions.cs` | 60 | not ported (host/GUI helpers) | n/a | our opcode profile counters live in `diag.c`-style counters |
-| *(JS)* `AudioPlayer.js` | 72 | `src/audio.c` + `src/audio.h` (the OCR2B write stream → 735 samples/frame at 44 100 Hz, `GBUC_AUDIO_GOLDEN`/`GBUC_AUDIO_DCBLOCK`; unit 2: `gbuc_audio_wave()` decodes `WGM22..0`+`COM2B1:0`+`CS22..0`+`OCR2A` into the duty and the **derived** carrier, and subscribes to the whole Timer2 group + `DDRD`/`PORTD`; `GBUC_AUDIO_MODE`/`GBUC_AUDIO_RC`) | **closed (P3 units 1-2, 2026-11-25)** | the golden mapping `(OCR2B-128)/512` is contained in the mode decode (asserted for all 256 bytes); the corpus decodes to mode 1 / TOP 0xFF / P = 1 = **31 250 Hz**; `k` of §6.5's RC ships inert (0) with 14 490 measured — calibrating it on the unit is §10.5, and P3's acceptance (sndfx recognisable on tg5040) is a device run |
+| *(JS)* `AudioPlayer.js` | 72 | `src/audio.c` + `src/audio.h` (the OCR2B write stream → 735 samples/frame at 44 100 Hz, `GBUC_AUDIO_GOLDEN`/`GBUC_AUDIO_DCBLOCK`; unit 2: `gbuc_audio_wave()` decodes `WGM22..0`+`COM2B1:0`+`CS22..0`+`OCR2A` into the duty and the **derived** carrier, and subscribes to the whole Timer2 group + `DDRD`/`PORTD`; `GBUC_AUDIO_MODE`/`GBUC_AUDIO_RC`) | **closed (P3 units 1-2, 2026-11-25)** | the golden mapping `(OCR2B-128)/512` is contained in the mode decode (asserted for all 256 bytes); the corpus decodes to mode 1 / TOP 0xFF / P = 1 = **31 250 Hz**; `k` of §6.5's RC ships inert (0) with 14 490 measured — calibrating it on the unit is §10.5, and P3's acceptance (sndfx recognisable on tg5040) is a device run; **unit 3 (same day)** compares our stream with the engine's own `AudioPlayer` **per frame** — sample-for-sample parity on a scripted stream (`tests/board_test` stage 18), and on the corpus 87 of 120 frames identical on a2k/braverats/moumou, the residue being F1 (blocks restarts on our core, not on golden's) and golden's 4-cycle instruction costs, not the audio model; the golden harness's own decode bug is flaws **§F10** |
 | *(UI)* `ContextSerializer.cs` | — | header-only in `libretro.c` | **missing** | plan.md §6.11 body: CPU/SRAM/flash/EEPROM/io/timer/lcd/audio blocks |
 
 Summary: **the CPU, bus, timer, loader, panel, ADC, keypad, USART (`src/usart.c`, P1) and EEPROM
@@ -166,16 +166,21 @@ measurement is moumou: at 0 it runs 600 frames clean, at 52 800 it is back in th
 (the host half is in: `tests/board_test` stage 15 + `tests/probe_restart --savedir=`; the device
 run is the open leg).
 
-**Step 4 — `src/audio.c` (JS `AudioPlayer` + plan.md §6.5). CLOSED 2026-11-25 (P3 units 1-2).**
+**Step 4 — `src/audio.c` (JS `AudioPlayer` + plan.md §6.5). CLOSED 2026-11-25 (P3 units 1-3).**
 Unit 1 shipped the golden mapping `y = (OCR2B-128)/512`, one sample per 362 cycles, held between
 writes, volume from `gbuc_audio_volume`, mute when disabled (`GBUC_AUDIO_GOLDEN`,
 `GBUC_AUDIO_DCBLOCK`). Unit 2 shipped §6.5's own reconstruction: the duty decoded from
 `WGM22..0` + `COM2B1:0` + `CS22..0` (+ `OCR2A` as TOP) with the carrier derived (31 250 Hz on this
 corpus), `COM2B1:0 = 0` reading the PD3 port pin, `CS = 0` freezing the level, the reserved WGM rows
 frozen and counted, and the §6.5 RC low-pass behind `GBUC_AUDIO_RC` (0 shipped, 14 490 measured;
-§10.5's calibration on the unit is open). Acceptance: `sndfx.ino.hex` recognisable on tg5040 (the
-device leg, parked); the host gate's audio RMS and `mode=/d=/f=/dw=/frz=` columns are in
-`src/diag.c`; frames stay 735 samples.
+§10.5's calibration on the unit is open). Unit 3 shipped the **comparison** the audit's row asks for:
+`tests/golden/golden_trace.js --audio` runs the engine's own `AudioPlayer` and flushes its 4096-sample
+window per frame, `tests/probe_audio --perframe` prints the same columns from our model, and
+`tools/audio-compare.sh` joins them frame by frame; on the parity knobs (`GOLDEN=1 DCBLOCK=0 MODE=0
+RC=0`) the two streams are identical sample for sample on a scripted write sequence
+(`tests/board_test` stage 18: transitions, sum 342 272, Σsq 17 574 330 368). Acceptance: `sndfx.ino.hex`
+recognisable on tg5040 (the device leg, parked); the host gate's audio RMS and `mode=/d=/f=/dw=/frz=`
+columns are in `src/diag.c`; frames stay 735 samples.
 
 **Step 5 — `src/sd_stub.c` (plan.md §6.7 freeze; optional read-only port of `SdDevice.cs`).**
 The freeze is the plan's v1 scope (CS active → stop stepping, notice, silent audio, one log line).

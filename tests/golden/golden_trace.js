@@ -14,7 +14,16 @@
  * Nothing in the engine is modified — plan.md §4 (read-only, derive-not-copy).
  *
  * Usage: node tests/golden/golden_trace.js <game.hex> [pressFrame]
- *        [releaseFrame] [frames]
+ *        [releaseFrame] [frames] [traceFrom] [traceTo] [watchPcList]
+ *        flags (anywhere, never positional): --audio (instantiate the engine's own
+ *        AudioPlayer and print one `AF` audio line per frame), --audio-frames=N
+ *        (stop printing AF lines after N frames), --script=c:v,c:v,... (audio-only
+ *        scripted mode: run NO CPU, just write OCR2B = v at clock c, anchor --t0,
+ *        window --n samples), --t0=N, --n=N.
+ *
+ * Positional arguments are the non-flag arguments in order, exactly as before
+ * (progress.txt and plan.md §13 quote them); flags are stripped first, so every
+ * invocation that worked before this file grew the audio side still works.
  */
 'use strict';
 const fs = require('fs');
@@ -33,7 +42,9 @@ global.window = global;
 global.self = global;
 try { Object.defineProperty(global, 'navigator', { value: { userAgent: 'node' }, configurable: true }); } catch (e) {}
 global.document = {
-	getElementById: () => ({ focus() {}, value: '' }),
+	/* AudioPlayer.js:16 does document.getElementById('unmute').addEventListener(...) in its
+	 * ctor, so the element stub needs addEventListener or the ctor throws. */
+	getElementById: () => ({ focus() {}, value: '', addEventListener() {} }),
 	addEventListener() {},
 	createElement: () => ({ style: {}, focus() {} }),
 };
@@ -54,6 +65,12 @@ global.AudioContext = class {
 	createBuffer(ch, len, rate) { return { getChannelData: () => new Float32Array(len), length: len }; }
 	get currentTime() { return 0; }
 	createGain() { return { connect() {}, gain: { value: 0 } }; }
+	/* AudioPlayer.js:23-25 asks for a ScriptProcessor of BufferSize samples; the harness
+	 * calls its onaudioprocess itself, so only the object shape has to exist. */
+	createScriptProcessor(n, inCh, outCh) {
+		return { onaudioprocess: null, connect() {}, disconnect() {}, bufferSize: n };
+	}
+	resume() { return Promise.resolve(); }
 	get destination() { return {}; }
 	get sampleRate() { return 44100; }
 };
@@ -69,11 +86,23 @@ for (const f of FILES) {
 	vm.runInThisContext(src, { filename: f });
 }
 
+/* Flags first, then the positionals in their old order (see the Usage block). */
+const FLAGS = {}; const ARG = [];
+for (const a of process.argv.slice(2)) {
+	if (a.startsWith('--')) {
+		const eq = a.indexOf('=');
+		if (eq < 0) FLAGS[a.slice(2)] = '1';
+		else FLAGS[a.slice(2, eq)] = a.slice(eq + 1);
+	} else {
+		ARG.push(a);
+	}
+}
+
 /* Same driver as Simulation.js (its ctor): context, CPU, peripherals, LCD, ROM. */
-const hexPath = process.argv[2];
-const pressAt = process.argv[3] !== undefined ? +process.argv[3] : -1;
-const releaseAt = process.argv[4] !== undefined ? +process.argv[4] : -1;
-const frames = process.argv[5] !== undefined ? +process.argv[5] : 60;
+const hexPath = ARG[0];
+const pressAt = ARG[1] !== undefined ? +ARG[1] : -1;
+const releaseAt = ARG[2] !== undefined ? +ARG[2] : -1;
+const frames = ARG[3] !== undefined ? +ARG[3] : 60;
 
 AtmelContext.Init();
 AtmelProcessor.Init();
@@ -86,9 +115,30 @@ Lcd.Init(stub2d());
 SdDevice.Init();
 /* Simulation.js decodes the bootloader first, then the app (the .hex starts at 0
  * and the bootloader at 0x7800 jumps to it). Decode() writes flash words, so the
- * order must match the golden engine. */
+ * order must match the golden engine.
+ *
+ * THE ARGUMENT IS AN ARRAY OF LINES, NOT THE FILE TEXT: HexDecoder.Decode walks
+ * `code[i]` and DecodeLine() treats each element as one record (HexDecoder.js:31,
+ * :37-64), and Simulation.js:138 is the split this mirrors
+ * (`text.replaceAll("\r","").split("\n")`). Passing the whole file as ONE string
+ * decodes NOTHING: the first "line" is the entire file, so `code[0]` is ':' and
+ * `byteCount != data.length` returns true, Decode returns at once, and the machine
+ * runs the BOOTLOADER only — which is exactly what this harness did before 2026-11-25
+ * (proof: the five corpus titles printed an identical landing-PC histogram
+ * `0xFB7=5 0x16=3 0xFB9=3 …` and identical audio censuses with an app that differs by
+ * 20 000 bytes, and lit=1021 is the bootloader's picture). The decode census printed
+ * below is the guard that makes that failure visible from the first line.
+ */
 HexDecoder.Decode(Bootloader);
-HexDecoder.Decode(fs.readFileSync(hexPath, 'utf8'));
+const h4 = (n) => (n < 0 ? '----' : n.toString(16).toUpperCase().padStart(4, '0'));
+const BOOT_MIN = HexDecoder.minAddr, BOOT_MAX = HexDecoder.maxAddr;
+const appLines = fs.readFileSync(hexPath, 'utf8').replace(/\r/g, '').split('\n');
+const appOk = HexDecoder.Decode(appLines);
+console.log(`decode: bootloader 0x${h4(BOOT_MIN)}..0x${h4(BOOT_MAX)}  ` +
+	`app "${hexPath}" lines=${appLines.length} ok=${appOk} ` +
+	`0x${h4(HexDecoder.minAddr)}..0x${h4(HexDecoder.maxAddr)} ` +
+	`(${(HexDecoder.maxAddr - HexDecoder.minAddr + 1) / 2} flash words)`);
+if (!appOk) console.log('decode: THE APP IS NOT IN FLASH — this run is the bootloader, not the game');
 AtmelProcessor.InitInstrTable();
 
 const CPF = Math.floor(AtmelProcessor.ClockSpeed / 60);
@@ -99,19 +149,123 @@ const frameVec = new Map();
 const hexOf = (n) => n.toString(16).toUpperCase();
 const litCount = () => Lcd.Pixels.reduce((a, b) => a + (b ? 1 : 0), 0);
 
+/* ---------------------------------------------------------------------------
+ * The audio side (plan2-port §4 P3 unit 3: the per-frame compare against golden).
+ *
+ * AudioPlayer.js is in FILES above, but the harness never instantiated it: the
+ * golden engine creates it in Simulation.js:41, after AtmelContext.Init() and after
+ * the Bootloader decode. Instantiating it here is what makes the OCR2B stream
+ * visible on the golden side — its ctor (:44) subscribes to
+ * AtmelContext.RAM[AtmelIO.OCR2B].OnRegisterChanged and reg_OnRegisterChanged
+ * (:51-66) fills MixBuffer with `(newVal-128)/512` at
+ * sampleNum = floor((Clock - StartCycle)/CyclesPerSample).
+ *
+ * Window protocol, stated because it is the one thing the harness chooses (the rest
+ * is the engine's own code): a browser drains the 4096-sample ScriptProcessor every
+ * 4096/44100 = 92.8 ms = 5.57 frames, and onaudioprocess re-arms StartCycle = Clock
+ * and CurrentSample = 0 (:37-38). The harness calls the engine's OWN onaudioprocess
+ * once per frame boundary, so each frame's stream starts at the frame's first cycle
+ * (our side's t0 is the same anchor) and is a SLICE of the 4096-sample window:
+ * n = floor(CyclesPerFrame / CyclesPerSample) = floor(266666/362) = 736 samples,
+ * one more than our 735 — its sample clock is the fixed 362 cycles = 44 199 Hz,
+ * 0.22 % fast against the 44 100 Hz the frame budget gives (plan2-port §2 D17).
+ * Samples past the last write are the :35-38 pad of LastSample, CENSUSED as `pad=`.
+ *
+ * Scale: the engine emits floats (v-128)/512; multiplying by 32768 is exact (power
+ * of two) and gives (v-128)*64, which is our int16 mapping (src/audio.h
+ * GBUC_AUDIO_STEP), so the two sides are compared in the same units.
+ * --------------------------------------------------------------------------- */
+const AUDIO = FLAGS.audio !== undefined || FLAGS.script !== undefined;
+let ap = null;
+if (AUDIO) {
+	ap = AudioPlayer.create();               /* Simulation.js:41 */
+	if (!ap.Active) { console.log('audio: AudioPlayer.Active == false, no AudioContext — no audio lines'); ap = null; }
+}
+const CPS = ap ? ap.CyclesPerSample : 0;                     /* 362, AudioPlayer.js:24 */
+const GOLD_N = ap ? Math.floor(CPF / CPS) : 0;               /* 736 per 266 666-cycle frame */
+const AFR = FLAGS['audio-frames'] !== undefined ? +FLAGS['audio-frames'] : 1e9;
+const obuf = new Float32Array(4096);
+const s16 = (x) => Math.round(x * 32768);
+let ap_writes = 0, ap_padsum = 0, ap_filledsum = 0;
+if (ap) {
+	/* Count the writes the engine itself sees (its handler is already in the list; a
+	 * second subscriber to the same register changes nothing in the fill). */
+	AtmelContext.RAM[AtmelIO.OCR2B].OnRegisterChanged.push(() => { ap_writes++; });
+}
+
+function audioAnchor(cycle) {   /* re-arm the window at a frame boundary (:37-38) */
+	AtmelContext.Clock = cycle;
+	ap.Processor.onaudioprocess({ outputBuffer: { getChannelData: () => new Float32Array(ap.BufferSize) } });
+}
+
+/* Flush the golden window and return its first n samples in int16 units. */
+function audioStream(n) {
+	const filled = Math.min(n, Math.min(ap.CurrentSample, ap.BufferSize));
+	ap.Processor.onaudioprocess({ outputBuffer: { getChannelData: () => obuf } });
+	const s = new Array(n);
+	for (let i = 0; i < n; i++) s[i] = s16(obuf[i]);
+	ap_padsum += n - filled;
+	ap_filledsum += filled;
+	return { s, filled, pad: n - filled };
+}
+
+/* One comparable line per frame: the same column names tests/probe_audio --perframe
+ * prints, so tools/audio-compare.sh can join the two engines frame by frame. */
+function audioLine(f, s, filled, pad, n) {
+	let sum = 0, sq = 0, mn = 1e9, mx = -1e9, peak = 0, chg = 0;
+	const tr = [];
+	for (let i = 0; i < n; i++) {
+		const v = s[i];
+		sum += v; sq += v * v;
+		if (v < mn) mn = v;
+		if (v > mx) mx = v;
+		if (Math.abs(v) > peak) peak = Math.abs(v);
+		if (i && v !== s[i - 1]) { chg++; if (tr.length < 24) tr.push(i + ':' + v); }
+	}
+	console.log(`AF f=${f} n=${n} filled=${filled} pad=${pad} first=${s[0]} last=${s[n - 1]} ` +
+		`min=${mn} max=${mx} mean=${(sum / n).toFixed(1)} rms=${Math.sqrt(sq / n).toFixed(1)} ` +
+		`peak=${peak} chg=${chg} tr=${tr.join(' ')}`);
+}
+
 /* Instruction-granularity SP trace: run the CPU one clock at a time and log
  * every PC whose execution changed SP. This is the golden side of the same
  * measurement tests/probe_restart.c does with --watchframe. */
-const traceFrom = process.argv[6] !== undefined ? +process.argv[6] : -1;
-const traceTo = process.argv[7] !== undefined ? +process.argv[7] : -1;
+const traceFrom = ARG[4] !== undefined ? +ARG[4] : -1;
+const traceTo = ARG[5] !== undefined ? +ARG[5] : -1;
 let lastSP = AtmelContext.SP.get(), nSpLog = 0;
 
 /* PC watch list (the golden twin of probe_restart --watchpc): registers that
  * drive the stack plus the top-of-stack bytes, at every execution of a word. */
-const watchPc = (process.argv[8] || '').split(',').map(s => parseInt(s, 16)).filter(n => !isNaN(n));
+const watchPc = (ARG[6] || '').split(',').map(s => parseInt(s, 16)).filter(n => !isNaN(n));
 let nPcLog = 0;
 const sram = (a) => (a >= 0x100 && a < 0x100 + AtmelContext.RAMSize) ? AtmelContext.RAM[a - 0x100].get() : -1;
 const reg = (r) => AtmelContext.RAM[r].get();   /* RAM[0..31] = the mapped R registers */
+/* ---- scripted audio mode: no CPU, the engine's own fill on our write sequence.
+ * This is the golden side of tests/board_test stage 18: the SAME (cycle, value)
+ * pairs, the SAME per-frame anchor, the engine's own arithmetic. */
+if (ap && FLAGS.script !== undefined) {
+	const T0 = FLAGS.t0 !== undefined ? +FLAGS.t0 : 10000000;
+	const n = FLAGS.n !== undefined ? +FLAGS.n : 735;
+	const ev = String(FLAGS.script).split(',').filter(x => x.length)
+		.map(x => x.split(':').map(Number));
+	audioAnchor(T0);
+	for (const [c, v] of ev) {
+		AtmelContext.Clock = c;
+		AtmelContext.RAM[AtmelIO.OCR2B].set(v & 0xff);
+	}
+	console.log(`script "${FLAGS.script}" t0=${T0} n=${n} cps=${CPS} ` +
+		`StartCycle=${ap.StartCycle} CurrentSample=${ap.CurrentSample} LastSample=${ap.LastSample}`);
+	const r = audioStream(n);
+	audioLine(0, r.s, r.filled, r.pad, n);
+	console.log(`window: buffer=${ap.BufferSize} filled=${Math.min(ap.BufferSize, ap.CurrentSample)} ` +
+		`pad4096=${ap.BufferSize - Math.min(ap.BufferSize, ap.CurrentSample)} ` +
+		`frames_per_window=${(ap.BufferSize * CPS / CPF).toFixed(2)} (the real cadence: 4096 samples ` +
+		`per audio callback = ${CPS} cycles/sample; the harness flushes once per frame)`);
+	process.exit(0);
+}
+
+if (ap) audioAnchor(AtmelContext.Clock);   /* frame 0 starts with the window anchored at Clock */
+
 const watchAt = (pc) => {
 	if (!watchPc.includes(pc) || nPcLog >= 300) return;
 	nPcLog++;
@@ -171,6 +325,15 @@ for (let f = 0; f < frames; f++) {
 	console.log(`frame ${f}: PC=${hexOf(pc)} SP=${hexOf(sp)} ` +
 		`x=${Lcd.CurrentX} y=${Lcd.CurrentY} lit=${litCount()} ` +
 		`v16=${frameVec.get(0x16) || 0} v20=${frameVec.get(0x20) || 0}`);
+	if (ap && f < AFR) {
+		const r = audioStream(GOLD_N);
+		audioLine(f, r.s, r.filled, r.pad, GOLD_N);
+	}
+}
+if (ap) {
+	console.log(`audio census: writes_seen=${ap_writes} cps=${CPS} n/frame=${GOLD_N} ` +
+		`filled_sum=${ap_filledsum} pad_sum=${ap_padsum} start_cycle=${ap.StartCycle} ` +
+		`buffer=${ap.BufferSize} (AudioPlayer.js:24/:37-38/:44/:51-66)`);
 }
 console.log('landing PC histogram: ' +
 	[...vecSeen.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8)

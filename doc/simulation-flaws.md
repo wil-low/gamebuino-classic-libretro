@@ -33,6 +33,8 @@ tests/probe_restart tests/games/blocks.hex 600                            # no p
 tests/probe_restart tests/games/blocks.hex 120 8=256 20=0                 # A at frame 8  -> PC=0x0000 frame 12
 tests/probe_restart tests/games/blocks.hex 120 8=256 20=0 --watchpc=0x22B8,0x22D4,0x22E6,0x22EA --dumpwild
 node tests/golden/golden_trace.js tests/games/blocks.hex 120 0x100        # golden: no reset, SP 0x8CC..0x8DC
+node tests/golden/golden_trace.js tests/games/blocks.hex 30 42 120 2>/dev/null | head -1
+                                                                            # golden: the APP decoded (10039 words) — see §F10
 ```
 
 ## 0a. The binaries: md5, decoded size, host paths
@@ -280,6 +282,16 @@ interrupt-path-bound and golden cannot arbitrate it (F8). Golden's `lit = 1021` 
 LCD-model difference. Both engines run off the end of the image: golden's tail PC is `0x3FFE`, and
 the image tail `0x4618..0x463A` is 19 pairs of `0xFFFF`.
 
+> **Re-dated 2026-11-25 (plan2-port P3 unit 3): every number in this item is a BOOTLOADER run, see
+> §F10.** The harness passed the file as one string where `HexDecoder.Decode` walks LINES, so the app
+> never entered flash; `lit = 1021` is the bootloader's logo, not blocks' picture, and the tail PC is
+> the bootloader's. With the app decoded the same command shape gives, per title, a distinct decode
+> census (`blocks.hex lines=1258 ok=true 0x0000..0x4E6D (10039 flash words)`) and `lit = 986` on
+> frames 1-11 — **identical to our 986** — plus a Timer1 landing (`v16=1`, PC=0x16 at frame 114). So
+> "no interrupts" and "its own LCD model" are both re-opened: the re-audit of F1's golden side is
+> open work, not settled here.
+> `node tests/golden/golden_trace.js tests/games/blocks.hex 30 42 120`
+
 **9. Next moves.** (i) Use the source: blocks.hex is a byte-identical rebuild of
 `~/Arduino/gb/BlocksBuino @ 436ae7e` (§0a) — build instrumented variants in `/tmp` (print `Y` at each
 epilogue entry, log `game_prevTime`/`millis`) and diff engine state against the source's intent;
@@ -510,6 +522,64 @@ engine takes no interrupts, so the game state producing its `Display::update()` 
 ours at the first Timer1 tick — F1's ground. Per-frame numbers (`node tests/golden/golden_trace.js
 tests/games/blocks.hex 8 20 120`): lit 1021 on frames 1-10, 1165 at frame 11, 685 at frame 119; our
 120-frame run is 986.
+
+> **Re-dated 2026-11-25 (plan2-port P3 unit 3): the 1021-vs-986 gap does not exist — see §F10.**
+> 1021 was the BOOTLOADER's picture (the harness decoded no app, so the golden side ran the
+> bootloader for the whole 120 frames), and 986 is what the golden engine produces with the app in
+> flash: `node tests/golden/golden_trace.js tests/games/blocks.hex 30 42 120` prints `lit=986` on
+> frames 1-11 and `lit=294` from frame ~100, and the same command's per-frame lines show
+> `v16=1` landings (PC=0x16 = Timer1 COMPA), so **this engine does take interrupts** — the
+> "no interrupts, therefore a byte-stream divergence" reading is void. `Index_files/MCU.js` is not
+> even one of the files the harness loads (`AtmelProcessor.js` + `AtmelContext.js` are). What stays:
+> the panel-rule parity of `tests/lcd_test` stage 6 (byte-for-byte, measured) and the audio parity of
+> plan2-port §4 P3 unit 3 (sample-for-sample, `tests/board_test` stage 18).
+
+## F10. The golden harness decoded NO app: every pre-2026-11-25 golden number is a BOOTLOADER run
+
+Found while building the per-frame audio compare (plan2-port §4 P3 unit 3), because the two sides had
+the same five write counts.
+
+`tests/golden/golden_trace.js` called `HexDecoder.Decode(fs.readFileSync(hex, 'utf8'))` — a **string**.
+`HexDecoder.Decode` walks `code[i]` as RECORD LINES (`Index_files/HexDecoder.js:31`, `:37-64`) and
+`Simulation.js:138` is the split that feeds it an array. A whole file as one "line" passes `code[0] ==
+':'`, then fails `byteCount != data.length` (`:59`) → `Decode` returns on its first iteration → **no
+app words are written**. `HexDecoder.Decode(Bootloader)` runs first, so the machine kept running the
+BOOTLOADER (its logo is `lit = 1021`) while the log said the title's name.
+
+Proof, and the command that shows it (identical output for five different binaries is the tell):
+
+```
+$ for t in blocks a2k moumou.ino sndfx.ino; do node tests/golden/golden_trace.js tests/games/$t.hex \
+      30 42 120 --audio 2>&1 | grep -E '^decode|writes_seen|landing PC'; done     # BEFORE the fix
+  blocks:    landing PC histogram: 0xFB7=5 0x16=3 0xFB9=3 …   writes_seen=448  (all four identical)
+  a2k:       landing PC histogram: 0xFB7=5 0x16=3 0xFB9=3 …   writes_seen=448
+  moumou.ino:… same …                                          writes_seen=448
+  sndfx.ino: … same …                                          writes_seen=448
+$ … 2>&1 | grep -E '^decode|writes_seen'                                          # AFTER the fix
+  blocks:   decode: app "tests/games/blocks.hex" lines=1258 ok=true 0x0000..0x4E6D (10039 words) writes_seen=441
+  a2k:      decode: … lines=707 ok=true 0x0000..0x2C01 (5633 words)   writes_seen=433
+  moumou:   decode: … lines=1126 ok=true 0x0000..0x4627 (8980 words)   writes_seen=439
+  sndfx:    decode: … lines=433 ok=true 0x0000..0x1AD7 (3436 words)    writes_seen=710
+```
+
+What it convicts and what it does not:
+* **Convicts** every golden-side number this repo has ever quoted from `golden_trace.js`: F1 item 8
+  (`lit=1021`, the SP window, the tail PC, "golden takes no interrupts"), F8's `lit` sequence, the
+  `blocks.hex 120 0x100` lines in §0's repro block, and the journal's golden watch streams
+  (`doc/journal/2026-11.md:840,861,865,890,923,944` — frozen history, left as written).
+* **Does not convict** our own gates: nothing in `make -j8` / `tests/run-tests.sh` / the `probe_*`
+  binaries reads the golden tree, and `tests/lcd_test` compares the engine's rules directly
+  (`Lcd.js`/`LcdDevice.cs` semantics), not a golden run. No gate, number or decision was changed by
+  this finding — it removes evidence, it does not add any.
+* **Re-opened** (open work, not settled): F8's golden-side claims (its own re-dating above), F1's
+  "golden does not restart / takes no interrupts", and the F1/F3/F4 golden SP windows. Per frame,
+  with the app in flash, golden's blocks `lit` is **986 = ours**, and its Timer1 vector fires.
+
+Fix in the same commit as this row: the harness now passes `text.replace(/\r/g,'').split('\n')`
+(mirroring `Simulation.js:138`) and prints the decode census on every run —
+`decode: bootloader 0x0000..0x7FFF app "…" lines=N ok=true 0x0000..0x4E6D (10039 flash words)` —
+with a loud `THE APP IS NOT IN FLASH` line when `ok=false`, so this failure mode cannot recur
+silently.
 
 ## F9. Unmodelled / simplified (the standing short list)
 

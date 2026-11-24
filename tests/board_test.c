@@ -67,6 +67,7 @@
  * Exit code: 0 = all good, 1 = any failure.
  */
 #include <stdio.h>
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -2913,6 +2914,167 @@ static void test_audio_wave(const char *games_dir)
 #endif
 }
 
+/* --------- stage 18: the per-frame GOLDEN audio compare (plan2-port §4 P3 unit 3)
+ *
+ * Why: plan.md §10.4 makes Simbuino4Web the golden behaviour reference, AGENTS.md
+ * forbids comparing engines per instruction, so the audio axis is compared PER FRAME.
+ * tests/golden/golden_trace.js --audio instantiates the golden engine's OWN
+ * AudioPlayer (Simulation.js:41 — its ctor subscribes to
+ * AtmelContext.RAM[AtmelIO.OCR2B].OnRegisterChanged, AudioPlayer.js:44) and flushes
+ * its own 4096-sample window at every frame boundary (:26-41, which re-arms
+ * StartCycle/CurrentSample at :37-38); --script writes OCR2B at given cycles with NO
+ * CPU running, which is the only comparison where the two sides share every input:
+ * the values, the cycles, the per-frame anchor (theirs StartCycle, ours t0) and the
+ * sample step (362 = floor(16e6/44100), :24). Its numbers, transcribed verbatim:
+ *
+ *   node tests/golden/golden_trace.js tests/games/blocks.hex \
+ *     --script=10000000:252,10003620:0,10007241:140,10033000:0,10100000:252,10266665:112 \
+ *     --t0=10000000 --n=735
+ *   AF f=0 n=735 filled=735 pad=0 first=-8192 last=-1024 min=-8192 max=7936
+ *      mean=465.7 rms=4889.9 peak=8192 chg=4 tr=10:768 20:-8192 91:7936 276:-1024
+ *
+ * The fill that makes it (AudioPlayer.js:52-64, step by step): the write AT the
+ * anchor makes NO sample (sampleNum = 0, so `while (CurrentSample < sampleNum)`
+ * writes nothing) and only sets LastSample; the write at +3620 (sample 10) paints
+ * samples 0..9 with ITS value 0 -> -8192; +7241 (sample 20) paints 10..19 with 140
+ * -> +768; +33000 (sample 91) paints 20..90 with 0; +100000 (sample 276) paints
+ * 91..275 with 252 -> 7936; and the write at the LAST cycle of the frame (266665 =
+ * sample 736, clamped) paints 276.. with 112 -> -1024. The last write decides the
+ * whole tail, which is the backward fill of plan2-port §2 D17.
+ * Sums over the 735 samples: sum = 342272, sum of squares = 17574330368 (the printed
+ * mean 465.7 and rms 4889.9 are those numbers divided by 735).
+ *
+ * On the parity build (GBUC_AUDIO_GOLDEN = 1, DCBLOCK = 0, MODE = 0, RC = 0) our fill
+ * must reproduce that stream SAMPLE FOR SAMPLE: the same 4 transitions, the same
+ * positions, the same sums. The tail is part of the claim: our clamp is n-1 = 734,
+ * the engine's is BufferSize-1 = 4095, and the 735-sample slice is identical because
+ * both pad with the same LastSample.
+ *
+ * On the shipped knobs the SAME six writes make a DIFFERENT stream, and this stage
+ * asserts that too, as the measurement of the axis rather than as parity: a level
+ * applies from its write's cycle FORWARD (so the anchor write is audible from sample 0
+ * and the last-cycle write moves only the last sample), and the DC block subtracts a
+ * running mean that moves EVERY sample, which is why its chg is 734 and not 4. The
+ * AF line is printed on every knob build, so the number each axis gives is in the log.
+ */
+struct af_rec {
+	int64_t sum;
+	int64_t sq;
+	int32_t first, last, min, max, peak;
+	unsigned chg;
+	unsigned pos[8];
+	int32_t val[8];
+};
+
+static void af_scan(struct af_rec *r, const int16_t *out, unsigned n)
+{
+	unsigned k;
+
+	memset(r, 0, sizeof(*r));
+	r->first = (int32_t)out[0];
+	r->last = (int32_t)out[n - 1u];
+	r->min = (int32_t)out[0];
+	r->max = (int32_t)out[0];
+	for (k = 0u; k < n; k++) {
+		int32_t v = (int32_t)out[k];
+
+		r->sum += v;
+		r->sq += (int64_t)v * (int64_t)v;
+		if (v < r->min)
+			r->min = v;
+		if (v > r->max)
+			r->max = v;
+		if (v < 0 ? (uint32_t)(-v) : (uint32_t)v) {
+			int32_t a = v < 0 ? -v : v;
+
+			if (a > r->peak)
+				r->peak = a;
+		}
+		if (k && v != (int32_t)out[k - 1u]) {
+			if (r->chg < 8u) {
+				r->pos[r->chg] = k;
+				r->val[r->chg] = v;
+			}
+			r->chg++;
+		}
+	}
+}
+
+static void test_audio_golden(void)
+{
+	static struct gbuc_ctx ctx;
+	static struct gbuc_audio a;
+	int16_t out[GBUC_AUDIO_SAMPLES_PER_FRAME];
+	struct af_rec r;
+	const uint64_t t0 = 10000000u;
+	const unsigned n = GBUC_AUDIO_SAMPLES_PER_FRAME;
+	/* The golden harness's scripted stream: (cycle offset from t0, OCR2B byte). */
+	static const uint64_t off[6] = { 0u, 3620u, 7241u, 33000u, 100000u, 266665u };
+	static const uint8_t val[6] = { 252u, 0u, 140u, 0u, 252u, 112u };
+	unsigned i;
+
+	gbuc_ctx_init(&ctx);
+	gbuc_audio_attach(&a, &ctx, NULL);
+	gbuc_audio_reset(&a);
+#if GBUC_AUDIO_MODE
+	aw_begin(&ctx, t0 - 5000u);   /* the library's begin(): PWM mode 1, duty 0 — inert on the golden axis */
+#endif
+	for (i = 0u; i < 6u; i++)
+		aw_write(&ctx, t0 + off[i], val[i]);
+	CHECK(a.w == 6u, "six OCR2B writes reach the model — the same six the golden harness writes "
+		"(AudioPlayer.js:44 sees every set, our bus fires on equal values too)");
+	gbuc_audio_frame(&a, t0, GBUC_CYCLES_PER_FRAME, out, n, 1, 100u);
+	af_scan(&r, out, n);
+
+	printf("  AF f=0 n=%u first=%d last=%d min=%d max=%d mean=%.1f rms=%.1f peak=%d chg=%u tr=",
+		n, (int)r.first, (int)r.last, (int)r.min, (int)r.max,
+		(double)r.sum / (double)n, sqrt((double)r.sq / (double)n), (int)r.peak, r.chg);
+	for (i = 0u; i < r.chg && i < 8u; i++)
+		printf(" %u:%d", r.pos[i], (int)r.val[i]);
+	printf("  [GBUC_AUDIO_GOLDEN=%d DCBLOCK=%d MODE=%d RC=%d]\n",
+		GBUC_AUDIO_GOLDEN, GBUC_AUDIO_DCBLOCK, GBUC_AUDIO_MODE, GBUC_AUDIO_RC);
+
+	CHECK(a.samples == n, "one scripted frame emits 735 samples (plan.md §5)");
+
+#if GBUC_AUDIO_GOLDEN && !GBUC_AUDIO_DCBLOCK && !GBUC_AUDIO_MODE && !GBUC_AUDIO_RC
+	CHECK(r.chg == 4u && r.pos[0] == 10u && r.val[0] == 768
+		&& r.pos[1] == 20u && r.val[1] == -8192
+		&& r.pos[2] == 91u && r.val[2] == 7936
+		&& r.pos[3] == 276u && r.val[3] == -1024,
+		"GOLDEN PARITY: the same 4 transitions at the same sample positions as the golden engine's "
+		"own AudioPlayer on the same six (cycle, value) pairs (AudioPlayer.js:52-64)");
+	CHECK(r.first == -8192 && r.last == -1024 && r.min == -8192 && r.max == 7936 && r.peak == 8192,
+		"GOLDEN PARITY: first/last/min/max/peak identical (the anchor write makes no sample; the "
+		"last write paints the tail, so the frame ends on -1024)");
+	CHECK(r.sum == 342272 && r.sq == 17574330368,
+		"GOLDEN PARITY: the frame's sums are identical, so the mean 465.7 and the rms 4889.9 are the "
+		"golden engine's numbers, not a build of ours that merely looks similar");
+	CHECK(a.peak == r.peak && a.dc_n == 0u,
+		"the model's own census sees the same peak, and DCBLOCK = 0 means the DC mean never fills");
+#else
+	CHECK(r.chg != 4u,
+		"the shipped axis is NOT the engine's stream: forward timing moves the anchor write to sample 0 "
+		"and the last-cycle write to the last sample, and the DC block's running mean moves every sample "
+		"(chg printed above)");
+#if GBUC_AUDIO_DCBLOCK
+	CHECK(r.chg > 100u, "DCBLOCK = 1: the running mean changes every sample, so the frame is a ramp "
+		"(plan2-port §2 D18: 1/N settling), not the engine's 4-level stream");
+#endif
+#if !GBUC_AUDIO_GOLDEN && !GBUC_AUDIO_MODE && !GBUC_AUDIO_RC && !GBUC_AUDIO_DCBLOCK
+	CHECK(r.chg == 5u && r.pos[0] == 9u && r.val[0] == -8192
+		&& r.pos[1] == 19u && r.val[1] == 768 && r.pos[2] == 90u && r.val[2] == -8192
+		&& r.pos[3] == 275u && r.val[3] == 7936 && r.pos[4] == 734u && r.val[4] == -1024,
+		"the plan.md §6.5 grid on the same six writes: a sample takes the last write inside ITS window, "
+		"so the levels start at floor(d*n/span) = 0, 9, 19, 90, 275, 734 — one grid point ahead of "
+		"golden's 0, 10, 20, 91, 276, 736 (362.81 cycles/sample against its fixed 362)");
+	CHECK(r.first == gbuc_audio_level(252u) && r.last == gbuc_audio_level(112u),
+		"forward axis, DC off: the frame begins on the anchor write's level (golden's anchor write "
+		"makes no sample at all) and ends on the last one");
+#endif
+#endif
+	(void)r;
+}
+
 int main(int argc, char **argv)
 {
 	const char *games_dir = (argc > 1) ? argv[1] : "tests/games";
@@ -2966,6 +3128,9 @@ int main(int argc, char **argv)
 
 	printf("== stage 17: mode-aware duty + the §6.5 low-pass (plan2-port P3 unit 2, GBUC_AUDIO_MODE + GBUC_AUDIO_RC)\n");
 	test_audio_wave(games_dir);
+
+	printf("== stage 18: per-frame golden audio compare (plan2-port P3 unit 3, tests/golden/golden_trace.js --script)\n");
+	test_audio_golden();
 
 	printf("board_test: %d checks, %d failures\n", g_checks, g_fails);
 	return g_fails ? 1 : 0;

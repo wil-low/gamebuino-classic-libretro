@@ -39,6 +39,11 @@
  *        --audio=0 (do NOT fill the stream: the machine-side A/B of the model)
  *        --stream=N (print the first 120 samples of frame N)
  *        --scope=N (ASCII scope of frame N, 60 rows between min and max)
+ *        --perframe (one `AF` line per frame: the frame's emitted sample stream as
+ *                   first/last/min/max/mean/rms/peak/chg + the transition list, the
+ *                   exact columns tests/golden/golden_trace.js --audio prints from
+ *                   the golden engine's own AudioPlayer, so tools/audio-compare.sh
+ *                   joins the two engines FRAME by FRAME — plan2-port §4 P3 unit 3)
  */
 #include <math.h>
 #include <stdio.h>
@@ -113,6 +118,7 @@ static unsigned s_loud_frame;
 static int32_t s_loud_peak;
 static int audio_fill = 1;
 static unsigned vol = 100u, stream_want, scope_want;
+static unsigned perframe_want;
 
 static void note_first(void *user, struct gbuc_ctx *ctx, unsigned addr,
 	uint8_t oldv, uint8_t newv, int reg)
@@ -256,7 +262,8 @@ int main(int argc, char **argv)
 		if (!strncmp(argv[i], "--vol=", 6)) { vol = (unsigned)atoi(argv[i] + 6); continue; }
 		if (!strncmp(argv[i], "--audio=", 8)) { audio_fill = atoi(argv[i] + 8) ? 1 : 0; continue; }
 		if (!strncmp(argv[i], "--stream=", 9)) { stream_want = (unsigned)atoi(argv[i] + 9); continue; }
-		if (!strncmp(argv[i], "--scope=", 8)) { scope_want = (unsigned)atoi(argv[i] + 8); continue; }
+			if (!strncmp(argv[i], "--scope=", 8)) { scope_want = (unsigned)atoi(argv[i] + 8); continue; }
+		if (!strcmp(argv[i], "--perframe")) { perframe_want = 1; continue; }
 		if (!eq) { fprintf(stderr, "bad mask %s (want frame=bits)\n", argv[i]); return 2; }
 		add_press((unsigned)atoi(argv[i]), (uint64_t)strtoul(eq + 1, NULL, 0));
 	}
@@ -321,6 +328,46 @@ int main(int argc, char **argv)
 			if (frame_peak > s_loud_peak) {
 				s_loud_peak = frame_peak;
 				s_loud_frame = f;
+			}
+			if (perframe_want) {
+				/* Same columns as the golden side's AF line (see the header). Only the
+				 * columns both sides can compute from their own emitted stream: the
+				 * golden side's filled/pad describe ITS 4096-sample window. */
+				int64_t fsum = 0;
+				int64_t fsq = 0;
+				int32_t fmin = 0, fmax = 0;
+				unsigned chg = 0u, trn = 0u, k2;
+				char tr[200];
+
+				tr[0] = 0;
+				for (k = 0u; k < GBUC_AUDIO_SAMPLES_PER_FRAME; k++) {
+					int32_t v = (int32_t)sbuf[k];
+
+					fsum += v;
+					fsq += (int64_t)v * (int64_t)v;
+					if (!k) {
+						fmin = v;
+						fmax = v;
+					}
+					if (v < fmin)
+						fmin = v;
+					if (v > fmax)
+						fmax = v;
+					if (k && v != (int32_t)sbuf[k - 1u]) {
+						chg++;
+						if (trn < 24u)
+							trn += (unsigned)snprintf(tr + trn, sizeof(tr) - trn, "%s%u:%d",
+								trn ? " " : "", k, (int)v);
+					}
+				}
+				(void)k2;
+				printf("AF f=%u n=%u first=%d last=%d min=%d max=%d mean=%.1f rms=%.1f "
+					"peak=%d chg=%u tr=%s\n", f, GBUC_AUDIO_SAMPLES_PER_FRAME,
+					(int)sbuf[0], (int)sbuf[GBUC_AUDIO_SAMPLES_PER_FRAME - 1u],
+					(int)fmin, (int)fmax,
+					(double)fsum / (double)GBUC_AUDIO_SAMPLES_PER_FRAME,
+					sqrt((double)fsq / (double)GBUC_AUDIO_SAMPLES_PER_FRAME),
+					(int)frame_peak, chg, tr);
 			}
 			if ((stream_want && f == stream_want)
 				|| (scope_want && f == scope_want)) {

@@ -57,6 +57,7 @@ frameskip (plan.md §6.10).
 | D18 | **DC block on the sound stream** — upstream has none: `AudioPlayer.js:50` maps `(val−128)/512` and emits it | ship the DC removal as the default: subtract the running mean of the played LEVELS (nothing tuned — the mean IS the DC term); the hardware side is the piezo buzzer of plan.md §2's schematics (Q1 2N2222, R10 1 k, D1 LL4148), which passes no steady current. Measured why it must be the default: at `GBUC_AUDIO_DCBLOCK = 0` the corpus runs carry a **−4 970..−6 712 DC** at idle and rms 7 006..7 923, because the mapping's magnitude grows away from 128 and the library's silence is duty **0** → −8 192 (431 of blocks' 854 writes) — golden plays silence as a full-scale negative rail. At `= 1`: mean −1 203, rms 4 938, peak 12 305 (blocks), a 1/N settling (last sample of frames 2..8 of a constant 7 936 drive: 3 966, 2 643, 1 982, 1 586, 1 322, 991) | P3 unit 1 (shipped 2026-11-25, awaiting ratification; plan.md §12) |
 | D19 | **Is the duty mode-dependent at all** (plan.md §6.5's own words, found by P3 unit 2): the golden engine reads one byte and never a mode register (`AudioPlayer.js:44`), the chip decodes `WGM22..0` + `COM2B1:0` + `CS22..0` (+ `OCR2A` as TOP in modes 2/5/7) | ship §6.5's decoding as the default (`GBUC_AUDIO_MODE = 1`): the duty is decoded (incl. the inverted `COM2B1` polarity, the TOP = OCR2A half-range, the toggle = 1/2, `CS22..0 = 0` freezing the level, `WGM2 = 4/6` RESERVED = frozen + counted, `COM2B1:0 = 0` → the PD3 **port pin** through DDRD/PORTD), the carrier derived (the corpus decodes to **31 250 Hz**, never hard-coded), `= 0` is unit 1's raw `OCR2B/256`. **Both sides measured** (four builds, five titles, 120 frames): duty events `dw` 846/429/439/435/709, `frz = 0`, `top0 = 0`, `d = 0..256`, `f = 31 250.00 kHz`; peak **16 384** (mode axis, frame 0) vs **12 305** (golden axis) on blocks, `clip = 0` on both, the corpus's 600-frame machine numbers unchanged | P3 unit 2 (shipped 2026-11-25, awaiting ratification; plan.md §12) |
 | D20 | **The first-order RC of plan.md §6.5** (`y += (target − y) * k`): its time constant is not in any source we have (the schematics name Q1 2N2222 + R10 1 k + D1 LL4148 and a "BUZZER/SPK", no capacitance), and §10.5 forbids hard-coded guessing | ship it **inert** (`GBUC_AUDIO_RC = 0`, the default = unit 1's step response) with the knob measured at **14 490** = `round(65536·(1 − exp(−1/4)))` = a 4-sample time constant = 90.7 µs = a **1.75 kHz** corner: peak 16 384 → 15 682, rms 5 024 → 4 805 (blocks), the corpus's DC census unchanged, `clip = 0`. Calibrating k on the real unit is the open §10.5 leg | P3 unit 2 (shipped 2026-11-25, awaiting ratification; plan.md §12) |
+| D25 | **The golden audio comparison protocol** (found by P3 unit 3): how the golden engine's own `AudioPlayer.js` is sampled per frame, and what the two sides' axes are | Harness protocol (not a core knob, so written here): instantiate the engine's player (`Simulation.js:41`) and call its OWN `onaudioprocess` at every frame boundary — its real cadence is a 4096-sample buffer = 1 484 352 cycles = 5.56 frames, so a frame's stream is a **slice** of the window and the harness re-anchors `StartCycle` per frame (`:37-38`); the engine's slice is 736 samples (362 cycles/sample) against our 735 (362.81), so `mean`/`rms` are compared as deltas and `first/last/min/max/peak/chg/tr` for exact equality. `--script=c:v,…` (no CPU, our cycles) is the input-identical arm. **Measured:** parity build = the engine's stream SAMPLE FOR SAMPLE (stage 18: `sum 342272`, `sq 17574330368`, transitions `10:768 20:-8192 91:7936 276:-1024`); corpus 120 frames `tools/audio-compare.sh tests/games/<t>.hex 120` → 87/120 frames identical on a2k/braverats/moumou, blocks 20/120 (the F1 restart: 854 writes ours vs 441 golden), sndfx 8/120 (`tr` 112/120 differ — the instruction-cost axis); shipped build 0/120 on all five. Also measured here: `golden_trace.js` had been decoding **no app** (flaws §F10), so all pre-2026-11-25 golden numbers are bootloader runs | P3 unit 3 (measured 2026-11-25, awaiting ratification; plan.md §12 + §13) |
 
 ## 3. Phase P0 — close the gaps in the ported modules (first step)
 
@@ -371,8 +372,33 @@ Same per-phase ship list as P0. Upstream source named per phase; MIT headers + p
   register writes → 0). Gate: `make -j8` warning-free on five builds, `tests/run-tests.sh` rc=1 = the
   same two halts, frame-hash stage still SKIP; `./build-tg5040.sh tg5040` AUDIT PASS +
   `./make-pakz.sh tg5040` → 126 034 B.
-  **Open:** the per-frame audio comparison against golden (`tests/golden/golden_trace.js`),
-  `tests/smoke.c` + `tools/freeze-golden.sh`, `k` calibrated on the real unit (§10.5), and the
+  **Unit 3 shipped 2026-11-25** (the per-frame compare against golden — `tests/golden/golden_trace.js`
+  + `tests/probe_audio.c` + `tools/audio-compare.sh` + `tests/board_test.c` **stage 18**; decisions
+  **D25** above → plan.md §12 + §13, `THIRD-PARTY.md` §6 **D25**, flaws **§F10**): the harness now
+  instantiates the engine's own `AudioPlayer` (`Simulation.js:41`), flushes its own 4096-sample window
+  at each frame boundary and prints `AF f= n= filled= pad= first= last= min= max= mean= rms= peak=
+  chg= tr=`; `tests/probe_audio --perframe` prints the same columns for our model and
+  `tools/audio-compare.sh` joins them frame by frame (exact on first/last/min/max/peak/chg/tr, mean/rms
+  as deltas, because golden emits 736 samples per frame and we 735). `--script=c:v,…` runs NO CPU, so
+  the two sides share values/cycles/anchor/step — and on that arm the parity build reproduces the
+  engine's stream **sample for sample** (stage 18 asserts the transitions and the sums: sum 342 272,
+  Σsq 17 574 330 368). Corpus, 120 frames, parity build: 87/120 frames identical on a2k, braverats and
+  moumou; blocks 20/120 (our core restarts the title, golden does not — 854 writes vs 441, the F1
+  axis); sndfx 8/120 (112/120 frames differ in transition positions — the instruction-cost axis, since
+  golden charges 4 cycles for many instructions and we are cycle-exact). Shipped build: 0/120 on all
+  five, which is what `MODE`/`DCBLOCK`/forward-timing mean. Golden's own window census is recorded
+  (blocks `filled=22 519 pad=65 801`, i.e. a real callback = 5.56 frames). **The unit also found the
+  harness bug (flaws §F10)**: `golden_trace.js` passed the file as one string where
+  `HexDecoder.Decode` walks LINES, so no app word entered flash and every golden number this repo
+  quotes was a BOOTLOADER run (five titles, one identical `landing PC histogram 0xFB7=5 0x16=3 …`,
+  identical `writes_seen=448`). Fixed (array of lines, mirroring `Simulation.js:138`) plus a `decode:`
+  census line on every run and a loud `THE APP IS NOT IN FLASH` guard. With the app in flash, golden's
+  blocks `lit = 986 = ours` and its Timer1 vector fires → §F8 and F1 item 8 carry re-dating notes and
+  their golden-side re-audit is open. Gate: `make -j8` warning-free on five builds, `tests/run-tests.sh`
+  rc=1 = the same two by-design stalls (blocks 503, a2k 501), `tests/board_test` 432 checks 2 failures
+  shipped / 418 parity / 426 forward.
+  **Open:** `tests/smoke.c` + `tools/freeze-golden.sh` (the frame-hash stage's SKIP ends with them),
+  the §F10 golden-side re-audit (F1/F2/F8), `k` calibrated on the real unit (§10.5), and the
   device acceptance leg (parked by the owner, see `progress.txt`).
 * **P4 `src/sd_stub.c`** (plan.md §6.7): PB2 CS active → `sd_freeze`, notice in the framebuffer,
   one log line, silent audio, MISO stays 0xFF so Fat16 probe loops terminate; optional P4b =

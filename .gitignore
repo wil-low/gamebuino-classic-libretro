@@ -74,3 +74,6 @@ pi-session-*.html
 
 # dev probe binary (Makefile target outside `all`, never a gate)
 tests/probe_restart
+
+# audio census probe binary (Makefile target outside `all`, never a gate)
+tests/probe_audio
