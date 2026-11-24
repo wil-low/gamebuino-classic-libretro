@@ -3,8 +3,9 @@
  * MIT — Gamebuino Classic (GBUC) libretro core contributors, 2026.
  * See LICENSE, NOTICE, THIRD-PARTY.md.
  *
- * The menu is the §6.10 table: audio enable + volume, LCD gray blend, LCD
- * contrast ramp, RNG seed, debug logging. Frameskip is not offered, and
+ * The menu is the §6.10 table: audio enable + volume + the speaker DC-block, LCD
+ * gray blend, LCD contrast ramp, RNG seed, debug logging. Frameskip is not offered, and
+ * gbuc_cpu_speed / gbuc_turbo appear ONLY if the M1 aarch64 perf spike records a
  * gbuc_cpu_speed / gbuc_turbo appear ONLY if the M1 aarch64 perf spike records a
  * tg5040 number below 16 MHz AVR (turn #51, risk R1; measured 2026-11-21:
  * 5.26-5.97 M on tg5040, so they are authorised by measurement and not written
@@ -13,6 +14,10 @@
  * No LCD pin-map option: measured 2026-11-21 (see src/lcd.h and plan.md §2), the
  * panel lines are PC0/PC1/PC2 in every source of truth we have, so the fix for a
  * title that drives nothing is its own build, not a core option.
+ *
+ * gbuc_audio_dcblock is the device-visible side of the F11 A/B (plan2-port §2 D27):
+ * GBUC_AUDIO_DCBLOCK is the reset default, this option is what the owner flips on the
+ * device to hear the two sides of the running-mean DC-block on the same title.
  */
 #ifndef GBUC_OPTIONS_H
 #define GBUC_OPTIONS_H
@@ -23,6 +28,7 @@
 typedef struct {
 	int audio_enabled;     /* gbuc_audio_enabled            1 = on   */
 	int audio_volume;      /* gbuc_audio_volume             0..100   */
+	int audio_dcblock;     /* gbuc_audio_dcblock            1 = on   */
 	int gray_blend;        /* gbuc_lcd_gray_blend           1..4     */
 	int contrast_ramp;     /* gbuc_lcd_contrast_ramp        0/1/2    */
 	int rng_mode;          /* gbuc_rng_seed                 0/1/2    */

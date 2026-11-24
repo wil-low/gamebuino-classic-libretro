@@ -326,9 +326,9 @@ void retro_set_environment(retro_environment_t cb)
 
 	gbuc_options_read(cb);
 	TRACE("retro_set_environment: gbuc_options_read done");
-	LOGI("options: audio=%d vol=%d gray=%d contrast=%d rng=%d logging=%d",
-		gbuc_opt.audio_enabled, gbuc_opt.audio_volume, gbuc_opt.gray_blend,
-		gbuc_opt.contrast_ramp, gbuc_opt.rng_mode, gbuc_opt.logging);
+	LOGI("options: audio=%d vol=%d dcblock=%d gray=%d contrast=%d rng=%d logging=%d",
+		gbuc_opt.audio_enabled, gbuc_opt.audio_volume, gbuc_opt.audio_dcblock,
+		gbuc_opt.gray_blend, gbuc_opt.contrast_ramp, gbuc_opt.rng_mode, gbuc_opt.logging);
 }
 
 /* -------------------------------------------------- EEPROM file (plan.md §6.6) */
@@ -740,9 +740,9 @@ void retro_run(void)
 
 	if (g_env(RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE, &updated) && updated) {
 		if (gbuc_options_read(g_env))
-			LOGI("options: audio=%d vol=%d gray=%d contrast=%d rng=%d logging=%d",
-				gbuc_opt.audio_enabled, gbuc_opt.audio_volume, gbuc_opt.gray_blend,
-				gbuc_opt.contrast_ramp, gbuc_opt.rng_mode, gbuc_opt.logging);
+			LOGI("options: audio=%d vol=%d dcblock=%d gray=%d contrast=%d rng=%d logging=%d",
+				gbuc_opt.audio_enabled, gbuc_opt.audio_volume, gbuc_opt.audio_dcblock,
+				gbuc_opt.gray_blend, gbuc_opt.contrast_ramp, gbuc_opt.rng_mode, gbuc_opt.logging);
 	}
 
 	/* The frame budget (plan.md §5): 266 666 AVR cycles in 4096-cycle slices.
@@ -779,13 +779,14 @@ void retro_run(void)
 		 * cycles the CPU ran: a halted machine (plan.md §9 M4 — a halted core keeps
 		 * producing frames) is silent, never a click, and every frame costs exactly 735
 		 * samples at the declared 44 100 Hz. Volume/mute are the §6.10 options. */
+		gbuc_audio_set_dcblock(&g_board.audio, gbuc_opt.audio_dcblock);
 		gbuc_audio_frame(gbuc_board_audio(&g_board), g_frame_cycle, GBUC_CYCLES_PER_FRAME,
 			g_audio, GBUC_SAMPLES_PER_FRAME, gbuc_opt.audio_enabled,
 			(unsigned)gbuc_opt.audio_volume);
 		LOGD("audio: w=%llu samples=%llu peak=%d rms=%d dc=%d muted=%llu lost=%llu "
 			"chg=%u ac=%d tone=%u.%02uHz dc_n=%llu gaps=%llu/%llu/%llu "
 			"mode=%u d=%u dw=%llu frz=%llu "
-			"(audio=%d vol=%d, GBUC_AUDIO_GOLDEN=%d GBUC_AUDIO_DCBLOCK=%d "
+			"(audio=%d vol=%d dcblock=%d, GBUC_AUDIO_GOLDEN=%d GBUC_AUDIO_DCBLOCK=%d "
 			"GBUC_AUDIO_MODE=%d GBUC_AUDIO_RC=%d)",
 			(unsigned long long)g_board.audio.w,
 			(unsigned long long)g_board.audio.samples,
@@ -803,7 +804,7 @@ void retro_run(void)
 			(unsigned)g_board.audio.mode_cur, (unsigned)(g_board.audio.d16 >> 8),
 			(unsigned long long)g_board.audio.wave_changed,
 			(unsigned long long)g_board.audio.wave_frozen,
-			gbuc_opt.audio_enabled, gbuc_opt.audio_volume,
+			gbuc_opt.audio_enabled, gbuc_opt.audio_volume, (int)g_board.audio.dcblock,
 			GBUC_AUDIO_GOLDEN, GBUC_AUDIO_DCBLOCK, GBUC_AUDIO_MODE, GBUC_AUDIO_RC);
 	} else {
 		/* No content: the M0 packaging test card (plan.md §9 M0). minarch always
@@ -875,7 +876,8 @@ void retro_run(void)
 			LOGW("audio: frame %llu made %u sample transitions (golden's own "
 				"AudioPlayer never exceeds %u on any corpus title). duty=%u "
 				"rms=%d ac=%d tone=%u.%02uHz, OCR2B writes %llu (gaps %llu..%llu cycles), "
-				"mode=%u dc=%d dc_n=%llu, GBUC_AUDIO_DCBLOCK=%d GBUC_AUDIO_MODE=%d. "
+				"mode=%u dc=%d dc_n=%llu, dcblock=%d (build default GBUC_AUDIO_DCBLOCK=%d) "
+				"GBUC_AUDIO_MODE=%d. "
 				"chg>17 = the model is moving the level itself: the DC-block's running mean "
 				"(dc_n) has a time constant of dc_n samples, so it never settles and every "
 				"sample of the frame differs from the last. Compare per frame: "
@@ -891,7 +893,7 @@ void retro_run(void)
 				(unsigned long long)g_board.audio.gap_max,
 				(unsigned)g_board.audio.mode_cur,
 				(int)g_board.audio.dc, (unsigned long long)g_board.audio.dc_n,
-				GBUC_AUDIO_DCBLOCK, GBUC_AUDIO_MODE,
+				(int)g_board.audio.dcblock, GBUC_AUDIO_DCBLOCK, GBUC_AUDIO_MODE,
 				g_rom_path, (unsigned long long)g_board.frames_ran);
 			g_audio_warn++;
 			if (g_audio_warn == GBUC_AUDIO_WARN_MAX) {

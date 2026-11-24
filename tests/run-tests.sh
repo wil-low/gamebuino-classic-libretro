@@ -128,15 +128,19 @@ if [ -f "$HERE/tests/hostview.c" ] && [ -f "$CORE" ]; then
 			fail "SET_CORE_OPTIONS_V2 sent categories == NULL: minarch dereferences it and SEGFAULTS"
 		fi
 		N="$(echo "$OUT" | sed -n 's/^core options seen: //p' | head -1)"
-		if [ "$N" != "6" ]; then
+		# 7 = the §6.10 table + gbuc_audio_dcblock (the F11/D27 device-visible switch,
+		# 2026-11-26). This constant is the option COUNT, not a behaviour: adding an
+		# option to the menu moves it, and the check's point is that all three wire
+		# formats register the SAME count the core table holds.
+		if [ "$N" != "7" ]; then
 			rm -rf "$OPT_TMP"
-			fail "frontend core options version $v registered ${N:-0} options (want 6)"
+			fail "frontend core options version $v registered ${N:-0} options (want 7)"
 		fi
 		if ! echo "$OUT" | grep -q "core options registered: "; then
 			rm -rf "$OPT_TMP"
 			fail "frontend core options version $v: core logged no registration line"
 		fi
-		echo "  ok: version $v -> 6 options registered, payload minarch-safe"
+		echo "  ok: version $v -> 7 options registered, payload minarch-safe"
 	done
 	rm -rf "$OPT_TMP"
 else

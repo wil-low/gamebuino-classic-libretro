@@ -358,6 +358,7 @@ void gbuc_audio_reset(struct gbuc_audio *a)
 	a->frames = 0u;
 	a->dc_sum = 0u;
 	a->dc_n = 0u;
+	a->dcblock = GBUC_AUDIO_DCBLOCK;
 	a->peak = 0;
 	a->peak_frame = 0;
 	a->rms_frame = 0;
@@ -408,6 +409,20 @@ int gbuc_audio_mode_knob(void)
 int gbuc_audio_rc_knob(void)
 {
 	return GBUC_AUDIO_RC;
+}
+
+void gbuc_audio_set_dcblock(struct gbuc_audio *a, int on)
+{
+	if (a == NULL)
+		return;
+	on = on ? 1 : 0;
+	if (a->dcblock == on)
+		return;
+	a->dcblock = on;
+	/* The mean belongs to the side that filled it (src/audio.h's contract). */
+	a->dc_sum = 0u;
+	a->dc_n = 0u;
+	a->dc = 0;
 }
 
 int32_t gbuc_audio_level(uint8_t ocr2b)
@@ -480,8 +495,15 @@ static void emit(struct gbuc_audio *a, int16_t *out, unsigned k, int32_t lvl,
 	 * the SOURCE levels (below), never over the model's own output: a block fed by
 	 * its own output is a feedback loop that converges to half the level, which is
 	 * not silence. With the RC on, the mean of the filtered stream converges on the
-	 * same number, so the term stays the signal's, not the filter's. */
-	s = (int32_t)(((int64_t)s - (int64_t)a->dc) * (int32_t)volume / 100);
+	 * same number, so the term stays the signal's, not the filter's.
+	 *
+	 * Runtime side: a->dcblock (gbuc_audio_set_dcblock / the gbuc_audio_dcblock core
+	 * option) selects it per frame; GBUC_AUDIO_DCBLOCK is only the reset default. */
+	if (a->dcblock) {
+		s = (int32_t)(((int64_t)s - (int64_t)a->dc) * (int32_t)volume / 100);
+	} else {
+		s = (int32_t)((int64_t)s * (int32_t)volume / 100);
+	}
 #else
 	s = (int32_t)((int64_t)s * (int32_t)volume / 100);
 #endif
@@ -502,10 +524,13 @@ static void emit(struct gbuc_audio *a, int16_t *out, unsigned k, int32_t lvl,
 
 #if GBUC_AUDIO_DCBLOCK
 	/* the running mean of the source level, signed-safe: the sum is kept biased so a
-	 * negative mean cannot overflow, and `dc` is the mean of every level played. */
-	a->dc_sum += (uint64_t)((int64_t)lvl + 32768);
-	a->dc_n++;
-	a->dc = (int32_t)((int64_t)a->dc_sum / (int64_t)a->dc_n) - 32768;
+	 * negative mean cannot overflow, and `dc` is the mean of every level played.
+	 * Fed only on the side that uses it, so dc_n counts the samples the mean saw. */
+	if (a->dcblock) {
+		a->dc_sum += (uint64_t)((int64_t)lvl + 32768);
+		a->dc_n++;
+		a->dc = (int32_t)((int64_t)a->dc_sum / (int64_t)a->dc_n) - 32768;
+	}
 #endif
 }
 

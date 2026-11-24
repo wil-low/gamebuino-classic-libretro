@@ -40,6 +40,7 @@
  *        --stream=N (print the first 120 samples of frame N)
  *        --scope=N (ASCII scope of frame N, 60 rows between min and max)
  *        --perframe (one `AF` line per frame: the frame's emitted sample stream as
+
  *                   first/last/min/max/mean/rms/peak/chg/ac/tone + the transition list,
  *                   the exact columns tests/golden/golden_trace.js --audio prints from
  *                   the golden engine's own AudioPlayer, so tools/audio-compare.sh
@@ -47,6 +48,10 @@
  *                   ac= and tone= are the audible axis unit 5 added: ac =
  *                   sqrt(rms^2-mean^2) (a flat frame's rms is its DC term, which the
  *                   piezo does not pass), tone = 44100*chg/(2n) in Hz, derived)
+ *        --wav=FILE (append every frame's emitted samples to a 44 100 Hz mono PCM
+ *                   file: the PITCH question. tone= counts transitions, so a 261 Hz
+ *                   and a 1050 Hz note both read tone=60 Hz at chg=1; the pitch is
+ *                   only measurable off the samples, which is what F11 needed)
  */
 #include <math.h>
 #include <stdio.h>
@@ -122,6 +127,59 @@ static int32_t s_loud_peak;
 static int audio_fill = 1;
 static unsigned vol = 100u, stream_want, scope_want;
 static unsigned perframe_want;
+
+/* --wav=FILE: every frame's emitted 735 samples, appended to one 44 100 Hz mono
+ * PCM file. The buzz question (doc/simulation-flaws.md F11) is a PITCH question,
+ * and the AF columns (chg, tone = 44100*chg/2n) describe the transition COUNT, not
+ * the period between transitions: 261 Hz and 1050 Hz both read tone=60 Hz at
+ * chg=1. So the pitch has to be measured off the samples themselves, which means
+ * holding them all (406 frames x 735 = 298 410 samples = 597 KB, malloc'd).
+ * Probe-side only, never linked into the library. */
+static const char *wav_path;
+static int16_t *wav_buf;
+static size_t wav_n, wav_cap;
+
+static void wav_push(const int16_t *s, unsigned n)
+{
+	if (wav_n + n > wav_cap) {
+		size_t want = wav_cap ? wav_cap * 2u : 65536u;
+		void *p;
+
+		while (wav_n + n > want)
+			want *= 2u;
+		p = realloc(wav_buf, want * sizeof(*wav_buf));
+		if (!p) { fprintf(stderr, "wav: out of memory\n"); exit(2); }
+		wav_buf = p;
+		wav_cap = want;
+	}
+	memcpy(wav_buf + wav_n, s, n * sizeof(*wav_buf));
+	wav_n += n;
+}
+
+static void wav_write(void)
+{
+	/* RIFF is little-endian on every host this probe runs on (x86-64, aarch64), so the
+	 * 2-byte fields are the low half of their uint32_t declarations. */
+	uint32_t data = (uint32_t)wav_n * 2u, rate = 44100u, byte_rate = rate * 2u;
+	uint32_t total = 36u + data;
+	uint32_t pcm = 1u, ch = 1u, bits = 16u, align = 2u, fmt = 16u, riff = 0x46464952u, wave = 0x45564157u;
+	uint32_t datatag = 0x61746164u;   /* bytes spell "data" on a little-endian host */
+	uint32_t fmttag  = 0x20746d66u;   /* bytes spell "fmt " */
+	FILE *fp = fopen(wav_path, "wb");
+
+	if (!fp) { fprintf(stderr, "wav: cannot open %s\n", wav_path); return; }
+	fwrite(&riff, 4, 1, fp); fwrite(&total, 4, 1, fp); fwrite(&wave, 4, 1, fp);
+	/* fmt payload is exactly 16 bytes: format, channels, rate, byte_rate, align, bits. */
+	fwrite(&fmttag, 4, 1, fp); fwrite(&fmt, 4, 1, fp);
+	fwrite(&pcm, 2, 1, fp); fwrite(&ch, 2, 1, fp); fwrite(&rate, 4, 1, fp);
+	fwrite(&byte_rate, 4, 1, fp);
+	fwrite(&align, 2, 1, fp); fwrite(&bits, 2, 1, fp);
+	fwrite(&datatag, 4, 1, fp); fwrite(&data, 4, 1, fp);
+	fwrite(wav_buf, 2, wav_n, fp);
+	fclose(fp);
+	fprintf(stderr, "wav: %s %zu samples = %.2f s at 44100 Hz mono\n",
+		wav_path, wav_n, (double)wav_n / 44100.0);
+}
 
 static void note_first(void *user, struct gbuc_ctx *ctx, unsigned addr,
 	uint8_t oldv, uint8_t newv, int reg)
@@ -267,6 +325,7 @@ int main(int argc, char **argv)
 		if (!strncmp(argv[i], "--stream=", 9)) { stream_want = (unsigned)atoi(argv[i] + 9); continue; }
 			if (!strncmp(argv[i], "--scope=", 8)) { scope_want = (unsigned)atoi(argv[i] + 8); continue; }
 		if (!strcmp(argv[i], "--perframe")) { perframe_want = 1; continue; }
+		if (!strncmp(argv[i], "--wav=", 6)) { wav_path = argv[i] + 6; continue; }
 		if (!eq) { fprintf(stderr, "bad mask %s (want frame=bits)\n", argv[i]); return 2; }
 		add_press((unsigned)atoi(argv[i]), (uint64_t)strtoul(eq + 1, NULL, 0));
 	}
@@ -332,6 +391,8 @@ int main(int argc, char **argv)
 				s_loud_peak = frame_peak;
 				s_loud_frame = f;
 			}
+			if (wav_path)
+				wav_push(sbuf, GBUC_AUDIO_SAMPLES_PER_FRAME);
 			if (perframe_want) {
 				/* Same columns as the golden side's AF line (see the header). Only the
 				 * columns both sides can compute from their own emitted stream: the
@@ -534,6 +595,8 @@ int main(int argc, char **argv)
 			}
 		}
 	}
+	if (wav_path && wav_n)
+		wav_write();
 	{
 		char sum[GBUC_DIAG_SUMMARY_LEN];
 

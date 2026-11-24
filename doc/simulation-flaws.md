@@ -660,13 +660,62 @@ underrun is a property of running a 16 MHz machine at 5.7 MHz on this device. Th
 the audio census (`audio w=… chg=… ac=… tone=…Hz rms=… peak=… gaps=…`) and a WARN at chg > 17 fires on
 device with logging off, so the next braverats run separates the two effects.
 
+**4. The device log separates them (owner's run 2026-11-24, `doc/device-logs/GBUC-2026-11-24-braverats-buzz.txt.xz`,
+406 frames, `gbuc_logging` on, no key press until the exit).** The audio line prints every frame, so the two
+axes can be read apart:
+- The game goes SILENT at frame 38: cumulative OCR2B writes `w` = 468 at frame 37, 469 at frame ~78, and **0 for
+  the remaining 368 frames** (`gaps=41/42321/9827165` cycles — 37 frames with no write). Golden's own stream is
+  bit-exact flat `-8192` from frame 38 on (`AF f=38… chg=0 ac=0`), i.e. silence on a piezo.
+- Our shipped side is not silent there: rms 1841 (f=38) → 1475 (f=120) → 739 (f=240) → 443 (f=405), `chg` 47 → 1
+  transitions per frame, `ac` ≈ 0..17: the running mean chases the last level for seconds.
+- The device axis runs the whole log: `perf:` 5.95/6.03/6.05/5.96 M AVR cycles/s = **37-38 %** of 16 MHz at frames
+  120-360, and the transition WARN fired at frame 60 (`chg=20`, visible with logging off too).
+
+**5. The PITCH axis: the tune is in our stream, on both sides of the knob.** `tone=44100*chg/(2n)` counts
+transitions, so a 130 Hz note and a 1050 Hz one both read 60 Hz at `chg=1`; the pitch has to be measured off the
+samples, which is what `tests/probe_audio --wav=FILE` (added with this unit) dumps. Zero-crossing period of each
+frame's AC part, braverats, no presses:
+
+| frames | DCBLOCK=1 (shipped) | DCBLOCK=0 | golden's AudioPlayer (transition spacing) |
+|---|---|---|---|
+| 1..3    | 130 Hz | 130 Hz | 169 samples = 130 Hz (`tone=89.9`) |
+| 7..10   | 259 Hz | 259 Hz | 85 samples = 259 Hz (`tone=239.7`) |
+| 13..37  | 513..525 Hz | 513..525 Hz | 42 samples = 525 Hz (`tone=479..509`) |
+| 38..405 | ramp, `ac` 1..17 | **flat: `chg=0`, min = max = -8192** | flat `-8192`, `ac=0.0` |
+
+An octave-ascending 3-note jingle, present on **both** sides, ending at frame 38 in all three streams. That
+matches the owner's own listening (2026-11-26: "sounds resembling actual game tunes in correct moments, but the
+repeating buzz is always present"): the buzz does not follow the content, so it is the item 3 underrun. What the
+DC-block demonstrably adds is energy in the frames the guest leaves a level HELD — `ac` 321/229 in f=4/5,
+126/107 in f=11/12, 1..17 in the tail, where golden's `ac` is exactly 0.0 — plus the 2× peak (16 384 vs 8 192).
+
+> Repro (no presses on both sides: the press frame is out of range):
+> ```
+> $ tests/probe_audio tests/games/braverats.ino.hex 406 999=0 --wav=/tmp/dc1.wav
+> $ make BUILDDIR=/tmp/gbuc-dc0 EXTRA_CFLAGS=-DGBUC_AUDIO_DCBLOCK=0     # then relink the probe WITH the knob
+> $ gcc <CFLAGS> -DGBUC_AUDIO_DCBLOCK=0 -o /tmp/probe_dc0 tests/probe_audio.c /tmp/gbuc-dc0/obj/*.o -lm
+> $ /tmp/probe_dc0 tests/games/braverats.ino.hex 406 999=0 --wav=/tmp/dc0.wav
+> $ node tests/golden/golden_trace.js tests/games/braverats.ino.hex -1 -1 60 --audio | grep '^AF'
+> $ ./tools/audio-compare.sh tests/games/braverats.ino.hex 406 999 999
+>   ours max chg 734 (f=1) | golden max 17 (f=16); 406 frames: ac delta mean 29.7, tone delta mean 1231.67 Hz
+> ```
+> The pitch column is the zero-crossing period of each 735-sample window of the two `.wav` files (python).
+
+The device-side A/B is now a core option: **`gbuc_audio_dcblock`** (enabled/disabled, default enabled = the
+shipped side), wired `gbuc_audio_set_dcblock()` ← `gbuc_opt.audio_dcblock` in `src/libretro.c`; switching sides
+RESETS the running mean (`src/audio.h` contract, `tests/board_test.c` stage 16 A12). The DEBUG audio line and the
+transition WARN print `dcblock=`.
+
 What it convicts: plan2-port §12 **D18**'s "measured why it must be the default" (it measured DC and
 rms at idle, not the per-frame SHAPE) → see the new **D27**. It convicts nothing in the gates: the frozen
 600-frame snapshot still matches frame for frame (`./tools/freeze-golden.sh --check`, all five titles,
-rc=0), because unit 5 added census only — no emitted sample changed.
+rc=0), because unit 5 added census only — no emitted sample changed. Item 5 convicts part of item 2's own wording: the
+dense ramp is not "what the tg5040 hears as buzzes" — the notes survive it at the right pitch — it is what makes
+the frames that should be SILENT hum, at twice the mapping's scale.
 
 Open: the D27 ruling (fix the time constant vs ship `GBUC_AUDIO_DCBLOCK = 0`), the §10.5 RC calibration
-(the same device leg as D20), and the device run in doc/device_runs.md.
+(the same device leg as D20), and the device leg itself: the same title on one build with `gbuc_audio_dcblock`
+enabled and disabled, reporting whether the buzz stops in the silent moments.
 
 ## Rules for whoever picks these up
 

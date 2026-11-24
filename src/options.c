@@ -19,7 +19,7 @@ static struct retro_core_option_value vol_values[VOL_STEPS + 1];
 /* GBUC_NOPTS = the option count; every table below is sized GBUC_NOPTS + 1 so the
  * last entry is the terminator each wire format needs (v2/v1: a zeroed definition,
  * v0: a zeroed retro_variable). Adding an option = GBUC_NOPTS + 1 + one set_opt(). */
-#define GBUC_NOPTS 6
+#define GBUC_NOPTS 7
 #define GBUC_NSTR(x) #x
 #define GBUC_N(x) GBUC_NSTR(x)
 
@@ -123,6 +123,13 @@ static void build_defs(void)
 		"Write verbose lines to the log file ($LOGS_PATH/GBUC.txt).",
 		"enabled", "disabled", NULL, NULL, NULL, "disabled");
 
+	set_opt(6, "gbuc_audio_dcblock", "Speaker DC-block",
+		"Remove the DC term of the drive signal (the piezo passes no steady "
+		"current). enabled = subtract the running mean of every level played; "
+		"disabled = play the mapped duty as-is, which is the golden engine's "
+		"own output (plan2-port D27, flaws ledger F11).",
+		"enabled", "disabled", NULL, NULL, NULL, "enabled");
+
 	build_legacy_tables();
 }
 
@@ -168,6 +175,7 @@ void gbuc_options_set_defaults(void)
 {
 	gbuc_opt.audio_enabled = 1;
 	gbuc_opt.audio_volume  = 80;
+	gbuc_opt.audio_dcblock = 1;   /* GBUC_AUDIO_DCBLOCK's default */
 	gbuc_opt.gray_blend    = 3;
 	gbuc_opt.contrast_ramp = 1; /* normal */
 	gbuc_opt.rng_mode      = 0; /* fixed   */
@@ -272,6 +280,8 @@ bool gbuc_options_read(retro_environment_t env)
 	gbuc_opt.rng_mode      = read_str(env, "gbuc_rng_seed", seed, 3, 0);
 	n = read_str(env, "gbuc_logging", on_off, 2, 1);
 	gbuc_opt.logging       = (n == 0) ? 1 : 0;
+	n = read_str(env, "gbuc_audio_dcblock", on_off, 2, 0);
+	gbuc_opt.audio_dcblock = (n == 0) ? 1 : 0;
 
 	/* blend: off -> 1 frame (raw 1-bit), 2/3/4 frames */
 	n = read_str(env, "gbuc_lcd_gray_blend", blend, 4, 3);

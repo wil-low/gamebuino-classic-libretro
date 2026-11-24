@@ -124,7 +124,9 @@
  *     round(65536*(1 - exp(-1/4))), a 4-sample time constant = 90.7 us = a 1.75 kHz
  *     corner. Calibrating k on the real unit is the open §10.5 leg.
  *
- *   GBUC_AUDIO_DCBLOCK (default 1) — plan.md §6.5's "DC-block" step.
+ *   GBUC_AUDIO_DCBLOCK (default 1) — plan.md §6.5's "DC-block" step. It is only the
+ *     DEFAULT: gbuc_audio_set_dcblock() makes it a runtime switch, and the §6.10 core
+ *     option gbuc_audio_dcblock is the device-visible side of it (the F11 A/B).
  *     1: subtract the running mean of the LEVELS this model has played (the mean of
  *        the source signal, never of its own output: a block fed by its own output
  *        is a feedback loop that converges to half the level, which is not
@@ -148,6 +150,25 @@
  *     That dense ramp, not the tone, is what the tg5040 hears as repeating buzzes. The
  *     A/B command is in the flaws ledger; the default is the owner's call (plan.md §12
  *     ratification queue), so it stays 1 here until that ruling lands.
+ *
+ *     MEASURED 2026-11-26 on the owner's device log (doc/device-logs/
+ *     GBUC-2026-11-24-braverats-buzz.txt, 406 frames, no keys) plus the pitch of both
+ *     sides off one stream dump (tests/probe_audio --wav=), which separates the two
+ *     axes the report mixes:
+ *       - the TUNE is in BOTH sides. Zero-crossing period of the emitted samples:
+ *         frames 1-3 = 130 Hz, 7-10 = 259 Hz, 13-37 = 513..525 Hz (an octave-ascending
+ *         3-note jingle) with DCBLOCK=1 and DCBLOCK=0 alike, matching golden's own
+ *         plateaus (its tone= 89.9/239.7/479-509 Hz for the same frames). The DC-block
+ *         does not move the pitch;
+ *       - what the DC-block adds is energy where golden is EXACTLY flat: our ac is
+ *         321/229 in frames 4/5, 126/107 in frames 11/12 and 1..17 in the tail frames
+ *         38..405, while golden emits a bit-exact constant -8192 there (ac = 0.0,
+ *         chg = 0). DCBLOCK=0 reproduces that flatness exactly (measured chg=0,
+ *         min=max=-8192 in every frame from 38 on).
+ *     So the always-present buzz that is independent of what the game plays is the
+ *     device axis (§F11.3: 735 samples/frame at ~21.6 frames/s = 15.9 k samples/s
+ *     against the 44 100/s the device consumes), and the DC-block's contribution is
+ *     the hum in the frames that should be silent.
  *
  * Volume and enable are plan.md §6.10 core options (gbuc_audio_volume 0..100,
  * default 80; gbuc_audio_enabled 1), applied as `sample * volume / 100` and mute.
@@ -288,6 +309,7 @@ struct gbuc_audio {
 	uint64_t frames;
 	uint64_t dc_sum;           /* the running mean's numerator (DCBLOCK = 1) */
 	uint64_t dc_n;             /* samples in that mean */
+	int      dcblock;          /* runtime side of GBUC_AUDIO_DCBLOCK (core option) */
 	int32_t  peak;             /* max |sample| over the run */
 	int32_t  peak_frame;       /* max |sample| of the last frame */
 	int32_t  rms_frame;        /* root mean square of the last frame's samples */
@@ -348,6 +370,12 @@ void gbuc_audio_frame(struct gbuc_audio *a, uint64_t t0, uint64_t span,
 int gbuc_audio_golden(void);
 int gbuc_audio_mode_knob(void);   /* 1 = the decoded duty, 0 = golden's OCR2B/256 */
 int gbuc_audio_rc_knob(void);     /* the Q16 coefficient k, 0 = off */
+
+/* The runtime DC-block switch (the gbuc_audio_dcblock core option, plan.md §6.10).
+ * Changing sides RESETS the running mean (dc_sum/dc_n/dc): the mean is the DC term of
+ * the levels this model has played, and a side that never filled it has no claim on
+ * the samples the other side played. peak/rms/samples/w are the census and stay. */
+void gbuc_audio_set_dcblock(struct gbuc_audio *a, int on);
 
 /* The prescaler of CS22..0 (AtmelProcessor.cs:1574/:1600's table, DS40011 Table
  * 18-9): index 0 = the clock is stopped. Exported for the unit stage. */

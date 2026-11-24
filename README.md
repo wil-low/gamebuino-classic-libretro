@@ -120,12 +120,18 @@ minarch shows these under **Emulator → Options** (persisted in
 |---|---|---|
 | `gbuc_audio_enabled` | enabled / disabled | enabled |
 | `gbuc_audio_volume` | 0…100 (steps of 5) | 80 |
+| `gbuc_audio_dcblock` | enabled / disabled | enabled |
 | `gbuc_lcd_gray_blend` | off / 2 / 3 / 4 | 3 |
 | `gbuc_lcd_contrast_ramp` | low / normal / high | normal |
 | `gbuc_rng_seed` | fixed / random / per-game | fixed |
 | `gbuc_logging` | enabled / disabled | disabled |
 
 No frameskip, and no CPU % / turbo option in the shipped menu.
+
+`gbuc_audio_dcblock` is the device-visible side of the running-mean DC-block (flaws
+ledger **F11**, decision **D27**): `enabled` subtracts the mean of every level the
+model has played, `disabled` plays the mapped duty as-is, which is what the golden
+engine's own `AudioPlayer` emits. Switching sides resets that mean (`src/audio.h`).
 
 **Measured on tg5040 (plan.md §10.2):** 5.26-5.97 M AVR cycles/s = **33-37 %** of the
 16 MHz the emulated ATmega328P runs at (braverats, `perf:` log lines, frames 120-240;

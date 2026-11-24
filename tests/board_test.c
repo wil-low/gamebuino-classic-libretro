@@ -2516,6 +2516,60 @@ static void test_audio(const char *games_dir)
 	CHECK(a.events_lost == 0u, "the dropped stream costs nothing: no write is counted lost");
 	CHECK(a.samples == n, "the fill after a machine reset is a full frame again");
 
+	/* ---- A12: the DC-block is a RUNTIME switch (gbuc_audio_set_dcblock, wired to the
+	 * §6.10 core option gbuc_audio_dcblock). Measured 2026-11-26 on the owner's device
+	 * log doc/device-logs/GBUC-2026-11-24-braverats-buzz.txt plus the pitch dump of
+	 * both sides (tests/probe_audio --wav=): the tune's pitch (130 / 259 / 525 Hz, the
+	 * library's octave-ascending startup jingle) is IDENTICAL on both sides, so the
+	 * switch is not a tone control. What it moves is the frames the guest leaves a
+	 * level HELD: golden's own AudioPlayer emits a bit-exact flat frame there (chg=0,
+	 * ac=0), the running-mean side emits a ramp (chg=734 on the corpus's densest
+	 * frame) - and a ramp has edges, so the silent moments hum on the device. */
+	{
+		int32_t first;
+		unsigned k, flat = 1u;
+
+		gbuc_audio_reset(&a);
+		aw_begin(&ctx, t0);
+		gbuc_audio_set_dcblock(&a, 1);
+		CHECK(a.dcblock == 1 && a.dc_n == 0u,
+		      "the runtime DC-block side starts on the build's default, with an empty mean");
+		/* The corpus's shape (tests/probe_audio: 17 OCR2B writes/frame, 0<->252): the
+		 * level alternates every frame, so the mean is always a step behind. */
+		for (i = 0u; i < 4u; i++) {
+			aw_write(&ctx, t0 + (uint64_t)i * span, (uint8_t)(i & 1u ? 0u : 252u));
+			gbuc_audio_frame(&a, t0 + (uint64_t)i * span, span, out, n, 1, 100u);
+		}
+		gbuc_audio_frame(&a, t0 + 4u * span, span, out, n, 1, 100u);   /* NO write this frame */
+		nt = aw_transitions(out, n, idx, 8u);
+		CHECK(nt > 1u,
+		      "DC side: a level the guest NEVER touches again still changes at every sample "
+		      "(the mean chases it): F11's 734 transitions/frame against golden's 17 max");
+
+		gbuc_audio_set_dcblock(&a, 0);
+		CHECK(a.dcblock == 0 && a.dc_n == 0u,
+		      "set_dcblock(0) RESETS the running mean that side owned: the mean is the DC term of the "
+		      "levels the side played, so it cannot cross the switch (src/audio.h's contract)");
+		gbuc_audio_frame(&a, t0 + span, span, out, n, 1, 100u);
+		nt = aw_transitions(out, n, idx, 8u);
+		first = out[0];
+		for (k = 1u; k < n; k++)
+			if (out[k] != first)
+				flat = 0u;
+		CHECK(nt == 0u && flat,
+		      "raw side: the same held level is BIT-EXACT flat - golden's flat frame (chg=0, ac=0), "
+		      "which the piezo of plan.md §2 plays as silence");
+#if !GBUC_AUDIO_RC
+		CHECK(flat && first == lvl0, "and it is flat at the MAPPED level (v-128)/512*64 = -8192, unblocked");
+#endif
+		gbuc_audio_set_dcblock(&a, 1);
+		CHECK(a.dcblock == 1 && a.dc_n == 0u && a.samples > 0u && a.peak > 0,
+		      "flipping back resets the mean and NOTHING else: samples/peak/w survive the switch");
+		gbuc_audio_reset(&a);
+		CHECK(a.dcblock == GBUC_AUDIO_DCBLOCK,
+		      "gbuc_audio_reset returns to the build's default side (a core restart is not sticky)");
+	}
+
 	/* ---- A10: the device-visible leg: the shipped board, a title that plays */
 	if (games_dir) {
 		gbuc_board_init(&b);

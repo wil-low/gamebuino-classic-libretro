@@ -58,6 +58,22 @@ Send the raw `.txt` (I compress). What this buys: the first device-side audio nu
 host/device agreement on `chg`/`ac`/`tone`, and the split between "our filter" (D27) and "the device is
 3× too slow" (R1's speed menu).
 
+### Run landed: 2026-11-24, `doc/device-logs/GBUC-2026-11-24-braverats-buzz.txt.xz` (406 frames, logging on, no press until the exit)
+
+The run above, and it splits the two candidates. Measured off the log (flaws **§F11 items 4-5**): the guest stops
+writing OCR2B at frame 38 (w = 468 at f=37, 469 at f~78, 0 for the last 368 frames) while our stream keeps
+decaying (rms 1841 → 443, `chg` 47 → 1, `ac` ≈ 0..17); the device runs at 5.95-6.05 M cycles/s = 37-38 % for the
+whole log, and the transition WARN fired at frame 60. Pitch measured from the dumped samples (host, both DCBLOCK
+sides): 130 / 259 / 525 Hz, i.e. the library's startup jingle, present on both sides, ending at frame 38. Owner's
+ears on the same build: "sounds resembling actual game tunes in the correct moments, but the repeating buzz is
+always present" — the content is right, the buzz is independent of content.
+
+**Next leg (the D27 A/B, one build, no rebuild between the sides):** start braverats, listen to the title, then
+under **Emulator → Options** set `gbuc_audio_dcblock = disabled`, and compare. Predicted by the host measurement:
+the notes stay at the same pitch, and the buzz should be gone in every moment the game is silent (our frames 38+
+are bit-exact constant there, and a piezo plus the device's AC-coupled output play a constant as nothing). In the
+log, check the `audio:` line for `dcblock=0` and `chg=0` in the silent frames.
+
 ## Nice-to-have: braverats / sndfx, ~30 s each
 Pure perf: one number per title (we have a real number for moumou now — 6.00/5.81/5.68 M AVR cycles/s = 37/36/35 % at frames 120/180/240 — and braverats from 2026-11-21; blocks/sndfx have never been measured on device). R1's speed menu needs a per-title baseline.
 

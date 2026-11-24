@@ -498,6 +498,7 @@ in-game **Emulator → Options** menu. Persisted by minarch in
 |---|---|---|
 | `gbuc_audio_enabled` | enabled / disabled | enabled |
 | `gbuc_audio_volume` | 0…100 | 80 |
+| `gbuc_audio_dcblock` | enabled / disabled | enabled |
 | `gbuc_lcd_gray_blend` | off (1-bit) / 2 / 3 / 4 frames | 3 |
 | `gbuc_lcd_contrast_ramp` | low / normal / high (white level mapping) | normal |
 | `gbuc_rng_seed` | fixed / random / per-game deterministic | fixed 1 |
@@ -507,6 +508,11 @@ Not shipped, with the evidence recorded (§2): an **LCD pin map** option — con
 2026-11-21 for the a2k title, measured against the schematics, both Gamebuino libraries and
 Simbuino's model, and rejected: there is only one panel wiring, and the title's fix is its own
 rebuild (§10.4). The `gbuc_lcd_pinmap` code and its tests were removed the same day.
+
+`gbuc_audio_dcblock` (added 2026-11-26, §13) is the device-visible side of §6.5's DC-block step: the
+model's running mean is the shipped `enabled`, `disabled` plays the mapped duty as-is (= the golden
+engine's own output). Switching sides resets that mean (`src/audio.h`); the open ruling is plan2-port
+**D27** and it is being settled on device evidence, so the shipped default stays `enabled`.
 
 Explicitly **not** shipped (turns #38, #51): frameskip, and CPU % / turbo **unless** the
 M1 aarch64 perf spike shows tg5040 cannot sustain 16 MHz — turn #51 authorises adding
@@ -1690,6 +1696,31 @@ Local material
   **432 checks / 2 failures** (baseline, unchanged); `./tools/freeze-golden.sh --check` → "600 frames
   compared, no diff frame" ×5, rc=0 — the census moved no emitted sample. **Open:** the D27 ruling, the
   device leg in `doc/device_runs.md`, and §10.5's `k` calibration (the same leg as D20).
+
+- **2026-11-26 — plan2-port §4 P3 unit 5b: the owner's second device log splits F11 into two axes, and the
+  DC-block becomes a core option (D27 evidence, flaws §F11 items 4-5).** Log `doc/device-logs/
+  GBUC-2026-11-24-braverats-buzz.txt.xz` (406 frames, logging on, no press until the exit, 37-38 % of real time
+  throughout): the guest **stops writing OCR2B at frame 38** (w = 468 at f=37, 469 at f~78, zero for the last 368
+  frames, `gaps max 9 827 165` cycles) and golden's stream is bit-exact `-8192` flat from there on, while our
+  shipped stream keeps decaying for seconds (rms 1841 → 443, `chg` 47 → 1, `ac` 0..17). A new probe flag
+  `tests/probe_audio --wav=FILE` dumps the emitted samples so the **pitch** can be measured — `tone =
+  44 100·chg/(2n)` counts transitions, so 130 Hz and 1050 Hz both read 60 Hz at `chg=1`. Zero-crossing period of
+  each frame: **130 Hz (f 1..3), 259 Hz (f 7..10), 513..525 Hz (f 13..37)** — the library's octave-ascending
+  startup jingle — and the numbers are the **same on `GBUC_AUDIO_DCBLOCK` 1 and 0**, matching golden's transition
+  spacing (169/85/42 samples). So the tune is in our stream on both sides; what the DC-block demonstrably adds is
+  energy in the frames golden emits FLAT (`ac` 321/229 in f=4/5, 126/107 in f=11/12, 1..17 in the tail, golden
+  0.0) at twice the mapping's peak, and `= 0` reproduces golden's flatness exactly (`chg=0`, min = max = -8192
+  from f=38 on). Owner's ears on the device agree: real tunes at the right moments, **and an always-present buzz
+  independent of the content** = the item-3 underrun, not the filter. Added: `gbuc_audio_set_dcblock()`
+  (`src/audio.c/.h`, resets the running mean on a switch) wired to the new §6.10 option **`gbuc_audio_dcblock`**
+  (enabled/disabled, default enabled = the shipped side), printed as `dcblock=` in the audio DEBUG line and the
+  transition WARN; `src/options.c` `GBUC_NOPTS` 6 → 7; `tests/board_test.c` stage 16 A12 (7 checks: the ramp on
+  a held level, the bit-exact flat frame on the raw side, the mean reset, the reset returns to the build default).
+  Gates: `make -j8` warning-free; `tests/board_test` **439 checks / 2 failures** (432 + 7 new, same 2 by-design
+  stalls); `./tools/freeze-golden.sh --check` all five titles "600 frames compared, no diff frame" — the runtime
+  switch moved no emitted sample at the default. **Gate-constant change to ratify:** `tests/run-tests.sh` stage 2b
+  now expects **7** options, not 6. Cross build + audit + pakz cut from this state
+  (`out/nextui.gbuc.tg5040.pakz`), so the D27 A/B is a menu flip on one build.
 
 - `/home/willow/Arduino/Simbuino4Web-patched/` — JS engine + 6 test `.hex` games.
 - `/home/willow/Downloads/simavr/simavr-master` + gbsim clone
