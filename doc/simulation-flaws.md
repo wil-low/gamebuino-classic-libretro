@@ -782,6 +782,100 @@ Open: the D27 ruling (fix the time constant vs ship `GBUC_AUDIO_DCBLOCK = 0` —
 now a fidelity call, not a buzz fix), the §10.5 RC calibration (the same device leg as D20), and the exclusion ladder
 in `doc/device_runs.md` (steps 2+3 decide: delivery axis or our samples).
 
+## F12. OPEN (device log 2026-11-24 + host 2026-11-27): the freeze IS reproducible on host — our core goes picture-stale at frame 668 while golden keeps animating to 1199
+
+Log: `doc/device-logs/GBUC-2026-11-24-braverats-freeze.txt` (owner, recorded 2026-11-24, in the
+tree from 2026-11-27). The device sequence is the SAME every time (owner, 2026-11-27):
+**1 title → A → 3 menu → A → 5 game board → A → 7 the card moves, then the grey pixel animation
+stops and nothing responds**. This is §F3 ("system menu" freeze) with the title/menu path walked.
+
+**1. The log says frozen screen, live emulator.** 5233 frame lines = 87.2 s at 60 fps, 27 input
+lines, **0 halt lines**, `last = 0` and `n = 18` on every frame line, log truncated mid-line at
+293897 bytes. Screen changes at 113 (title animation), 757 (menu), 1012 (board), 1622 (the card
+moves) and never again; the 25 A presses after that (frames 1404…4757, Δ = 118.6 ± 0.4) change
+nothing. §F1 is the same §F3 with the title skipped.
+
+**2. Host reproduces it.** Presses A at 60, 360, 660 (3 frames each; masks are base 0, A = 256):
+the screens walk the device sequence — 729 = title logo (frame 1), 326 → 422 = the title fade and
+the menu (65/68), 186 → 103 → 46 → 0 = the fade to black and 751 = the game board (360 → 382),
+then the grey animation 866↔867 — and at **frame 668 the panel stops changing**: `lit = 956` and
+`fbhash = 0x22ED4AD5` for every frame from 668 to 1100. Golden, same schedule, keeps animating:
+its last transition is frame 1199 (754↔755). Device = step 7 = our frame 668.
+
+**3. The machine runs, the game's frame tick stops.** The library's own frame counter
+`gb.frameCount` (SRAM `0x3E8`, uint16) advances +1 every **3** display frames (the library default
+`timePerFrame = 50` ms → 20 fps, `Gamebuino.cpp:42`) and **freezes at 0xDB (219) at frame 671** —
+the last tick. In the frozen window (1000-1100) millis (`0x18A`) advances normally, the PC sits in
+the display routines (`0x910` = drawPixel, `0x9D2`/`0x9E0..0x9E6` = the line routine), px ≈ 5700,
+line ≈ 519, iters ≈ 6140 per frame, and only **19** SRAM bytes move (millis `0x11E/0x11F/0x120/
+0x18A/0x18B` + the panel status line `0x841..0x84E`), against **497** in frames 640-700. That is
+`Gamebuino::update()`'s **else branch** (`Gamebuino.cpp:174-187`: `display.update(); display.clear();
+frameEndMicros = micros();`) spinning on the same buffer — the "grey pixel animation" the owner sees.
+
+**3a. The gate that closes, in the corpus source.** `Gamebuino.cpp:160`:
+`if (((nextFrameMillis - millis()) > timePerFrame) && frameEndMicros) { ... frameCount++; ... return true; }`.
+millis keeps advancing in our model, so the clause that can stay false forever is the µs one:
+`frameEndMicros` is written at `Gamebuino.cpp:185` as `micros()` and must be non-zero for the next
+tick. The game's own gate is `if (gb.update())` (`braverats.ino:20`) and
+`if (ui._mode != MODE_ANIMATE && ui._mode != MODE_PAUSE && pending_cmd != CMD_NONE) process_command(...)`
+(`braverats.ino:21-24`), so while the tick is dead the card flip/compare/remove block
+(`core.cpp:221-243`, CMD_RESOLVE_ROUND) can never run and keys are ignored
+(`handleSelectingButtons()` runs only in MODE_PLAYER_MOVE). The pause is ruled out: MODE_PAUSE's
+`_pauseTimer--` (`braverats.ino:62-66`) runs per tick, and no `_pauseTimer` byte moves in the
+frozen window.
+
+**4. Our core is exactly 3 frames (one game loop iteration) ahead of golden at every transition**
+of §2: 65/68, 68/71, 360/363, 382/385, 665/668. Frames are comparable (CPF = ClockSpeed/60 =
+266666 on both sides, millis agrees to 1 ms), and the lit chains match value for value, so the
+sequence is right and only its phase and its end differ.
+
+**5. Real defect found on the way (independent of the freeze): phantom presses.** With NO key
+pressed, our core's `Buttons::states[]` bytes (`0x39F`, `0x3A0`, `0x3A2`, `0x3A3` = LEFT, UP,
+DOWN, A of the 7-byte array at 0x39F) increment exactly like a press: `0x3A3: f0 00->02, f3
+02->03, f6 03->04, f9 04->05, f12 05->FF, f15 FF->00`, then the same cascade on 0x3A0 (f25),
+0x3A2 (f37), 0x39F (f49). Golden with no key pressed writes NOTHING in 0x39F..0x3A6 in 140 frames.
+Our pin read path reports a closed key switch when `gbuc_keys` says open
+(`Buttons.cpp:43-70`: +1 per `update()`, `pressed()` only at `states == 1`).
+
+**Repro commands**
+```
+./tests/probe_draw tests/games/braverats.ino.hex 1100 60=256 63=0 360=256 363=0 660=256 663=0 --fbhash
+    #   fbhash constant from frame 668 (0x22ED4AD5) = the freeze
+node tests/golden/golden_trace.js tests/games/braverats.ino.hex -1 -1 1200 \
+     --keys=60=256,63=0,360=256,363=0,660=256,663=0
+    #   golden transitions continue to frame 1199
+./tests/probe_draw tests/games/braverats.ino.hex 1100 60=256 63=0 360=256 363=0 660=256 663=0 --sramdiff \
+  | grep "sram f=" | awk '{f=$2} 1'    # count bytes moving per window: 497 in 640-700, 19 in 1000-1100
+./tests/probe_draw tests/games/braverats.ino.hex 720 60=256 63=0 360=256 363=0 660=256 663=0 --fbdump=1,100,400,700
+node tests/golden/golden_trace.js tests/games/braverats.ino.hex -1 -1 720 --keys=60=256,63=0,360=256,363=0,660=256,663=0 --fbdump=1,100,400,700
+./tests/probe_draw tests/games/braverats.ino.hex 140 --sramdiff | grep -E '0x39[F-F]|0x3A[0-6]'   # phantom presses
+node tests/golden/golden_trace.js tests/games/braverats.ino.hex -1 -1 140 --sramdiff | grep -E '0x39[f-f]|0x3a[0-6]'   # golden: no writes
+```
+
+**Handoff: `doc/braverats_freeze_handoff.md`** (2026-11-25) — the three exact repros, the nine
+measured facts, the ruled-out list (speed: host 4.3× and device 0.35× freeze at the same AVR frame;
+no SPI byte after ~frame 700, so no transfer loop; no halt; `_pauseTimer` inert), the two open
+candidate mechanisms **C-A** (`frameEndMicros` stores 0 at `Gamebuino.cpp:185`) and **C-B** (the
+`nextFrameMillis - millis()` wrap clause never becomes true), the measurement that decides them, and
+the patch plan P-1..P-3 with its acceptance bar. `frameEndMicros` is reset to 0 only inside the tick
+branch (`Gamebuino.cpp:170-172`), which is why a dead tick is irreversible.
+Masks are joypad bit ids in **base 0** (A = 256, B = 1, UP = 16, DOWN = 32, LEFT = 64, RIGHT = 128,
+X/C = 512); `--keys=frame=mask` in the golden harness uses the same numbers and writes the PIN
+through `Buttons.js:44-84` (active low). `--fbdump=N[,N…]` prints the 84x48 panel (`#` = ink;
+`gbuc_lcd_compose()` returns RGB565, so dark = ink, and `white = 31` is the bright background —
+`pack5(31) = 0x7FFF`). `probe_draw` parsed masks in base 16 before 2026-11-27: that is why early
+"presses ignored" readings on this box were pressing START/SELECT, not A.
+
+**Device keys for the next run** (log table: `key 4 = GPIO22 UP`, so bit = GPIO − 17): A = **bit 25
+(GPIO 36)**, B = 24, UP = 22, DOWN = 23, LEFT = 27, RIGHT = 26, SELECT = 21, START = 13.
+
+**Open:** (a) name the two gate variables in SRAM (`nextFrameMillis`, `frameEndMicros`,
+`frameStartMicros`, `frameDurationMicros` in `Gamebuino.h:60,77,78`) and read them across the
+frozen window, then check our `micros()` (the Timer0 → `System::micros` path) at the frame-end
+store `Gamebuino.cpp:185` — that is the prime suspect for the permanently-closed tick; (b) the
+golden divergence at the third press: golden enters a new animation (754↔755) where our core goes
+stale at 956; (c) the phantom presses of §5; (d) our one-loop-iteration lead over golden (§4).
+
 ## Rules for whoever picks these up
 
 - Measure before designing: name the exact instruction (PC + opcode + register state). Start from

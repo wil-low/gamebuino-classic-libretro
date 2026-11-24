@@ -1,0 +1,64 @@
+# GBUC experiment patch (NOT applied, corpus is read-only) — doc/simulation-flaws.md F12
+#
+# Base: ~/Arduino/libraries/Gamebuino = Rodot/Gamebuino @ 599123a (2015-07-29)
+#   Gamebuino.cpp md5 0e9efbeee5c476c18e1bb7e1b361ac87
+#   Gamebuino.h   md5 (see `md5sum` line printed by patches/README.md)
+#
+# Hypothesis under test: Gamebuino::update() gates the frame tick on
+#     ((nextFrameMillis - millis()) > timePerFrame) && frameEndMicros
+# where frameEndMicros is a uint32_t micros() stamp used as a truthy flag. A 0 stamp closes the
+# gate forever: the program then lives in the else branch (display.update() + display.clear() on
+# the same buffer) and the game tick dies. Measured on our core with braverats: gb.frameCount
+# (SRAM 0x3E8) stops at 0xDB at frame 671 and the panel is byte-identical from frame 668 to 1100
+# (fbhash 0x22ED4AD5) while millis keeps advancing and no halt occurs.
+#
+# The patch makes the flag explicit (frameEndFlag) so a 0 stamp cannot close the gate. It changes
+# no timing, no pin, no audio, no display behaviour — it only stops using a timestamp as a boolean.
+#
+# Apply to a COPY (nothing under ~/Arduino is moved or pruned — doc/source_comparison.md):
+#   cp -a ~/Arduino/libraries/Gamebuino /tmp/Gamebuino-tickgate && cd /tmp && \
+#   patch -p1 --dry-run < .../patches/gamebuino-tickgate-frameEndFlag.patch
+# Repro that must change if the hypothesis is right:
+#   ./tests/probe_draw tests/games/braverats.ino.hex 1100 60=256 63=0 360=256 363=0 660=256 663=0 --fbhash
+#   (expect: fbhash no longer constant after the third press; gb.frameCount keeps advancing)
+
+--- a/Gamebuino/Gamebuino.cpp	2026-11-24 18:00:10.114664470 +0200
++++ b/Gamebuino/Gamebuino.cpp	2026-11-24 18:00:10.116317471 +0200
+@@ -157,11 +157,17 @@
+ }
+ 
+ boolean Gamebuino::update() {
+-	if (((nextFrameMillis - millis()) > timePerFrame) && frameEndMicros) { //if time to render a new frame is reached and the frame end has ran once
++	/* GBUC experiment (doc/simulation-flaws.md F12, 2026-11-27): the frame-end stamp is a
++	 * uint32_t micros() value used as a truthy flag. When micros() is 0 at the store below,
++	 * frameEndMicros stays 0, this gate can never open again and the program lives in the
++	 * else branch forever (frame tick dead, display.update() redrawing the same buffer).
++	 * Test the flag explicitly so a 0 stamp cannot close the gate. */
++	if (((nextFrameMillis - millis()) > timePerFrame) && frameEndFlag) { //if time to render a new frame is reached and the frame end has ran once
+ 		nextFrameMillis = millis() + timePerFrame;
+ 		frameCount++;
+ 
+ 		frameEndMicros = 0;
++		frameEndFlag = false; //frame end has not run for this frame
+ 		frameStartMicros = micros();
+ 
+ 		backlight.update();
+@@ -183,6 +189,7 @@
+ 			display.clear(); //clear the buffer
+ 
+ 			frameEndMicros = micros(); //measure the frame's end time
++			frameEndFlag = (frameEndMicros != 0); //the flag is what the gate above must read
+ 			frameDurationMicros = frameEndMicros - frameStartMicros;
+ 
+ 			//            display.setTextColor(BLACK);
+
+--- a/Gamebuino/Gamebuino.h	2026-11-24 18:00:10.115556647 +0200
++++ b/Gamebuino/Gamebuino.h	2026-11-24 18:00:10.117016759 +0200
+@@ -58,6 +58,7 @@
+     uint16_t getFreeRam();
+     uint16_t frameDurationMicros;
+     uint32_t frameStartMicros, frameEndMicros;
++    bool frameEndFlag = true;   /* GBUC F12 experiment: the tick gate reads this flag, not the timestamp */
+     
+     int8_t menu(const char* const* items, uint8_t length);
+     void keyboard(char* text, uint8_t length);
