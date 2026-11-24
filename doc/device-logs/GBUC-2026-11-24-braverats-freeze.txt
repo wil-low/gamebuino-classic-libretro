@@ -1,0 +1,1721 @@
+[INFO] rom_path: /mnt/SDCARD/Roms/Gamebuino Classic (GBUC)/BRAVERAT.HEX
+current_mode 1280x720
+SDL_UDEV_DEVICEADDED 2 /dev/input/event1
+SDL_UDEV_DEVICEADDED 8 /dev/audio
+SDL_UDEV_DEVICEADDED 8 /dev/dsp
+SDL_UDEV_DEVICEADDED 2 /dev/input/event2
+SDL_UDEV_DEVICEADDED 8 /dev/mixer
+SDL_UDEV_DEVICEADDED 8 /dev/snd/pcmC0D0c
+SDL_UDEV_DEVICEADDED 8 /dev/snd/pcmC0D0p
+SDL_UDEV_DEVICEADDED 8 /dev/snd/controlC0
+SDL_UDEV_DEVICEADDED 2 /dev/input/event0
+SDL_UDEV_DEVICEADDED 4 /dev/input/event3
+SDL_UDEV_DEVICEADDED 4 /dev/input/js0
+SDL_UDEV_DEVICEADDED 8 /dev/snd/seq
+SDL_UDEV_DEVICEADDED 8 /dev/sequencer
+SDL_UDEV_DEVICEADDED 8 /dev/sequencer2
+SDL_UDEV_DEVICEADDED 8 /dev/snd/timer
+MALI_CreateWindow:0x202de750 done.
+[INFO] Current render driver: opengles2
+[INFO] Supported texture formats:
+[INFO] - SDL_PIXELFORMAT_ABGR8888
+[INFO] - SDL_PIXELFORMAT_ARGB8888
+[INFO] - SDL_PIXELFORMAT_RGB888
+[INFO] - SDL_PIXELFORMAT_BGR888
+[INFO] - SDL_PIXELFORMAT_YV12
+[INFO] - SDL_PIXELFORMAT_IYUV
+[INFO] - SDL_PIXELFORMAT_NV12
+[INFO] - SDL_PIXELFORMAT_NV21
+date: invalid option -- 'k'
+BusyBox v1.36.1 (2024-04-01 11:40:20 AWST) multi-call binary.
+
+Usage: date [OPTIONS] [+FMT] [[-s] TIME]
+
+Display time (using +FMT), or set time
+
+	-u		Work in UTC (don't convert to local time)
+	[-s] TIME	Set time to TIME
+	-d TIME		Display TIME, not 'now'
+	-D FMT		FMT (strptime format) for -s/-d TIME conversion
+	-r FILE		Display last modification time of FILE
+	-R		Output RFC-2822 date
+	-I[SPEC]	Output ISO-8601 date
+			SPEC=date (default), hours, minutes, seconds or ns
+
+Recognized TIME formats:
+	@seconds_since_1970
+	hh:mm[:ss]
+	[YYYY.]MM.DD-hh:mm[:ss]
+	YYYY-MM-DD hh:mm[:ss]
+	[[[[[YY]YY]MM]DD]hh]mm[.ss]
+	'date TIME' form accepts MMDDhhmm[[YY]YY][.ss] instead
+[WARN] LEDS_applyRules called before PWR_init
+[WARN] LEDS_applyRules called before InitSettings
+[INFO] load shader from file /mnt/SDCARD/.system/tg5040/shaders/default.glsl
+[INFO] load shader from file /mnt/SDCARD/.system/tg5040/shaders/default.glsl
+[INFO] Loaded shader program from cache: default.glsl
+[INFO] Shader Program Linking Success default.glsl shader ID is 3
+[INFO] load shader from file /mnt/SDCARD/.system/tg5040/shaders/overlay.glsl
+[INFO] load shader from file /mnt/SDCARD/.system/tg5040/shaders/overlay.glsl
+[INFO] Loaded shader program from cache: overlay.glsl
+[INFO] Shader Program Linking Success overlay.glsl shader ID is 6
+[INFO] load shader from file /mnt/SDCARD/.system/tg5040/shaders/noshader.glsl
+[INFO] load shader from file /mnt/SDCARD/.system/tg5040/shaders/noshader.glsl
+[INFO] Loaded shader program from cache: noshader.glsl
+[INFO] Shader Program Linking Success noshader.glsl shader ID is 9
+[INFO] default shaders loaded, 3
+
+SDL_UDEV_DEVICEADDED 2 /dev/input/event1
+SDL_UDEV_DEVICEADDED 8 /dev/audio
+SDL_UDEV_DEVICEADDED 8 /dev/dsp
+SDL_UDEV_DEVICEADDED 2 /dev/input/event2
+SDL_UDEV_DEVICEADDED 8 /dev/mixer
+SDL_UDEV_DEVICEADDED 8 /dev/snd/pcmC0D0c
+SDL_UDEV_DEVICEADDED 8 /dev/snd/pcmC0D0p
+SDL_UDEV_DEVICEADDED 8 /dev/snd/controlC0
+SDL_UDEV_DEVICEADDED 2 /dev/input/event0
+SDL_UDEV_DEVICEADDED 4 /dev/input/event3
+SDL_UDEV_DEVICEADDED 4 /dev/input/js0
+SDL_UDEV_DEVICEADDED 8 /dev/snd/seq
+SDL_UDEV_DEVICEADDED 8 /dev/sequencer
+SDL_UDEV_DEVICEADDED 8 /dev/sequencer2
+SDL_UDEV_DEVICEADDED 8 /dev/snd/timer
+[INFO] Opening joystick 0: Xbox 360 Controller
+[WARN] LEDS_applyRules called before PWR_init
+[WARN] LEDS_applyRules called before InitSettings
+[WARN] LEDS_applyRules called before InitSettings
+[INFO] PWR_init complete
+[INFO] Core_open
+gbuc: trace: retro_get_system_info: gbuc 0.1.0-m1 ext=hex need_fullpath=0
+[INFO] Block Extract: 0
+[INFO] core: gbuc version: gbuc (0.1.0-m1) tag: GBUC (valid_extensions: hex need_fullpath: 0)
+[WARN] LEDS_applyRules called before InitSettings
+gbuc: trace: retro_set_environment: enter
+[INFO] Requested pixel format by core: 0
+[INFO] Format not supported, defaulting to RGB565
+[INFO] Requested pixel format by core: 1
+[INFO] Format supported: RETRO_PIXEL_FORMAT_XRGB8888
+gbuc: pixel format: XRGB8888
+gbuc: trace: retro_set_environment: SET_PIXEL_FORMAT done -> 1
+gbuc: save dir: /mnt/SDCARD/Saves/GBUC
+gbuc: system dir: /mnt/SDCARD/Bios/GBUC
+gbuc: trace: retro_set_environment: dirs done (save=/mnt/SDCARD/Saves/GBUC system=/mnt/SDCARD/Bios/GBUC)
+gbuc: trace: retro_set_environment: GET_LOG_INTERFACE installed (log=set)
+[INFO] trace: retro_set_environment: GET_LOG_INTERFACE installed (log=set)gbuc: trace: retro_set_environment: GET_INPUT_BITMASKS -> 1
+[INFO] trace: retro_set_environment: GET_INPUT_BITMASKS -> 1gbuc: core options version: 2
+[INFO] core options version: 2gbuc: trace: retro_set_environment: GET_CORE_OPTIONS_VERSION -> 2
+[INFO] trace: retro_set_environment: GET_CORE_OPTIONS_VERSION -> 2gbuc: trace: retro_set_environment: calling gbuc_options_register
+[INFO] trace: retro_set_environment: calling gbuc_options_registergbuc: core options: calling SET_CORE_OPTIONS_V2 (version 2, 8 options, categories=0x7f7f85ff90 [key=NULL] definitions=0x7f7f8648d8 [key=gbuc_audio_enabled])
+[INFO] core options: calling SET_CORE_OPTIONS_V2 (version 2, 8 options, categories=0x7f7f85ff90 [key=NULL] definitions=0x7f7f8648d8 [key=gbuc_audio_enabled])[INFO] OptionList_v2_init
+gbuc: core options registered: SET_CORE_OPTIONS_V2 (version 2), 8 options
+[INFO] core options registered: SET_CORE_OPTIONS_V2 (version 2), 8 optionsgbuc: trace: retro_set_environment: gbuc_options_register returned
+[INFO] trace: retro_set_environment: gbuc_options_register returned[INFO] Input_init
+gbuc: trace: retro_set_environment: SET_INPUT_DESCRIPTORS done
+---------------------------------
+---------------------------------
+---------------------------------
+---------------------------------
+[INFO] trace: retro_set_environment: SET_INPUT_DESCRIPTORS donegbuc: trace: retro_set_environment: SET_SUPPORT_NO_GAME done
+[INFO] trace: retro_set_environment: SET_SUPPORT_NO_GAME donegbuc: trace: retro_set_environment: gbuc_options_read done
+[INFO] trace: retro_set_environment: gbuc_options_read donegbuc: options: audio=1 vol=80 dcblock=1 gray=3 contrast=1 rng=0 logging=0
+[INFO] options: audio=1 vol=80 dcblock=1 gray=3 contrast=1 rng=0 logging=0[INFO] Game_open
+opendir: No such file or directory
+File does not exist in /tmp/nextarch/GBUC
+[INFO] Config_load
+[INFO] config.device_tag smartpro
+[INFO] Config_getPath /mnt/SDCARD/.userdata/tg5040/GBUC-gbuc/BRAVERAT.HEX-smartpro.cfg
+[INFO] Config_getPath /mnt/SDCARD/.userdata/tg5040/GBUC-gbuc/minarch-smartpro.cfg
+[INFO] using user config: /mnt/SDCARD/.userdata/tg5040/GBUC-gbuc/minarch-smartpro.cfg
+[INFO] Config_init
+[INFO] 	bind Up (UP) 0:4
+[INFO] 	bind Down (DOWN) 1:5
+[INFO] 	bind Left (LEFT) 2:6
+[INFO] 	bind Right (RIGHT) 3:7
+[INFO] 	bind A Button (GB A) (A) 4:8
+[INFO] 	bind B Button (GB B) (B) 5:0
+[INFO] 	bind X Button (GB C) (X) 6:9
+[INFO] 	bind L1 Button (L1) 10:10
+[INFO] 	bind L2 Button (L2) 12:12
+[INFO] 	bind R1 Button (R1) 11:11
+[INFO] 	bind R2 Button (R2) 13:13
+opendir: No such file or directory
+[INFO] Config_readOptions
+[INFO] Config_readOptions
+[INFO] Config_readOptions
+[INFO] Set sound quality
+[INFO] minarch: updating overlay - None
+[INFO] Skipping overlay update.
+[INFO] screenx: 0 64
+[INFO] screeny: 0 64
+[INFO] Core_init
+gbuc: gbuc_libretro 0.1.0-m1 — M1: CPU steps behind board.c (266666 cycles/frame in 4096-cycle slices), picture = the plan.md §6.4 PCD8544 panel; the M0 card stays as the no-content screen
+[INFO] gbuc_libretro 0.1.0-m1 — M1: CPU steps behind board.c (266666 cycles/frame in 4096-cycle slices), picture = the plan.md §6.4 PCD8544 panel; the M0 card stays as the no-content screengbuc: no frontend perf interface: the speed line uses libc clock()
+[INFO] no frontend perf interface: the speed line uses libc clock()gbuc: trace: retro_init: perf interface done (get_time_usec=NULL)
+[INFO] trace: retro_init: perf interface done (get_time_usec=NULL)gbuc: trace: retro_init: calling gbuc_board_init
+[INFO] trace: retro_init: calling gbuc_board_initgbuc: trace: gbuc_board_init: enter
+[INFO] trace: gbuc_board_init: entergbuc: trace: gbuc_board_init: ctx_init done
+[INFO] trace: gbuc_board_init: ctx_init donegbuc: cpu legality: GBUC_LEGALITY_GOLDEN=0 (ATmega328P-true, handoff §4)
+[INFO] cpu legality: GBUC_LEGALITY_GOLDEN=0 (ATmega328P-true, handoff §4)gbuc: cpu table: 63577 words decoded, 1959 illegal/.word, 129 ranges
+[INFO] cpu table: 63577 words decoded, 1959 illegal/.word, 129 rangesgbuc: trace: gbuc_board_init: cpu_init done (opcode table built)
+[INFO] trace: gbuc_board_init: cpu_init done (opcode table built)gbuc: trace: gbuc_board_init: timer_init done
+[INFO] trace: gbuc_board_init: timer_init donegbuc: trace: gbuc_board_init: models_attach done
+[INFO] trace: gbuc_board_init: models_attach donegbuc: trace: retro_init: done (pc=0x0 sp=0x8FF)
+[INFO] trace: retro_init: done (pc=0x0 sp=0x8FF)[INFO] [RA] RA_init() called, RAEnable=0
+[INFO] [RA] RetroAchievements disabled in settings, returning early
+[INFO] Core_load
+[INFO] game path: /mnt/SDCARD/Roms/Gamebuino Classic (GBUC)/BRAVERAT.HEX (48593)
+gbuc: trace: retro_load_game: enter (data=0x20531e30 size=48593 path=/mnt/SDCARD/Roms/Gamebuino Classic (GBUC)/BRAVERAT.HEX)
+[INFO] trace: retro_load_game: enter (data=0x20531e30 size=48593 path=/mnt/SDCARD/Roms/Gamebuino Classic (GBUC)/BRAVERAT.HEX)gbuc: trace: retro_load_game: ihex_load ok (17270 bytes, crc 0xA3FB9B70)
+[INFO] trace: retro_load_game: ihex_load ok (17270 bytes, crc 0xA3FB9B70)gbuc: trace: gbuc_board_load_flash: enter (32768 bytes)
+[INFO] trace: gbuc_board_load_flash: enter (32768 bytes)gbuc: trace: gbuc_board_load_flash: done (pc=0x0 sp=0x8FF)
+[INFO] trace: gbuc_board_load_flash: done (pc=0x0 sp=0x8FF)gbuc: trace: retro_load_game: gbuc_board_load_flash done (pc=0x0 sp=0x8FF halted=0)
+[INFO] trace: retro_load_game: gbuc_board_load_flash done (pc=0x0 sp=0x8FF halted=0)gbuc: eeprom: no file at /mnt/SDCARD/Saves/GBUC/BRAVERAT.eeprom — the array keeps the reset fill (erased 0xFF)
+[INFO] eeprom: no file at /mnt/SDCARD/Saves/GBUC/BRAVERAT.eeprom — the array keeps the reset fill (erased 0xFF)gbuc: eeprom file: no file, array stays erased (dir=/mnt/SDCARD/Saves/GBUC, GBUC_EE_FILE=1, path=/mnt/SDCARD/Saves/GBUC/BRAVERAT.eeprom)
+[INFO] eeprom file: no file, array stays erased (dir=/mnt/SDCARD/Saves/GBUC, GBUC_EE_FILE=1, path=/mnt/SDCARD/Saves/GBUC/BRAVERAT.eeprom)gbuc: trace: retro_load_game: diag+perf window reset, done
+[INFO] trace: retro_load_game: diag+perf window reset, donegbuc: loaded /mnt/SDCARD/Roms/Gamebuino Classic (GBUC)/BRAVERAT.HEX: 48593 bytes of Intel HEX text -> 17270 bytes at 0x0000..0x4375, crc32=0xA3FB9B70, 1080 data records
+[INFO] loaded /mnt/SDCARD/Roms/Gamebuino Classic (GBUC)/BRAVERAT.HEX: 48593 bytes of Intel HEX text -> 17270 bytes at 0x0000..0x4375, crc32=0xA3FB9B70, 1080 data records[INFO] Checking cheat path: /mnt/SDCARD/Cheats/GBUC/BRAVERAT.HEX.cht
+[INFO] Checking cheat path: /mnt/SDCARD/Cheats/GBUC/BRAVERAT.hex.cht
+[INFO] Checking cheat path: /mnt/SDCARD/Cheats/GBUC/BRAVERAT.cht
+[INFO] Checking cheat path: /mnt/SDCARD/Cheats/GBUC/BRAVERAT*.cht
+[INFO] No cheat file found
+gbuc: trace: retro_set_controller_port_device: port=0 device=1
+[INFO] trace: retro_set_controller_port_device: port=0 device=1gbuc: trace: retro_get_system_av_info: 84x48 max 84x48 fps=60.00 sr=44100
+[INFO] trace: retro_get_system_av_info: 84x48 max 84x48 fps=60.00 sr=44100[INFO] aspect_ratio: 1.750000 (84x48) fps: 60.000000
+[INFO] Config_readOptions
+[INFO] Config_readOptions
+[INFO] Config_readOptions
+[INFO] Set sound quality
+[INFO] minarch: updating overlay - None
+[INFO] Skipping overlay update.
+[INFO] screenx: 0 64
+[INFO] screeny: 0 64
+[INFO] Config_readControlsString
+[INFO] Config_readControlsString
+[INFO] SND_init
+[INFO] Available audio drivers:
+[INFO] - alsa
+[INFO] - dsp
+[INFO] - disk
+[INFO] - dummy
+[INFO] Current audio driver: alsa
+[INFO] Available audio devices:
+[INFO] - audiocodec, 
+[INFO] We now have audio device #2
+[INFO] Resizing audio buffer for new frame count: 5857
+[INFO] Resized audio buffer to: 23428 bytes
+[INFO] sample rate: 44100 (req) 44100 (rec) [samples 512]
+[INFO] PLAT_audioDeviceWatchRegister: Watching directory /mnt/SDCARD/.userdata/tg5040
+[INFO] PLAT_audioDeviceWatchRegister: Watching file /mnt/SDCARD/.userdata/tg5040/.asoundrc
+Simple mixer control 'Headphone',0
+  Capabilities: volume volume-joined pswitch pswitch-joined
+  Playback channels: Mono
+  Capture channels: Mono
+  Limits: 0 - 7
+  Mono: 0 [0%] [-42.00dB] Playback [on]
+Simple mixer control 'ADC Swap',0
+  Capabilities: enum
+  Items: 'Off' 'On'
+  Item0: 'Off'
+Simple mixer control 'ADC volume',0
+  Capabilities: volume
+  Playback channels: Front Left - Front Right
+  Capture channels: Front Left - Front Right
+  Limits: 0 - 255
+  Front Left: 160 [63%]
+  Front Right: 160 [63%]
+Simple mixer control 'ADCL Input MIC1 Boost',0
+  Capabilities: pswitch pswitch-joined
+  Playback channels: Mono
+  Mono: Playback [on]
+Simple mixer control 'ADCR Input MIC2 Boost',0
+  Capabilities: pswitch pswitch-joined
+  Playback channels: Mono
+  Mono: Playback [on]
+Simple mixer control 'DAC Swap',0
+  Capabilities: enum
+  Items: 'Off' 'On'
+  Item0: 'Off'
+Simple mixer control 'DAC volume',0
+  Capabilities: volume
+  Playback channels: Front Left - Front Right
+  Capture channels: Front Left - Front Right
+  Limits: 0 - 255
+  Front Left: 160 [63%]
+  Front Right: 160 [63%]
+Simple mixer control 'HpSpeaker',0
+  Capabilities: pswitch pswitch-joined
+  Playback channels: Mono
+  Mono: Playback [on]
+Simple mixer control 'LINEOUT',0
+  Capabilities: pswitch pswitch-joined
+  Playback channels: Mono
+  Mono: Playback [off]
+Simple mixer control 'LINEOUT Output Select',0
+  Capabilities: enum
+  Items: 'DAC_SINGLE' 'DAC_DIFFER'
+  Item0: 'DAC_SINGLE'
+Simple mixer control 'LINEOUT volume',0
+  Capabilities: volume volume-joined
+  Playback channels: Mono
+  Capture channels: Mono
+  Limits: 0 - 31
+  Mono: 26 [84%]
+Simple mixer control 'MIC1 gain volume',0
+  Capabilities: volume volume-joined
+  Playback channels: Mono
+  Capture channels: Mono
+  Limits: 0 - 31
+  Mono: 18 [58%]
+Simple mixer control 'MIC2 gain volume',0
+  Capabilities: volume volume-joined
+  Playback channels: Mono
+  Capture channels: Mono
+  Limits: 0 - 31
+  Mono: 18 [58%]
+Simple mixer control 'Soft Volume Master',0
+  Capabilities: volume
+  Playback channels: Front Left - Front Right
+  Capture channels: Front Left - Front Right
+  Limits: 0 - 255
+  Front Left: 255 [100%]
+  Front Right: 255 [100%]
+Simple mixer control 'codec hub mode',0
+  Capabilities: enum
+  Items: 'hub_disable' 'hub_enable'
+  Item0: 'hub_disable'
+Simple mixer control 'digital volume',0
+  Capabilities: volume volume-joined
+  Playback channels: Mono
+  Capture channels: Mono
+  Limits: 0 - 63
+  Mono: 18 [29%]
+Simple mixer control 'Headphone',0
+  Capabilities: volume volume-joined pswitch pswitch-joined
+  Playback channels: Mono
+  Capture channels: Mono
+  Limits: 0 - 7
+  Mono: 0 [0%] [-42.00dB] Playback [on]
+Simple mixer control 'digital volume',0
+  Capabilities: volume volume-joined
+  Playback channels: Mono
+  Capture channels: Mono
+  Limits: 0 - 63
+  Mono: 0 [0%]
+Simple mixer control 'DAC Swap',0
+  Capabilities: enum
+  Items: 'Off' 'On'
+  Item0: 'Off'
+SetRawBrightness(4)
+SetRawColortemp(0)
+SetRawContrast(50)
+SetRawSaturation(50)
+SetRawExposure(50)
+SetRawDisplayCal(1,100,77,50)
+[INFO] [RA] RA_loadGame: client=(nil), RAEnable=0, login=LOGIN_IDLE, path=/mnt/SDCARD/Roms/Gamebuino Classic (GBUC)/BRAVERAT.HEX
+gbuc: trace: retro_serialize_size -> 16
+[INFO] trace: retro_serialize_size -> 16[INFO] Rewind: state changed, buffer re-seeded
+[INFO] chooseSyncRef: sync_ref is set to Auto, game region is NTSC, use core fps = no
+[INFO] set nr of shaders to 0
+[INFO] minarch: updating shader 1 - 17
+[INFO] loading shader 
+[INFO] load shader from file /mnt/SDCARD/Shaders/glsl/stock.glsl
+[INFO] load shader from file /mnt/SDCARD/Shaders/glsl/stock.glsl
+[INFO] Loaded shader program from cache: stock.glsl
+[INFO] Shader Program Linking Success stock.glsl shader ID is 12
+[INFO] minarch: updating shader 2 - 17
+[INFO] loading shader 
+[INFO] load shader from file /mnt/SDCARD/Shaders/glsl/stock.glsl
+[INFO] load shader from file /mnt/SDCARD/Shaders/glsl/stock.glsl
+[INFO] Loaded shader program from cache: stock.glsl
+[INFO] Shader Program Linking Success stock.glsl shader ID is 15
+[INFO] minarch: updating shader 3 - 17
+[INFO] loading shader 
+[INFO] load shader from file /mnt/SDCARD/Shaders/glsl/stock.glsl
+[INFO] load shader from file /mnt/SDCARD/Shaders/glsl/stock.glsl
+[INFO] Loaded shader program from cache: stock.glsl
+[INFO] Shader Program Linking Success stock.glsl shader ID is 18
+[INFO] Config_readOptions
+[INFO] Config_readOptions
+[INFO] Config_readOptions
+[INFO] Set sound quality
+[INFO] minarch: updating overlay - None
+[INFO] Skipping overlay update.
+[INFO] screenx: 0 64
+[INFO] screeny: 0 64
+gbuc: trace: retro_serialize_size -> 16
+[INFO] trace: retro_serialize_size -> 16[INFO] total startup time 843ms
+
+gbuc: trace: retro_run: enter (frame 0, rom=1, pixfmt=1, have_rom=1)
+[INFO] trace: retro_run: enter (frame 0, rom=1, pixfmt=1, have_rom=1)[INFO] Joystick added at index 0: Xbox 360 Controller
+gbuc: options: audio=1 vol=80 dcblock=1 gray=3 contrast=0 rng=1 logging=1
+[INFO] options: audio=1 vol=80 dcblock=1 gray=3 contrast=0 rng=1 logging=1gbuc: lcd: RST high -> out of reset
+gbuc: spi: first transfer: 0x21 to 1 subscriber(s) at PC=0x5B8, SPSR.SPIF set (SPCR=0x5D, plan.md §6.4)
+[INFO] spi: first transfer: 0x21 to 1 subscriber(s) at PC=0x5B8, SPSR.SPIF set (SPCR=0x5D, plan.md §6.4)gbuc: lcd: Set VOP = 60 (contrast)
+gbuc: frame 1: 266666 AVR cycles (budget 266666), PC=0xA7C
+gbuc: frame 0: lcd normal, 0 lit, vop=60, x=0 y=0, 504 data bytes, 1 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=2 samples=735 peak=13107 rms=6122 dc=2953 muted=0 lost=0 chg=236 ac=5072 tone=7080.00Hz dc_n=735 gaps=41/64/87 mode=1 d=0 dw=3 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+[INFO] Pixel conversion: ARM NEON SIMD optimizations enabled
+[INFO] overlay updated
+gbuc: trace: retro_run: enter (frame 1, rom=1, pixfmt=1, have_rom=1)
+[INFO] trace: retro_run: enter (frame 1, rom=1, pixfmt=1, have_rom=1)gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 2: 266667 AVR cycles (budget 266666), PC=0x16
+gbuc: frame 1: lcd normal, 729 lit, vop=60, x=0 y=0, 1008 data bytes, 2 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=6 samples=1470 peak=8916 rms=6906 dc=-283 muted=0 lost=0 chg=734 ac=6157 tone=22020.00Hz dc_n=1470 gaps=41/67157/213022 mode=1 d=252 dw=6 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: trace: retro_run: enter (frame 2, rom=1, pixfmt=1, have_rom=1)
+[INFO] trace: retro_run: enter (frame 2, rom=1, pixfmt=1, have_rom=1)gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 3: 266666 AVR cycles (budget 266666), PC=0xFFE
+gbuc: frame 2: lcd normal, 729 lit, vop=60, x=0 y=0, 1008 data bytes, 2 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=10 samples=2205 peak=6842 rms=6453 dc=-16 muted=0 lost=0 chg=734 ac=6435 tone=22020.00Hz dc_n=2205 gaps=41/64563/213022 mode=1 d=252 dw=10 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: trace: retro_run: enter (frame 3, rom=1, pixfmt=1, have_rom=1)
+[INFO] trace: retro_run: enter (frame 3, rom=1, pixfmt=1, have_rom=1)gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 4: 266666 AVR cycles (budget 266666), PC=0xA94
+gbuc: frame 3: lcd normal, 729 lit, vop=60, x=0 y=0, 1008 data bytes, 2 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=14 samples=2940 peak=6725 rms=6441 dc=118 muted=0 lost=0 chg=734 ac=6423 tone=22020.00Hz dc_n=2940 gaps=41/63565/213022 mode=1 d=252 dw=14 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 5: 266667 AVR cycles (budget 266666), PC=0x17F7
+gbuc: frame 4: lcd normal, 729 lit, vop=60, x=0 y=0, 1512 data bytes, 3 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=15 samples=3675 peak=6663 rms=5969 dc=-1513 muted=0 lost=0 chg=731 ac=1243 tone=21930.00Hz dc_n=3675 gaps=41/63405/213022 mode=1 d=0 dw=15 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 6: 266666 AVR cycles (budget 266666), PC=0xFD6
+gbuc: frame 5: lcd normal, 729 lit, vop=60, x=0 y=0, 1512 data bytes, 3 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=15 samples=4410 peak=5343 rms=4877 dc=-2627 muted=0 lost=0 chg=668 ac=261 tone=20040.00Hz dc_n=4410 gaps=41/63405/213022 mode=1 d=0 dw=15 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 7: 266666 AVR cycles (budget 266666), PC=0x8B4
+gbuc: frame 6: lcd normal, 729 lit, vop=60, x=0 y=0, 1512 data bytes, 3 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=15 samples=5145 peak=4452 rms=4122 dc=-3422 muted=0 lost=0 chg=604 ac=202 tone=18120.00Hz dc_n=5145 gaps=41/63405/213022 mode=1 d=0 dw=15 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 8: 266666 AVR cycles (budget 266666), PC=0x104F
+gbuc: frame 7: lcd normal, 729 lit, vop=60, x=0 y=0, 2016 data bytes, 4 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=23 samples=5880 peak=9242 rms=6215 dc=-3302 muted=0 lost=0 chg=590 ac=6166 tone=17700.00Hz dc_n=5880 gaps=41/92843/877240 mode=1 d=252 dw=22 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 9: 266666 AVR cycles (budget 266666), PC=0xFEE
+gbuc: frame 8: lcd normal, 729 lit, vop=60, x=0 y=0, 2016 data bytes, 4 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=31 samples=6615 peak=8990 rms=7030 dc=-2885 muted=0 lost=0 chg=607 ac=6438 tone=18210.00Hz dc_n=6615 gaps=41/75727/877240 mode=1 d=252 dw=30 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 10: 266667 AVR cycles (budget 266666), PC=0x17C1
+gbuc: frame 9: lcd normal, 729 lit, vop=60, x=0 y=0, 2016 data bytes, 4 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=40 samples=7350 peak=8680 rms=6753 dc=-2621 muted=0 lost=0 chg=562 ac=6446 tone=16860.00Hz dc_n=7350 gaps=41/65087/877240 mode=1 d=0 dw=39 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 11: 266667 AVR cycles (budget 266666), PC=0x1049
+gbuc: frame 10: lcd normal, 729 lit, vop=60, x=0 y=0, 2520 data bytes, 6 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=42 samples=8085 peak=8476 rms=5001 dc=-2958 muted=0 lost=0 chg=442 ac=4089 tone=13260.00Hz dc_n=8085 gaps=41/63372/877240 mode=1 d=0 dw=41 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 12: 266667 AVR cycles (budget 266666), PC=0x1049
+gbuc: frame 11: lcd normal, 729 lit, vop=60, x=0 y=0, 2520 data bytes, 6 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=42 samples=8820 peak=4187 rms=4008 dc=-3394 muted=0 lost=0 chg=349 ac=89 tone=10470.00Hz dc_n=8820 gaps=41/63372/877240 mode=1 d=0 dw=41 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 13: 266666 AVR cycles (budget 266666), PC=0x868
+gbuc: frame 12: lcd normal, 729 lit, vop=60, x=0 y=0, 2520 data bytes, 6 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=42 samples=9555 peak=3838 rms=3687 dc=-3764 muted=0 lost=0 chg=295 ac=85 tone=8850.00Hz dc_n=9555 gaps=41/63372/877240 mode=1 d=0 dw=41 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 14: 266666 AVR cycles (budget 266666), PC=0xFEB
+gbuc: frame 13: lcd normal, 729 lit, vop=60, x=0 y=0, 3024 data bytes, 7 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=56 samples=10290 peak=8005 rms=5499 dc=-3719 muted=0 lost=0 chg=378 ac=5474 tone=11340.00Hz dc_n=10290 gaps=41/66979/877240 mode=1 d=224 dw=54 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 15: 266666 AVR cycles (budget 266666), PC=0xFE0
+gbuc: frame 14: lcd normal, 729 lit, vop=60, x=0 y=0, 3024 data bytes, 7 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=73 samples=11025 peak=7890 rms=6149 dc=-3527 muted=0 lost=0 chg=408 ac=5734 tone=12240.00Hz dc_n=11025 gaps=41/54452/877240 mode=1 d=0 dw=71 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 16: 266666 AVR cycles (budget 266666), PC=0x85E
+gbuc: frame 15: lcd normal, 729 lit, vop=60, x=0 y=0, 3024 data bytes, 7 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=90 samples=11760 peak=7744 rms=6074 dc=-3365 muted=0 lost=0 chg=381 ac=5731 tone=11430.00Hz dc_n=11760 gaps=41/46821/877240 mode=1 d=224 dw=88 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 17: 266666 AVR cycles (budget 266666), PC=0x1126
+gbuc: frame 16: lcd normal, 729 lit, vop=60, x=0 y=0, 3528 data bytes, 8 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=108 samples=12495 peak=7615 rms=5336 dc=-3282 muted=0 lost=0 chg=320 ac=5223 tone=9600.00Hz dc_n=12495 gaps=41/41435/877240 mode=1 d=196 dw=106 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 18: 266666 AVR cycles (budget 266666), PC=0x17C7
+gbuc: frame 17: lcd normal, 729 lit, vop=60, x=0 y=0, 3528 data bytes, 8 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=125 samples=13230 peak=6107 rms=5159 dc=-3196 muted=0 lost=0 chg=299 ac=5015 tone=8970.00Hz dc_n=13230 gaps=41/37807/877240 mode=1 d=0 dw=123 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 19: 266666 AVR cycles (budget 266666), PC=0x1050
+gbuc: frame 18: lcd normal, 729 lit, vop=60, x=0 y=0, 3528 data bytes, 8 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=142 samples=13965 peak=6046 rms=5121 dc=-3126 muted=0 lost=0 chg=280 ac=5016 tone=8400.00Hz dc_n=13965 gaps=41/35066/877240 mode=1 d=196 dw=140 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 20: 266666 AVR cycles (budget 266666), PC=0xFD4
+gbuc: frame 19: lcd normal, 729 lit, vop=60, x=0 y=0, 4032 data bytes, 9 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=160 samples=14700 peak=5989 rms=4615 dc=-3105 muted=0 lost=0 chg=247 ac=4602 tone=7410.00Hz dc_n=14700 gaps=41/32812/877240 mode=1 d=168 dw=158 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 21: 266667 AVR cycles (budget 266666), PC=0xFD9
+gbuc: frame 20: lcd normal, 729 lit, vop=60, x=0 y=0, 4032 data bytes, 9 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=177 samples=15435 peak=4532 rms=4314 dc=-3082 muted=0 lost=0 chg=223 ac=4297 tone=6690.00Hz dc_n=15435 gaps=41/31110/877240 mode=1 d=0 dw=175 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 22: 266667 AVR cycles (budget 266666), PC=0xFD3
+gbuc: frame 21: lcd normal, 729 lit, vop=60, x=0 y=0, 4032 data bytes, 9 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=194 samples=16170 peak=4520 rms=4305 dc=-3070 muted=0 lost=0 chg=210 ac=4300 tone=6300.00Hz dc_n=16170 gaps=41/29712/877240 mode=1 d=168 dw=192 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 23: 266667 AVR cycles (budget 266666), PC=0x104C
+gbuc: frame 22: lcd normal, 729 lit, vop=60, x=0 y=0, 4536 data bytes, 10 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=211 samples=16905 peak=4510 rms=3994 dc=-3085 muted=0 lost=0 chg=191 ac=3983 tone=5730.00Hz dc_n=16905 gaps=41/28542/877240 mode=1 d=0 dw=209 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 24: 266667 AVR cycles (budget 266666), PC=0xFF9
+gbuc: frame 23: lcd normal, 729 lit, vop=60, x=0 y=0, 4536 data bytes, 10 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=229 samples=17640 peak=4092 rms=3598 dc=-3104 muted=0 lost=0 chg=165 ac=3580 tone=4950.00Hz dc_n=17640 gaps=41/27496/877240 mode=1 d=0 dw=227 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 25: 266666 AVR cycles (budget 266666), PC=0xFEE
+gbuc: frame 24: lcd normal, 729 lit, vop=60, x=0 y=0, 4536 data bytes, 10 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=246 samples=18375 peak=4071 rms=3619 dc=-3130 muted=0 lost=0 chg=162 ac=3583 tone=4860.00Hz dc_n=18375 gaps=41/26649/877240 mode=1 d=140 dw=244 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 26: 266666 AVR cycles (budget 266666), PC=0x17D3
+gbuc: frame 25: lcd normal, 729 lit, vop=60, x=0 y=0, 5040 data bytes, 12 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=263 samples=19110 peak=4052 rms=3399 dc=-3174 muted=0 lost=0 chg=142 ac=3279 tone=4260.00Hz dc_n=19110 gaps=41/25914/877240 mode=1 d=0 dw=261 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 27: 266666 AVR cycles (budget 266666), PC=0x104D
+gbuc: frame 26: lcd normal, 729 lit, vop=60, x=0 y=0, 5040 data bytes, 12 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=281 samples=19845 peak=4017 rms=3039 dc=-3222 muted=0 lost=0 chg=123 ac=2864 tone=3690.00Hz dc_n=19845 gaps=41/25233/877240 mode=1 d=0 dw=279 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 28: 266667 AVR cycles (budget 266666), PC=0x1048
+gbuc: frame 27: lcd normal, 729 lit, vop=60, x=0 y=0, 5040 data bytes, 12 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=298 samples=20580 peak=3976 rms=3078 dc=-3273 muted=0 lost=0 chg=119 ac=2866 tone=3570.00Hz dc_n=20580 gaps=41/24666/877240 mode=1 d=112 dw=296 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 29: 266667 AVR cycles (budget 266666), PC=0x1049
+gbuc: frame 28: lcd normal, 729 lit, vop=60, x=0 y=0, 5544 data bytes, 13 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=315 samples=21315 peak=3936 rms=2984 dc=-3332 muted=0 lost=0 chg=108 ac=2656 tone=3240.00Hz dc_n=21315 gaps=41/24161/877240 mode=1 d=0 dw=313 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 30: 266667 AVR cycles (budget 266666), PC=0xFF0
+gbuc: frame 29: lcd normal, 729 lit, vop=60, x=0 y=0, 5544 data bytes, 13 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=333 samples=22050 peak=3888 rms=2693 dc=-3401 muted=0 lost=0 chg=84 ac=2148 tone=2520.00Hz dc_n=22050 gaps=41/23683/877240 mode=1 d=0 dw=331 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 31: 266667 AVR cycles (budget 266666), PC=0x17BF
+gbuc: frame 30: lcd normal, 729 lit, vop=60, x=0 y=0, 5544 data bytes, 13 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=350 samples=22785 peak=3832 rms=2735 dc=-3471 muted=0 lost=0 chg=86 ac=2149 tone=2580.00Hz dc_n=22785 gaps=41/23278/877240 mode=1 d=84 dw=348 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 32: 266666 AVR cycles (budget 266666), PC=0xFD7
+gbuc: frame 31: lcd normal, 729 lit, vop=60, x=0 y=0, 6048 data bytes, 14 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=367 samples=23520 peak=3777 rms=2718 dc=-3545 muted=0 lost=0 chg=86 ac=1954 tone=2580.00Hz dc_n=23520 gaps=41/22910/877240 mode=1 d=0 dw=365 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 33: 266667 AVR cycles (budget 266666), PC=0x1049
+gbuc: frame 32: lcd normal, 729 lit, vop=60, x=0 y=0, 6048 data bytes, 14 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=385 samples=24255 peak=3717 rms=2619 dc=-3630 muted=0 lost=0 chg=79 ac=1433 tone=2370.00Hz dc_n=24255 gaps=41/22556/877240 mode=1 d=0 dw=383 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 34: 266667 AVR cycles (budget 266666), PC=0x17FA
+gbuc: frame 33: lcd normal, 729 lit, vop=60, x=0 y=0, 6048 data bytes, 14 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=402 samples=24990 peak=3649 rms=2638 dc=-3712 muted=0 lost=0 chg=80 ac=1432 tone=2400.00Hz dc_n=24990 gaps=41/22251/877240 mode=1 d=56 dw=400 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 35: 266667 AVR cycles (budget 266666), PC=0xFF7
+gbuc: frame 34: lcd normal, 729 lit, vop=60, x=0 y=0, 6552 data bytes, 15 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=419 samples=25725 peak=3583 rms=2660 dc=-3796 muted=0 lost=0 chg=86 ac=1331 tone=2580.00Hz dc_n=25725 gaps=41/21971/877240 mode=1 d=0 dw=417 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 36: 266667 AVR cycles (budget 266666), PC=0xFD6
+gbuc: frame 35: lcd normal, 729 lit, vop=60, x=0 y=0, 6552 data bytes, 15 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=437 samples=26460 peak=3516 rms=2824 dc=-3892 muted=0 lost=0 chg=88 ac=714 tone=2640.00Hz dc_n=26460 gaps=41/21698/877240 mode=1 d=0 dw=435 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 37: 266666 AVR cycles (budget 266666), PC=0xFE1
+gbuc: frame 36: lcd normal, 729 lit, vop=60, x=0 y=0, 6552 data bytes, 15 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=454 samples=27195 peak=3440 rms=2800 dc=-3985 muted=0 lost=0 chg=87 ac=715 tone=2610.00Hz dc_n=27195 gaps=41/21461/877240 mode=1 d=28 dw=452 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 38: 266666 AVR cycles (budget 266666), PC=0xFD7
+gbuc: frame 37: lcd normal, 729 lit, vop=60, x=0 y=0, 7056 data bytes, 16 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=468 samples=27930 peak=3364 rms=2577 dc=-4068 muted=0 lost=0 chg=81 ac=707 tone=2430.00Hz dc_n=27930 gaps=41/21278/877240 mode=1 d=28 dw=466 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 39: 266666 AVR cycles (budget 266666), PC=0x17C6
+gbuc: frame 38: lcd normal, 729 lit, vop=60, x=0 y=0, 7056 data bytes, 16 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=468 samples=28665 peak=1865 rms=1841 dc=-4127 muted=0 lost=0 chg=47 ac=0 tone=1410.00Hz dc_n=28665 gaps=41/21278/877240 mode=1 d=28 dw=466 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 40: 266666 AVR cycles (budget 266666), PC=0xFF0
+gbuc: frame 39: lcd normal, 729 lit, vop=60, x=0 y=0, 7056 data bytes, 16 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=468 samples=29400 peak=1818 rms=1794 dc=-4184 muted=0 lost=0 chg=46 ac=0 tone=1380.00Hz dc_n=29400 gaps=41/21278/877240 mode=1 d=28 dw=466 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 41: 266666 AVR cycles (budget 266666), PC=0xFE9
+gbuc: frame 40: lcd normal, 729 lit, vop=60, x=0 y=0, 7560 data bytes, 18 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=468 samples=30135 peak=1772 rms=1750 dc=-4238 muted=0 lost=0 chg=43 ac=0 tone=1290.00Hz dc_n=30135 gaps=41/21278/877240 mode=1 d=28 dw=466 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 42: 266667 AVR cycles (budget 266666), PC=0xFF5
+gbuc: frame 41: lcd normal, 729 lit, vop=60, x=0 y=0, 7560 data bytes, 18 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=468 samples=30870 peak=1729 rms=1708 dc=-4290 muted=0 lost=0 chg=41 ac=0 tone=1230.00Hz dc_n=30870 gaps=41/21278/877240 mode=1 d=28 dw=466 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 43: 266667 AVR cycles (budget 266666), PC=0xFF5
+gbuc: frame 42: lcd normal, 729 lit, vop=60, x=0 y=0, 7560 data bytes, 18 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=468 samples=31605 peak=1688 rms=1668 dc=-4339 muted=0 lost=0 chg=40 ac=0 tone=1200.00Hz dc_n=31605 gaps=41/21278/877240 mode=1 d=28 dw=466 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 44: 266667 AVR cycles (budget 266666), PC=0xFE9
+gbuc: frame 43: lcd normal, 729 lit, vop=60, x=0 y=0, 8064 data bytes, 19 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=468 samples=32340 peak=1648 rms=1629 dc=-4386 muted=0 lost=0 chg=37 ac=0 tone=1110.00Hz dc_n=32340 gaps=41/21278/877240 mode=1 d=28 dw=466 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 45: 266666 AVR cycles (budget 266666), PC=0xFF9
+gbuc: frame 44: lcd normal, 729 lit, vop=60, x=0 y=0, 8064 data bytes, 19 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=468 samples=33075 peak=1611 rms=1593 dc=-4430 muted=0 lost=0 chg=35 ac=0 tone=1050.00Hz dc_n=33075 gaps=41/21278/877240 mode=1 d=28 dw=466 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 46: 266667 AVR cycles (budget 266666), PC=0xFF9
+gbuc: frame 45: lcd normal, 729 lit, vop=60, x=0 y=0, 8064 data bytes, 19 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=468 samples=33810 peak=1576 rms=1558 dc=-4473 muted=0 lost=0 chg=35 ac=55 tone=1050.00Hz dc_n=33810 gaps=41/21278/877240 mode=1 d=28 dw=466 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 47: 266666 AVR cycles (budget 266666), PC=0x17C7
+gbuc: frame 46: lcd normal, 729 lit, vop=60, x=0 y=1, 8148 data bytes, 19 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=468 samples=34545 peak=1541 rms=1524 dc=-4514 muted=0 lost=0 chg=33 ac=0 tone=990.00Hz dc_n=34545 gaps=41/21278/877240 mode=1 d=28 dw=466 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FF PIND=F7
+gbuc: frame 48: 266666 AVR cycles (budget 266666), PC=0x104A
+gbuc: frame 47: lcd normal, 729 lit, vop=60, x=0 y=0, 8568 data bytes, 20 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=468 samples=35280 peak=1508 rms=1492 dc=-4554 muted=0 lost=0 chg=32 ac=0 tone=960.00Hz dc_n=35280 gaps=41/21278/877240 mode=1 d=28 dw=466 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 49: 266667 AVR cycles (budget 266666), PC=0xFFB
+gbuc: frame 48: lcd normal, 729 lit, vop=60, x=0 y=0, 8568 data bytes, 20 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=468 samples=36015 peak=1476 rms=1461 dc=-4591 muted=0 lost=0 chg=29 ac=0 tone=870.00Hz dc_n=36015 gaps=41/21278/877240 mode=1 d=28 dw=466 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 50: 266666 AVR cycles (budget 266666), PC=0xAAC
+gbuc: frame 49: lcd normal, 729 lit, vop=60, x=0 y=0, 8568 data bytes, 20 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=468 samples=36750 peak=1447 rms=1432 dc=-4627 muted=0 lost=0 chg=29 ac=0 tone=870.00Hz dc_n=36750 gaps=41/21278/877240 mode=1 d=28 dw=466 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=10 -> PINB=D7 PINC=FB PIND=E7
+gbuc: frame 51: 266666 AVR cycles (budget 266666), PC=0x104D
+gbuc: frame 50: lcd normal, 729 lit, vop=60, x=0 y=0, 9072 data bytes, 21 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=468 samples=37485 peak=1418 rms=1403 dc=-4662 muted=0 lost=0 chg=28 ac=0 tone=840.00Hz dc_n=37485 gaps=41/21278/877240 mode=1 d=28 dw=466 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=10 -> PINB=D7 PINC=FB PIND=E7
+gbuc: frame 52: 266667 AVR cycles (budget 266666), PC=0x17BD
+gbuc: frame 51: lcd normal, 729 lit, vop=60, x=0 y=0, 9072 data bytes, 21 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=468 samples=38220 peak=1390 rms=1376 dc=-4696 muted=0 lost=0 chg=27 ac=0 tone=810.00Hz dc_n=38220 gaps=41/21278/877240 mode=1 d=28 dw=466 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=10 -> PINB=D7 PINC=FB PIND=E7
+gbuc: frame 53: 266666 AVR cycles (budget 266666), PC=0x86B
+gbuc: frame 52: lcd normal, 729 lit, vop=60, x=0 y=0, 9072 data bytes, 21 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=468 samples=38955 peak=1363 rms=1350 dc=-4728 muted=0 lost=0 chg=26 ac=0 tone=780.00Hz dc_n=38955 gaps=41/21278/877240 mode=1 d=28 dw=466 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 54: 266666 AVR cycles (budget 266666), PC=0xFF9
+gbuc: frame 53: lcd normal, 729 lit, vop=60, x=0 y=0, 9576 data bytes, 22 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=477 samples=39690 peak=10146 rms=6306 dc=-4684 muted=0 lost=0 chg=101 ac=6016 tone=3030.00Hz dc_n=39690 gaps=41/30090/4092658 mode=1 d=0 dw=473 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 55: 266666 AVR cycles (budget 266666), PC=0x17F7
+gbuc: frame 54: lcd normal, 729 lit, vop=60, x=0 y=0, 9576 data bytes, 22 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=486 samples=40425 peak=10099 rms=7277 dc=-4607 muted=0 lost=0 chg=124 ac=6447 tone=3720.00Hz dc_n=40425 gaps=41/30103/4092658 mode=1 d=252 dw=482 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 56: 266667 AVR cycles (budget 266666), PC=0x94F
+gbuc: frame 55: lcd normal, 729 lit, vop=60, x=0 y=0, 9576 data bytes, 22 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=494 samples=41160 peak=10034 rms=7598 dc=-4515 muted=0 lost=0 chg=127 ac=6431 tone=3810.00Hz dc_n=41160 gaps=41/30115/4092658 mode=1 d=252 dw=490 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 57: 266666 AVR cycles (budget 266666), PC=0x104D
+gbuc: frame 56: lcd normal, 326 lit, vop=60, x=0 y=0, 10080 data bytes, 24 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=509 samples=41895 peak=9963 rms=7208 dc=-4444 muted=0 lost=0 chg=121 ac=6443 tone=3630.00Hz dc_n=41895 gaps=41/29828/4092658 mode=1 d=252 dw=504 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 58: 266667 AVR cycles (budget 266666), PC=0x104A
+gbuc: frame 57: lcd normal, 326 lit, vop=60, x=0 y=0, 10080 data bytes, 24 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=527 samples=42630 peak=9907 rms=7183 dc=-4375 muted=0 lost=0 chg=127 ac=6445 tone=3810.00Hz dc_n=42630 gaps=41/29329/4092658 mode=1 d=252 dw=522 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 59: 266666 AVR cycles (budget 266666), PC=0xB16
+gbuc: frame 58: lcd normal, 326 lit, vop=60, x=0 y=0, 10080 data bytes, 24 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=544 samples=43365 peak=9848 rms=7297 dc=-4302 muted=0 lost=0 chg=125 ac=6450 tone=3750.00Hz dc_n=43365 gaps=41/28889/4092658 mode=1 d=0 dw=539 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 60: 266666 AVR cycles (budget 266666), PC=0x17C3
+gbuc: frame 59: lcd normal, 422 lit, vop=60, x=0 y=0, 10584 data bytes, 25 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=551 samples=44100 peak=9792 rms=4943 dc=-4321 muted=0 lost=0 chg=80 ac=4859 tone=2400.00Hz dc_n=44100 gaps=41/28740/4092658 mode=1 d=0 dw=545 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: perf: 0.00 M AVR cycles/s = 0% of 16 MHz | frame 60 PC=0x17C3 halted=0 stalls=0 pad=0x0000 | lcd normal lit=422 sent=10584 | audio w=551 chg=80 ac=4859 tone=2400.00Hz rms=4943 peak=9792 gaps=41/28740/4092658 | av=735 stereo frames/frame (1470 int16) dt=16.67ms stretch=0 | eeprom w=0 r=0 ok=0 no=0 busy=0 held=0 eardy=0 EEPE=0 EEMPE=0 EERIE=0 addr=0x0000 pc=0x0 | adc w=4 r=4 ADSC=0 conv=0 adcsra w=4 held=0 mux=0x00 pc=0x0 | sd cs=90 active=no pc=0x0 | usart tx=0 rd=0 w=0/1 ubrr=0 held=0 last=0x00 f0@0x0 | spi w=10862 active=10862 r=10862 bytes=10862 rx=0 held=0 bitbang=0 sub=1 | ports c=1235 d=88 | pin r=42/21/84 obs=FF/FF/FF first=B@f0 FF ddr=00 pc=667 | audio w=551 range=0..252 <128=387 ==128=0 s=44100 muted=0 lost=0 rms=4943 peak=13107 mode=1 d=0 f=31250.00 dw=545 frz=0 | bus wmax=3 rmax=2 multi=7/4 refused=0 active=1
+[INFO] perf: 0.00 M AVR cycles/s = 0% of 16 MHz | frame 60 PC=0x17C3 halted=0 stalls=0 pad=0x0000 | lcd normal lit=422 sent=10584 | audio w=551 chg=80 ac=4859 tone=2400.00Hz rms=4943 peak=9792 gaps=41/28740/4092658 | av=735 stereo frames/frame (1470 int16) dt=16.67ms stretch=0 | eeprom w=0 r=0 ok=0 no=0 busy=0 held=0 eardy=0 EEPE=0 EEMPE=0 EERIE=0 addr=0x0000 pc=0x0 | adc w=4 r=4 ADSC=0 conv=0 adcsra w=4 held=0 mux=0x00 pc=0x0 | sd cs=90 active=no pc=0x0 | usart tx=0 rd=0 w=0/1 ubrr=0 held=0 last=0x00 f0@0x0 | spi w=10862 active=10862 r=10862 bytes=10862 rx=0 held=0 bitbang=0 sub=1 | ports c=1235 d=88 | pin r=42/21/84 obs=FF/FF/FF first=B@f0 FF ddr=00 pc=667 | audio w=551 range=0..252 <128=387 ==128=0 s=44100 muted=0 lost=0 rms=4943 peak=13107 mode=1 d=0 f=31250.00 dw=545 frz=0 | bus wmax=3 rmax=2 multi=7/4 refused=0 active=1gbuc: audio: frame 60 made 80 sample transitions (golden's own AudioPlayer never exceeds 17 on any corpus title). duty=0 rms=4943 ac=4859 tone=2400.00Hz, OCR2B writes 551 (gaps 41..4092658 cycles), mode=1 dc=-4321 dc_n=44100, dcblock=1 (build default GBUC_AUDIO_DCBLOCK=1) GBUC_AUDIO_MODE=1. chg>17 = the model is moving the level itself: the DC-block's running mean (dc_n) has a time constant of dc_n samples, so it never settles and every sample of the frame differs from the last. Compare per frame: tools/audio-compare.sh /mnt/SDCARD/Roms/Gamebuino Classic (GBUC)/BRAVERAT.HEX 60
+[WARN] audio: frame 60 made 80 sample transitions (golden's own AudioPlayer never exceeds 17 on any corpus title). duty=0 rms=4943 ac=4859 tone=2400.00Hz, OCR2B writes 551 (gaps 41..4092658 cycles), mode=1 dc=-4321 dc_n=44100, dcblock=1 (build default GBUC_AUDIO_DCBLOCK=1) GBUC_AUDIO_MODE=1. chg>17 = the model is moving the level itself: the DC-block's running mean (dc_n) has a time constant of dc_n samples, so it never settles and every sample of the frame differs from the last. Compare per frame: tools/audio-compare.sh /mnt/SDCARD/Roms/Gamebuino Classic (GBUC)/BRAVERAT.HEX 60gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 61: 266666 AVR cycles (budget 266666), PC=0x1297
+gbuc: frame 60: lcd normal, 422 lit, vop=60, x=0 y=0, 10584 data bytes, 25 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=551 samples=44835 peak=3096 rms=3070 dc=-4384 muted=0 lost=0 chg=50 ac=0 tone=1500.00Hz dc_n=44835 gaps=41/28740/4092658 mode=1 d=0 dw=545 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 62: 266669 AVR cycles (budget 266666), PC=0x1299
+gbuc: frame 61: lcd normal, 422 lit, vop=60, x=0 y=0, 10584 data bytes, 25 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=551 samples=45570 peak=3046 rms=3021 dc=-4446 muted=0 lost=0 chg=50 ac=77 tone=1500.00Hz dc_n=45570 gaps=41/28740/4092658 mode=1 d=0 dw=545 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 63: 266666 AVR cycles (budget 266666), PC=0xFD6
+gbuc: frame 62: lcd normal, 422 lit, vop=60, x=0 y=0, 11088 data bytes, 26 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=551 samples=46305 peak=2996 rms=2972 dc=-4505 muted=0 lost=0 chg=47 ac=0 tone=1410.00Hz dc_n=46305 gaps=41/28740/4092658 mode=1 d=0 dw=545 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 64: 266667 AVR cycles (budget 266666), PC=0xFD6
+gbuc: frame 63: lcd normal, 422 lit, vop=60, x=0 y=0, 11088 data bytes, 26 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=551 samples=47040 peak=2949 rms=2925 dc=-4563 muted=0 lost=0 chg=46 ac=0 tone=1380.00Hz dc_n=47040 gaps=41/28740/4092658 mode=1 d=0 dw=545 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 65: 266666 AVR cycles (budget 266666), PC=0xFD3
+gbuc: frame 64: lcd normal, 422 lit, vop=60, x=0 y=0, 11088 data bytes, 26 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=551 samples=47775 peak=2903 rms=2880 dc=-4619 muted=0 lost=0 chg=45 ac=0 tone=1350.00Hz dc_n=47775 gaps=41/28740/4092658 mode=1 d=0 dw=545 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 66: 266667 AVR cycles (budget 266666), PC=0xFD4
+gbuc: frame 65: lcd normal, 422 lit, vop=60, x=0 y=0, 11592 data bytes, 27 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=551 samples=48510 peak=2858 rms=2836 dc=-4673 muted=0 lost=0 chg=43 ac=0 tone=1290.00Hz dc_n=48510 gaps=41/28740/4092658 mode=1 d=0 dw=545 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 67: 266666 AVR cycles (budget 266666), PC=0x104A
+gbuc: frame 66: lcd normal, 422 lit, vop=60, x=0 y=0, 11592 data bytes, 27 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=551 samples=49245 peak=2815 rms=2793 dc=-4725 muted=0 lost=0 chg=42 ac=0 tone=1260.00Hz dc_n=49245 gaps=41/28740/4092658 mode=1 d=0 dw=545 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 68: 266666 AVR cycles (budget 266666), PC=0x17F4
+gbuc: frame 67: lcd normal, 422 lit, vop=60, x=0 y=0, 11592 data bytes, 27 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=551 samples=49980 peak=2773 rms=2752 dc=-4776 muted=0 lost=0 chg=41 ac=0 tone=1230.00Hz dc_n=49980 gaps=41/28740/4092658 mode=1 d=0 dw=545 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 69: 266669 AVR cycles (budget 266666), PC=0x1299
+gbuc: frame 68: lcd normal, 422 lit, vop=60, x=0 y=0, 12096 data bytes, 28 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=551 samples=50715 peak=2732 rms=2712 dc=-4826 muted=0 lost=0 chg=40 ac=0 tone=1200.00Hz dc_n=50715 gaps=41/28740/4092658 mode=1 d=0 dw=545 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 70: 266666 AVR cycles (budget 266666), PC=0x104C
+gbuc: frame 69: lcd normal, 422 lit, vop=60, x=0 y=0, 12096 data bytes, 28 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=551 samples=51450 peak=2692 rms=2673 dc=-4874 muted=0 lost=0 chg=38 ac=0 tone=1140.00Hz dc_n=51450 gaps=41/28740/4092658 mode=1 d=0 dw=545 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 71: 266667 AVR cycles (budget 266666), PC=0xFD4
+gbuc: frame 70: lcd normal, 422 lit, vop=60, x=0 y=0, 12096 data bytes, 28 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=551 samples=52185 peak=2654 rms=2635 dc=-4921 muted=0 lost=0 chg=38 ac=0 tone=1140.00Hz dc_n=52185 gaps=41/28740/4092658 mode=1 d=0 dw=545 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 72: 266667 AVR cycles (budget 266666), PC=0xFDD
+gbuc: frame 71: lcd normal, 422 lit, vop=60, x=0 y=0, 12600 data bytes, 30 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=551 samples=52920 peak=2616 rms=2598 dc=-4966 muted=0 lost=0 chg=36 ac=0 tone=1080.00Hz dc_n=52920 gaps=41/28740/4092658 mode=1 d=0 dw=545 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 73: 266668 AVR cycles (budget 266666), PC=0x17BD
+gbuc: frame 72: lcd normal, 422 lit, vop=60, x=0 y=0, 12600 data bytes, 30 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=551 samples=53655 peak=2580 rms=2562 dc=-5010 muted=0 lost=0 chg=35 ac=0 tone=1050.00Hz dc_n=53655 gaps=41/28740/4092658 mode=1 d=0 dw=545 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 74: 266666 AVR cycles (budget 266666), PC=0xFEE
+gbuc: frame 73: lcd normal, 422 lit, vop=60, x=0 y=0, 12600 data bytes, 30 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=551 samples=54390 peak=2545 rms=2527 dc=-5053 muted=0 lost=0 chg=34 ac=0 tone=1020.00Hz dc_n=54390 gaps=41/28740/4092658 mode=1 d=0 dw=545 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 75: 266666 AVR cycles (budget 266666), PC=0xFF9
+gbuc: frame 74: lcd normal, 422 lit, vop=60, x=0 y=0, 13104 data bytes, 31 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=551 samples=55125 peak=2511 rms=2493 dc=-5095 muted=0 lost=0 chg=34 ac=0 tone=1020.00Hz dc_n=55125 gaps=41/28740/4092658 mode=1 d=0 dw=545 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 76: 266666 AVR cycles (budget 266666), PC=0x17FB
+gbuc: frame 75: lcd normal, 422 lit, vop=60, x=0 y=0, 13104 data bytes, 31 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=551 samples=55860 peak=2477 rms=2460 dc=-5136 muted=0 lost=0 chg=33 ac=0 tone=990.00Hz dc_n=55860 gaps=41/28740/4092658 mode=1 d=0 dw=545 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 77: 266667 AVR cycles (budget 266666), PC=0x104C
+gbuc: frame 76: lcd normal, 422 lit, vop=60, x=0 y=0, 13104 data bytes, 31 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=551 samples=56595 peak=2444 rms=2428 dc=-5176 muted=0 lost=0 chg=32 ac=0 tone=960.00Hz dc_n=56595 gaps=41/28740/4092658 mode=1 d=0 dw=545 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 78: 266667 AVR cycles (budget 266666), PC=0x104D
+gbuc: frame 77: lcd normal, 422 lit, vop=60, x=0 y=0, 13608 data bytes, 32 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=551 samples=57330 peak=2412 rms=2397 dc=-5214 muted=0 lost=0 chg=30 ac=0 tone=900.00Hz dc_n=57330 gaps=41/28740/4092658 mode=1 d=0 dw=545 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 79: 266666 AVR cycles (budget 266666), PC=0xFE1
+gbuc: frame 78: lcd normal, 422 lit, vop=60, x=0 y=0, 13608 data bytes, 32 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=551 samples=58065 peak=2382 rms=2366 dc=-5252 muted=0 lost=0 chg=30 ac=0 tone=900.00Hz dc_n=58065 gaps=41/28740/4092658 mode=1 d=0 dw=545 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 80: 266666 AVR cycles (budget 266666), PC=0xFDB
+gbuc: frame 79: lcd normal, 422 lit, vop=60, x=0 y=0, 13608 data bytes, 32 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=551 samples=58800 peak=2352 rms=2336 dc=-5289 muted=0 lost=0 chg=30 ac=0 tone=900.00Hz dc_n=58800 gaps=41/28740/4092658 mode=1 d=0 dw=545 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 81: 266667 AVR cycles (budget 266666), PC=0x17C3
+gbuc: frame 80: lcd normal, 422 lit, vop=60, x=0 y=0, 14112 data bytes, 33 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=551 samples=59535 peak=2322 rms=2307 dc=-5325 muted=0 lost=0 chg=29 ac=0 tone=870.00Hz dc_n=59535 gaps=41/28740/4092658 mode=1 d=0 dw=545 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 82: 266666 AVR cycles (budget 266666), PC=0xFF7
+gbuc: frame 81: lcd normal, 422 lit, vop=60, x=0 y=0, 14112 data bytes, 33 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=551 samples=60270 peak=2293 rms=2279 dc=-5360 muted=0 lost=0 chg=28 ac=0 tone=840.00Hz dc_n=60270 gaps=41/28740/4092658 mode=1 d=0 dw=545 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 83: 266667 AVR cycles (budget 266666), PC=0xFF7
+gbuc: frame 82: lcd normal, 422 lit, vop=60, x=0 y=0, 14112 data bytes, 33 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=551 samples=61005 peak=2265 rms=2251 dc=-5394 muted=0 lost=0 chg=27 ac=0 tone=810.00Hz dc_n=61005 gaps=41/28740/4092658 mode=1 d=0 dw=545 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 84: 266667 AVR cycles (budget 266666), PC=0xFD6
+gbuc: frame 83: lcd normal, 422 lit, vop=60, x=0 y=0, 14616 data bytes, 34 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=551 samples=61740 peak=2238 rms=2224 dc=-5427 muted=0 lost=0 chg=26 ac=0 tone=780.00Hz dc_n=61740 gaps=41/28740/4092658 mode=1 d=0 dw=545 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 85: 266666 AVR cycles (budget 266666), PC=0x104C
+gbuc: frame 84: lcd normal, 422 lit, vop=60, x=0 y=0, 14616 data bytes, 34 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=551 samples=62475 peak=2212 rms=2198 dc=-5460 muted=0 lost=0 chg=27 ac=0 tone=810.00Hz dc_n=62475 gaps=41/28740/4092658 mode=1 d=0 dw=545 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 86: 266667 AVR cycles (budget 266666), PC=0x104C
+gbuc: frame 85: lcd normal, 422 lit, vop=60, x=0 y=0, 14616 data bytes, 34 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=551 samples=63210 peak=2185 rms=2172 dc=-5491 muted=0 lost=0 chg=25 ac=0 tone=750.00Hz dc_n=63210 gaps=41/28740/4092658 mode=1 d=0 dw=545 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 87: 266666 AVR cycles (budget 266666), PC=0x5EA
+gbuc: frame 86: lcd normal, 422 lit, vop=60, x=34 y=1, 14734 data bytes, 35 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=551 samples=63945 peak=2160 rms=2147 dc=-5522 muted=0 lost=0 chg=24 ac=0 tone=720.00Hz dc_n=63945 gaps=41/28740/4092658 mode=1 d=0 dw=545 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FD PIND=F7
+gbuc: frame 88: 266666 AVR cycles (budget 266666), PC=0xFEA
+gbuc: frame 87: lcd normal, 422 lit, vop=60, x=0 y=0, 15120 data bytes, 36 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=551 samples=64680 peak=2136 rms=2123 dc=-5553 muted=0 lost=0 chg=25 ac=0 tone=750.00Hz dc_n=64680 gaps=41/28740/4092658 mode=1 d=0 dw=545 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 89: 266666 AVR cycles (budget 266666), PC=0x17CA
+gbuc: frame 88: lcd normal, 422 lit, vop=60, x=0 y=0, 15120 data bytes, 36 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=551 samples=65415 peak=2111 rms=2099 dc=-5582 muted=0 lost=0 chg=23 ac=0 tone=690.00Hz dc_n=65415 gaps=41/28740/4092658 mode=1 d=0 dw=545 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 90: 266666 AVR cycles (budget 266666), PC=0x9E0
+gbuc: frame 89: lcd normal, 422 lit, vop=60, x=0 y=0, 15120 data bytes, 36 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=551 samples=66150 peak=2088 rms=2075 dc=-5611 muted=0 lost=0 chg=24 ac=0 tone=720.00Hz dc_n=66150 gaps=41/28740/4092658 mode=1 d=0 dw=545 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 91: 266666 AVR cycles (budget 266666), PC=0x1050
+gbuc: frame 90: lcd normal, 422 lit, vop=60, x=0 y=0, 15624 data bytes, 37 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=551 samples=66885 peak=2064 rms=2052 dc=-5640 muted=0 lost=0 chg=23 ac=0 tone=690.00Hz dc_n=66885 gaps=41/28740/4092658 mode=1 d=0 dw=545 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 92: 266667 AVR cycles (budget 266666), PC=0x104D
+gbuc: frame 91: lcd normal, 422 lit, vop=60, x=0 y=0, 15624 data bytes, 37 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=551 samples=67620 peak=2041 rms=2030 dc=-5668 muted=0 lost=0 chg=22 ac=0 tone=660.00Hz dc_n=67620 gaps=41/28740/4092658 mode=1 d=0 dw=545 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 93: 266666 AVR cycles (budget 266666), PC=0xA9E
+gbuc: frame 92: lcd normal, 422 lit, vop=60, x=0 y=0, 15624 data bytes, 37 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=551 samples=68355 peak=2019 rms=2008 dc=-5695 muted=0 lost=0 chg=22 ac=0 tone=660.00Hz dc_n=68355 gaps=41/28740/4092658 mode=1 d=0 dw=545 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=10 -> PINB=D7 PINC=FB PIND=E7
+gbuc: frame 94: 266667 AVR cycles (budget 266666), PC=0xFD2
+gbuc: frame 93: lcd normal, 422 lit, vop=60, x=0 y=0, 16128 data bytes, 38 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=551 samples=69090 peak=1997 rms=1986 dc=-5721 muted=0 lost=0 chg=21 ac=0 tone=630.00Hz dc_n=69090 gaps=41/28740/4092658 mode=1 d=0 dw=545 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=10 -> PINB=D7 PINC=FB PIND=E7
+gbuc: frame 95: 266666 AVR cycles (budget 266666), PC=0xFE7
+gbuc: frame 94: lcd normal, 422 lit, vop=60, x=0 y=0, 16128 data bytes, 38 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=551 samples=69825 peak=1976 rms=1965 dc=-5747 muted=0 lost=0 chg=20 ac=0 tone=600.00Hz dc_n=69825 gaps=41/28740/4092658 mode=1 d=0 dw=545 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=10 -> PINB=D7 PINC=FB PIND=E7
+gbuc: frame 96: 266666 AVR cycles (budget 266666), PC=0xA99
+gbuc: frame 95: lcd normal, 422 lit, vop=60, x=0 y=0, 16128 data bytes, 38 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=552 samples=70560 peak=1956 rms=1945 dc=-5773 muted=0 lost=0 chg=21 ac=0 tone=630.00Hz dc_n=70560 gaps=41/28740/4092658 mode=1 d=0 dw=545 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=10 -> PINB=D7 PINC=FB PIND=E7
+gbuc: frame 97: 266666 AVR cycles (budget 266666), PC=0x17F4
+gbuc: frame 96: lcd normal, 186 lit, vop=60, x=0 y=0, 16632 data bytes, 39 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=560 samples=71295 peak=10972 rms=6942 dc=-5734 muted=0 lost=0 chg=63 ac=6266 tone=1890.00Hz dc_n=71295 gaps=41/46598/9855711 mode=1 d=252 dw=552 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 98: 266666 AVR cycles (budget 266666), PC=0xFFC
+gbuc: frame 97: lcd normal, 186 lit, vop=60, x=0 y=0, 16632 data bytes, 39 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=568 samples=72030 peak=10936 rms=8121 dc=-5671 muted=0 lost=0 chg=77 ac=6430 tone=2310.00Hz dc_n=72030 gaps=41/46371/9855711 mode=1 d=252 dw=560 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 99: 266666 AVR cycles (budget 266666), PC=0xA97
+gbuc: frame 98: lcd normal, 186 lit, vop=60, x=0 y=0, 16632 data bytes, 39 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=577 samples=72765 peak=10887 rms=7549 dc=-5620 muted=0 lost=0 chg=70 ac=6433 tone=2100.00Hz dc_n=72765 gaps=41/46125/9855711 mode=1 d=0 dw=569 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 100: 266666 AVR cycles (budget 266666), PC=0x1049
+gbuc: frame 99: lcd normal, 103 lit, vop=60, x=0 y=0, 17136 data bytes, 40 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=594 samples=73500 peak=10846 rms=7768 dc=-5566 muted=0 lost=0 chg=81 ac=6450 tone=2430.00Hz dc_n=73500 gaps=41/45261/9855711 mode=1 d=252 dw=586 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 101: 266666 AVR cycles (budget 266666), PC=0x104E
+gbuc: frame 100: lcd normal, 103 lit, vop=60, x=0 y=0, 17136 data bytes, 40 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=611 samples=74235 peak=10801 rms=7705 dc=-5514 muted=0 lost=0 chg=79 ac=6450 tone=2370.00Hz dc_n=74235 gaps=41/44418/9855711 mode=1 d=0 dw=603 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 102: 266666 AVR cycles (budget 266666), PC=0x17BE
+gbuc: frame 101: lcd normal, 103 lit, vop=60, x=0 y=0, 17136 data bytes, 40 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=629 samples=74970 peak=10760 rms=7884 dc=-5458 muted=0 lost=0 chg=77 ac=6445 tone=2310.00Hz dc_n=74970 gaps=41/43575/9855711 mode=1 d=0 dw=621 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 103: 266667 AVR cycles (budget 266666), PC=0xFF7
+gbuc: frame 102: lcd normal, 46 lit, vop=60, x=0 y=0, 17640 data bytes, 42 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=632 samples=75705 peak=10716 rms=3346 dc=-5475 muted=0 lost=0 chg=28 ac=3025 tone=840.00Hz dc_n=75705 gaps=41/43485/9855711 mode=1 d=0 dw=623 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 104: 266667 AVR cycles (budget 266666), PC=0xFF7
+gbuc: frame 103: lcd normal, 46 lit, vop=60, x=0 y=0, 17640 data bytes, 42 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=632 samples=76440 peak=2173 rms=2162 dc=-5501 muted=0 lost=0 chg=21 ac=0 tone=630.00Hz dc_n=76440 gaps=41/43485/9855711 mode=1 d=0 dw=623 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 105: 266669 AVR cycles (budget 266666), PC=0x1299
+gbuc: frame 104: lcd normal, 46 lit, vop=60, x=0 y=0, 17640 data bytes, 42 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=632 samples=77175 peak=2152 rms=2141 dc=-5527 muted=0 lost=0 chg=20 ac=0 tone=600.00Hz dc_n=77175 gaps=41/43485/9855711 mode=1 d=0 dw=623 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 106: 266667 AVR cycles (budget 266666), PC=0xFE9
+gbuc: frame 105: lcd normal, 0 lit, vop=60, x=0 y=0, 18144 data bytes, 43 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=632 samples=77910 peak=2132 rms=2121 dc=-5552 muted=0 lost=0 chg=20 ac=0 tone=600.00Hz dc_n=77910 gaps=41/43485/9855711 mode=1 d=0 dw=623 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 107: 266666 AVR cycles (budget 266666), PC=0xFD9
+gbuc: frame 106: lcd normal, 0 lit, vop=60, x=0 y=0, 18144 data bytes, 43 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=632 samples=78645 peak=2112 rms=2101 dc=-5577 muted=0 lost=0 chg=20 ac=0 tone=600.00Hz dc_n=78645 gaps=41/43485/9855711 mode=1 d=0 dw=623 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 108: 266666 AVR cycles (budget 266666), PC=0xFF3
+gbuc: frame 107: lcd normal, 0 lit, vop=60, x=0 y=0, 18144 data bytes, 43 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=632 samples=79380 peak=2092 rms=2082 dc=-5601 muted=0 lost=0 chg=20 ac=0 tone=600.00Hz dc_n=79380 gaps=41/43485/9855711 mode=1 d=0 dw=623 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 109: 266666 AVR cycles (budget 266666), PC=0xFF2
+gbuc: frame 108: lcd normal, 0 lit, vop=60, x=0 y=0, 18648 data bytes, 44 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=632 samples=80115 peak=2072 rms=2062 dc=-5625 muted=0 lost=0 chg=19 ac=0 tone=570.00Hz dc_n=80115 gaps=41/43485/9855711 mode=1 d=0 dw=623 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 110: 266666 AVR cycles (budget 266666), PC=0x1791
+gbuc: frame 109: lcd normal, 0 lit, vop=60, x=0 y=0, 18648 data bytes, 44 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=632 samples=80850 peak=2053 rms=2044 dc=-5648 muted=0 lost=0 chg=18 ac=0 tone=540.00Hz dc_n=80850 gaps=41/43485/9855711 mode=1 d=0 dw=623 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 111: 266666 AVR cycles (budget 266666), PC=0xFFC
+gbuc: frame 110: lcd normal, 0 lit, vop=60, x=0 y=0, 18648 data bytes, 44 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=632 samples=81585 peak=2035 rms=2025 dc=-5671 muted=0 lost=0 chg=19 ac=0 tone=570.00Hz dc_n=81585 gaps=41/43485/9855711 mode=1 d=0 dw=623 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 112: 266666 AVR cycles (budget 266666), PC=0xFFB
+gbuc: frame 111: lcd normal, 0 lit, vop=60, x=0 y=0, 19152 data bytes, 45 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=632 samples=82320 peak=2016 rms=2007 dc=-5694 muted=0 lost=0 chg=17 ac=0 tone=510.00Hz dc_n=82320 gaps=41/43485/9855711 mode=1 d=0 dw=623 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 113: 266666 AVR cycles (budget 266666), PC=0x104D
+gbuc: frame 112: lcd normal, 0 lit, vop=60, x=0 y=0, 19152 data bytes, 45 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=632 samples=83055 peak=1998 rms=1989 dc=-5716 muted=0 lost=0 chg=18 ac=0 tone=540.00Hz dc_n=83055 gaps=41/43485/9855711 mode=1 d=0 dw=623 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 114: 266666 AVR cycles (budget 266666), PC=0x1051
+gbuc: frame 113: lcd normal, 0 lit, vop=60, x=0 y=0, 19152 data bytes, 45 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=632 samples=83790 peak=1980 rms=1971 dc=-5737 muted=0 lost=0 chg=16 ac=0 tone=480.00Hz dc_n=83790 gaps=41/43485/9855711 mode=1 d=0 dw=623 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 115: 266667 AVR cycles (budget 266666), PC=0xFF7
+gbuc: frame 114: lcd normal, 0 lit, vop=60, x=0 y=0, 19656 data bytes, 46 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=632 samples=84525 peak=1964 rms=1954 dc=-5759 muted=0 lost=0 chg=18 ac=0 tone=540.00Hz dc_n=84525 gaps=41/43485/9855711 mode=1 d=0 dw=623 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 116: 266666 AVR cycles (budget 266666), PC=0x1CB2
+gbuc: frame 115: lcd normal, 0 lit, vop=60, x=0 y=0, 19656 data bytes, 46 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=632 samples=85260 peak=1946 rms=1937 dc=-5780 muted=0 lost=0 chg=17 ac=0 tone=510.00Hz dc_n=85260 gaps=41/43485/9855711 mode=1 d=0 dw=623 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 117: 266668 AVR cycles (budget 266666), PC=0xFD2
+gbuc: frame 116: lcd normal, 0 lit, vop=60, x=0 y=0, 19656 data bytes, 46 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=632 samples=85995 peak=1929 rms=1921 dc=-5800 muted=0 lost=0 chg=16 ac=0 tone=480.00Hz dc_n=85995 gaps=41/43485/9855711 mode=1 d=0 dw=623 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 118: 266666 AVR cycles (budget 266666), PC=0x17F6
+gbuc: frame 117: lcd normal, 0 lit, vop=60, x=0 y=0, 19656 data bytes, 46 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=632 samples=86730 peak=1913 rms=1904 dc=-5821 muted=0 lost=0 chg=17 ac=0 tone=510.00Hz dc_n=86730 gaps=41/43485/9855711 mode=1 d=0 dw=623 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 119: 266666 AVR cycles (budget 266666), PC=0xFFC
+gbuc: frame 118: lcd normal, 751 lit, vop=60, x=0 y=0, 20160 data bytes, 48 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=632 samples=87465 peak=1896 rms=1888 dc=-5841 muted=0 lost=0 chg=15 ac=0 tone=450.00Hz dc_n=87465 gaps=41/43485/9855711 mode=1 d=0 dw=623 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 120: 266666 AVR cycles (budget 266666), PC=0x104E
+gbuc: frame 119: lcd normal, 751 lit, vop=60, x=0 y=0, 20160 data bytes, 48 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=632 samples=88200 peak=1880 rms=1872 dc=-5860 muted=0 lost=0 chg=15 ac=0 tone=450.00Hz dc_n=88200 gaps=41/43485/9855711 mode=1 d=0 dw=623 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: perf: 5.89 M AVR cycles/s = 37% of 16 MHz | frame 120 PC=0x104E halted=0 stalls=0 pad=0x0000 | lcd normal lit=751 sent=20160 | audio w=632 chg=15 ac=0 tone=450.00Hz rms=1872 peak=1880 gaps=41/43485/9855711 | av=735 stereo frames/frame (1470 int16) dt=16.67ms stretch=0 | eeprom w=0 r=0 ok=0 no=0 busy=0 held=0 eardy=0 EEPE=0 EEMPE=0 EERIE=0 addr=0x0000 pc=0x0 | adc w=4 r=4 ADSC=0 conv=0 adcsra w=4 held=0 mux=0x00 pc=0x0 | sd cs=166 active=no pc=0x0 | usart tx=0 rd=0 w=0/1 ubrr=0 held=0 last=0x00 f0@0x0 | spi w=20685 active=20685 r=20685 bytes=20685 rx=0 held=0 bitbang=0 sub=1 | ports c=2337 d=167 | pin r=80/40/160 obs=FF/FF/FF first=B@f0 FF ddr=00 pc=667 | audio w=632 range=0..252 <128=429 ==128=0 s=88200 muted=0 lost=0 rms=1872 peak=13107 mode=1 d=0 f=31250.00 dw=623 frz=0 | bus wmax=3 rmax=2 multi=7/4 refused=0 active=1
+[INFO] perf: 5.89 M AVR cycles/s = 37% of 16 MHz | frame 120 PC=0x104E halted=0 stalls=0 pad=0x0000 | lcd normal lit=751 sent=20160 | audio w=632 chg=15 ac=0 tone=450.00Hz rms=1872 peak=1880 gaps=41/43485/9855711 | av=735 stereo frames/frame (1470 int16) dt=16.67ms stretch=0 | eeprom w=0 r=0 ok=0 no=0 busy=0 held=0 eardy=0 EEPE=0 EEMPE=0 EERIE=0 addr=0x0000 pc=0x0 | adc w=4 r=4 ADSC=0 conv=0 adcsra w=4 held=0 mux=0x00 pc=0x0 | sd cs=166 active=no pc=0x0 | usart tx=0 rd=0 w=0/1 ubrr=0 held=0 last=0x00 f0@0x0 | spi w=20685 active=20685 r=20685 bytes=20685 rx=0 held=0 bitbang=0 sub=1 | ports c=2337 d=167 | pin r=80/40/160 obs=FF/FF/FF first=B@f0 FF ddr=00 pc=667 | audio w=632 range=0..252 <128=429 ==128=0 s=88200 muted=0 lost=0 rms=1872 peak=13107 mode=1 d=0 f=31250.00 dw=623 frz=0 | bus wmax=3 rmax=2 multi=7/4 refused=0 active=1gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 121: 266666 AVR cycles (budget 266666), PC=0x924
+gbuc: frame 120: lcd normal, 751 lit, vop=60, x=0 y=0, 20160 data bytes, 48 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=633 samples=88935 peak=1865 rms=1857 dc=-5879 muted=0 lost=0 chg=15 ac=0 tone=450.00Hz dc_n=88935 gaps=41/43485/9855711 mode=1 d=0 dw=623 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 122: 266666 AVR cycles (budget 266666), PC=0x104B
+gbuc: frame 121: lcd normal, 867 lit, vop=60, x=0 y=0, 20664 data bytes, 49 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=635 samples=89670 peak=3333 rms=2162 dc=-5890 muted=0 lost=0 chg=18 ac=1925 tone=540.00Hz dc_n=89670 gaps=41/51858/9855711 mode=1 d=101 dw=624 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 123: 266667 AVR cycles (budget 266666), PC=0x16
+gbuc: frame 122: lcd normal, 867 lit, vop=60, x=0 y=0, 20664 data bytes, 49 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=641 samples=90405 peak=10089 rms=5123 dc=-5869 muted=0 lost=0 chg=37 ac=4704 tone=1110.00Hz dc_n=90405 gaps=41/51828/9855711 mode=1 d=81 dw=630 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 124: 266669 AVR cycles (budget 266666), PC=0x9E5
+gbuc: frame 123: lcd normal, 867 lit, vop=60, x=0 y=0, 20664 data bytes, 49 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=646 samples=91140 peak=2288 rms=1652 dc=-5873 muted=0 lost=0 chg=18 ac=1611 tone=540.00Hz dc_n=91140 gaps=41/51803/9855711 mode=1 d=0 dw=635 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 125: 266666 AVR cycles (budget 266666), PC=0x1126
+gbuc: frame 124: lcd normal, 866 lit, vop=60, x=0 y=0, 21168 data bytes, 50 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=91875 peak=6386 rms=3348 dc=-5867 muted=0 lost=0 chg=27 ac=3307 tone=810.00Hz dc_n=91875 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 126: 266667 AVR cycles (budget 266666), PC=0x17FD
+gbuc: frame 125: lcd normal, 866 lit, vop=60, x=0 y=0, 21168 data bytes, 50 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=92610 peak=1860 rms=1852 dc=-5886 muted=0 lost=0 chg=16 ac=0 tone=480.00Hz dc_n=92610 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 127: 266666 AVR cycles (budget 266666), PC=0x94E
+gbuc: frame 126: lcd normal, 866 lit, vop=60, x=0 y=0, 21168 data bytes, 50 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=93345 peak=1844 rms=1837 dc=-5904 muted=0 lost=0 chg=14 ac=0 tone=420.00Hz dc_n=93345 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 128: 266667 AVR cycles (budget 266666), PC=0xFF0
+gbuc: frame 127: lcd normal, 867 lit, vop=60, x=0 y=0, 21672 data bytes, 51 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=94080 peak=1830 rms=1822 dc=-5922 muted=0 lost=0 chg=14 ac=0 tone=420.00Hz dc_n=94080 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 129: 266667 AVR cycles (budget 266666), PC=0x104B
+gbuc: frame 128: lcd normal, 867 lit, vop=60, x=0 y=0, 21672 data bytes, 51 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=94815 peak=1816 rms=1808 dc=-5939 muted=0 lost=0 chg=14 ac=0 tone=420.00Hz dc_n=94815 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 130: 266669 AVR cycles (budget 266666), PC=0x9E5
+gbuc: frame 129: lcd normal, 867 lit, vop=60, x=0 y=0, 21672 data bytes, 51 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=95550 peak=1802 rms=1794 dc=-5957 muted=0 lost=0 chg=14 ac=0 tone=420.00Hz dc_n=95550 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 131: 266667 AVR cycles (budget 266666), PC=0x17C6
+gbuc: frame 130: lcd normal, 866 lit, vop=60, x=0 y=0, 22176 data bytes, 52 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=96285 peak=1788 rms=1781 dc=-5974 muted=0 lost=0 chg=14 ac=0 tone=420.00Hz dc_n=96285 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 132: 266666 AVR cycles (budget 266666), PC=0xFF3
+gbuc: frame 131: lcd normal, 866 lit, vop=60, x=0 y=0, 22176 data bytes, 52 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=97020 peak=1774 rms=1767 dc=-5991 muted=0 lost=0 chg=14 ac=0 tone=420.00Hz dc_n=97020 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 133: 266666 AVR cycles (budget 266666), PC=0x918
+gbuc: frame 132: lcd normal, 866 lit, vop=60, x=0 y=0, 22176 data bytes, 52 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=97755 peak=1760 rms=1754 dc=-6007 muted=0 lost=0 chg=12 ac=0 tone=360.00Hz dc_n=97755 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 134: 266666 AVR cycles (budget 266666), PC=0xFD5
+gbuc: frame 133: lcd normal, 867 lit, vop=60, x=0 y=0, 22680 data bytes, 54 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=98490 peak=1748 rms=1741 dc=-6023 muted=0 lost=0 chg=13 ac=0 tone=390.00Hz dc_n=98490 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 135: 266666 AVR cycles (budget 266666), PC=0xFD9
+gbuc: frame 134: lcd normal, 867 lit, vop=60, x=0 y=0, 22680 data bytes, 54 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=99225 peak=1735 rms=1728 dc=-6039 muted=0 lost=0 chg=13 ac=0 tone=390.00Hz dc_n=99225 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 136: 266666 AVR cycles (budget 266666), PC=0x9E6
+gbuc: frame 135: lcd normal, 867 lit, vop=60, x=0 y=0, 22680 data bytes, 54 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=99960 peak=1722 rms=1715 dc=-6055 muted=0 lost=0 chg=13 ac=0 tone=390.00Hz dc_n=99960 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 137: 266666 AVR cycles (budget 266666), PC=0x1048
+gbuc: frame 136: lcd normal, 866 lit, vop=60, x=0 y=0, 23184 data bytes, 55 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=100695 peak=1709 rms=1702 dc=-6071 muted=0 lost=0 chg=13 ac=0 tone=390.00Hz dc_n=100695 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 138: 266666 AVR cycles (budget 266666), PC=0x104B
+gbuc: frame 137: lcd normal, 866 lit, vop=60, x=0 y=0, 23184 data bytes, 55 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=101430 peak=1696 rms=1690 dc=-6086 muted=0 lost=0 chg=12 ac=0 tone=360.00Hz dc_n=101430 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 139: 266666 AVR cycles (budget 266666), PC=0x17C5
+gbuc: frame 138: lcd normal, 866 lit, vop=60, x=0 y=0, 23184 data bytes, 55 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=102165 peak=1684 rms=1678 dc=-6101 muted=0 lost=0 chg=12 ac=0 tone=360.00Hz dc_n=102165 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 140: 266666 AVR cycles (budget 266666), PC=0xFE9
+gbuc: frame 139: lcd normal, 867 lit, vop=60, x=0 y=0, 23688 data bytes, 56 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=102900 peak=1672 rms=1666 dc=-6116 muted=0 lost=0 chg=12 ac=0 tone=360.00Hz dc_n=102900 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=80 -> PINB=D7 PINC=FB PIND=77
+gbuc: frame 141: 266666 AVR cycles (budget 266666), PC=0xFEA
+gbuc: frame 140: lcd normal, 867 lit, vop=60, x=0 y=0, 23688 data bytes, 56 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=103635 peak=1660 rms=1654 dc=-6131 muted=0 lost=0 chg=12 ac=0 tone=360.00Hz dc_n=103635 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=80 -> PINB=D7 PINC=FB PIND=77
+gbuc: frame 142: 266667 AVR cycles (budget 266666), PC=0x94F
+gbuc: frame 141: lcd normal, 867 lit, vop=60, x=0 y=0, 23688 data bytes, 56 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=104370 peak=1648 rms=1642 dc=-6146 muted=0 lost=0 chg=12 ac=0 tone=360.00Hz dc_n=104370 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=80 -> PINB=D7 PINC=FB PIND=77
+gbuc: frame 143: 266666 AVR cycles (budget 266666), PC=0x5F0
+gbuc: frame 142: lcd normal, 866 lit, vop=60, x=0 y=4, 24024 data bytes, 57 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=105105 peak=1636 rms=1630 dc=-6160 muted=0 lost=0 chg=11 ac=0 tone=330.00Hz dc_n=105105 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=80 -> PINB=D7 PINC=FD PIND=77
+gbuc: frame 144: 266667 AVR cycles (budget 266666), PC=0xFD2
+gbuc: frame 143: lcd normal, 866 lit, vop=60, x=0 y=0, 24192 data bytes, 57 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=105840 peak=1625 rms=1619 dc=-6174 muted=0 lost=0 chg=11 ac=0 tone=330.00Hz dc_n=105840 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 145: 266666 AVR cycles (budget 266666), PC=0x9E6
+gbuc: frame 144: lcd normal, 866 lit, vop=60, x=0 y=0, 24192 data bytes, 57 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=106575 peak=1614 rms=1608 dc=-6188 muted=0 lost=0 chg=11 ac=0 tone=330.00Hz dc_n=106575 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 146: 266666 AVR cycles (budget 266666), PC=0x1FDA
+gbuc: frame 145: lcd normal, 866 lit, vop=60, x=0 y=0, 24192 data bytes, 57 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=107310 peak=1603 rms=1597 dc=-6202 muted=0 lost=0 chg=11 ac=0 tone=330.00Hz dc_n=107310 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 147: 266666 AVR cycles (budget 266666), PC=0x17F7
+gbuc: frame 146: lcd normal, 867 lit, vop=60, x=0 y=0, 24696 data bytes, 58 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=108045 peak=1592 rms=1586 dc=-6215 muted=0 lost=0 chg=11 ac=0 tone=330.00Hz dc_n=108045 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 148: 266666 AVR cycles (budget 266666), PC=0xFE1
+gbuc: frame 147: lcd normal, 867 lit, vop=60, x=0 y=0, 24696 data bytes, 58 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=108780 peak=1581 rms=1575 dc=-6229 muted=0 lost=0 chg=11 ac=0 tone=330.00Hz dc_n=108780 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 149: 266667 AVR cycles (budget 266666), PC=0x938
+gbuc: frame 148: lcd normal, 867 lit, vop=60, x=0 y=0, 24696 data bytes, 58 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=109515 peak=1570 rms=1565 dc=-6242 muted=0 lost=0 chg=10 ac=55 tone=300.00Hz dc_n=109515 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 150: 266666 AVR cycles (budget 266666), PC=0x1CB1
+gbuc: frame 149: lcd normal, 866 lit, vop=60, x=0 y=0, 25200 data bytes, 60 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=110250 peak=1560 rms=1554 dc=-6255 muted=0 lost=0 chg=11 ac=0 tone=330.00Hz dc_n=110250 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 151: 266669 AVR cycles (budget 266666), PC=0xFD2
+gbuc: frame 150: lcd normal, 866 lit, vop=60, x=0 y=0, 25200 data bytes, 60 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=110985 peak=1549 rms=1544 dc=-6268 muted=0 lost=0 chg=10 ac=0 tone=300.00Hz dc_n=110985 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 152: 266666 AVR cycles (budget 266666), PC=0x17C2
+gbuc: frame 151: lcd normal, 866 lit, vop=60, x=0 y=0, 25200 data bytes, 60 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=111720 peak=1539 rms=1534 dc=-6280 muted=0 lost=0 chg=10 ac=0 tone=300.00Hz dc_n=111720 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=10 -> PINB=D7 PINC=FB PIND=E7
+gbuc: frame 153: 266667 AVR cycles (budget 266666), PC=0x1126
+gbuc: frame 152: lcd normal, 867 lit, vop=60, x=0 y=0, 25704 data bytes, 61 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=112455 peak=1529 rms=1523 dc=-6293 muted=0 lost=0 chg=10 ac=0 tone=300.00Hz dc_n=112455 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=10 -> PINB=D7 PINC=FB PIND=E7
+gbuc: frame 154: 266667 AVR cycles (budget 266666), PC=0x104E
+gbuc: frame 153: lcd normal, 867 lit, vop=60, x=0 y=0, 25704 data bytes, 61 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=113190 peak=1519 rms=1514 dc=-6305 muted=0 lost=0 chg=10 ac=0 tone=300.00Hz dc_n=113190 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=10 -> PINB=D7 PINC=FB PIND=E7
+gbuc: frame 155: 266666 AVR cycles (budget 266666), PC=0x912
+gbuc: frame 154: lcd normal, 867 lit, vop=60, x=0 y=0, 25704 data bytes, 61 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=113925 peak=1509 rms=1504 dc=-6317 muted=0 lost=0 chg=9 ac=0 tone=270.00Hz dc_n=113925 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 156: 266666 AVR cycles (budget 266666), PC=0xFE0
+gbuc: frame 155: lcd normal, 866 lit, vop=60, x=0 y=0, 26208 data bytes, 62 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=114660 peak=1500 rms=1494 dc=-6329 muted=0 lost=0 chg=10 ac=0 tone=300.00Hz dc_n=114660 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 157: 266666 AVR cycles (budget 266666), PC=0xFE1
+gbuc: frame 156: lcd normal, 866 lit, vop=60, x=0 y=0, 26208 data bytes, 62 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=115395 peak=1490 rms=1484 dc=-6341 muted=0 lost=0 chg=10 ac=0 tone=300.00Hz dc_n=115395 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 158: 266666 AVR cycles (budget 266666), PC=0x911
+gbuc: frame 157: lcd normal, 866 lit, vop=60, x=0 y=0, 26208 data bytes, 62 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=116130 peak=1480 rms=1475 dc=-6353 muted=0 lost=0 chg=9 ac=0 tone=270.00Hz dc_n=116130 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 159: 266667 AVR cycles (budget 266666), PC=0xFE3
+gbuc: frame 158: lcd normal, 932 lit, vop=60, x=0 y=0, 26712 data bytes, 63 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=116865 peak=1471 rms=1466 dc=-6364 muted=0 lost=0 chg=9 ac=0 tone=270.00Hz dc_n=116865 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 160: 266667 AVR cycles (budget 266666), PC=0x17C9
+gbuc: frame 159: lcd normal, 932 lit, vop=60, x=0 y=0, 26712 data bytes, 63 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=117600 peak=1462 rms=1457 dc=-6376 muted=0 lost=0 chg=10 ac=0 tone=300.00Hz dc_n=117600 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 161: 266666 AVR cycles (budget 266666), PC=0x9E2
+gbuc: frame 160: lcd normal, 932 lit, vop=60, x=0 y=0, 26712 data bytes, 63 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=118335 peak=1452 rms=1447 dc=-6387 muted=0 lost=0 chg=8 ac=0 tone=240.00Hz dc_n=118335 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 162: 266667 AVR cycles (budget 266666), PC=0xFDF
+gbuc: frame 161: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=119070 peak=1444 rms=1439 dc=-6398 muted=0 lost=0 chg=9 ac=0 tone=270.00Hz dc_n=119070 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 163: 266667 AVR cycles (budget 266666), PC=0x1049
+gbuc: frame 162: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=119805 peak=1435 rms=1430 dc=-6409 muted=0 lost=0 chg=9 ac=0 tone=270.00Hz dc_n=119805 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 164: 266666 AVR cycles (budget 266666), PC=0x91B
+gbuc: frame 163: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=120540 peak=1426 rms=1421 dc=-6420 muted=0 lost=0 chg=9 ac=0 tone=270.00Hz dc_n=120540 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 165: 266666 AVR cycles (budget 266666), PC=0x93D
+gbuc: frame 164: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=121275 peak=1417 rms=1412 dc=-6431 muted=0 lost=0 chg=9 ac=0 tone=270.00Hz dc_n=121275 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 166: 266669 AVR cycles (budget 266666), PC=0x910
+gbuc: frame 165: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=122010 peak=1408 rms=1404 dc=-6442 muted=0 lost=0 chg=8 ac=0 tone=240.00Hz dc_n=122010 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 167: 266666 AVR cycles (budget 266666), PC=0x9E0
+gbuc: frame 166: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=122745 peak=1400 rms=1395 dc=-6452 muted=0 lost=0 chg=8 ac=0 tone=240.00Hz dc_n=122745 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 168: 266667 AVR cycles (budget 266666), PC=0x17F9
+gbuc: frame 167: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=123480 peak=1392 rms=1387 dc=-6462 muted=0 lost=0 chg=8 ac=0 tone=240.00Hz dc_n=123480 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 169: 266667 AVR cycles (budget 266666), PC=0x9E5
+gbuc: frame 168: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=124215 peak=1384 rms=1379 dc=-6473 muted=0 lost=0 chg=9 ac=0 tone=270.00Hz dc_n=124215 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 170: 266666 AVR cycles (budget 266666), PC=0x936
+gbuc: frame 169: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=124950 peak=1375 rms=1371 dc=-6483 muted=0 lost=0 chg=8 ac=0 tone=240.00Hz dc_n=124950 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 171: 266666 AVR cycles (budget 266666), PC=0x9DF
+gbuc: frame 170: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=125685 peak=1367 rms=1362 dc=-6493 muted=0 lost=0 chg=8 ac=0 tone=240.00Hz dc_n=125685 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 172: 266666 AVR cycles (budget 266666), PC=0x941
+gbuc: frame 171: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=126420 peak=1359 rms=1355 dc=-6503 muted=0 lost=0 chg=8 ac=0 tone=240.00Hz dc_n=126420 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 173: 266666 AVR cycles (budget 266666), PC=0x17C0
+gbuc: frame 172: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=127155 peak=1351 rms=1347 dc=-6512 muted=0 lost=0 chg=7 ac=0 tone=210.00Hz dc_n=127155 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 174: 266666 AVR cycles (budget 266666), PC=0x921
+gbuc: frame 173: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=127890 peak=1344 rms=1339 dc=-6522 muted=0 lost=0 chg=8 ac=0 tone=240.00Hz dc_n=127890 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 175: 266667 AVR cycles (budget 266666), PC=0x942
+gbuc: frame 174: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=128625 peak=1336 rms=1331 dc=-6532 muted=0 lost=0 chg=8 ac=0 tone=240.00Hz dc_n=128625 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 176: 266666 AVR cycles (budget 266666), PC=0x938
+gbuc: frame 175: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=129360 peak=1328 rms=1324 dc=-6541 muted=0 lost=0 chg=8 ac=0 tone=240.00Hz dc_n=129360 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 177: 266666 AVR cycles (budget 266666), PC=0x9E6
+gbuc: frame 176: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=130095 peak=1320 rms=1316 dc=-6550 muted=0 lost=0 chg=7 ac=0 tone=210.00Hz dc_n=130095 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 178: 266666 AVR cycles (budget 266666), PC=0x9E6
+gbuc: frame 177: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=130830 peak=1313 rms=1309 dc=-6560 muted=0 lost=0 chg=8 ac=0 tone=240.00Hz dc_n=130830 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 179: 266666 AVR cycles (budget 266666), PC=0x91A
+gbuc: frame 178: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=131565 peak=1305 rms=1301 dc=-6569 muted=0 lost=0 chg=7 ac=0 tone=210.00Hz dc_n=131565 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 180: 266666 AVR cycles (budget 266666), PC=0x9DD
+gbuc: frame 179: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=132300 peak=1298 rms=1294 dc=-6578 muted=0 lost=0 chg=7 ac=0 tone=210.00Hz dc_n=132300 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: perf: 5.34 M AVR cycles/s = 33% of 16 MHz | frame 180 PC=0x9DD halted=0 stalls=0 pad=0x0000 | lcd normal lit=931 sent=27216 | audio w=651 chg=7 ac=0 tone=210.00Hz rms=1294 peak=1298 gaps=41/51784/9855711 | av=735 stereo frames/frame (1470 int16) dt=16.67ms stretch=0 | eeprom w=0 r=0 ok=0 no=0 busy=0 held=0 eardy=0 EEPE=0 EEMPE=0 EERIE=0 addr=0x0000 pc=0x0 | adc w=4 r=5 ADSC=0 conv=0 adcsra w=4 held=0 mux=0x00 pc=0x0 | sd cs=226 active=no pc=0x0 | usart tx=0 rd=1 w=0/1 ubrr=0 held=0 last=0x00 f0@0x0 | spi w=27923 active=27923 r=27923 bytes=27923 rx=0 held=0 bitbang=0 sub=1 | ports c=3150 d=233 | pin r=110/55/220 obs=FF/FF/FF first=B@f0 FF ddr=00 pc=667 | audio w=651 range=0..252 <128=445 ==128=0 s=132300 muted=0 lost=0 rms=1294 peak=13107 mode=1 d=0 f=31250.00 dw=639 frz=0 | bus wmax=3 rmax=2 multi=7/4 refused=0 active=1
+[INFO] perf: 5.34 M AVR cycles/s = 33% of 16 MHz | frame 180 PC=0x9DD halted=0 stalls=0 pad=0x0000 | lcd normal lit=931 sent=27216 | audio w=651 chg=7 ac=0 tone=210.00Hz rms=1294 peak=1298 gaps=41/51784/9855711 | av=735 stereo frames/frame (1470 int16) dt=16.67ms stretch=0 | eeprom w=0 r=0 ok=0 no=0 busy=0 held=0 eardy=0 EEPE=0 EEMPE=0 EERIE=0 addr=0x0000 pc=0x0 | adc w=4 r=5 ADSC=0 conv=0 adcsra w=4 held=0 mux=0x00 pc=0x0 | sd cs=226 active=no pc=0x0 | usart tx=0 rd=1 w=0/1 ubrr=0 held=0 last=0x00 f0@0x0 | spi w=27923 active=27923 r=27923 bytes=27923 rx=0 held=0 bitbang=0 sub=1 | ports c=3150 d=233 | pin r=110/55/220 obs=FF/FF/FF first=B@f0 FF ddr=00 pc=667 | audio w=651 range=0..252 <128=445 ==128=0 s=132300 muted=0 lost=0 rms=1294 peak=13107 mode=1 d=0 f=31250.00 dw=639 frz=0 | bus wmax=3 rmax=2 multi=7/4 refused=0 active=1gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 181: 266666 AVR cycles (budget 266666), PC=0x17C5
+gbuc: frame 180: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=133035 peak=1291 rms=1287 dc=-6587 muted=0 lost=0 chg=7 ac=0 tone=210.00Hz dc_n=133035 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 182: 266666 AVR cycles (budget 266666), PC=0x942
+gbuc: frame 181: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=133770 peak=1284 rms=1280 dc=-6595 muted=0 lost=0 chg=7 ac=0 tone=210.00Hz dc_n=133770 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 183: 266667 AVR cycles (budget 266666), PC=0x916
+gbuc: frame 182: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=134505 peak=1277 rms=1273 dc=-6604 muted=0 lost=0 chg=7 ac=0 tone=210.00Hz dc_n=134505 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 184: 266666 AVR cycles (budget 266666), PC=0x939
+gbuc: frame 183: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=135240 peak=1270 rms=1266 dc=-6613 muted=0 lost=0 chg=7 ac=0 tone=210.00Hz dc_n=135240 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 185: 266666 AVR cycles (budget 266666), PC=0x911
+gbuc: frame 184: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=135975 peak=1263 rms=1259 dc=-6621 muted=0 lost=0 chg=7 ac=0 tone=210.00Hz dc_n=135975 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 186: 266666 AVR cycles (budget 266666), PC=0x91E
+gbuc: frame 185: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=136710 peak=1256 rms=1252 dc=-6630 muted=0 lost=0 chg=7 ac=0 tone=210.00Hz dc_n=136710 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 187: 266666 AVR cycles (budget 266666), PC=0x9DE
+gbuc: frame 186: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=137445 peak=1249 rms=1245 dc=-6638 muted=0 lost=0 chg=6 ac=0 tone=180.00Hz dc_n=137445 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 188: 266669 AVR cycles (budget 266666), PC=0x910
+gbuc: frame 187: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=138180 peak=1243 rms=1239 dc=-6646 muted=0 lost=0 chg=7 ac=0 tone=210.00Hz dc_n=138180 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 189: 266667 AVR cycles (budget 266666), PC=0x17F6
+gbuc: frame 188: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=138915 peak=1236 rms=1232 dc=-6655 muted=0 lost=0 chg=7 ac=0 tone=210.00Hz dc_n=138915 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 190: 266666 AVR cycles (budget 266666), PC=0x941
+gbuc: frame 189: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=139650 peak=1229 rms=1226 dc=-6663 muted=0 lost=0 chg=6 ac=0 tone=180.00Hz dc_n=139650 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 191: 266666 AVR cycles (budget 266666), PC=0x928
+gbuc: frame 190: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=140385 peak=1223 rms=1219 dc=-6671 muted=0 lost=0 chg=7 ac=0 tone=210.00Hz dc_n=140385 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 192: 266666 AVR cycles (budget 266666), PC=0x9E3
+gbuc: frame 191: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=141120 peak=1216 rms=1213 dc=-6679 muted=0 lost=0 chg=6 ac=0 tone=180.00Hz dc_n=141120 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 193: 266666 AVR cycles (budget 266666), PC=0x940
+gbuc: frame 192: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=141855 peak=1210 rms=1207 dc=-6687 muted=0 lost=0 chg=6 ac=0 tone=180.00Hz dc_n=141855 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 194: 266669 AVR cycles (budget 266666), PC=0x16
+gbuc: frame 193: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=142590 peak=1204 rms=1200 dc=-6694 muted=0 lost=0 chg=6 ac=0 tone=180.00Hz dc_n=142590 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 195: 266666 AVR cycles (budget 266666), PC=0x922
+gbuc: frame 194: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=143325 peak=1198 rms=1194 dc=-6702 muted=0 lost=0 chg=6 ac=0 tone=180.00Hz dc_n=143325 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 196: 266667 AVR cycles (budget 266666), PC=0x941
+gbuc: frame 195: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=144060 peak=1192 rms=1188 dc=-6710 muted=0 lost=0 chg=7 ac=0 tone=210.00Hz dc_n=144060 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 197: 266667 AVR cycles (budget 266666), PC=0x17FD
+gbuc: frame 196: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=144795 peak=1185 rms=1182 dc=-6717 muted=0 lost=0 chg=5 ac=0 tone=150.00Hz dc_n=144795 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 198: 266667 AVR cycles (budget 266666), PC=0x9E5
+gbuc: frame 197: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=145530 peak=1180 rms=1176 dc=-6725 muted=0 lost=0 chg=7 ac=0 tone=210.00Hz dc_n=145530 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 199: 266667 AVR cycles (budget 266666), PC=0x93B
+gbuc: frame 198: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=146265 peak=1173 rms=1170 dc=-6732 muted=0 lost=0 chg=5 ac=0 tone=150.00Hz dc_n=146265 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 200: 266666 AVR cycles (budget 266666), PC=0x93D
+gbuc: frame 199: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=147000 peak=1168 rms=1164 dc=-6739 muted=0 lost=0 chg=6 ac=0 tone=180.00Hz dc_n=147000 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 201: 266666 AVR cycles (budget 266666), PC=0x93B
+gbuc: frame 200: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=147735 peak=1162 rms=1158 dc=-6746 muted=0 lost=0 chg=6 ac=0 tone=180.00Hz dc_n=147735 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 202: 266666 AVR cycles (budget 266666), PC=0x17C4
+gbuc: frame 201: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=148470 peak=1156 rms=1153 dc=-6754 muted=0 lost=0 chg=6 ac=0 tone=180.00Hz dc_n=148470 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 203: 266666 AVR cycles (budget 266666), PC=0x93F
+gbuc: frame 202: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=149205 peak=1150 rms=1147 dc=-6761 muted=0 lost=0 chg=6 ac=0 tone=180.00Hz dc_n=149205 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 204: 266666 AVR cycles (budget 266666), PC=0x942
+gbuc: frame 203: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=149940 peak=1144 rms=1141 dc=-6768 muted=0 lost=0 chg=5 ac=0 tone=150.00Hz dc_n=149940 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 205: 266666 AVR cycles (budget 266666), PC=0x929
+gbuc: frame 204: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=150675 peak=1139 rms=1136 dc=-6775 muted=0 lost=0 chg=6 ac=0 tone=180.00Hz dc_n=150675 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 206: 266666 AVR cycles (budget 266666), PC=0x9E6
+gbuc: frame 205: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=151410 peak=1133 rms=1130 dc=-6782 muted=0 lost=0 chg=5 ac=0 tone=150.00Hz dc_n=151410 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 207: 266666 AVR cycles (budget 266666), PC=0x912
+gbuc: frame 206: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=152145 peak=1128 rms=1125 dc=-6788 muted=0 lost=0 chg=5 ac=0 tone=150.00Hz dc_n=152145 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 208: 266666 AVR cycles (budget 266666), PC=0x9E6
+gbuc: frame 207: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=152880 peak=1123 rms=1119 dc=-6795 muted=0 lost=0 chg=6 ac=0 tone=180.00Hz dc_n=152880 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 209: 266667 AVR cycles (budget 266666), PC=0x916
+gbuc: frame 208: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=153615 peak=1117 rms=1114 dc=-6802 muted=0 lost=0 chg=5 ac=0 tone=150.00Hz dc_n=153615 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 210: 266666 AVR cycles (budget 266666), PC=0x17CA
+gbuc: frame 209: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=154350 peak=1112 rms=1109 dc=-6808 muted=0 lost=0 chg=5 ac=0 tone=150.00Hz dc_n=154350 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 211: 266666 AVR cycles (budget 266666), PC=0x940
+gbuc: frame 210: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=155085 peak=1107 rms=1103 dc=-6815 muted=0 lost=0 chg=6 ac=0 tone=180.00Hz dc_n=155085 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 212: 266666 AVR cycles (budget 266666), PC=0x943
+gbuc: frame 211: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=155820 peak=1101 rms=1098 dc=-6821 muted=0 lost=0 chg=5 ac=0 tone=150.00Hz dc_n=155820 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 213: 266666 AVR cycles (budget 266666), PC=0x917
+gbuc: frame 212: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=156555 peak=1096 rms=1093 dc=-6828 muted=0 lost=0 chg=5 ac=0 tone=150.00Hz dc_n=156555 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 214: 266666 AVR cycles (budget 266666), PC=0x9E2
+gbuc: frame 213: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=157290 peak=1091 rms=1088 dc=-6834 muted=0 lost=0 chg=5 ac=0 tone=150.00Hz dc_n=157290 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 215: 266669 AVR cycles (budget 266666), PC=0x910
+gbuc: frame 214: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=158025 peak=1086 rms=1083 dc=-6841 muted=0 lost=0 chg=6 ac=0 tone=180.00Hz dc_n=158025 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 216: 266666 AVR cycles (budget 266666), PC=0x941
+gbuc: frame 215: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=158760 peak=1080 rms=1078 dc=-6847 muted=0 lost=0 chg=4 ac=0 tone=120.00Hz dc_n=158760 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 217: 266667 AVR cycles (budget 266666), PC=0x941
+gbuc: frame 216: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=159495 peak=1076 rms=1073 dc=-6853 muted=0 lost=0 chg=5 ac=0 tone=150.00Hz dc_n=159495 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 218: 266666 AVR cycles (budget 266666), PC=0x17F9
+gbuc: frame 217: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=160230 peak=1071 rms=1068 dc=-6859 muted=0 lost=0 chg=5 ac=0 tone=150.00Hz dc_n=160230 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 219: 266666 AVR cycles (budget 266666), PC=0x9E6
+gbuc: frame 218: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=160965 peak=1066 rms=1063 dc=-6865 muted=0 lost=0 chg=5 ac=0 tone=150.00Hz dc_n=160965 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 220: 266666 AVR cycles (budget 266666), PC=0x9E5
+gbuc: frame 219: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=161700 peak=1061 rms=1058 dc=-6871 muted=0 lost=0 chg=5 ac=0 tone=150.00Hz dc_n=161700 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 221: 266666 AVR cycles (budget 266666), PC=0x9EA
+gbuc: frame 220: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=162435 peak=1056 rms=1053 dc=-6877 muted=0 lost=0 chg=4 ac=0 tone=120.00Hz dc_n=162435 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 222: 266666 AVR cycles (budget 266666), PC=0x9DD
+gbuc: frame 221: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=163170 peak=1052 rms=1049 dc=-6883 muted=0 lost=0 chg=5 ac=0 tone=150.00Hz dc_n=163170 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 223: 266667 AVR cycles (budget 266666), PC=0x17BF
+gbuc: frame 222: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=163905 peak=1047 rms=1044 dc=-6889 muted=0 lost=0 chg=5 ac=0 tone=150.00Hz dc_n=163905 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 224: 266666 AVR cycles (budget 266666), PC=0x9E3
+gbuc: frame 223: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=164640 peak=1042 rms=1039 dc=-6895 muted=0 lost=0 chg=5 ac=0 tone=150.00Hz dc_n=164640 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 225: 266666 AVR cycles (budget 266666), PC=0x9E2
+gbuc: frame 224: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=165375 peak=1037 rms=1034 dc=-6901 muted=0 lost=0 chg=5 ac=0 tone=150.00Hz dc_n=165375 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 226: 266668 AVR cycles (budget 266666), PC=0x913
+gbuc: frame 225: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=166110 peak=1032 rms=1030 dc=-6906 muted=0 lost=0 chg=4 ac=0 tone=120.00Hz dc_n=166110 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 227: 266666 AVR cycles (budget 266666), PC=0x912
+gbuc: frame 226: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=166845 peak=1028 rms=1025 dc=-6912 muted=0 lost=0 chg=4 ac=0 tone=120.00Hz dc_n=166845 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 228: 266666 AVR cycles (budget 266666), PC=0xA26
+gbuc: frame 227: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=167580 peak=1024 rms=1021 dc=-6918 muted=0 lost=0 chg=5 ac=0 tone=150.00Hz dc_n=167580 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 229: 266667 AVR cycles (budget 266666), PC=0x941
+gbuc: frame 228: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=168315 peak=1019 rms=1016 dc=-6923 muted=0 lost=0 chg=4 ac=0 tone=120.00Hz dc_n=168315 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 230: 266667 AVR cycles (budget 266666), PC=0x910
+gbuc: frame 229: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=169050 peak=1015 rms=1012 dc=-6929 muted=0 lost=0 chg=5 ac=0 tone=150.00Hz dc_n=169050 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 231: 266666 AVR cycles (budget 266666), PC=0x17C6
+gbuc: frame 230: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=169785 peak=1010 rms=1007 dc=-6934 muted=0 lost=0 chg=4 ac=0 tone=120.00Hz dc_n=169785 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 232: 266666 AVR cycles (budget 266666), PC=0x9E6
+gbuc: frame 231: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=170520 peak=1006 rms=1003 dc=-6940 muted=0 lost=0 chg=5 ac=0 tone=150.00Hz dc_n=170520 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 233: 266666 AVR cycles (budget 266666), PC=0x9E5
+gbuc: frame 232: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=171255 peak=1001 rms=999 dc=-6945 muted=0 lost=0 chg=4 ac=0 tone=120.00Hz dc_n=171255 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 234: 266666 AVR cycles (budget 266666), PC=0x9E0
+gbuc: frame 233: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=171990 peak=997 rms=995 dc=-6950 muted=0 lost=0 chg=4 ac=0 tone=120.00Hz dc_n=171990 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 235: 266667 AVR cycles (budget 266666), PC=0x9E7
+gbuc: frame 234: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=172725 peak=993 rms=990 dc=-6956 muted=0 lost=0 chg=5 ac=0 tone=150.00Hz dc_n=172725 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 236: 266666 AVR cycles (budget 266666), PC=0x912
+gbuc: frame 235: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=173460 peak=988 rms=986 dc=-6961 muted=0 lost=0 chg=4 ac=0 tone=120.00Hz dc_n=173460 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 237: 266666 AVR cycles (budget 266666), PC=0xA28
+gbuc: frame 236: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=174195 peak=984 rms=982 dc=-6966 muted=0 lost=0 chg=4 ac=0 tone=120.00Hz dc_n=174195 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 238: 266667 AVR cycles (budget 266666), PC=0x9DD
+gbuc: frame 237: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=174930 peak=980 rms=978 dc=-6971 muted=0 lost=0 chg=4 ac=0 tone=120.00Hz dc_n=174930 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 239: 266666 AVR cycles (budget 266666), PC=0x17F4
+gbuc: frame 238: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=175665 peak=976 rms=974 dc=-6976 muted=0 lost=0 chg=4 ac=0 tone=120.00Hz dc_n=175665 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 240: 266666 AVR cycles (budget 266666), PC=0x911
+gbuc: frame 239: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=176400 peak=972 rms=970 dc=-6981 muted=0 lost=0 chg=4 ac=0 tone=120.00Hz dc_n=176400 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: perf: 5.04 M AVR cycles/s = 32% of 16 MHz | frame 240 PC=0x911 halted=0 stalls=0 pad=0x0000 | lcd normal lit=931 sent=27216 | audio w=651 chg=4 ac=0 tone=120.00Hz rms=970 peak=972 gaps=41/51784/9855711 | av=735 stereo frames/frame (1470 int16) dt=16.67ms stretch=0 | eeprom w=0 r=0 ok=0 no=0 busy=0 held=0 eardy=0 EEPE=0 EEMPE=0 EERIE=0 addr=0x0000 pc=0x0 | adc w=4 r=5 ADSC=0 conv=0 adcsra w=4 held=0 mux=0x00 pc=0x0 | sd cs=226 active=no pc=0x0 | usart tx=0 rd=1 w=0/1 ubrr=0 held=0 last=0x00 f0@0x0 | spi w=27923 active=27923 r=27923 bytes=27923 rx=0 held=0 bitbang=0 sub=1 | ports c=3150 d=233 | pin r=110/55/220 obs=FF/FF/FF first=B@f0 FF ddr=00 pc=667 | audio w=651 range=0..252 <128=445 ==128=0 s=176400 muted=0 lost=0 rms=970 peak=13107 mode=1 d=0 f=31250.00 dw=639 frz=0 | bus wmax=3 rmax=2 multi=7/4 refused=0 active=1
+[INFO] perf: 5.04 M AVR cycles/s = 32% of 16 MHz | frame 240 PC=0x911 halted=0 stalls=0 pad=0x0000 | lcd normal lit=931 sent=27216 | audio w=651 chg=4 ac=0 tone=120.00Hz rms=970 peak=972 gaps=41/51784/9855711 | av=735 stereo frames/frame (1470 int16) dt=16.67ms stretch=0 | eeprom w=0 r=0 ok=0 no=0 busy=0 held=0 eardy=0 EEPE=0 EEMPE=0 EERIE=0 addr=0x0000 pc=0x0 | adc w=4 r=5 ADSC=0 conv=0 adcsra w=4 held=0 mux=0x00 pc=0x0 | sd cs=226 active=no pc=0x0 | usart tx=0 rd=1 w=0/1 ubrr=0 held=0 last=0x00 f0@0x0 | spi w=27923 active=27923 r=27923 bytes=27923 rx=0 held=0 bitbang=0 sub=1 | ports c=3150 d=233 | pin r=110/55/220 obs=FF/FF/FF first=B@f0 FF ddr=00 pc=667 | audio w=651 range=0..252 <128=445 ==128=0 s=176400 muted=0 lost=0 rms=970 peak=13107 mode=1 d=0 f=31250.00 dw=639 frz=0 | bus wmax=3 rmax=2 multi=7/4 refused=0 active=1gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 241: 266667 AVR cycles (budget 266666), PC=0x9DD
+gbuc: frame 240: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=177135 peak=968 rms=966 dc=-6986 muted=0 lost=0 chg=4 ac=0 tone=120.00Hz dc_n=177135 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 242: 266669 AVR cycles (budget 266666), PC=0x9E5
+gbuc: frame 241: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=177870 peak=964 rms=962 dc=-6991 muted=0 lost=0 chg=4 ac=0 tone=120.00Hz dc_n=177870 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 243: 266666 AVR cycles (budget 266666), PC=0x911
+gbuc: frame 242: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=178605 peak=960 rms=958 dc=-6996 muted=0 lost=0 chg=4 ac=0 tone=120.00Hz dc_n=178605 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 244: 266666 AVR cycles (budget 266666), PC=0x17BD
+gbuc: frame 243: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=179340 peak=956 rms=954 dc=-7001 muted=0 lost=0 chg=4 ac=0 tone=120.00Hz dc_n=179340 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 245: 266666 AVR cycles (budget 266666), PC=0x941
+gbuc: frame 244: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=180075 peak=952 rms=950 dc=-7006 muted=0 lost=0 chg=4 ac=0 tone=120.00Hz dc_n=180075 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 246: 266666 AVR cycles (budget 266666), PC=0x910
+gbuc: frame 245: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=180810 peak=948 rms=946 dc=-7011 muted=0 lost=0 chg=4 ac=0 tone=120.00Hz dc_n=180810 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 247: 266666 AVR cycles (budget 266666), PC=0x17FC
+gbuc: frame 246: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=181545 peak=944 rms=942 dc=-7016 muted=0 lost=0 chg=4 ac=0 tone=120.00Hz dc_n=181545 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 248: 266666 AVR cycles (budget 266666), PC=0x9E5
+gbuc: frame 247: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=182280 peak=940 rms=938 dc=-7020 muted=0 lost=0 chg=3 ac=0 tone=90.00Hz dc_n=182280 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 249: 266666 AVR cycles (budget 266666), PC=0x914
+gbuc: frame 248: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=183015 peak=937 rms=934 dc=-7025 muted=0 lost=0 chg=4 ac=0 tone=120.00Hz dc_n=183015 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 250: 266666 AVR cycles (budget 266666), PC=0xA28
+gbuc: frame 249: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=183750 peak=933 rms=931 dc=-7030 muted=0 lost=0 chg=4 ac=0 tone=120.00Hz dc_n=183750 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 251: 266669 AVR cycles (budget 266666), PC=0x9E5
+gbuc: frame 250: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=184485 peak=929 rms=927 dc=-7035 muted=0 lost=0 chg=3 ac=0 tone=90.00Hz dc_n=184485 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 252: 266667 AVR cycles (budget 266666), PC=0x17C3
+gbuc: frame 251: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=185220 peak=925 rms=923 dc=-7039 muted=0 lost=0 chg=3 ac=0 tone=90.00Hz dc_n=185220 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 253: 266668 AVR cycles (budget 266666), PC=0x910
+gbuc: frame 252: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=185955 peak=922 rms=920 dc=-7044 muted=0 lost=0 chg=4 ac=0 tone=120.00Hz dc_n=185955 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 254: 266666 AVR cycles (budget 266666), PC=0x9E1
+gbuc: frame 253: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=186690 peak=918 rms=916 dc=-7048 muted=0 lost=0 chg=3 ac=0 tone=90.00Hz dc_n=186690 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 255: 266667 AVR cycles (budget 266666), PC=0x941
+gbuc: frame 254: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=187425 peak=915 rms=912 dc=-7053 muted=0 lost=0 chg=4 ac=0 tone=120.00Hz dc_n=187425 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 256: 266667 AVR cycles (budget 266666), PC=0x941
+gbuc: frame 255: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=188160 peak=911 rms=909 dc=-7057 muted=0 lost=0 chg=3 ac=0 tone=90.00Hz dc_n=188160 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 257: 266666 AVR cycles (budget 266666), PC=0x9DF
+gbuc: frame 256: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=188895 peak=908 rms=905 dc=-7062 muted=0 lost=0 chg=4 ac=0 tone=120.00Hz dc_n=188895 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 258: 266667 AVR cycles (budget 266666), PC=0x9E5
+gbuc: frame 257: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=189630 peak=904 rms=902 dc=-7066 muted=0 lost=0 chg=4 ac=0 tone=120.00Hz dc_n=189630 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 259: 266668 AVR cycles (budget 266666), PC=0x910
+gbuc: frame 258: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=190365 peak=900 rms=898 dc=-7070 muted=0 lost=0 chg=3 ac=0 tone=90.00Hz dc_n=190365 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 260: 266666 AVR cycles (budget 266666), PC=0x17F6
+gbuc: frame 259: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=191100 peak=897 rms=895 dc=-7075 muted=0 lost=0 chg=4 ac=0 tone=120.00Hz dc_n=191100 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 261: 266666 AVR cycles (budget 266666), PC=0x9E0
+gbuc: frame 260: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=191835 peak=893 rms=891 dc=-7079 muted=0 lost=0 chg=3 ac=0 tone=90.00Hz dc_n=191835 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 262: 266666 AVR cycles (budget 266666), PC=0x9E5
+gbuc: frame 261: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=192570 peak=890 rms=888 dc=-7083 muted=0 lost=0 chg=3 ac=0 tone=90.00Hz dc_n=192570 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 263: 266668 AVR cycles (budget 266666), PC=0x910
+gbuc: frame 262: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=193305 peak=887 rms=884 dc=-7087 muted=0 lost=0 chg=3 ac=0 tone=90.00Hz dc_n=193305 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 264: 266666 AVR cycles (budget 266666), PC=0xA24
+gbuc: frame 263: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=194040 peak=884 rms=881 dc=-7092 muted=0 lost=0 chg=4 ac=0 tone=120.00Hz dc_n=194040 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 265: 266667 AVR cycles (budget 266666), PC=0x17BD
+gbuc: frame 264: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=194775 peak=880 rms=878 dc=-7096 muted=0 lost=0 chg=4 ac=0 tone=120.00Hz dc_n=194775 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 266: 266669 AVR cycles (budget 266666), PC=0x910
+gbuc: frame 265: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=195510 peak=876 rms=875 dc=-7100 muted=0 lost=0 chg=3 ac=0 tone=90.00Hz dc_n=195510 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 267: 266666 AVR cycles (budget 266666), PC=0x9E1
+gbuc: frame 266: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=196245 peak=873 rms=871 dc=-7104 muted=0 lost=0 chg=3 ac=0 tone=90.00Hz dc_n=196245 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 268: 266669 AVR cycles (budget 266666), PC=0x9DE
+gbuc: frame 267: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=196980 peak=870 rms=868 dc=-7108 muted=0 lost=0 chg=3 ac=0 tone=90.00Hz dc_n=196980 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 269: 266668 AVR cycles (budget 266666), PC=0x9E5
+gbuc: frame 268: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=197715 peak=867 rms=865 dc=-7112 muted=0 lost=0 chg=3 ac=0 tone=90.00Hz dc_n=197715 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 270: 266666 AVR cycles (budget 266666), PC=0x913
+gbuc: frame 269: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=198450 peak=864 rms=862 dc=-7116 muted=0 lost=0 chg=4 ac=0 tone=120.00Hz dc_n=198450 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 271: 266666 AVR cycles (budget 266666), PC=0x9E9
+gbuc: frame 270: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=199185 peak=860 rms=858 dc=-7120 muted=0 lost=0 chg=3 ac=0 tone=90.00Hz dc_n=199185 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 272: 266666 AVR cycles (budget 266666), PC=0x941
+gbuc: frame 271: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=199920 peak=857 rms=855 dc=-7124 muted=0 lost=0 chg=3 ac=0 tone=90.00Hz dc_n=199920 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 273: 266667 AVR cycles (budget 266666), PC=0x17C6
+gbuc: frame 272: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=200655 peak=854 rms=852 dc=-7128 muted=0 lost=0 chg=3 ac=0 tone=90.00Hz dc_n=200655 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 274: 266667 AVR cycles (budget 266666), PC=0x9DD
+gbuc: frame 273: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=201390 peak=851 rms=849 dc=-7132 muted=0 lost=0 chg=3 ac=0 tone=90.00Hz dc_n=201390 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 275: 266667 AVR cycles (budget 266666), PC=0x9DD
+gbuc: frame 274: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=202125 peak=848 rms=846 dc=-7136 muted=0 lost=0 chg=4 ac=0 tone=120.00Hz dc_n=202125 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 276: 266669 AVR cycles (budget 266666), PC=0x9E5
+gbuc: frame 275: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=202860 peak=844 rms=843 dc=-7139 muted=0 lost=0 chg=2 ac=0 tone=60.00Hz dc_n=202860 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 277: 266668 AVR cycles (budget 266666), PC=0x910
+gbuc: frame 276: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=203595 peak=842 rms=840 dc=-7143 muted=0 lost=0 chg=3 ac=0 tone=90.00Hz dc_n=203595 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 278: 266669 AVR cycles (budget 266666), PC=0x16
+gbuc: frame 277: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=204330 peak=839 rms=837 dc=-7147 muted=0 lost=0 chg=3 ac=0 tone=90.00Hz dc_n=204330 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 279: 266666 AVR cycles (budget 266666), PC=0x9E6
+gbuc: frame 278: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=205065 peak=836 rms=834 dc=-7151 muted=0 lost=0 chg=4 ac=0 tone=120.00Hz dc_n=205065 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 280: 266667 AVR cycles (budget 266666), PC=0x941
+gbuc: frame 279: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=205800 peak=832 rms=831 dc=-7154 muted=0 lost=0 chg=2 ac=0 tone=60.00Hz dc_n=205800 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 281: 266666 AVR cycles (budget 266666), PC=0x17FB
+gbuc: frame 280: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=206535 peak=830 rms=828 dc=-7158 muted=0 lost=0 chg=3 ac=0 tone=90.00Hz dc_n=206535 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 282: 266666 AVR cycles (budget 266666), PC=0x9E6
+gbuc: frame 281: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=207270 peak=827 rms=825 dc=-7162 muted=0 lost=0 chg=3 ac=0 tone=90.00Hz dc_n=207270 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 283: 266666 AVR cycles (budget 266666), PC=0x9E5
+gbuc: frame 282: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=208005 peak=824 rms=822 dc=-7165 muted=0 lost=0 chg=3 ac=0 tone=90.00Hz dc_n=208005 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 284: 266668 AVR cycles (budget 266666), PC=0x910
+gbuc: frame 283: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=208740 peak=821 rms=819 dc=-7169 muted=0 lost=0 chg=3 ac=0 tone=90.00Hz dc_n=208740 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 285: 266667 AVR cycles (budget 266666), PC=0x9E8
+gbuc: frame 284: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=209475 peak=818 rms=816 dc=-7173 muted=0 lost=0 chg=3 ac=0 tone=90.00Hz dc_n=209475 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 286: 266667 AVR cycles (budget 266666), PC=0x17C3
+gbuc: frame 285: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=210210 peak=815 rms=813 dc=-7176 muted=0 lost=0 chg=3 ac=0 tone=90.00Hz dc_n=210210 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 287: 266667 AVR cycles (budget 266666), PC=0x910
+gbuc: frame 286: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=210945 peak=812 rms=810 dc=-7180 muted=0 lost=0 chg=3 ac=0 tone=90.00Hz dc_n=210945 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 288: 266666 AVR cycles (budget 266666), PC=0x93B
+gbuc: frame 287: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=211680 peak=809 rms=807 dc=-7183 muted=0 lost=0 chg=2 ac=0 tone=60.00Hz dc_n=211680 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 289: 266666 AVR cycles (budget 266666), PC=0x93E
+gbuc: frame 288: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=212415 peak=807 rms=805 dc=-7187 muted=0 lost=0 chg=3 ac=0 tone=90.00Hz dc_n=212415 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 290: 266666 AVR cycles (budget 266666), PC=0x914
+gbuc: frame 289: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=213150 peak=804 rms=802 dc=-7190 muted=0 lost=0 chg=3 ac=0 tone=90.00Hz dc_n=213150 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 291: 266666 AVR cycles (budget 266666), PC=0x942
+gbuc: frame 290: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=213885 peak=801 rms=799 dc=-7194 muted=0 lost=0 chg=3 ac=0 tone=90.00Hz dc_n=213885 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 292: 266667 AVR cycles (budget 266666), PC=0x916
+gbuc: frame 291: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=214620 peak=798 rms=796 dc=-7197 muted=0 lost=0 chg=2 ac=0 tone=60.00Hz dc_n=214620 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 293: 266666 AVR cycles (budget 266666), PC=0x918
+gbuc: frame 292: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=215355 peak=796 rms=794 dc=-7200 muted=0 lost=0 chg=3 ac=0 tone=90.00Hz dc_n=215355 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 294: 266666 AVR cycles (budget 266666), PC=0x17C9
+gbuc: frame 293: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=216090 peak=793 rms=791 dc=-7204 muted=0 lost=0 chg=3 ac=0 tone=90.00Hz dc_n=216090 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 295: 266666 AVR cycles (budget 266666), PC=0xA28
+gbuc: frame 294: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=216825 peak=790 rms=788 dc=-7207 muted=0 lost=0 chg=2 ac=0 tone=60.00Hz dc_n=216825 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 296: 266667 AVR cycles (budget 266666), PC=0x93B
+gbuc: frame 295: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=217560 peak=788 rms=786 dc=-7211 muted=0 lost=0 chg=4 ac=0 tone=120.00Hz dc_n=217560 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 297: 266666 AVR cycles (budget 266666), PC=0x92A
+gbuc: frame 296: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=218295 peak=784 rms=783 dc=-7214 muted=0 lost=0 chg=2 ac=0 tone=60.00Hz dc_n=218295 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 298: 266666 AVR cycles (budget 266666), PC=0x93D
+gbuc: frame 297: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=219030 peak=782 rms=780 dc=-7217 muted=0 lost=0 chg=2 ac=0 tone=60.00Hz dc_n=219030 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 299: 266666 AVR cycles (budget 266666), PC=0x93B
+gbuc: frame 298: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=219765 peak=780 rms=778 dc=-7220 muted=0 lost=0 chg=3 ac=0 tone=90.00Hz dc_n=219765 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 300: 266669 AVR cycles (budget 266666), PC=0x9E5
+gbuc: frame 299: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=220500 peak=777 rms=775 dc=-7224 muted=0 lost=0 chg=3 ac=0 tone=90.00Hz dc_n=220500 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: perf: 5.06 M AVR cycles/s = 32% of 16 MHz | frame 300 PC=0x9E5 halted=0 stalls=0 pad=0x0000 | lcd normal lit=931 sent=27216 | audio w=651 chg=3 ac=0 tone=90.00Hz rms=775 peak=777 gaps=41/51784/9855711 | av=735 stereo frames/frame (1470 int16) dt=16.67ms stretch=0 | eeprom w=0 r=0 ok=0 no=0 busy=0 held=0 eardy=0 EEPE=0 EEMPE=0 EERIE=0 addr=0x0000 pc=0x0 | adc w=4 r=5 ADSC=0 conv=0 adcsra w=4 held=0 mux=0x00 pc=0x0 | sd cs=226 active=no pc=0x0 | usart tx=0 rd=1 w=0/1 ubrr=0 held=0 last=0x00 f0@0x0 | spi w=27923 active=27923 r=27923 bytes=27923 rx=0 held=0 bitbang=0 sub=1 | ports c=3150 d=233 | pin r=110/55/220 obs=FF/FF/FF first=B@f0 FF ddr=00 pc=667 | audio w=651 range=0..252 <128=445 ==128=0 s=220500 muted=0 lost=0 rms=775 peak=13107 mode=1 d=0 f=31250.00 dw=639 frz=0 | bus wmax=3 rmax=2 multi=7/4 refused=0 active=1
+[INFO] perf: 5.06 M AVR cycles/s = 32% of 16 MHz | frame 300 PC=0x9E5 halted=0 stalls=0 pad=0x0000 | lcd normal lit=931 sent=27216 | audio w=651 chg=3 ac=0 tone=90.00Hz rms=775 peak=777 gaps=41/51784/9855711 | av=735 stereo frames/frame (1470 int16) dt=16.67ms stretch=0 | eeprom w=0 r=0 ok=0 no=0 busy=0 held=0 eardy=0 EEPE=0 EEMPE=0 EERIE=0 addr=0x0000 pc=0x0 | adc w=4 r=5 ADSC=0 conv=0 adcsra w=4 held=0 mux=0x00 pc=0x0 | sd cs=226 active=no pc=0x0 | usart tx=0 rd=1 w=0/1 ubrr=0 held=0 last=0x00 f0@0x0 | spi w=27923 active=27923 r=27923 bytes=27923 rx=0 held=0 bitbang=0 sub=1 | ports c=3150 d=233 | pin r=110/55/220 obs=FF/FF/FF first=B@f0 FF ddr=00 pc=667 | audio w=651 range=0..252 <128=445 ==128=0 s=220500 muted=0 lost=0 rms=775 peak=13107 mode=1 d=0 f=31250.00 dw=639 frz=0 | bus wmax=3 rmax=2 multi=7/4 refused=0 active=1gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 301: 266666 AVR cycles (budget 266666), PC=0x91C
+gbuc: frame 300: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=221235 peak=774 rms=772 dc=-7227 muted=0 lost=0 chg=2 ac=0 tone=60.00Hz dc_n=221235 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 302: 266666 AVR cycles (budget 266666), PC=0x17F8
+gbuc: frame 301: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=221970 peak=772 rms=770 dc=-7230 muted=0 lost=0 chg=3 ac=0 tone=90.00Hz dc_n=221970 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 303: 266666 AVR cycles (budget 266666), PC=0x920
+gbuc: frame 302: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=222705 peak=769 rms=767 dc=-7233 muted=0 lost=0 chg=2 ac=0 tone=60.00Hz dc_n=222705 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 304: 266666 AVR cycles (budget 266666), PC=0x9E0
+gbuc: frame 303: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=223440 peak=767 rms=765 dc=-7236 muted=0 lost=0 chg=3 ac=0 tone=90.00Hz dc_n=223440 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 305: 266666 AVR cycles (budget 266666), PC=0x927
+gbuc: frame 304: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=224175 peak=764 rms=763 dc=-7240 muted=0 lost=0 chg=3 ac=0 tone=90.00Hz dc_n=224175 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 306: 266666 AVR cycles (budget 266666), PC=0x9E5
+gbuc: frame 305: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=224910 peak=761 rms=760 dc=-7243 muted=0 lost=0 chg=2 ac=0 tone=60.00Hz dc_n=224910 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 307: 266667 AVR cycles (budget 266666), PC=0x17BE
+gbuc: frame 306: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=225645 peak=759 rms=757 dc=-7246 muted=0 lost=0 chg=3 ac=0 tone=90.00Hz dc_n=225645 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 308: 266666 AVR cycles (budget 266666), PC=0x9DF
+gbuc: frame 307: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=226380 peak=756 rms=755 dc=-7249 muted=0 lost=0 chg=2 ac=0 tone=60.00Hz dc_n=226380 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 309: 266667 AVR cycles (budget 266666), PC=0x936
+gbuc: frame 308: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=227115 peak=754 rms=752 dc=-7252 muted=0 lost=0 chg=2 ac=0 tone=60.00Hz dc_n=227115 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 310: 266669 AVR cycles (budget 266666), PC=0x93B
+gbuc: frame 309: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=227850 peak=752 rms=750 dc=-7255 muted=0 lost=0 chg=3 ac=0 tone=90.00Hz dc_n=227850 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 311: 266666 AVR cycles (budget 266666), PC=0x91B
+gbuc: frame 310: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=228585 peak=749 rms=748 dc=-7258 muted=0 lost=0 chg=2 ac=0 tone=60.00Hz dc_n=228585 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 312: 266666 AVR cycles (budget 266666), PC=0x919
+gbuc: frame 311: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=229320 peak=747 rms=745 dc=-7261 muted=0 lost=0 chg=3 ac=0 tone=90.00Hz dc_n=229320 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 313: 266666 AVR cycles (budget 266666), PC=0x926
+gbuc: frame 312: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=230055 peak=744 rms=743 dc=-7264 muted=0 lost=0 chg=2 ac=0 tone=60.00Hz dc_n=230055 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 314: 266667 AVR cycles (budget 266666), PC=0x93C
+gbuc: frame 313: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=230790 peak=742 rms=740 dc=-7267 muted=0 lost=0 chg=2 ac=0 tone=60.00Hz dc_n=230790 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 315: 266667 AVR cycles (budget 266666), PC=0x17C6
+gbuc: frame 314: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=231525 peak=740 rms=738 dc=-7270 muted=0 lost=0 chg=3 ac=0 tone=90.00Hz dc_n=231525 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 316: 266667 AVR cycles (budget 266666), PC=0x936
+gbuc: frame 315: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=232260 peak=737 rms=736 dc=-7273 muted=0 lost=0 chg=2 ac=0 tone=60.00Hz dc_n=232260 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 317: 266666 AVR cycles (budget 266666), PC=0x913
+gbuc: frame 316: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=232995 peak=735 rms=733 dc=-7276 muted=0 lost=0 chg=3 ac=0 tone=90.00Hz dc_n=232995 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 318: 266667 AVR cycles (budget 266666), PC=0x93B
+gbuc: frame 317: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=233730 peak=732 rms=731 dc=-7278 muted=0 lost=0 chg=1 ac=0 tone=30.00Hz dc_n=233730 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 319: 266667 AVR cycles (budget 266666), PC=0x93C
+gbuc: frame 318: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=234465 peak=731 rms=729 dc=-7281 muted=0 lost=0 chg=3 ac=0 tone=90.00Hz dc_n=234465 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 320: 266666 AVR cycles (budget 266666), PC=0x9E2
+gbuc: frame 319: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=235200 peak=728 rms=727 dc=-7284 muted=0 lost=0 chg=2 ac=0 tone=60.00Hz dc_n=235200 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 321: 266667 AVR cycles (budget 266666), PC=0x922
+gbuc: frame 320: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=235935 peak=726 rms=724 dc=-7287 muted=0 lost=0 chg=2 ac=0 tone=60.00Hz dc_n=235935 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 322: 266666 AVR cycles (budget 266666), PC=0x93B
+gbuc: frame 321: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=236670 peak=724 rms=722 dc=-7290 muted=0 lost=0 chg=3 ac=0 tone=90.00Hz dc_n=236670 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 323: 266666 AVR cycles (budget 266666), PC=0x17F7
+gbuc: frame 322: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=237405 peak=721 rms=720 dc=-7293 muted=0 lost=0 chg=2 ac=0 tone=60.00Hz dc_n=237405 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 324: 266666 AVR cycles (budget 266666), PC=0x93F
+gbuc: frame 323: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=238140 peak=719 rms=717 dc=-7295 muted=0 lost=0 chg=2 ac=0 tone=60.00Hz dc_n=238140 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 325: 266667 AVR cycles (budget 266666), PC=0x918
+gbuc: frame 324: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=238875 peak=717 rms=715 dc=-7298 muted=0 lost=0 chg=2 ac=0 tone=60.00Hz dc_n=238875 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 326: 266667 AVR cycles (budget 266666), PC=0x910
+gbuc: frame 325: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=239610 peak=715 rms=713 dc=-7301 muted=0 lost=0 chg=3 ac=0 tone=90.00Hz dc_n=239610 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 327: 266667 AVR cycles (budget 266666), PC=0x917
+gbuc: frame 326: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=240345 peak=712 rms=711 dc=-7304 muted=0 lost=0 chg=2 ac=0 tone=60.00Hz dc_n=240345 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 328: 266666 AVR cycles (budget 266666), PC=0x17BE
+gbuc: frame 327: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=241080 peak=710 rms=709 dc=-7306 muted=0 lost=0 chg=2 ac=0 tone=60.00Hz dc_n=241080 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 329: 266666 AVR cycles (budget 266666), PC=0x93C
+gbuc: frame 328: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=241815 peak=708 rms=707 dc=-7309 muted=0 lost=0 chg=2 ac=0 tone=60.00Hz dc_n=241815 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 330: 266666 AVR cycles (budget 266666), PC=0x9E0
+gbuc: frame 329: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=242550 peak=706 rms=704 dc=-7312 muted=0 lost=0 chg=2 ac=0 tone=60.00Hz dc_n=242550 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 331: 266666 AVR cycles (budget 266666), PC=0x17F6
+gbuc: frame 330: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=243285 peak=704 rms=702 dc=-7314 muted=0 lost=0 chg=2 ac=0 tone=60.00Hz dc_n=243285 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 332: 266666 AVR cycles (budget 266666), PC=0x93A
+gbuc: frame 331: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=244020 peak=702 rms=700 dc=-7317 muted=0 lost=0 chg=2 ac=0 tone=60.00Hz dc_n=244020 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 333: 266666 AVR cycles (budget 266666), PC=0x93B
+gbuc: frame 332: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=244755 peak=700 rms=698 dc=-7320 muted=0 lost=0 chg=3 ac=0 tone=90.00Hz dc_n=244755 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 334: 266666 AVR cycles (budget 266666), PC=0x93C
+gbuc: frame 333: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=245490 peak=697 rms=696 dc=-7322 muted=0 lost=0 chg=1 ac=0 tone=30.00Hz dc_n=245490 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 335: 266667 AVR cycles (budget 266666), PC=0x9DD
+gbuc: frame 334: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=246225 peak=696 rms=694 dc=-7325 muted=0 lost=0 chg=3 ac=0 tone=90.00Hz dc_n=246225 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 336: 266666 AVR cycles (budget 266666), PC=0x17C3
+gbuc: frame 335: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=246960 peak=693 rms=692 dc=-7327 muted=0 lost=0 chg=1 ac=0 tone=30.00Hz dc_n=246960 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+gbuc: keys: B=00 C=00 D=00 -> PINB=D7 PINC=FB PIND=F7
+gbuc: frame 337: 266666 AVR cycles (budget 266666), PC=0x922
+gbuc: frame 336: lcd normal, 931 lit, vop=60, x=0 y=0, 27216 data bytes, 64 frames sent, 0 ignored (in reset), 0 with CE high
+gbuc: audio: w=651 samples=247695 peak=692 rms=690 dc=-7330 muted=0 lost=0 chg=3 ac=0 tone=90.00Hz dc_n=247695 gaps=41/51784/9855711 mode=1 d=0 dw=639 frz=0 (audio=1 vol=80 dcblock=1, GBUC_AUDIO_GOLDEN=0 GBUC_AUDIO_DCBLOCK=1 GBUC_AUDIO_MODE=1 GBUC_AUDIO_RC=0)
+[INFO] Skipping overlay update.
+[INFO] screenx: 0 64
+[INFO] screeny: 0 64
+[INFO] chooseSyncRef: sync_ref is set to Auto, game region is NTSC, use core fps = no
+[INFO] overlay updated
+gbuc: trace: gbuc_board_load_flash: enter (32768 bytes)
+[INFO] trace: gbuc_board_load_flash: enter (32768 bytes)gbuc: trace: gbuc_board_load_flash: done (pc=0x0 sp=0x8FF)
+[INFO] trace: gbuc_board_load_flash: done (pc=0x0 sp=0x8FF)gbuc: unloading (the EEPROM file flush is the plan.md §6.6 rule, wired into retro_unload_game / retro_serialize / the ~10 s tick of retro_run — plan2-port §4 P2 unit 2)
+[INFO] unloading (the EEPROM file flush is the plan.md §6.6 rule, wired into retro_unload_game / retro_serialize / the ~10 s tick of retro_run — plan2-port §4 P2 unit 2)[INFO] Closing joystick 0: Xbox 360 Controller
+[INFO] Closing joystick 1: Xbox 360 Controller
