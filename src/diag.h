@@ -122,10 +122,16 @@ struct gbuc_diag {
 	 * the writes are 0, the library's silence, so the mapping inverts their phase),
 	 * the samples emitted, the samples gbuc_audio_enabled = 0 muted, the writes that
 	 * did not fit the frame window, the last frame's RMS and the largest |sample| of
-	 * the run. The model owns OCR2B, so diag has no hook there (the spi/usart/eeprom
-	 * precedent below). */
+	 * the run; and the plan2-port P3 unit-2 wave axis — the decoded WGM22..0 the model
+	 * last played, the duty it is playing now (Q16), the largest carrier it derived
+	 * (1/100 Hz), how many writes MOVED the duty, and how many hit a duty that cannot
+	 * move (CS22..0 = 0, WGM 4/6). The model owns the Timer2 group, so diag has no hook
+	 * there (the spi/usart/eeprom precedent below). */
 	uint64_t audio_w, audio_below128, audio_eq128, audio_samples, audio_muted, audio_lost;
+	uint64_t audio_wave_changed, audio_wave_frozen;
 	uint8_t  audio_min, audio_max;      /* 0/255 when no write happened */
+	uint8_t  audio_mode;                /* the last decoded WGM22..0 */
+	uint32_t audio_d16, audio_hz100;    /* the duty played now, the peak carrier derived */
 	int32_t  audio_peak, audio_rms;
 	int      audio_seen;
 
@@ -182,7 +188,8 @@ void gbuc_diag_spi_bitbang(struct gbuc_diag *d, uint8_t byte);
  * numbers (samples, muted samples, lost writes, the run's peak, this frame's RMS). */
 void gbuc_diag_audio_write(struct gbuc_diag *d, uint8_t val);
 void gbuc_diag_audio_frame(struct gbuc_diag *d, unsigned samples, unsigned muted,
-	uint64_t lost, int32_t peak, int32_t rms);
+	uint64_t lost, int32_t peak, int32_t rms, unsigned mode, uint32_t d16,
+	uint32_t hz100, uint64_t wave_changed, uint64_t wave_frozen);
 
 /* Feed the USART census from the usart.c model (it owns UDR0/UCSR0A/UCSR0B):
  * one call per transmitted character (with the byte), per UCSR0A read, per

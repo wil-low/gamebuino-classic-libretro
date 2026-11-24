@@ -411,21 +411,26 @@ int main(int argc, char **argv)
 		double rms = s_n ? (double)sqrt((double)s_sq / (double)s_n) : 0.0;
 
 		printf("\nmodel stream (src/audio.c, GBUC_AUDIO_GOLDEN=%d GBUC_AUDIO_DCBLOCK=%d, "
-		       "vol=%u):\n  frames=%u samples=%llu (%.0f/frame) range=%d..%d "
+		       "GBUC_AUDIO_MODE=%d GBUC_AUDIO_RC=%d, vol=%u):\n  frames=%u samples=%llu (%.0f/frame) range=%d..%d "
 		       "nonzero=%llu%% mean=%.1f rms=%.1f peak=%d (frame %u) clip=%llu\n",
-		       GBUC_AUDIO_GOLDEN, GBUC_AUDIO_DCBLOCK, vol,
+		       GBUC_AUDIO_GOLDEN, GBUC_AUDIO_DCBLOCK, GBUC_AUDIO_MODE, GBUC_AUDIO_RC, vol,
 		       (unsigned)s_frames, (unsigned long long)s_n,
 		       s_frames ? (double)s_n / (double)s_frames : 0.0,
 		       (int)s_min, (int)s_max, s_n ? (s_nonzero * 100u) / (unsigned long long)s_n : 0u,
 		       s_n ? (double)s_sum / (double)s_n : 0.0, rms,
 		       (int)s_loud_peak, s_loud_frame, (unsigned long long)s_clip);
 		printf("  model census: w=%llu lost=%llu clock_back=%llu muted=%llu dc=%d (dc_n=%llu) "
-		       "samples=%llu peak=%d valrange=%u..%u\n",
+		       "samples=%llu peak=%d valrange=%u..%u | mode=%u d=%u..%u f=%u.%02u kHz dw=%llu frz=%llu "
+		       "top0=%llu w_wave=%llu\n",
 		       (unsigned long long)a->w, (unsigned long long)a->events_lost,
 		       (unsigned long long)a->clock_back,
 		       (unsigned long long)a->muted, (int)a->dc,
 		       (unsigned long long)a->dc_n, (unsigned long long)a->samples,
-		       (int)a->peak, (unsigned)a->val_min, (unsigned)a->val_max);
+		       (int)a->peak, (unsigned)a->val_min, (unsigned)a->val_max,
+		       (unsigned)a->mode_cur, (unsigned)(a->d16_min >> 8), (unsigned)(a->d16_max >> 8),
+		       (unsigned)(a->hz100_max / 100u), (unsigned)(a->hz100_max % 100u),
+		       (unsigned long long)a->wave_changed, (unsigned long long)a->wave_frozen,
+		       (unsigned long long)a->wave_top0, (unsigned long long)a->w_wave);
 		if (stream_want && slog_n) {
 			printf("  frame %u samples:", slog_frame);
 			for (i = 0u; i < STREAM_LOG; i++)

@@ -175,7 +175,9 @@ static void board_spi_lcd_sink(void *user, uint8_t byte)
  * is also the firing order (bus.h), and it matches upstream's subscription order
  * (AtmelContext's constructor builds the port mirrors, then devices subscribe).
  * The chain limit is GBUC_BUS_HOOKS = 4 per address and direction (bus.h); the
- * widest chain this board builds is 3 (PORTC). plan2-port §4 P1 adds the USART model
+ * widest chain this board builds is 3 (PORTC, and PORTD since plan2-port §4 P3 unit 2
+ * put the audio model's static-level hook next to the ioport mirror + diag's counter).
+ * plan2-port §4 P1 adds the USART model
  * at UCSR0A (model read+write, diag counter: 2 per direction), UCSR0B (model write,
  * diag counter: 2) and UDR0 (the model alone — diag is fed by it, diag.h). */
 static void models_attach(struct gbuc_board *b)
@@ -201,9 +203,11 @@ static void models_attach(struct gbuc_board *b)
 	                                     * EECR read+write (+ EEDR read at
 	                                     * GBUC_EE_GOLDEN); diag is fed by it */
 	gbuc_audio_reset(&b->audio);
-	gbuc_audio_attach(&b->audio, &b->ctx, &b->diag);  /* §6.5 + plan2-port §4 P3:
-	                                     * the one register AudioPlayer.js:44
-	                                     * subscribes to, OCR2B (data 0xB4) */
+	gbuc_audio_attach(&b->audio, &b->ctx, &b->diag);  /* §6.5 + plan2-port §4 P3 units 1-2:
+	                                     * the Timer2 group via gbuc_timer_attach_ocr2
+	                                     * (TCCR2A/B, TCNT2, OCR2A/B — OCR2B is the one
+	                                     * AudioPlayer.js:44 subscribes to) + DDRD/PORTD
+	                                     * for §6.5's non-PWM static level */
 	gbuc_diag_attach(&b->diag, &b->ctx);   /* counters, last in every chain */
 	for (p = 0; p < 3; p++) {
 		pin_publish(b, p);

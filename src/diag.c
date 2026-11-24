@@ -321,7 +321,8 @@ void gbuc_diag_audio_write(struct gbuc_diag *d, uint8_t val)
 }
 
 void gbuc_diag_audio_frame(struct gbuc_diag *d, unsigned samples, unsigned muted,
-	uint64_t lost, int32_t peak, int32_t rms)
+	uint64_t lost, int32_t peak, int32_t rms, unsigned mode, uint32_t d16,
+	uint32_t hz100, uint64_t wave_changed, uint64_t wave_frozen)
 {
 	if (d == NULL) {
 		return;
@@ -331,6 +332,11 @@ void gbuc_diag_audio_frame(struct gbuc_diag *d, unsigned samples, unsigned muted
 	d->audio_lost = lost;
 	d->audio_peak = peak;
 	d->audio_rms = rms;
+	d->audio_mode = (uint8_t)mode;
+	d->audio_d16 = d16;
+	d->audio_hz100 = hz100;
+	d->audio_wave_changed = wave_changed;
+	d->audio_wave_frozen = wave_frozen;
 }
 
 void gbuc_diag_usart_tx(struct gbuc_diag *d, uint8_t ch, uint64_t frame,
@@ -517,7 +523,7 @@ void gbuc_diag_summary(const struct gbuc_diag *d, char *buf, size_t len)
 		" | ports c=%llu d=%llu"
 		" | pin r=%llu/%llu/%llu obs=%02X/%02X/%02X first=%c@f%u %02X ddr=%02X pc=%X"
 		" | audio w=%llu range=%u..%u <128=%llu ==128=%llu s=%llu muted=%llu lost=%llu "
-		"rms=%d peak=%d",
+		"rms=%d peak=%d mode=%u d=%u f=%u.%02u dw=%llu frz=%llu",
 		(unsigned long long)d->eeprom_w, (unsigned long long)d->eeprom_r,
 		(unsigned long long)d->ee_ok,
 		(unsigned long long)d->ee_no, (unsigned long long)d->ee_busy,
@@ -552,7 +558,11 @@ void gbuc_diag_summary(const struct gbuc_diag *d, char *buf, size_t len)
 		(unsigned long long)d->audio_below128, (unsigned long long)d->audio_eq128,
 		(unsigned long long)d->audio_samples, (unsigned long long)d->audio_muted,
 		(unsigned long long)d->audio_lost,
-		(int)d->audio_rms, (int)d->audio_peak);
+		(int)d->audio_rms, (int)d->audio_peak,
+		(unsigned)d->audio_mode, (unsigned)(d->audio_d16 >> 8),
+		(unsigned)(d->audio_hz100 / 100u), (unsigned)(d->audio_hz100 % 100u),
+		(unsigned long long)d->audio_wave_changed,
+		(unsigned long long)d->audio_wave_frozen);
 }
 
 /* Progress = the panel is being REFRESHED, i.e. the game's Display::update() is

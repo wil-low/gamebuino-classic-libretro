@@ -989,8 +989,11 @@ static void test_bus_active(void)
 	      "no subscriber of the board's own attach was refused");
 	CHECK(ctx->io_hook_w_n[GBUC_IO_PORTC] == 3u,
 	      "PORTC has three write listeners (ioport mirror + panel + diag counter)");
-	CHECK(ctx->io_hook_w_n[GBUC_IO_DDRB] == 2u && ctx->io_hook_w_n[GBUC_IO_PORTD] == 2u,
-	      "DDRB and PORTD have two write listeners (mirror + diag counter)");
+	CHECK(ctx->io_hook_w_n[GBUC_IO_DDRB] == 2u,
+	      "DDRB has two write listeners (mirror + diag counter)");
+	CHECK(ctx->io_hook_w_n[GBUC_IO_PORTD] == 3u,
+	      "PORTD has three write listeners on BOTH knob sides: ioport mirror, diag counter and the audio "
+	      "model's §6.5 static-level subscription (the golden axis attaches it and ignores those writes)");
 	CHECK(ctx->io_hook_w_n[GBUC_IO_ADCSRA] == 2u,
 	      "ADCSRA has two write listeners (adc model + diag counter)");
 #if GBUC_SPI_BITBANG
@@ -2167,11 +2170,30 @@ static void test_eeprom_file(void)
  *
  * Part B is the device-visible leg: the shipped board (board.c attaches the model)
  * running a corpus title that plays, with the census printed for the record. The
- * numbers the corpus A/B quotes are tests/probe_audio's, not this stage's. */
+ * numbers the corpus A/B quotes are tests/probe_audio's, not this stage's.
+ *
+ * plan2-port §4 P3 unit 2 added two more axes, and the mode axis changes what a bare
+ * machine means: on GBUC_AUDIO_MODE = 1 a bare machine at reset is in WGM2 = 0
+ * (Normal: OC2B disconnected, PD3 is a port pin), so an OCR2B write moves NOTHING —
+ * the sub-parts below therefore start with the library's own begin() writes
+ * (TCCR2A = 0x21, TCCR2B = 0x01, Sound.cpp:61-62), the same two writes the corpus
+ * makes at boot. On that axis the frame begins at the duty-0 rail, not at silence,
+ * and the DC-block ramp numbers below are the unit-1 axis's, asserted on the axis
+ * that produced them (stage 17 asserts the mode axis's own numbers). */
 static void aw_write(struct gbuc_ctx *ctx, uint64_t cycle, uint8_t v)
 {
 	ctx->cycles = cycle;
 	gbuc_io_write(ctx, GBUC_IO_OCR2B, v);
+}
+
+/* The library's begin(): the corpus's Timer2 setup, written once at boot
+ * (Sound.cpp:61-62, measured by tests/probe_audio). Inert on the golden axis: only
+ * an OCR2B write makes an event there. */
+static void aw_begin(struct gbuc_ctx *ctx, uint64_t cycle)
+{
+	ctx->cycles = cycle;
+	gbuc_io_write(ctx, GBUC_IO_TCCR2A, 0x21u);
+	gbuc_io_write(ctx, GBUC_IO_TCCR2B, 0x01u);
 }
 
 static unsigned aw_transitions(const int16_t *out, unsigned n, unsigned *idx, unsigned max)
@@ -2204,6 +2226,13 @@ static void test_audio(const char *games_dir)
 	const int32_t lvl100 = gbuc_audio_level(100);
 	const int32_t lvl200 = gbuc_audio_level(200);
 	const int32_t lvl252 = gbuc_audio_level(252);
+#if GBUC_AUDIO_MODE
+	/* The level a mode-side machine plays before any OCR2B write: the begin() writes
+	 * put it in phase-correct PWM TOP = 0xFF with OCR2B = 0 => duty 0. */
+	const int32_t lvl_init = -8192;
+#else
+	const int32_t lvl_init = 0;   /* unit 1: nothing is held before the first write */
+#endif
 	unsigned i, nt;
 	char sum[GBUC_DIAG_SUMMARY_LEN];
 	size_t sumlen;
@@ -2217,11 +2246,42 @@ static void test_audio(const char *games_dir)
 	CHECK(gbuc_audio_level(255) == 8128 && lvl0 > -32768,
 	      "the mapping's full scale is ±8192, so NO volume value can clip (§6.5 normalize-to-16-bit)");
 
+	/* ---- A1b: the duty axis CONTAINS the mapping — plan.md §6.5's mode-aware level at
+	 * the mode the corpus selects is unit 1's number, for every OCR2B byte. */
+	{
+		unsigned v, bad = 0u;
+
+		for (v = 0u; v < 256u; v++) {
+			if (gbuc_audio_duty_level((uint32_t)v * 256u) != gbuc_audio_level((uint8_t)v))
+				bad++;
+		}
+		CHECK(bad == 0u, "gbuc_audio_duty_level(v*256) == gbuc_audio_level(v) for all 256 bytes: "
+			"the decoded duty y = (d-1/2)/2 IS (v-128)/512 when d = v/256, so the mode axis contains "
+			"unit 1 and the corpus parity is arithmetic, not a knob");
+	}
+	CHECK(gbuc_audio_prescaler(0u) == 0u && gbuc_audio_prescaler(1u) == 1u
+		&& gbuc_audio_prescaler(2u) == 8u && gbuc_audio_prescaler(3u) == 32u
+		&& gbuc_audio_prescaler(7u) == 1024u,
+	      "the CS22..0 prescaler table (DS40011 Table 18-9, AtmelProcessor.cs:1574/:1600): "
+	      "index 0 = the clock is stopped");
+
 	/* ---- A2: one write at the LAST cycle of the frame: the timing knob, exactly */
 	memset(&d, 0, sizeof(d));
 	gbuc_ctx_init(&ctx);
 	gbuc_audio_attach(&a, &ctx, &d);
 	gbuc_audio_reset(&a);
+#if GBUC_AUDIO_MODE
+	CHECK(a.d16 == 65536u && a.mode_cur == 0u && a.have_held,
+	      "MODE: the machine's reset leaves WGM2 = 0 with PD3 an input on its pull-up: the sound line "
+	      "is HIGH (plan.md §6.5's non-PWM static level + §6.3's pull-up rule)");
+	aw_begin(&ctx, t0 - 1000u);
+	CHECK(a.mode_cur == 1u && a.d16 == 0u && a.wave_changed == 1u,
+	      "MODE: the library's begin() (TCCR2A = 0x21, TCCR2B = 0x01) decodes to mode 1 (phase-correct "
+	      "PWM, TOP = 0xFF) with OCR2B = 0 -> duty 0, ONE level change");
+	CHECK(a.wave_frozen == 1u,
+	      "MODE: the begin() pair writes TCCR2A first, and with TCCR2B still 0 the clock is stopped — "
+	      "that write is COUNTED frozen (frz=1), the TCCR2B write that starts the clock is not");
+#endif
 	aw_write(&ctx, t0 + span - 1u, 200u);
 	gbuc_audio_frame(&a, t0, span, out, n, 1, 100u);
 	CHECK(a.samples == n, "one frame emits 735 samples at 44 100 Hz (plan.md §5)");
@@ -2229,10 +2289,14 @@ static void test_audio(const char *games_dir)
 	CHECK(out[0] == lvl200,
 	      "golden fills BACKWARD: a write at the last cycle paints the WHOLE frame (AudioPlayer.js:60-62)");
 	CHECK(a.peak == lvl200, "golden: the census sees the same peak");
+#elif GBUC_AUDIO_DCBLOCK
+	CHECK(out[n - 1u] != 0 && out[n - 2u] == 0,
+	      "default: a write at the last cycle moves the LAST sample only (plan.md §6.5 cycle deltas); "
+	      "every other sample sits on the held level, which the DC-block cancels");
 #else
-	CHECK(out[0] == 0, "default: nothing is held before the first write, so the frame starts silent");
-	CHECK(out[n - 1u] == lvl200,
-	      "default: a write at the last cycle covers the last sample only (plan.md §6.5 cycle deltas)");
+	CHECK(out[n - 1u] == lvl200 && out[0] == lvl_init,
+	      "default: a write at the last cycle covers the last sample only, and the frame begins on the "
+	      "held level (mode: the begin() duty-0 rail; golden axis: silence)");
 	CHECK(a.peak == lvl200, "default: the census sees the same peak");
 #endif
 
@@ -2266,7 +2330,30 @@ static void test_audio(const char *games_dir)
 	gbuc_audio_reset(&a);
 	aw_write(&ctx, t0, 200u);
 	gbuc_audio_frame(&a, t0, span, out, n, 1, 100u);
-#if GBUC_AUDIO_DCBLOCK
+#if GBUC_AUDIO_DCBLOCK && GBUC_AUDIO_RC
+	/* The §6.5 low-pass on: the first sample is the filter's FIRST step from the level
+	 * the reset leaves on the pin (duty 1.0 -> +8192) toward the target, so it is not
+	 * the raw level. Measured at k = 14490 for level(200) = 4608: 7399, then 2173.
+	 * Within one 735-sample frame the filter reaches the target (rc = 4608 = the level),
+	 * so the DC term converges exactly as unit 1 measured and the frame is NOT silent
+	 * (rms 301): the filter is still moving, which is the audible difference. */
+	{
+		const int32_t rc1 = 8192 + (int32_t)(((int64_t)((int32_t)lvl200 - 8192)
+			* (int64_t)GBUC_AUDIO_RC) >> 16);
+		const int32_t rc2 = rc1 + (int32_t)(((int64_t)((int32_t)lvl200 - rc1)
+			* (int64_t)GBUC_AUDIO_RC) >> 16);
+
+		CHECK(out[0] == rc1 && out[1] == rc2 - lvl200,
+		      "RC: the first sample is the filter's first step from +8192 to the level, the second is the "
+		      "second step minus the DC term (the recurrence, not a guess)");
+		CHECK(a.rc == lvl200 && a.dc == lvl200 && a.peak == rc1,
+		      "RC: the filter CONVERGES inside the frame (rc = the level) and the DC tracker reaches it; the "
+		      "loudest sample of the frame is the first step (a low-pass transient at a level change)");
+		CHECK(a.rms_frame > 0,
+		      "RC: a constant drive is not silent while the filter moves (unit 1's exact cancellation needs "
+		      "the level to be constant from the first sample, which the filter delays)");
+	}
+#elif GBUC_AUDIO_DCBLOCK
 	CHECK(out[0] == lvl200, "DCBLOCK: the first sample is raw (the DC term of an empty history is 0)");
 	CHECK(out[1] == 0 && a.dc == lvl200,
 	      "DCBLOCK: a constant level's mean IS the level, so it cancels to silence (the piezo fact)");
@@ -2314,10 +2401,22 @@ static void test_audio(const char *games_dir)
 
 	/* ---- A7: the level is HELD across the frame boundary. The write lands in the
 	 * LAST window of frame 1, frame 2 has NO writes at all, so everything frame 2
-	 * plays is what the model carries in its own state. */
+	 * plays is what the model carries in its own state.
+	 *
+	 * The DC-block ramp below settles at |the target minus the level the history starts
+	 * on| / frame index: on the unit-1 axis the frame starts on silence, so the residual
+	 * is level/k (measured 3966, 2643, 1982, 1322 for k = 2, 3, 4, 6); on the mode axis
+	 * it starts on the begin() duty-0 rail (−8192), so the residual is (level + 8192)/k
+	 * (measured 8053, 5369, 4027, 2684). That is the same law with the machine's own
+	 * starting level — which is why the ramp is written as `ramp/k` below. */
+	gbuc_ctx_init(&ctx);
+	gbuc_audio_attach(&a, &ctx, &d);   /* ctx_init cleared the hook chains (ctx.c §7.3) */
 	gbuc_audio_reset(&a);
 	memset(&d, 0, sizeof(d));   /* diag accumulates for the whole run: zero it together
 	                             * with the model so A8 compares the same window */
+#if GBUC_AUDIO_MODE
+	aw_begin(&ctx, t0 - 100u);            /* the frame starts on the duty-0 rail */
+#endif
 	aw_write(&ctx, t0 + span - 100u, 252u);
 	gbuc_audio_frame(&a, t0, span, out, n, 1, 100u);
 	gbuc_audio_frame(&a, t0 + span, span, out, n, 1, 100u);
@@ -2331,29 +2430,43 @@ static void test_audio(const char *games_dir)
 	CHECK(nt == 0u && a.rms_frame == 0 && a.dc == lvl252,
 	      "DCBLOCK + GOLDEN: the fill-backward paints the level over the WHOLE frame, so the DC tracker reaches the level inside that frame and the held drive is silent from the next frame on (no ramp at all)");
 #else
-	/* Measured (frame index → last sample of the frame, level 7936):
+	/* Measured, unit-1 axis (frame index → last sample of the frame, level 7936):
 	 *   2 → 3966, 3 → 2643, 4 → 1982, 5 → 1586, 6 → 1322, 8 → 991
-	 * i.e. the residual is exactly level/frame: the DC tracker is the running mean of
-	 * EVERY level played, so its mean over N frames of one constant is level*(N-1)/N.
-	 * The block therefore settles as 1/N — half the level after one 16.7 ms frame,
-	 * 1/16 after 267 ms, 1.6 % after a second. That is a DC-blocking capacitor's
-	 * settling (the piezo of plan.md §2 passes no steady current), and it is what
-	 * keeps a tone of a few hundred Hz at full amplitude while a constant drive
-	 * falls away. */
+	 * i.e. the residual is (target − the level the history starts on)/frame: the DC
+	 * tracker is the running mean of EVERY level played, so its mean over N frames of
+	 * one constant starting at 0 is level*(N-1)/N. The block therefore settles as 1/N —
+	 * half the level after one 16.7 ms frame, 1/16 after 267 ms, 1.6 % after a second.
+	 * That is a DC-blocking capacitor's settling (the piezo of plan.md §2 passes no
+	 * steady current), and it is what keeps a tone of a few hundred Hz at full
+	 * amplitude while a constant drive falls away. The mode axis measures the same law
+	 * from its own start level: 8053, 5369, 4027, 2684. */
+	const int32_t ramp = lvl252 - (GBUC_AUDIO_MODE ? -8192 : 0);
+
+#if GBUC_AUDIO_RC
+	/* The filter's state, not the level, is what the next frame starts on: measured
+	 * out[0] = 6321 on the mode axis (it starts the frame on the duty-0 rail, so it
+	 * rises) and 3110 on the golden axis (its state is the tail of the previous
+	 * frame's levels) — a third of the level is the floor the rise starts above, and
+	 * the level itself is the ceiling the frame's last sample reaches. */
+	CHECK(out[0] > lvl252 / 3 && out[0] < lvl252,
+	      "RC: a level that starts late is RAMPED at the next frame's start, not played at full size — "
+	      "the frame begins on the filter's state (6321 mode axis, 3110 golden axis, of level 7936)");
+#else
 	CHECK(out[0] > lvl252 - lvl252 / 16,
 	      "DCBLOCK: a level that starts late is played at FULL size at the next frame's start");
-	CHECK(out[n - 1u] > lvl252 / 3 && out[n - 1u] < lvl252 * 2 / 3,
-	      "DCBLOCK: one frame later the same level is at HALF size (residual = level/frame)");
+#endif
+	CHECK(out[n - 1u] > ramp / 3 && out[n - 1u] < ramp * 2 / 3,
+	      "DCBLOCK: one frame later the same level is at HALF size (residual = (target - start)/frame)");
 	CHECK(nt == n - 1u, "DCBLOCK: a held constant level is a monotone decaying ramp, every sample differs");
 	for (i = 0u; i < 4u; i++)
 		gbuc_audio_frame(&a, t0 + span * (uint64_t)(2u + i), span, out, n, 1, 100u);
-	CHECK(out[n - 1u] > lvl252 / 7 && out[n - 1u] < lvl252 / 5,
-	      "DCBLOCK: at frame 6 the same drive is at a sixth of its level (measured 1322 of 7936)");
+	CHECK(out[n - 1u] > ramp / 7 && out[n - 1u] < ramp / 5,
+	      "DCBLOCK: at frame 6 the same drive is at a sixth of its ramp (measured 1322 of 7936, mode 2684 of 16128)");
 	for (i = 0u; i < 26u; i++)
 		gbuc_audio_frame(&a, t0 + span * (uint64_t)(6u + i), span, out, n, 1, 100u);
-	CHECK(out[n - 1u] >= 0 && out[n - 1u] <= lvl252 / 16,
-	      "DCBLOCK: 0.5 s of the same constant drive is under 1/16 of the level: silence, the piezo fact");
-	CHECK(a.dc > lvl252 * 15 / 16 && a.dc <= lvl252,
+	CHECK(out[n - 1u] >= 0 && out[n - 1u] <= ramp / 16,
+	      "DCBLOCK: 0.5 s of the same constant drive is under 1/16 of the ramp: silence, the piezo fact");
+	CHECK(a.dc > lvl252 - ramp / 15 && a.dc <= lvl252,
 	      "DCBLOCK: the DC tracker converges on the level it is playing (dc census vs the level)");
 	CHECK(a.frames == 32u && a.samples == 32u * n, "DCBLOCK: 32 frames, 23 520 samples");
 #endif
@@ -2364,12 +2477,23 @@ static void test_audio(const char *games_dir)
 	CHECK(d.audio_samples == a.samples, "diag's audio s= is the model's sample count");
 	CHECK(d.audio_muted == a.muted && d.audio_lost == a.events_lost,
 	      "diag's audio muted=/lost= are the model's censuses");
+	CHECK(d.audio_mode == a.mode_cur && d.audio_d16 == a.d16 && d.audio_hz100 == a.hz100_max,
+	      "diag's audio mode=/d=/f= are the model's decoded wave (plan2-port P3 unit 2)");
+	CHECK(d.audio_wave_changed == a.wave_changed && d.audio_wave_frozen == a.wave_frozen,
+	      "diag's audio dw=/frz= are the model's duty-change and frozen-write censuses");
 
 	/* ---- A9: reset forgets the stream, not the hook */
 	gbuc_audio_reset(&a);
-	CHECK(a.w == 0u && a.samples == 0u && a.dc == 0 && a.peak == 0 && !a.have_held
-		&& a.clock_back == 0u,
-	      "gbuc_audio_reset clears the stream, the held level, the DC mean and the census");
+	CHECK(a.w == 0u && a.samples == 0u && a.dc == 0 && a.peak == 0 && a.clock_back == 0u
+		&& a.wave_changed == 0u && a.mode_cur == 0u && a.d16 == 65536u
+		&& a.d16_min == 65536u && a.d16_max == 65536u,
+	      "gbuc_audio_reset clears the stream, the held level, the DC mean, the duty and the census");
+#if GBUC_AUDIO_MODE
+	CHECK(a.have_held == 1 && a.held_lvl == 8192,
+	      "MODE: after a reset the model plays what the machine's reset leaves on PD3 (input, pull-up, HIGH)");
+#else
+	CHECK(a.have_held == 0, "unit 1 axis: nothing is held before the first write, so the frame starts silent");
+#endif
 	aw_write(&ctx, t0, 200u);
 	CHECK(a.w == 1u, "the hook survived the reset (board.c re-attaches, the chain is idempotent)");
 
@@ -2379,7 +2503,10 @@ static void test_audio(const char *games_dir)
 	gbuc_audio_reset(&a);
 	for (i = 0u; i < 30u; i++)
 		aw_write(&ctx, t0 + span - 30u + i, 200u);
-	CHECK(a.ev_n == 30u, "30 writes queue up in the tail of this frame");
+	CHECK(a.ev_n == (GBUC_AUDIO_MODE ? 1u : 30u),
+	      "the tail of the frame queues the stream: 30 events on the golden axis, ONE on the mode axis "
+	      "(30 writes of the same byte move the decoded duty once, so they are one level, not thirty) "
+	      "[plan2-port P3 unit 2]");
 	ctx.cycles = t0 - 50000u;                      /* gbuc_ctx_reset(): the clock goes back */
 	gbuc_io_write(&ctx, GBUC_IO_OCR2B, 0u);        /* the io file resets with it */
 	CHECK(a.clock_back == 1u && a.ev_n == 1u,
@@ -2430,6 +2557,360 @@ static void test_audio(const char *games_dir)
 	(void)nt;
 	(void)lvl50;
 	(void)lvl100;
+	(void)lvl_init;
+}
+
+/* --------- stage 17: the MODE-AWARE DUTY + the plan.md §6.5 low-pass
+ * (plan2-port §4 P3 unit 2; knobs GBUC_AUDIO_MODE, GBUC_AUDIO_RC)
+ *
+ * Part B is the decode table itself: gbuc_audio_wave() reads the register bytes of a
+ * bare machine (DS40011 §18.6.5; bit positions from avr/iom328p.h: TCCR2A WGM20 = 0,
+ * WGM21 = 1, COM2B0 = 4, COM2B1 = 5; TCCR2B CS20..2 = 0..2, WGM22 = 3), so every
+ * assertion below is the datasheet's, not the model's opinion. The corpus only ever
+ * selects mode 1, so the other rows are unit-stage claims; the parity row (mode 1
+ * non-inverting IS unit 1's mapping) is the corpus claim.
+ *
+ * Then the axis the machine sees: what a write does to the model per mode, the non-PWM
+ * static level of PD3 (plan.md §6.5) through DDRD/PORTD, the stopped-clock freeze, and
+ * plan.md §6.5's `y += (target - y) * k` measured against its own recurrence on both
+ * values of GBUC_AUDIO_RC. Part C is the device-visible leg: the shipped board on a
+ * title that plays, with the derived carrier for the record. */
+static void mw_set(struct gbuc_ctx *ctx, uint8_t tccra, uint8_t tccrb,
+	uint8_t ocra, uint8_t ocrb)
+{
+	gbuc_io_write(ctx, GBUC_IO_TCCR2A, tccra);
+	gbuc_io_write(ctx, GBUC_IO_TCCR2B, tccrb);
+	gbuc_io_write(ctx, GBUC_IO_OCR2A, ocra);
+	gbuc_io_write(ctx, GBUC_IO_OCR2B, ocrb);
+}
+
+static void test_audio_wave(const char *games_dir)
+{
+	static struct gbuc_ctx ctx;
+	static struct gbuc_audio a;
+	static struct gbuc_board b;
+	struct gbuc_diag d;
+	int16_t out[GBUC_AUDIO_SAMPLES_PER_FRAME];
+	const uint64_t t0 = 20000000u;
+	const uint64_t span = GBUC_CYCLES_PER_FRAME;
+	const unsigned n = GBUC_AUDIO_SAMPLES_PER_FRAME;
+	unsigned v, bad = 0u;
+	char sum[GBUC_DIAG_SUMMARY_LEN];
+	size_t sumlen = 0u;
+
+	memset(&d, 0, sizeof(d));
+	gbuc_ctx_init(&ctx);
+
+	/* ---- B1: mode 1 (8-bit phase-correct PWM, TOP = 0xFF) — the corpus's mode.
+	 * duty = OCR2B/256, carrier F/(2*256*P) = 31 250 Hz at P = 1 (the library's own
+	 * "30 kHz PWM on pin 3", Sound.cpp:61-62). */
+	mw_set(&ctx, 0x21u, 0x01u, 0u, 0u);
+	{
+		struct gbuc_audio_wave w = gbuc_audio_wave(&ctx);
+
+		CHECK(w.mode == 1u && w.com == 2u && w.cs == 1u && w.top == 1u,
+		      "TCCR2A = 0x21 + TCCR2B = 0x01 decodes to WGM2 = 1, COM2B1:0 = 2 (non-inverting), "
+		      "TOP = 0xFF, prescaler 1 — exactly what the corpus writes at boot");
+		CHECK(w.hz100 == 3125000u,
+		      "the carrier is DERIVED: 16 000 000/(2*256*1) = 31 250 Hz, not the 62 500 Hz "
+	      "plan.md §6.5's FAST-PWM formula gives and this corpus does not select");
+	}
+	for (v = 0u; v < 256u; v++) {
+		struct gbuc_audio_wave w;
+
+		gbuc_io_write(&ctx, GBUC_IO_OCR2B, (uint8_t)v);
+		w = gbuc_audio_wave(&ctx);
+		if (w.d16 != (uint32_t)v * 256u)
+			bad++;
+		if (gbuc_audio_duty_level(w.d16) != gbuc_audio_level((uint8_t)v))
+			bad++;
+	}
+	CHECK(bad == 0u, "mode 1 non-inverting: duty = OCR2B/256 and its level IS gbuc_audio_level(OCR2B) "
+		"for all 256 bytes — the decoded axis contains unit 1 (the corpus parity)");
+
+	/* ---- B2: COM2B1:0 = 3 is the INVERTING polarity: duty = (255 - OCR2B)/256, a sign
+	 * flip of the whole axis. */
+	bad = 0u;
+	mw_set(&ctx, 0x31u, 0x01u, 0u, 0u);
+	for (v = 0u; v + 1u < 256u; v++) {
+		struct gbuc_audio_wave w;
+
+		gbuc_io_write(&ctx, GBUC_IO_OCR2B, (uint8_t)v);
+		w = gbuc_audio_wave(&ctx);
+		if (w.com != 3u || w.d16 != (uint32_t)(255u - v) * 256u)
+			bad++;
+		if (gbuc_audio_duty_level(w.d16) != -gbuc_audio_level((uint8_t)(v + 1u)))
+			bad++;
+	}
+	CHECK(bad == 0u, "COM2B1:0 = 3 inverts: duty = (255-OCR2B)/256 == -level(OCR2B+1) for all bytes "
+		"(plan.md §6.5's 'incl. inverted COM2B1 polarity')");
+
+	/* ---- B3: the TOP = OCR2A modes — why the model subscribes to OCR2A too. */
+	mw_set(&ctx, 0x23u, 0x09u, 128u, 32u);      /* WGM2 = 7: fast PWM, TOP = OCR2A */
+	{
+		struct gbuc_audio_wave w = gbuc_audio_wave(&ctx);
+
+		CHECK(w.mode == 7u && w.top == 2u && w.d16 == 16384u && w.hz100 == 12500000u,
+		      "mode 7 (fast PWM, TOP = OCR2A = 128): duty = OCR2B/OCR2A = 32/128 = 1/4 and the "
+		      "carrier F/(OCR2A*P) = 125 kHz");
+		CHECK(gbuc_audio_duty_level(w.d16) == -4096, "duty 1/4 -> (1/4 - 1/2)/2 = -1/8 of full scale");
+	}
+	gbuc_io_write(&ctx, GBUC_IO_OCR2B, 200u);   /* OCR2B above TOP */
+	CHECK(gbuc_audio_wave(&ctx).d16 == 65536u,
+	      "mode 7 with OCR2B > OCR2A saturates at duty 1.0, so it never leaves the int16 range");
+	mw_set(&ctx, 0x21u, 0x09u, 128u, 128u);     /* WGM2 = 5: phase correct, TOP = OCR2A */
+	{
+		struct gbuc_audio_wave w = gbuc_audio_wave(&ctx);
+
+		CHECK(w.mode == 5u && w.d16 == 32768u && w.hz100 == 6250000u,
+		      "mode 5 (phase correct, TOP = OCR2A = 128): the datasheet's duty is OCR2B/(2*OCR2A), so OCR2B "
+	      "at TOP is HALF scale, and the carrier is F/(2*OCR2A*P) = 62.5 kHz");
+	}
+	mw_set(&ctx, 0x23u, 0x09u, 0u, 64u);        /* TOP = OCR2A = 0 */
+	{
+		struct gbuc_audio_wave w = gbuc_audio_wave(&ctx);
+
+		CHECK(w.top0 == 1 && w.d16 <= 65536u,
+		      "TOP = OCR2A = 0 is the divide-by-zero case: guarded, clamped, and CENSUSED (wave_top0)");
+	}
+
+	/* ---- B4: CTC, the toggle, and the disconnected pin. */
+	mw_set(&ctx, 0x22u, 0x01u, 63u, 30u);       /* WGM2 = 2 (CTC), COM2B1:0 = 2 (clear on match) */
+	CHECK(gbuc_audio_wave(&ctx).mode == 2u && gbuc_audio_wave(&ctx).d16 == 0u,
+	      "CTC with COM2B1:0 = 2: OC2B is cleared on the compare match and nothing sets it -> 0");
+	mw_set(&ctx, 0x32u, 0x01u, 63u, 30u);       /* COM2B1:0 = 3 (set on match): bits 5+6 */
+	CHECK(gbuc_audio_wave(&ctx).d16 == 65536u,
+	      "CTC with COM2B1:0 = 3: OC2B is set and nothing clears it -> 1.0");
+	mw_set(&ctx, 0x12u, 0x02u, 63u, 30u);       /* COM2B1:0 = 1 (toggle, bit 4 only), prescaler 8 */
+	{
+		struct gbuc_audio_wave w = gbuc_audio_wave(&ctx);
+
+		CHECK(w.com == 1u && w.d16 == 32768u && w.hz100 == (16000000u / (2u * 64u * 8u)) * 100u,
+		      "CTC toggle = duty 1/2 (baseband silence: the toggle rate is far above Nyquist) and the "
+		      "compare rate F/(2*(OCR2A+1)*P) is derived, not hard-coded");
+	}
+	mw_set(&ctx, 0x11u, 0x01u, 0u, 200u);       /* mode 1, COM2B1:0 = 1 */
+	CHECK(gbuc_audio_wave(&ctx).mode == 1u && gbuc_audio_wave(&ctx).d16 == 32768u,
+	      "a toggle OC2B in a PWM mode reads as duty 1/2 in baseband (plan.md §6.5's mean level)");
+	mw_set(&ctx, 0x01u, 0x01u, 0u, 200u);       /* mode 1, COM2B1:0 = 0 */
+	CHECK(gbuc_audio_wave(&ctx).port == 1,
+	      "COM2B1:0 = 0 disconnects OC2B even in a PWM mode: the pin is the port's");
+
+	/* ---- B5: the non-PWM STATIC LEVEL (plan.md §6.5) is PD3 on §6.3's ioport rule. */
+	mw_set(&ctx, 0x00u, 0x01u, 0u, 0u);         /* WGM2 = 0 (Normal), clock running */
+	{
+		struct gbuc_audio_wave w;
+
+		gbuc_io_write(&ctx, GBUC_IO_DDRD, 0x08u);
+		gbuc_io_write(&ctx, GBUC_IO_PORTD, 0x00u);
+		w = gbuc_audio_wave(&ctx);
+		CHECK(w.mode == 0u && w.port == 1 && w.hz100 == 0u && w.d16 == 0u,
+		      "Normal mode, PD3 an OUTPUT driven low: the level is the port pin, and there is no carrier");
+		gbuc_io_write(&ctx, GBUC_IO_PORTD, 0x08u);
+		CHECK(gbuc_audio_wave(&ctx).d16 == 65536u,
+		      "the same pin driven high reads duty 1.0: §6.5's 'non-PWM -> static level' is the port byte, "
+		      "not the timer");
+		gbuc_io_write(&ctx, GBUC_IO_DDRD, 0x00u);
+		CHECK(gbuc_audio_wave(&ctx).d16 == 65536u,
+		      "PD3 as an INPUT reads HIGH: plan.md §6.3's pull-up rule — and that is what the machine's "
+	      "reset leaves on the sound pin");
+	}
+
+	/* ---- B6: the reserved WGM rows and the stopped clock. */
+	mw_set(&ctx, 0x20u, 0x09u, 0u, 0u);         /* WGM22..0 = 4 */
+	CHECK(gbuc_audio_wave(&ctx).mode == 4u && gbuc_audio_wave(&ctx).frozen == 1,
+	      "WGM2 = 4 is RESERVED (DS40011 Table 18-8): no duty is claimed, the level freezes, the writes count");
+	mw_set(&ctx, 0x22u, 0x09u, 0u, 0u);         /* WGM22..0 = 6 */	CHECK(gbuc_audio_wave(&ctx).mode == 6u && gbuc_audio_wave(&ctx).frozen == 1,
+	      "WGM2 = 6 is RESERVED too");
+	mw_set(&ctx, 0x21u, 0x00u, 0u, 100u);       /* mode 1, CS22..0 = 0: no clock */
+	CHECK(gbuc_audio_wave(&ctx).frozen == 1,
+	      "CS22..0 = 0 stops the counter, so no compare match can move OC2B");
+	mw_set(&ctx, 0x00u, 0x00u, 0u, 0u);         /* Normal mode, no clock */
+	CHECK(gbuc_audio_wave(&ctx).frozen == 0,
+	      "Normal mode is EXEMPT from the freeze: port operation needs no timer clock");
+
+	/* ---- B7: the model on the machine: what a write does, per mode. */
+	gbuc_audio_reset(&a);
+	memset(&d, 0, sizeof(d));
+	gbuc_ctx_init(&ctx);
+	gbuc_audio_attach(&a, &ctx, &d);
+	gbuc_audio_reset(&a);
+	mw_set(&ctx, 0x00u, 0x01u, 0u, 0u);         /* Normal mode: OCR2B is disconnected */
+	{
+		unsigned i;
+
+		for (i = 0u; i < 10u; i++) {
+			ctx.cycles = t0 + i;
+			gbuc_io_write(&ctx, GBUC_IO_OCR2B, (uint8_t)(i * 20u));
+		}
+#if GBUC_AUDIO_MODE
+		/* The mode axis: what one write to the machine does to the SOUND. */
+		CHECK(a.w == 11u && a.wave_changed == 0u && a.ev_n == 0u && a.w_wave == 3u,
+		      "MODE: ten OCR2B writes in Normal mode move NOTHING — the register is disconnected, and every "
+	      "write is counted (w=11 with mw_set's own OCR2B write, dw=3 for the TCCR2A/TCCR2B/OCR2A writes)");
+		ctx.cycles = t0 + 20u;
+		gbuc_io_write(&ctx, GBUC_IO_DDRD, 0x08u);
+		CHECK(a.wave_changed == 1u && a.d16 == 0u,
+		      "MODE: the DDRD write that makes PD3 an OUTPUT with PORTD3 = 0 moves the LEVEL — §6.5's static "
+	      "level reaches the sound stream through the port");
+		ctx.cycles = t0 + 30u;
+		gbuc_io_write(&ctx, GBUC_IO_PORTD, 0x08u);
+		CHECK(a.wave_changed == 2u && a.d16 == 65536u, "and so does the PORTD write that drives it high");
+
+		ctx.cycles = t0 + 40u;
+		mw_set(&ctx, 0x21u, 0x01u, 0u, 0u);     /* the mode switch, the clock still running */
+		CHECK(a.mode_cur == 1u && a.d16 == 0u && a.wave_changed == 4u && a.w_wave == 8u,
+		      "MODE: switching to PWM while the clock runs lands the level on the duty the registers ALREADY "
+		      "hold (OCR2B = 0, the value this write carries): a mode change is an event, not a silent switch");
+		mw_set(&ctx, 0x21u, 0x00u, 0u, 0u);     /* now stop the clock */
+		CHECK(a.wave_frozen > 0u,
+		      "MODE: CS22..0 = 0 freezes the level, and the write that stopped the clock is counted frozen "
+		      "(the frz census), never played");
+		for (i = 0u; i < 5u; i++) {
+			ctx.cycles = t0 + 50u + i;
+			gbuc_io_write(&ctx, GBUC_IO_OCR2B, (uint8_t)(20u + i));
+		}
+		CHECK(a.w == 18u && a.w_wave == 11u && a.d16 == 0u && a.wave_changed == 4u && a.wave_frozen == 8u,
+		      "MODE: five OCR2B writes with the clock stopped changed no level (dw stays 4) — the duty stays "
+		      "frozen and every one of the 9 writes that needed the clock is counted (frz = 8)");
+		ctx.cycles = t0 + 60u;
+		gbuc_io_write(&ctx, GBUC_IO_TCCR2B, 0x01u);
+		CHECK(a.d16 == 24u * 256u && a.wave_changed == 5u,
+		      "MODE: the clock starts and the output goes to the duty the registers ALREADY say (the last "
+		      "frozen write left OCR2B = 24) — the freeze is lifted onto the register state, not onto 0");
+		CHECK(a.hz100_max == 3125000u && a.mode_cur == 1u,
+		      "the carrier census is derived from the registers the machine wrote (31 250 Hz), never hard-coded");
+		CHECK(a.d16_min < a.d16_max && a.d16_min == 0u,
+		      "the duty census spans the levels the model actually played");
+#else
+		/* The golden axis runs the SAME write sequence and reacts differently, which is
+		 * what the knob means: the byte IS the level, so every OCR2B write is an event
+		 * whatever the mode says, the TCCR2A/TCCR2B/OCRx and port writes make none,
+		 * and the duty/level census stays where the reset left it. */
+		ctx.cycles = t0 + 20u;
+		gbuc_io_write(&ctx, GBUC_IO_DDRD, 0x08u);
+		ctx.cycles = t0 + 30u;
+		gbuc_io_write(&ctx, GBUC_IO_PORTD, 0x08u);
+		ctx.cycles = t0 + 40u;
+		mw_set(&ctx, 0x21u, 0x01u, 0u, 0u);
+		mw_set(&ctx, 0x21u, 0x00u, 0u, 0u);
+		for (i = 0u; i < 5u; i++) {
+			ctx.cycles = t0 + 50u + i;
+			gbuc_io_write(&ctx, GBUC_IO_OCR2B, (uint8_t)(20u + i));
+		}
+		ctx.cycles = t0 + 60u;
+		gbuc_io_write(&ctx, GBUC_IO_TCCR2B, 0x01u);
+		CHECK(a.w == 18u && a.w_wave == 12u && a.ev_n == 18u,
+		      "GOLDEN: 18 OCR2B writes — Normal mode, PWM mode, stopped clock, running clock — ALL of them "
+		      "become events, and the 12 writes to TCCR2A/TCCR2B/TCRx/DDRD/PORTD make none "
+		      "(AudioPlayer.js:44 watches the byte, not the mode)");
+		CHECK(a.wave_changed == 0u && a.wave_frozen == 0u && a.d16 == 65536u && a.hz100_max == 0u,
+		      "GOLDEN: the decode is computed for the census and NEVER played: no duty event, no freeze "
+		      "census, no carrier, the level census stays on the level the reset leaves on the pin");
+		CHECK(a.d16_min == a.d16_max && a.d16_min == 65536u,
+		      "GOLDEN: the duty census never moves, so a device log shows d=256..256 on this axis");
+#endif
+		gbuc_audio_frame(&a, t0, span, out, n, 1, 100u);   /* the census reaches diag only with the frame */
+		CHECK(d.audio_mode == a.mode_cur && d.audio_d16 == a.d16 && d.audio_hz100 == a.hz100_max
+			&& d.audio_wave_changed == a.wave_changed && d.audio_wave_frozen == a.wave_frozen,
+		      "diag's mode=/d=/f=/dw=/frz= columns are the model's (the device-visible half of the axis)");
+	}
+
+	/* ---- B8: plan.md §6.5's `y += (target - y) * k`, measured against its own
+	 * recurrence on BOTH values of GBUC_AUDIO_RC. The DC axis is off here so the stream
+	 * is the filter's own output. */
+#if !GBUC_AUDIO_GOLDEN && !GBUC_AUDIO_DCBLOCK
+	gbuc_audio_reset(&a);
+	memset(&d, 0, sizeof(d));
+	gbuc_ctx_init(&ctx);
+	gbuc_audio_attach(&a, &ctx, &d);
+	gbuc_audio_reset(&a);
+	aw_begin(&ctx, t0 - 100u);
+	{
+		int32_t target = gbuc_audio_level(100u);
+		int32_t state = a.rc;
+		unsigned k, mism = 0u;
+
+		ctx.cycles = t0;
+		gbuc_io_write(&ctx, GBUC_IO_OCR2B, 100u);
+		gbuc_audio_frame(&a, t0, span, out, n, 1, 100u);
+		for (k = 0u; k < n; k++) {
+#if GBUC_AUDIO_RC
+			state += (int32_t)(((int64_t)(target - state) * (int64_t)GBUC_AUDIO_RC) >> 16);
+#else
+			state = target;
+#endif
+			if (out[k] != state)
+				mism++;
+		}
+		CHECK(mism == 0u, "the low-pass IS the recurrence y += (target-y)*k, sample for sample over 735 "
+			"samples, at this build's GBUC_AUDIO_RC");
+		CHECK(a.rc == state, "the filter state is CARRIED into the next frame — it is model state, not a per-frame ramp");
+#if GBUC_AUDIO_RC
+		CHECK(out[0] != target && out[n - 1u] == target,
+		      "k > 0: the level ramps in and CONVERGES inside one frame (the RC + speaker bandwidth)");
+		gbuc_audio_reset(&a);
+		CHECK(a.rc == gbuc_audio_duty_level(a.d16),
+		      "gbuc_audio_reset puts the filter state on the level the reset leaves on the pin, so a model "
+	      "reset never ramps from an imaginary silence");
+#else
+		CHECK(out[0] == target && out[n - 1u] == target,
+		      "k = 0 (the shipped default): the stream IS the target level, bit for bit — the RC is INERT, "
+	      "which is plan.md §10.5's 'no hard-coded guessing' in force");
+#endif
+	}
+#endif
+
+	/* ---- C: the device-visible leg — the shipped board, a title that plays. */
+	if (games_dir) {
+		struct gbuc_audio *ba;
+		unsigned i;
+
+		gbuc_board_init(&b);
+		if (load_game(&b, games_dir, "sndfx.ino.hex")) {
+			ba = gbuc_board_audio(&b);
+			for (i = 0u; i < 60u; i++) {
+				uint64_t c0 = b.ctx.cycles;
+
+				gbuc_board_run_frame(&b);
+				gbuc_audio_frame(ba, c0, GBUC_CYCLES_PER_FRAME, out, n, 1, 80u);
+			}
+			CHECK(ba->w > 0u && ba->samples == 60u * n, "sndfx 60 frames: the write stream, 735 samples/frame");
+			CHECK(ba->events_lost == 0u && ba->clock_back == 0u, "no write lost, no clock reversal");
+#if GBUC_AUDIO_MODE
+			CHECK(ba->mode_cur == 1u && ba->hz100_max == 3125000u,
+			      "the shipped board decodes the title's own registers: mode 1, a 31 250 Hz carrier "
+			      "(plan.md §6.5: 'derives the real value ... never hard-codes it')");
+			CHECK(ba->wave_frozen == 0u, "the title never stops Timer2's clock: no frozen writes");
+			CHECK(ba->wave_top0 == 0u, "the title never sets TOP = OCR2A = 0");
+#else
+			CHECK(ba->mode_cur == 1u && ba->hz100_max == 0u && ba->wave_changed == 0u
+				&& ba->d16_min == 65536u,
+			      "GBUC_AUDIO_MODE = 0: the decode is REPORTED (the title's registers say mode 1) and "
+			      "never played — the axis is unit 1's raw mapping");
+#endif
+			printf("  ok: GBUC_AUDIO_MODE=%d RC=%d | sndfx 60f: w=%llu dw=%llu frz=%llu top0=%llu "
+			       "mode=%u d=%u..%u f=%u.%02u kHz wave_w=%llu peak=%d rms=%d\n",
+			       GBUC_AUDIO_MODE, GBUC_AUDIO_RC, (unsigned long long)ba->w,
+			       (unsigned long long)ba->wave_changed, (unsigned long long)ba->wave_frozen,
+			       (unsigned long long)ba->wave_top0, (unsigned)ba->mode_cur,
+			       (unsigned)(ba->d16_min >> 8), (unsigned)(ba->d16_max >> 8),
+			       (unsigned)(ba->hz100_max / 100u), (unsigned)(ba->hz100_max % 100u),
+			       (unsigned long long)ba->w_wave, (int)ba->peak, (int)ba->rms_frame);
+			gbuc_diag_summary(gbuc_board_diag(&b), sum, sizeof(sum));
+			sumlen = strlen(sum);
+			CHECK(sumlen < GBUC_DIAG_SUMMARY_LEN,
+			      "the diag summary line (with mode=/d=/f=/dw=/frz=) fits its constant");
+			printf("  ok: diag summary line = %lu bytes (GBUC_DIAG_SUMMARY_LEN = %d)\n",
+			       (unsigned long)sumlen, GBUC_DIAG_SUMMARY_LEN);
+		}
+	}
+	(void)bad;
+	(void)sumlen;
+	(void)span;              /* the mode/RC legs use the window; the pure-decode parts do not */
+#if !GBUC_AUDIO_MODE
+	(void)aw_begin;          /* the golden axis never writes TCCR2A/B: begin() is inert there */
+#endif
 }
 
 int main(int argc, char **argv)
@@ -2482,6 +2963,9 @@ int main(int argc, char **argv)
 
 	printf("== stage 16: audio model (plan.md §6.5, plan2-port P3, GBUC_AUDIO_GOLDEN + GBUC_AUDIO_DCBLOCK)\n");
 	test_audio(games_dir);
+
+	printf("== stage 17: mode-aware duty + the §6.5 low-pass (plan2-port P3 unit 2, GBUC_AUDIO_MODE + GBUC_AUDIO_RC)\n");
+	test_audio_wave(games_dir);
 
 	printf("board_test: %d checks, %d failures\n", g_checks, g_fails);
 	return g_fails ? 1 : 0;

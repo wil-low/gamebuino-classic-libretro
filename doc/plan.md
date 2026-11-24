@@ -402,6 +402,18 @@ permitted (§4); the C is ours, the behaviour and opcode semantics are Simbuino'
 - Known-good reference: Simbuino's `AudioPlayer` model (`(val-128)/512`), used as the
   golden comparison for timbre, then calibrated on the real unit (turn #16).
 
+- **Status (plan2-port P3 unit 2, 2026-11-25): the mode-aware duty and the RC are built.**
+  `gbuc_audio_wave()` decodes `WGM22..0` (`TCCR2A` bits 0/1 + `TCCR2B` bit 3), `COM2B1:0` and
+  `CS22..0` into TOP, the carrier and a Q16 duty, and the model subscribes to the whole Timer2
+  group (`gbuc_timer_attach_ocr2()`, the five registers upstream wires a device to) plus
+  `DDRD`/`PORTD` for this section's "non-PWM → static level". Carrier derived, never hard-coded:
+  the corpus's `TCCR2A = 0x21`/`TCCR2B = 0x01` decodes to **31 250 Hz** (phase-correct, TOP = 0xFF,
+  P = 1), the `16e6/256` formula above is the FAST-PWM row and this corpus does not select it.
+  `GBUC_AUDIO_MODE = 1` (shipped, this section's words) / `= 0` (unit 1's raw `OCR2B/256`);
+  `GBUC_AUDIO_RC = 0` (shipped, inert — §10.5 forbids guessing the time constant) / `= 14 490`
+  measured (`1 − exp(−1/4)`, 90.7 µs, a 1.75 kHz corner). Measurements and the `mode=/d=/f=/dw=/frz=`
+  diag columns: §13.
+
 ### 6.6 `eeprom.c`
 - 1 KB array: port of Simbuino `EEPROM.cs` (honour `EEARH/EEARL` address registers and
   `EECR` write-enable/ready handshake so erase-then-write timing is realistic).
@@ -1480,6 +1492,68 @@ Local material
   `tests/smoke.c` + `tools/freeze-golden.sh` (§10.1); and P3's acceptance bar, **sndfx
   recognisable on tg5040 with perf ≥ baseline** — a device run, with the device runs postponed
   per the parked note above.
+
+- **Measured 2026-11-25 (plan2-port §4 P3 unit 2 — the MODE-AWARE DUTY + the §6.5 RC,
+  `src/audio.c` + `src/audio.h` + `src/board.c` + `src/diag.c`/`diag.h` + `src/libretro.c` +
+  `tests/probe_audio.c`; knobs `GBUC_AUDIO_MODE` (1) and `GBUC_AUDIO_RC` (0); provenance +
+  divergence rows `THIRD-PARTY.md` §6 D23/D24, decisions `plan2-port.md` D19/D20).**
+  **The decode** (`gbuc_audio_wave()`, DS40011 Table 18-8/18-9, the prescaler table upstream's
+  `AtmelProcessor.cs:1574` uses): `WGM22..0` = `TCCR2A` bits 0/1 + `TCCR2B` bit 3 → modes 0/1/2/3/5/7
+  decode to TOP (`0xFF`, `OCR2A`, `OCR2A+1`), the carrier in 1/100 Hz and the duty; `COM2B1:0` picks
+  non-inverting `OCR2B/TOP`, **inverted** `(TOP−OCR2B)/TOP`, toggle → duty **1/2** (baseband silence:
+  the toggle rate is far above Nyquist), and **0 = OC2B disconnected → the PD3 port pin**, read
+  through the §6.3 ioport rule (`DDRD3 = 0` input with its pull-up ⇒ the level at reset is HIGH,
+  duty 1.0, −… the +8192 rail); `WGM2 = 4/6` are **RESERVED**: no duty is claimed, the level is
+  frozen and the writes are counted; `CS22..0 = 0` **freezes** the level (no compare match can move
+  OC2B) and mode 0 is exempt (port operation needs no timer clock). `TOP = OCR2A = 0` is **counted**
+  (`top0`), never divided by. The duty axis is Q16 and `y = (d − 1/2)/2`, which **is**
+  `gbuc_audio_level(OCR2B)` when `d = OCR2B/256` — asserted over all 256 bytes, i.e. the mode axis
+  contains unit 1 on the mode the corpus selects (the parity proof that unit 2 does not move unit 1).
+  **Subscriptions**: the whole Timer2 group through `gbuc_timer_attach_ocr2()` — an API with no
+  caller until this unit (the rule "an engine API with no caller is removed" is why it was kept:
+  upstream wires a device to exactly those five registers, `AtmelContext.cs:254-291`) — plus
+  `DDRD`/`PORTD`, so `PORTD` now has three write listeners (mirror + diag + audio, asserted).
+  On `GBUC_AUDIO_MODE = 0` the extra subscriptions only COUNT: the stage asserts the same write
+  sequence from the golden side (18 OCR2B writes → **18 events**, 12 TCCR2A/TCCR2B/OCR2A/DDRD/PORTD
+  writes → **0**), which is what the knob means.
+  **Carrier census, derived**: the corpus writes `TCCR2A = 0x21`/`TCCR2B = 0x01` → mode 1, TOP 0xFF,
+  P = 1, non-inverting → **31 250 Hz** (`f=31250.00` in the `diag` summary line and in
+  `tests/probe_audio`'s census), i.e. plan.md §6.5's formula reproduces the library's own "30 kHz"
+  comment and its `16e6/256 = 62.5 kHz` is the FAST-PWM (mode 3) row, which this corpus does not
+  select. `mode=1 d=0..256 dw=846/429/439/435/709` (of `w = 854/435/445/441/712` writes),
+  `frz = 0`, `top0 = 0` on blocks/a2k/braverats/moumou/sndfx (`tests/probe_audio
+  tests/games/<t>.hex 120`, 120 frames, house keys, four builds).
+  **Both knob values measured, four builds** (`BUILDDIR=build/<knob>`, `EXTRA_CFLAGS` — the trap is
+  that `tests/board_test`/`tests/probe_audio` are shared target names, so each build must delete
+  them first or the knob does not reach the binary): stream peak **16 384** (mode axis, blocks,
+  frame 0: the level +8192 the reset leaves on PD3 minus the DC mean −8192) vs **12 305** (golden
+  axis), rms 5 024 vs 4 938, `clip = 0` everywhere; `RC = 14 490` (`1 − exp(−1/4)`, Q16, a 4-sample
+  = 90.7 µs time constant, a 1.75 kHz corner) moves peak to **15 682** and rms 5 024 → **4 805**,
+  and on the DC axis the first sample of a constant 4 608 drive is the filter's **first step**
+  (7 399 from the +8192 rail, then 2 173) with `rc` converged to the level inside the frame; with
+  `RC = 0` the same asserts land on unit 1's exact cancellation (out[0] = the level, then silence).
+  The RC is shipped **inert** (`= 0`) because §10.5 forbids hard-coded guessing: the schematics name
+  Q1 2N2222 + R10 1 k + D1 LL4148 and a "BUZZER/SPK", no capacitance, so the corner is a device
+  calibration that is parked (`doc/device_runs.md`).
+  **`tests/board_test` stage 17** (new): the decode table, the machine-level write sequence and the
+  RC recurrence. Four facts it forced into the model, all measured before being asserted: switching
+  to PWM **while the clock runs** lands the level on the duty the registers already hold (an event,
+  not a silent switch); `CS = 0` freezes the level and the writes that need the clock are **counted**
+  (`frz = 8` in the probe sequence) and make no event; lifting the freeze lands on the register state
+  (`OCR2B = 24` from the frozen writes), **not** on 0; and `a.wave_changed` counts LEVEL changes, not
+  writes (4 level changes out of 18 writes). `tests/board_test` 428 checks 2 failures at the shipped
+  pair, 427 at `RC = 14 490`, 417/416 on the golden axis (the by-design `PC=0x3FFE` stalls, blocks
+  503 / a2k 501). `make -j8` warning-free on five builds; `./tests/run-tests.sh` rc=1 with those two
+  halts and the frame-hash stage still SKIP; the five 600-frame corpus numbers identical to the P2
+  record (blocks 159 999 934/0x152C, a2k 159 999 854/0x095A, braverats 159 999 842/0x0A4A, moumou
+  159 999 869/0x0016, sndfx 159 999 833/0x09B7): the mode decode moves **no emulated cycle**.
+  Host perf (300 frames): blocks 75 396 282 AVR cycles/s = 471 % of 16 MHz, a2k 437 %. Device leg:
+  `./build-tg5040.sh tg5040` → `AUDIT PASS` (libc+libm only, max `GLIBC_2.17`), `./make-pakz.sh
+  tg5040` → `out/nextui.gbuc.tg5040.pakz` 126 034 B; the AVR cycles/s bar and sndfx's sound on the
+  unit are device runs, parked by the owner (`doc/device_runs.md`). **Open:** the per-frame audio
+  comparison against golden (`tests/golden/golden_trace.js`), `tests/smoke.c` +
+  `tools/freeze-golden.sh` (§10.1), `k` calibrated on the unit (§10.5), and the ratification queue
+  (plan.md §12: plan2-port D19/D20).
 
 - `/home/willow/Arduino/Simbuino4Web-patched/` — JS engine + 6 test `.hex` games.
 - `/home/willow/Downloads/simavr/simavr-master` + gbsim clone

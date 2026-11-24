@@ -94,6 +94,36 @@
  *     StartCycle reset there, ours is one window per frame; its clamp is to 4095,
  *     ours to n-1.
  *
+ *   GBUC_AUDIO_MODE (default 1) — plan.md §6.5's "reconstruct duty d = OCR2B/256
+ *     (mode-dependent, incl. inverted COM2B1 polarity and non-PWM -> static level)".
+ *     1 (default, the hardware side): the level comes from the DECODED Timer2 output —
+ *       WGM22..0 (TCCR2A bits 0/1 + TCCR2B bit 3) picks the waveform, TOP and the
+ *       carrier; COM2B1:0 (TCCR2A bits 5/4) picks non-inverting / inverting / toggle /
+ *       OC2B disconnected (= the PD3 port pin, §6.3's pull-up rule); TOP = OCR2A in
+ *       modes 2/5/7 (which is why the model subscribes to OCR2A too); CS22..0 = 0
+ *       stops the timer clock, so the output level is FROZEN.
+ *       duty -> level is y = (d - 1/2)/2 in int16 units, which is IDENTICAL to
+ *       gbuc_audio_level() when d = OCR2B/256, i.e. on the mode the corpus selects
+ *       (phase-correct, TOP = 0xFF, non-inverting) — that is the corpus parity proof.
+ *     0 (the unit-1 / golden axis, AudioPlayer.js:50 verbatim): duty = OCR2B/256,
+ *       whatever the mode registers say, and only an OCR2B write makes an event.
+ *     What the mode side adds that the golden side cannot see: the inverted COM2B1
+ *     polarity (a sign flip), the phase-correct-with-TOP=OCR2A half-range, the
+ *     toggle modes (d = 1/2 -> silence in baseband), the CTC static levels, the
+ *     stopped-clock freeze, and the non-PWM static level of PD3, which at reset is
+ *     HIGH (DDRD3 = 0, an input with its pull-up, plan.md §6.3/P0.4).
+ *
+ *   GBUC_AUDIO_RC (default 0) — plan.md §6.5's first-order low-pass
+ *     `y += (target - y) * k`, the RC + speaker bandwidth of plan.md §2's sound
+ *     stage. It is a Q16 coefficient k (0 = off = the step response unit 1 plays).
+ *     Why 0 is the default: plan.md §10.5 forbids hard-coded guessing, and no source
+ *     we have gives this circuit's time constant — the schematics name Q1 2N2222 +
+ *     R10 1 k + D1 LL4148 and a "BUZZER/SPK", not a capacitance, and §10.5's real-unit
+ *     calibration is a device leg that is parked (doc/device_runs.md). The shipped
+ *     side is the inert one; the knob value measured next to it is 14 490 =
+ *     round(65536*(1 - exp(-1/4))), a 4-sample time constant = 90.7 us = a 1.75 kHz
+ *     corner. Calibrating k on the real unit is the open §10.5 leg.
+ *
  *   GBUC_AUDIO_DCBLOCK (default 1) — plan.md §6.5's "DC-block" step.
  *     1: subtract the running mean of the LEVELS this model has played (the mean of
  *        the source signal, never of its own output: a block fed by its own output
@@ -109,15 +139,17 @@
  * They are the device-visible switch of this feature. The mapping's full scale is
  * ±0.25, scaled to ±8192 of int16, so NO volume value can clip.
  *
- * NOT modelled here (recorded, so the next unit has a named list): the carrier
- * itself (31.25 kHz, far above 44.1 kHz/2 — the model emits the baseband, the
- * same thing AudioPlayer.js does), the mode-aware duty of plan.md §6.5's first
- * bullet (COM2B1 inversion, non-PWM static level, the WGM decode — the registers
- * to watch are TCCR2A/TCCR2B, which the corpus writes at boot only), the
- * first-order RC/speaker bandwidth (`y += (target - y) * k`), the volume curve
- * and the timbre calibration (plan.md §10.5, needs the real unit), and the
- * 2-cycle/16-cycle costs of the Timer2 path (the corpus pays none: TCNT2/OCR2A
- * are never written).
+ * The carrier is NOT modelled, and says so here: the decoded carrier is
+ * 31.25 kHz on this corpus, far above 44 100/2, so the model emits the BASEBAND —
+ * the mean level of the square wave per sample, the same thing AudioPlayer.js
+ * emits. The decoded carrier frequency is computed from TCCR2A/B + OCR2A/B + the
+ * prescaler and CENSUSED (never hard-coded, plan.md §6.5), which is what records
+ * the axis the baseband model drops. Also unmodelled: the toggle modes' aliasing
+ * (their baseband is 1/2 = silence, which is what a 31 kHz toggle means at 44.1 kHz
+ * with no anti-alias filter), the piezo's mechanical response (the one-pole RC is
+ * the only filter, and its k is uncalibrated), the 16 µs OC2B compare latency (unit
+ * 1 argued it), and the 2-cycle/16-cycle costs of the Timer2 path (the corpus pays
+ * none: TCNT2/OCR2A are never written).
  */
 #ifndef GBUC_AUDIO_H
 #define GBUC_AUDIO_H
@@ -147,24 +179,71 @@ struct gbuc_diag;
 #ifndef GBUC_AUDIO_DCBLOCK
 #define GBUC_AUDIO_DCBLOCK 1
 #endif
+#ifndef GBUC_AUDIO_MODE
+#define GBUC_AUDIO_MODE 1
+#endif
+#ifndef GBUC_AUDIO_RC
+#define GBUC_AUDIO_RC 0     /* Q16 coefficient k of plan.md §6.5's y += (target-y)*k */
+#endif
+
+/* The duty axis: Q16 fractions of one PWM period. 65536 = 1.0, 32768 = 1/2. The
+ * level of a duty is (d - 1/2)/2 in int16 units, so d = 65536 -> +8192 and
+ * d = 0 -> -8192: the same ±8192 full scale unit 1 measured, and the exact image of
+ * gbuc_audio_level() at d = OCR2B/256. */
+#define GBUC_AUDIO_DUTY_FULL 65536u
+#define GBUC_AUDIO_DUTY_HALF 32768u
 
 /* int16 full scale of the mapping: y = (v-128)/512 -> y * 32767. Rounded to the
  * power of two nearest the golden float's scale (32767/512 = 63.96) so the
  * stream is exact integer arithmetic: (v-128) * 64, i.e. ±8192 maximum. */
 #define GBUC_AUDIO_STEP 64
 
+/* One decoded Timer2 output (plan.md §6.5's "mode-dependent duty"). DS40011
+ * §18.6.5 (Timer2, WGM22..0 + COM2B1:0 + the duty formulas), bit positions from
+ * avr/iom328p.h: TCCR2A WGM20=0 WGM21=1 COM2B0=4 COM2B1=5,
+ * TCCR2B CS20=0 CS21=1 CS22=2 WGM22=3. */
+struct gbuc_audio_wave {
+	uint32_t d16;      /* duty in 1/65536 of the period, clamped to 0..65536 */
+	uint8_t  mode;     /* WGM22..0 as decoded (0..7) */
+	uint8_t  com;      /* COM2B1:0 (0 port, 1 toggle, 2 non-inverting, 3 inverting) */
+	uint8_t  cs;       /* CS22..0 (0 = the timer clock is stopped) */
+	uint8_t  top;      /* the mode's TOP source: 0 = none, 1 = fixed 0xFF, 2 = OCR2A */
+	uint32_t hz100;    /* carrier in 1/100 Hz, derived (0 = no carrier: modes 0/2 port) */
+	int      frozen;   /* the level cannot move: CS = 0 in a PWM/CTC mode, WGM 4/6 */
+	int      top0;     /* TOP = OCR2A and OCR2A = 0: the divide-by-zero guard fired */
+	int      port;     /* OC2B is disconnected: the level IS the PD3 port pin */
+};
+
+/* Decode the wave from the machine's register bytes (pure: it reads ctx->io[] and
+ * writes nothing, so a probe can decode without subscribing). */
+struct gbuc_audio_wave gbuc_audio_wave(const struct gbuc_ctx *ctx);
+
+/* plan.md §6.5's level of a decoded duty: y = (d - 1/2)/2, int16 units. */
+int32_t gbuc_audio_duty_level(uint32_t d16);
+
 struct gbuc_audio {
 	struct gbuc_diag *diag;
 
 	/* the write stream of the frame being filled (append-only, cycle-stamped:
 	 * src/cpu.c charges ctx->cycles AFTER executing the instruction, so the
-	 * stamp is the cycle the write takes effect) */
+	 * stamp is the cycle the write takes effect). The LEVEL is stored with the
+	 * byte, so both timing fills play the same mapping. */
 	uint64_t ev_cycle[GBUC_AUDIO_EVENTS];
 	uint8_t  ev_val[GBUC_AUDIO_EVENTS];
+	int32_t  ev_lvl[GBUC_AUDIO_EVENTS];
 	unsigned ev_n;
 
-	uint8_t  held;             /* the level held from the last consumed write on */
+	uint8_t  held;             /* the OCR2B byte held from the last consumed write on */
+	int32_t  held_lvl;         /* its level (the mode side plays this one) */
 	int      have_held;
+
+	/* the mode side's view of the output: the duty the model is currently playing,
+	 * and the plan.md §6.5 low-pass state (GBUC_AUDIO_RC). Both are reset to what
+	 * the machine's reset leaves on the pin: normal mode, PD3 an input with its
+	 * pull-up => duty 1.0. */
+	uint32_t d16;
+	int32_t  rc;
+	uint8_t  mode_cur;
 
 	/* The machine clock is not monotone for a guest that resets itself (the blocks.hex
 	 * "press A -> the title again" restart, tests/probe_restart): gbuc_ctx_reset()
@@ -179,6 +258,14 @@ struct gbuc_audio {
 
 	/* census */
 	uint64_t w;                /* OCR2B writes seen */
+	uint64_t w_wave;           /* writes to the registers the duty is made of:
+	                            * TCCR2A/TCCR2B/TCNT2/OCR2A/DDRD/PORTD (mode side) */
+	uint64_t wave_changed;     /* events the decode installed (a duty that MOVED) */
+	uint64_t wave_frozen;      /* writes whose duty cannot move (§6.5's stopped clock) */
+	uint64_t wave_top0;        /* the TOP = OCR2A = 0 guard fired (modes 2/5/7) */
+	uint64_t mode_w[8];        /* writes per decoded WGM22..0 */
+	uint32_t d16_min, d16_max; /* the duty range the model played (Q16) */
+	uint32_t hz100_max;        /* the largest carrier decoded (1/100 Hz) */
 	uint64_t events_lost;      /* writes that did not fit the frame buffer */
 	uint64_t clock_back;       /* pending streams dropped by a machine clock that moved back */
 	uint64_t samples;          /* samples emitted */
@@ -193,10 +280,13 @@ struct gbuc_audio {
 	uint8_t  val_min, val_max; /* the OCR2B value range (census only) */
 };
 
-/* Attach the model to one machine: the single register AudioPlayer.js subscribes
- * to (OCR2B, data 0xB4). Call after gbuc_ctx_init()/gbuc_ctx_reset() like every
- * other model (src/board.c's models_attach). It has NO read hook: reading OCR2B
- * answers the stored byte, which is what the register does. */
+/* Attach the model to one machine. It subscribes to OCR2B (data 0xB4) — the one
+ * register AudioPlayer.js:44 subscribes to — through gbuc_timer_attach_ocr2(),
+ * which is the whole Timer2 group (TCCR2A/TCCR2B/TCNT2/OCR2A/OCR2B, the wiring
+ * plan.md §6.2/§6.5 asks for), plus DDRD/PORTD for the non-PWM static level of
+ * plan.md §6.5. Call after gbuc_ctx_init()/gbuc_ctx_reset() like every other model
+ * (src/board.c's models_attach). It has NO read hook: reading these registers
+ * answers the stored byte, which is what they do (the model is a pure sink). */
 void gbuc_audio_attach(struct gbuc_audio *a, struct gbuc_ctx *ctx, struct gbuc_diag *diag);
 
 /* Forget the frame's stream, the held level, the DC mean and the census. The
@@ -213,6 +303,12 @@ void gbuc_audio_frame(struct gbuc_audio *a, uint64_t t0, uint64_t span,
 
 /* Which side of the timing knob this build is on (for logs and tests). */
 int gbuc_audio_golden(void);
+int gbuc_audio_mode_knob(void);   /* 1 = the decoded duty, 0 = golden's OCR2B/256 */
+int gbuc_audio_rc_knob(void);     /* the Q16 coefficient k, 0 = off */
+
+/* The prescaler of CS22..0 (AtmelProcessor.cs:1574/:1600's table, DS40011 Table
+ * 18-9): index 0 = the clock is stopped. Exported for the unit stage. */
+unsigned gbuc_audio_prescaler(uint8_t cs22_0);
 
 /* The mapping, shared by both knob sides: plan.md §6.5's level and
  * AudioPlayer.js:50's `newVal = (newVal - 128) / 512`, as an int16-scale

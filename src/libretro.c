@@ -750,7 +750,7 @@ void retro_run(void)
 			(unsigned long long)gbuc_board_lcd(&g_board)->bytes_ignored,
 			(unsigned long long)gbuc_board_lcd(&g_board)->bytes_ce_high);
 
-		/* plan.md §6.5, plan2-port §4 P3 unit 1: the OCR2B write stream of this frame
+		/* plan.md §6.5, plan2-port §4 P3 units 1-2: the Timer2 write stream of this frame
 		 * -> 735 samples. The window is the frame BUDGET (266 666 cycles), not the
 		 * cycles the CPU ran: a halted machine (plan.md §9 M4 — a halted core keeps
 		 * producing frames) is silent, never a click, and every frame costs exactly 735
@@ -759,14 +759,19 @@ void retro_run(void)
 			g_audio, GBUC_SAMPLES_PER_FRAME, gbuc_opt.audio_enabled,
 			(unsigned)gbuc_opt.audio_volume);
 		LOGD("audio: w=%llu samples=%llu peak=%d rms=%d dc=%d muted=%llu lost=%llu "
-			"(audio=%d vol=%d, GBUC_AUDIO_GOLDEN=%d GBUC_AUDIO_DCBLOCK=%d)",
+			"mode=%u d=%u dw=%llu frz=%llu "
+			"(audio=%d vol=%d, GBUC_AUDIO_GOLDEN=%d GBUC_AUDIO_DCBLOCK=%d "
+			"GBUC_AUDIO_MODE=%d GBUC_AUDIO_RC=%d)",
 			(unsigned long long)g_board.audio.w,
 			(unsigned long long)g_board.audio.samples,
 			(int)g_board.audio.peak_frame, (int)g_board.audio.rms_frame,
 			(int)g_board.audio.dc, (unsigned long long)g_board.audio.muted,
 			(unsigned long long)g_board.audio.events_lost,
+			(unsigned)g_board.audio.mode_cur, (unsigned)(g_board.audio.d16 >> 8),
+			(unsigned long long)g_board.audio.wave_changed,
+			(unsigned long long)g_board.audio.wave_frozen,
 			gbuc_opt.audio_enabled, gbuc_opt.audio_volume,
-			GBUC_AUDIO_GOLDEN, GBUC_AUDIO_DCBLOCK);
+			GBUC_AUDIO_GOLDEN, GBUC_AUDIO_DCBLOCK, GBUC_AUDIO_MODE, GBUC_AUDIO_RC);
 	} else {
 		/* No content: the M0 packaging test card (plan.md §9 M0). minarch always
 		 * starts this core with a .hex, so this is the diagnostic screen a core
