@@ -1624,6 +1624,44 @@ Local material
   `tools/freeze-golden.sh` (§10.1), `k` on the unit (§10.5), the device leg (parked), and the
   ratification queue (plan2-port D17-D20 + D25).
 
+- **2026-11-24 — plan2-port §4 P3 unit 4: the §10.1 frame-hash harness exists and the snapshot is
+  frozen with the operator's eyeball approval.** `tests/smoke.c` (built by `make`, run by the committed
+  gate stage 4) + `tools/freeze-golden.sh` (self-generated snapshot to stdout only; the ASCII panel
+  pictures are written next to the run; `--approve="…"` is required for a committable file, without it
+  the header says NOT APPROVED; `--check` walks every frame and prints the diff index).
+  `tests/golden/hashes.txt` is frozen at **600 frames**, input script = joypad A at frame 30, released
+  at 42 (the harness's own, which is what stage 4 runs), approval recorded in the file's `# APPROVAL:`
+  line. Hashes are **ours**: per-frame FNV-1a/32 of the composed 84×48 `0RGB1555` buffer, the fold of
+  them (`fbhash`), FNV-1a/32 of the 1 KB EEPROM array, the integer rms of the frame's 735 samples,
+  `cycles`, `halts`. **No wall clock is frozen** — `cycles_per_s`/`speed%` stay on the harness's `P`
+  line, because §10.2's bar is the tg5040 number and a clock inside a hash file is a flaky gate; the
+  `tests/golden/README.md` format line was updated to the measured summary (`… audio_rms=<int>
+  cycles=<int> halts=<int>`) and the per-frame `@<game>` block is now documented there.
+  Frozen numbers (house script, 600 frames): `fbhash 6E9BD7DC / 97A3D24C / BA310F22 / E56275F1 /
+  31FBC756`, `eeprom 422F51C5` on all five, `audio_rms 2079 / 1632 / 1674 / 1664 / 5713`, `cycles
+  159999934 / 159999887 / 159999900 / 159999899 / 159999810`, `halts 0` — the same five numbers the
+  stage-5 baseline carries, so the harness adds a yardstick and moves **no emulated cycle**.
+  Determinism: `tests/smoke tests/games/blocks.hex 600 --perf-out=0` twice → byte-identical (604 lines,
+  38 533 B). `--selftest` A/B/C green on all five titles, with **B changed by a finding**: the A press
+  on `sndfx.ino.hex` shows on the audio (rms 6444 vs 5177) and **never** on the panel (fbhash
+  identical) — real Gamebuino behaviour, so "input is live" is now proved by panel **or** audio
+  (§10.1's harness rule, AGENTS' "silent input is not proof").
+  Knob A/B, both values, corpus: §6.10 mute (`--audio=0`, `--vol=0`) → `fbhash` identical, rms → 0 ×5;
+  the audio axis (`GBUC_AUDIO_GOLDEN=1 DCBLOCK=0 MODE=0 RC=0`) → panel/EEPROM/cycles identical,
+  rms 2079→6379, 1632→6511, 1674→6510, 1664→6509, 5713→5991, per-frame leg `first diff frame index 0`
+  + `WARN knobs differ`. Gate legs: `./tools/freeze-golden.sh --check` → 600 frames compared per
+  title, no diff frame, rc=0; the committed stage-4 block (extracted verbatim, `tests/run-tests.sh`
+  unmodified) against the frozen file → five `ok:` lines rc=0; the knob build against it → WARN +
+  MISMATCH rc=1. The full suite is unchanged at rc=1, exiting at the board glue stage (432 checks, the
+  two by-design `PC=0x3FFE` stalls 503/501), so stage 4 runs out-of-suite until the owner rules on
+  those two stalls. Per frame against golden (AGENTS: never per instruction) — blocks, A@30/release@42,
+  90 frames: lit equal frames 0..33 (0, then 986), first divergence **frame 34** (golden 278 = the game
+  screen; ours 0 for one frame, then 986 = our title restarts to the splash, flaws §F1), golden 286
+  from frame 50; landing PC equal on 16 of 40 frames, which is chance, not agreement. Harness
+  provenance and the divergence are recorded in `THIRD-PARTY.md` §6 **D26**. **Open:** the §F10
+  golden-side re-audit (F1 item 8, §F2, §F8), the frame-34 restart-vs-start axis, `k` calibrated on the
+  unit (§10.5), the tg5040 `sndfx` acceptance leg (parked), and the ratification queue.
+
 - `/home/willow/Arduino/Simbuino4Web-patched/` — JS engine + 6 test `.hex` games.
 - `/home/willow/Downloads/simavr/simavr-master` + gbsim clone
   `/tmp/pi-github-repos/.../240f0644...` (gbsim README, `main.c:40-46` keydefs,

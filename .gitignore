@@ -77,3 +77,7 @@ tests/probe_restart
 
 # audio census probe binary (Makefile target outside `all`, never a gate)
 tests/probe_audio
+
+# frame-hash harness binary (Makefile `tests/smoke`, plan.md §10.1 gate stage 4;
+# the SOURCE tests/smoke.c is committed, the binary is a dev tool like the probes)
+tests/smoke

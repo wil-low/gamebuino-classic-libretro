@@ -397,9 +397,48 @@ Same per-phase ship list as P0. Upstream source named per phase; MIT headers + p
   their golden-side re-audit is open. Gate: `make -j8` warning-free on five builds, `tests/run-tests.sh`
   rc=1 = the same two by-design stalls (blocks 503, a2k 501), `tests/board_test` 432 checks 2 failures
   shipped / 418 parity / 426 forward.
-  **Open:** `tests/smoke.c` + `tools/freeze-golden.sh` (the frame-hash stage's SKIP ends with them),
-  the §F10 golden-side re-audit (F1/F2/F8), `k` calibrated on the real unit (§10.5), and the
-  device acceptance leg (parked by the owner, see `progress.txt`).
+  **Unit 4 executed 2026-11-24 (the §10.1 harness + the frozen snapshot).** `tests/smoke.c`
+  (built by `make`, run by the committed gate stage 4 — `tests/run-tests.sh` is **not** edited by
+  this unit) drives the machine the way `retro_run()` does: `gbuc_board_init` → load the `.hex` →
+  per frame publish the script's keys (`gbuc_keys_update`/`gbuc_board_set_keys`) →
+  `gbuc_board_run_frame` → `gbuc_board_compose` → `gbuc_audio_frame`, hashing every frame: per-frame
+  FNV-1a/32 of the composed 84×48 `0RGB1555` buffer, lit pixels, FNV-1a/32 of the 1 KB EEPROM array,
+  integer rms of the frame's 735 samples, landing PC, `halted`; the summary folds the per-frame hashes
+  (`fbhash`) + `cycles` + `halts`. Its flags are never positional (`--selftest --golden= --frames-out=
+  --perf-out= --artfile= --artframe= --vol= --audio= --tag=`), the default script is the house one
+  (joypad A at frame 30, released at 42), and `--perf-out=0` is what makes a byte-for-byte diff
+  possible (the `P` line carries a wall clock). `tools/freeze-golden.sh` prints the snapshot to
+  stdout only (the operator redirects, `tests/golden/README.md`), writes the ASCII panel pictures the
+  approval is made on next to the run, **refuses to be committed without `--approve="…"`** (the header
+  line then says NOT APPROVED), and `--check` is the per-frame diff-index leg. The snapshot is frozen
+  at 600 frames with the operator's approval ("pictures look correct", `# APPROVAL:` in the file).
+  Measured: five titles `fbhash 6E9BD7DC / 97A3D24C / BA310F22 / E56275F1 / 31FBC756`,
+  `eeprom 422F51C5` ×5, `audio_rms 2079 / 1632 / 1674 / 1664 / 5713`, `cycles 159999934 / 159999887 /
+  159999900 / 159999899 / 159999810`, `halts 0` — **identical to the P2/P3 stage-5 baseline, so the
+  harness moves no emulated cycle**; `blocks.hex 600 --perf-out=0` twice → byte-identical (604 lines,
+  38 533 B); `--selftest` A/B/C green ×5, where **B needed a fix that is a finding**: sndfx.ino.hex
+  answers the A press with audio and never with pixels (fbhash identical, rms 6444 vs 5177), so
+  "input is live" is now proved by panel **or** audio. Corpus A/B on both values of every knob that
+  can move a hash: `--audio=0`/`--vol=0` → `fbhash` identical, rms → 0 ×5; the audio axis
+  (`-DGBUC_AUDIO_GOLDEN=1 -DGBUC_AUDIO_DCBLOCK=0 -DGBUC_AUDIO_MODE=0 -DGBUC_AUDIO_RC=0`) →
+  panel/EEPROM/cycles identical, rms 2079→6379 (blocks), 1632→6511, 1674→6510, 1664→6509, 5713→5991,
+  and the per-frame leg reports `MISMATCH … 600 frame(s) differ, first diff frame index 0` + the
+  `WARN knobs differ` census. Golden engine compared **per frame**: `node tests/golden/golden_trace.js
+  tests/games/blocks.hex 30 42 90` vs `tests/smoke tests/games/blocks.hex 90` — lit equal frames
+  0..33, first divergence **frame 34** (golden 278 = the game screen, ours 0 for one frame then 986 =
+  our title restarts to the splash, flaws §F1), golden 286 from frame 50, landing PC equal 16/40.
+  Gates: `make -j8` warning-free; `./tools/freeze-golden.sh --check` → 600 frames compared per title,
+  no diff frame, rc=0; stage 4 (the committed block, extracted verbatim to run it out-of-suite) →
+  five `ok:` lines rc=0, and the knob build against the same file → WARN + MISMATCH rc=1; the full
+  `tests/run-tests.sh` is unchanged at rc=1 (it exits at the board glue stage: 432 checks, the two
+  by-design `PC=0x3FFE` stalls 503/501), so stage 4 is reached only out-of-suite until the gate's bar
+  for those two stalls is the owner's call. **The trap this unit adds to the record:** the knob census
+  line is compiled into the harness, so relinking `tests/smoke.c` against knob `.o` **without** the
+  `-D` flags gives a binary that hashes with the knob semantics and prints the default census (MISMATCH
+  with no WARN) — compile the harness with the same flags as the objects.
+  **Open:** the §F10 golden-side re-audit (F1/F2/F8), the golden-frame-divergence axis this unit
+  exposes (our title restart vs golden's start, frame 34 on blocks), `k` calibrated on the real unit
+  (§10.5), and the device acceptance leg (parked by the owner, see `progress.txt`).
 * **P4 `src/sd_stub.c`** (plan.md §6.7): PB2 CS active → `sd_freeze`, notice in the framebuffer,
   one log line, silent audio, MISO stays 0xFF so Fat16 probe loops terminate; optional P4b =
   `SdDevice.cs` read-only CMD0/8/16/17/23/55/58 over the P0.1 SPI module (needs an image path on
