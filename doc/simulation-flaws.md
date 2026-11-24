@@ -706,6 +706,15 @@ shipped side), wired `gbuc_audio_set_dcblock()` ← `gbuc_opt.audio_dcblock` in 
 RESETS the running mean (`src/audio.h` contract, `tests/board_test.c` stage 16 A12). The DEBUG audio line and the
 transition WARN print `dcblock=`.
 
+**6. The device A/B is a NULL — the shape axis is not the buzz (owner, 2026-11-26).** Flipping `gbuc_audio_dcblock`
+on the same title and build: **the buzz is present on both sides**. Combined with item 5 (the notes are at the same
+pitch on both sides), the running-mean DC-block is out as an explanation of the reported symptom; D27 remains open
+as a pure fidelity question (host: `= 0` is golden's own output and is bit-exact silent in the flat frames). The
+remaining candidate is the delivery axis (item 3), and the ladder that walks it by exclusion — menu switches only,
+one at a time: volume 0 → audio disabled → logging off (frame rate rises, so the buzz rate must rise with it) →
+another title → a native game → another core — is written in `doc/device_runs.md`. Steps 2+3 are the fork: if
+all-zero samples still buzz, no knob inside `src/audio.c` can be the cause.
+
 What it convicts: plan2-port §12 **D18**'s "measured why it must be the default" (it measured DC and
 rms at idle, not the per-frame SHAPE) → see the new **D27**. It convicts nothing in the gates: the frozen
 600-frame snapshot still matches frame for frame (`./tools/freeze-golden.sh --check`, all five titles,
@@ -713,9 +722,9 @@ rc=0), because unit 5 added census only — no emitted sample changed. Item 5 co
 dense ramp is not "what the tg5040 hears as buzzes" — the notes survive it at the right pitch — it is what makes
 the frames that should be SILENT hum, at twice the mapping's scale.
 
-Open: the D27 ruling (fix the time constant vs ship `GBUC_AUDIO_DCBLOCK = 0`), the §10.5 RC calibration
-(the same device leg as D20), and the device leg itself: the same title on one build with `gbuc_audio_dcblock`
-enabled and disabled, reporting whether the buzz stops in the silent moments.
+Open: the D27 ruling (fix the time constant vs ship `GBUC_AUDIO_DCBLOCK = 0` — the device A/B is a NULL, so it is
+now a fidelity call, not a buzz fix), the §10.5 RC calibration (the same device leg as D20), and the exclusion ladder
+in `doc/device_runs.md` (steps 2+3 decide: delivery axis or our samples).
 
 ## Rules for whoever picks these up
 

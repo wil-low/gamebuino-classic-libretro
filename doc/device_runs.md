@@ -74,6 +74,37 @@ the notes stay at the same pitch, and the buzz should be gone in every moment th
 are bit-exact constant there, and a piezo plus the device's AC-coupled output play a constant as nothing). In the
 log, check the `audio:` line for `dcblock=0` and `chg=0` in the silent frames.
 
+### Run landed: the D27 A/B is a NULL (owner, 2026-11-26)
+
+`gbuc_audio_dcblock` flipped on the device, same title, same build: **the buzz is there on both sides**. So the
+shape axis (the running-mean DC-block, D27) is not the buzz. D27 stays open as a fidelity question (host: `= 0` is
+the golden engine's own output and is bit-exact silent in the flat frames); it is settled as an explanation of the
+buzz. What is left is the delivery axis, and the ladder below walks it by exclusion — one switch at a time, one
+number recorded each time.
+
+### Exclusion ladder: turn one thing off at a time (all switches are menu switches; no rebuild between steps)
+
+Record on every step, in the same place in the game (braverats title screen, no presses): **how many buzzes per 10 s**
+(count by ear), the `perf:` `M AVR cycles/s`, and the log file. fps = `cycles/s ÷ 266 666`, so 6.00 M = **22.5 fps**.
+
+| # | Switch (Emulator → Options) | What it turns off | If the cause is the DELIVERY axis | If the cause is our SAMPLES |
+|---|---|---|---|---|
+| 1 | `gbuc_audio_dcblock = disabled` — **done, NULL** | our running-mean DC-block | buzz unchanged ✓ (measured) | buzz changes ✗ (measured) |
+| 2 | `gbuc_audio_volume = 0` | every sample the core emits is `0` (`lvl*0/100`; the census still counts `samples`) | buzz unchanged | buzz gone |
+| 3 | `gbuc_audio_enabled = disabled` | the other path to all-zero samples (`out[k]=0`, the `muted=` counter climbs) | buzz unchanged | buzz gone |
+| 4 | `gbuc_logging = disabled` | ~2 census lines/frame (double-written) — real CPU time, so fps RISES | **buzz rate rises with `cycles/s`** | buzz rate stays tied to the music |
+| 5 | change title: braverats → `blocks.hex` → `sndfx.ino.hex` | the content entirely | buzz rate tracks each title's `cycles/s` | buzz tracks each title's melody |
+| 6 | a native game (Sokoban/2048, not libretro) | our core entirely | silence = the hardware path is quiet | — |
+| 7 | another libretro core at ~30 % speed (the ZXS core) | our core, keeping the frontend+audio path | it buzzes too → frontend/device-wide | it does not → ours |
+
+Reading it: steps 2+3 are the fork. If the buzz survives **all-zero samples**, no knob inside `src/audio.c` can be
+its cause and the ladder ends at R1 (the core is ~3x too slow, the audio FIFO starves; the fix is CPU speed, and the
+temporary mitigation is R1's `gbuc_cpu_speed` menu). If the buzz dies at step 2, it is our stream, and the ladder
+continues inside the model (`GBUC_AUDIO_GOLDEN`, `GBUC_AUDIO_RC`, the mapping).
+
+Step 4 is the cheapest decisive one: it changes only the frame rate. The underrun theory predicts the buzz rate
+moves with it (at 37 % ≈ 21.6/s, at 45 % ≈ 26/s); the model theory predicts it does not move at all.
+
 ## Nice-to-have: braverats / sndfx, ~30 s each
 Pure perf: one number per title (we have a real number for moumou now — 6.00/5.81/5.68 M AVR cycles/s = 37/36/35 % at frames 120/180/240 — and braverats from 2026-11-21; blocks/sndfx have never been measured on device). R1's speed menu needs a per-title baseline.
 
