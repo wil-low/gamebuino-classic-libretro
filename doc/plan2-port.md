@@ -59,6 +59,8 @@ frameskip (plan.md §6.10).
 | D20 | **The first-order RC of plan.md §6.5** (`y += (target − y) * k`): its time constant is not in any source we have (the schematics name Q1 2N2222 + R10 1 k + D1 LL4148 and a "BUZZER/SPK", no capacitance), and §10.5 forbids hard-coded guessing | ship it **inert** (`GBUC_AUDIO_RC = 0`, the default = unit 1's step response) with the knob measured at **14 490** = `round(65536·(1 − exp(−1/4)))` = a 4-sample time constant = 90.7 µs = a **1.75 kHz** corner: peak 16 384 → 15 682, rms 5 024 → 4 805 (blocks), the corpus's DC census unchanged, `clip = 0`. Calibrating k on the real unit is the open §10.5 leg | P3 unit 2 (shipped 2026-11-25, awaiting ratification; plan.md §12) |
 | D25 | **The golden audio comparison protocol** (found by P3 unit 3): how the golden engine's own `AudioPlayer.js` is sampled per frame, and what the two sides' axes are | Harness protocol (not a core knob, so written here): instantiate the engine's player (`Simulation.js:41`) and call its OWN `onaudioprocess` at every frame boundary — its real cadence is a 4096-sample buffer = 1 484 352 cycles = 5.56 frames, so a frame's stream is a **slice** of the window and the harness re-anchors `StartCycle` per frame (`:37-38`); the engine's slice is 736 samples (362 cycles/sample) against our 735 (362.81), so `mean`/`rms` are compared as deltas and `first/last/min/max/peak/chg/tr` for exact equality. `--script=c:v,…` (no CPU, our cycles) is the input-identical arm. **Measured:** parity build = the engine's stream SAMPLE FOR SAMPLE (stage 18: `sum 342272`, `sq 17574330368`, transitions `10:768 20:-8192 91:7936 276:-1024`); corpus 120 frames `tools/audio-compare.sh tests/games/<t>.hex 120` → 87/120 frames identical on a2k/braverats/moumou, blocks 20/120 (the F1 restart: 854 writes ours vs 441 golden), sndfx 8/120 (`tr` 112/120 differ — the instruction-cost axis); shipped build 0/120 on all five. Also measured here: `golden_trace.js` had been decoding **no app** (flaws §F10), so all pre-2026-11-25 golden numbers are bootloader runs | P3 unit 3 (measured 2026-11-25, awaiting ratification; plan.md §12 + §13) |
 
+| D27 | **The DC-block's time constant** (found by P3 unit 5's per-frame SHAPE compare, flaws **§F11**): the shipped DC-block subtracts the running mean of every level played since the model started, so its decay constant **is** `dc_n` samples and grows all run (88 200 samples = 2 s after 120 frames) | Measured (five titles, 120 frames, no presses): shipped `= 1` peak **16 384** = 2× the mapping's ±8 192, `chg` (sample transitions per frame) max **734** — every sample of every frame; the golden engine's own AudioPlayer on the same five runs never exceeds **17**, and our `= 0` side measures **17..18** with peak 8 192, joining golden exact on `first/last/min/max/peak/chg/tr` in 49/120 frames per title (`ac` delta mean 95..126, `tone` delta mean 8.4..9.4 Hz). So `= 1` is right on the DC axis (D18 measured that) and wrong on the shape axis: it doubles every transition and stretches it over seconds, which is what the tg5040 hears as repeating buzzes. Three options, owner's call: **(a)** keep the running mean as shipped; **(b)** ship `GBUC_AUDIO_DCBLOCK = 0` (golden's output — and the DC term it keeps is inaudible on the piezo, which is §2's own fact); **(c)** a one-pole high-pass with a FIXED coefficient as a new knob value, whose constant then needs the same §10.5 real-unit calibration as D20's `k` (no number may be invented here) | P3 unit 5 (measured 2026-11-26, awaiting ratification; plan.md §12 + §13, flaws §F11) |
+
 ## 3. Phase P0 — close the gaps in the ported modules (first step)
 
 Seven items. Each ships: code behind a knob where behaviour changes, a `tests/*_test.c` stage, a
@@ -439,6 +441,37 @@ Same per-phase ship list as P0. Upstream source named per phase; MIT headers + p
   **Open:** the §F10 golden-side re-audit (F1/F2/F8), the golden-frame-divergence axis this unit
   exposes (our title restart vs golden's start, frame 34 on blocks), `k` calibrated on the real unit
   (§10.5), and the device acceptance leg (parked by the owner, see `progress.txt`).
+  **Unit 5 executed 2026-11-26 (the tg5040 buzz census; no emitted sample changed).** The owner's
+  report: braverats on Simbuino4Web at the title, no presses = no sound ("correct"); the same title on
+  tg5040 = repeating short buzzes faster than 1/s. Measured, per frame, never per instruction:
+  braverats' title DOES drive OC2B (469 OCR2B writes in 120 frames from PC word `0x17F2` = the library's
+  `ISR(TIMER1_COMPA_vect)` → `Sound::generateOutput()`, `0x00`/`0xFC` every 30 800 cycles = a ~260 Hz
+  square wave at the volume-9 amplitude 252; the jingle comes from `Sound::begin()`'s startup pattern,
+  `Gamebuino.cpp:64-73`, played by `gb.begin()` before `ui.showTitle()`), and golden's own AudioPlayer
+  prints AC rms 7 681..8 056 there, so the golden model is not silent either — the web app gates its
+  audio behind the `#unmute` `context.resume()` click (`AudioPlayer.js:16-18`). What our side adds on
+  top of the tone is the DC-block's ramp: the running mean's time constant IS `dc_n` samples and grows,
+  so a step peaks at **16 384** (twice the mapping's ±8 192) and the frame's samples change at **every
+  sample** (`chg` max **734** on all five titles) where the golden engine never exceeds **17** (measured
+  on all five, 120 frames); `GBUC_AUDIO_DCBLOCK = 0` measures 17..18 and peak 8 192, and joins golden
+  **exact** on `first/last/min/max/peak/chg/tr` in **49/120** frames per title with `ac` delta mean
+  95..126 and `tone` delta mean 8.4..9.4 Hz. Census added, nothing else: `struct gbuc_audio` gained
+  `mean_frame`, `chg_frame`, `chg_max`, `tone_hz100` (derived: `44 100·chg/(2n)`) and the write-gap
+  census `gap_min/sum/max`; `gbuc_audio_ac_frame()` = `sqrt(rms² − mean²)` is one shared definition of
+  "loud"; both `AF` lines (`tests/probe_audio --perframe`, `tests/golden/golden_trace.js --audio`) print
+  `ac=` and `tone=`, `tools/audio-compare.sh` compares them (ACTOL 300, TONETOL 10 Hz) and prints each
+  side's max `chg`; the core's DEBUG audio line carries the same columns and the **INFO** perf line now
+  ends with `audio w=… chg=… ac=… tone=…Hz rms=… peak=… gaps=min/mean/max`, with a `WARN` when a frame
+  exceeds the measured bound `GBUC_AUDIO_CHG_ALARM = 17` (first 3 lines, then a suppression count,
+  `GBUC_AUDIO_WARN_MAX = 3`). Gates: `make -j8` warning-free; `tests/run-tests.sh` rc=1 = the same two
+  by-design `PC=0x3FFE` stalls, `tests/board_test` **432 checks / 2 failures** (the baseline, unchanged);
+  `./tools/freeze-golden.sh --check` all five titles "600 frames compared, no diff frame" rc=0 — proof
+  the census moved no sample. `flaws §F11` (with the repro commands), decision **D27** below.
+  **Re-trod the stale-object trap (progress.txt 2026-11-24):** `make BUILDDIR=<knob dir>` also links
+  `tests/board_test`, `tests/lcd_test` and friends into the repo with the knob flags, and
+  `tests/run-tests.sh` runs whatever is sitting there — a DCBLOCK=0 `tests/board_test` produced two
+  audio FAILs that vanished after `make clean && make -j8`. Delete/rebuild the test binaries after any
+  knob build.
 * **P4 `src/sd_stub.c`** (plan.md §6.7): PB2 CS active → `sd_freeze`, notice in the framebuffer,
   one log line, silent audio, MISO stays 0xFF so Fat16 probe loops terminate; optional P4b =
   `SdDevice.cs` read-only CMD0/8/16/17/23/55/58 over the P0.1 SPI module (needs an image path on

@@ -596,6 +596,78 @@ watchdog · interrupt latency fixed at 7/8 cycles · `out SPL`/`out SPH` non-ato
 (the pair is applied per byte, which F1's chain depends on) · SRAM below `0x0100` is the register
 file (measured as a consequence of F4: the 11-bit experiment put `SP = 0x075` there).
 
+## F11. braverats buzzes on tg5040: our DC-block never settles (measured 2026-11-26, plan2-port §4 P3 unit 5)
+
+Report (owner, 2026-11-26): braverats in Simbuino4Web, no key presses, sitting on the title —
+**no sound** ("correct"); the same title on the TrimUI/tg5040 — **repeating short buzzes, faster
+than 1 per second**. Three separate facts came out of measuring it, in this order.
+
+**1. The title is NOT silent on the machine, and golden agrees.** braverats writes OCR2B 469 times in
+120 frames with no key pressed, alternating `0x00`/`0xFC` from PC = word `0x17F2` = byte `0x2FE4`,
+which is inside `ISR(TIMER1_COMPA_vect)` (`avr-objdump -b binary -m avr5 -D --start-address=0x2FC0` on
+the corpus hex shows `sts 0x00B4, r24` then `reti`). The ISR is the library's
+`Sound::generateOutput()` → `updateOutput()` (`~/Arduino/libraries/Gamebuino/Sound.cpp:455,523`),
+which writes OC2B only at a half-period toggle. Toggling every 30 800 cycles = 110 Timer1 ticks at
+OCR1A = 280 → a **~260 Hz square wave at amplitude 252** (the library's volume-9 rail, 9 × 28).
+Where the tone comes from: `braverats.ino` calls `gb.begin()`, and the library's `begin()` plays the
+startup pattern on every channel (`Gamebuino.cpp:64-73`, `sound.playPattern(startupSound, N)`), so the
+jingle is still running through `ui.showTitle()` → `titleScreen()` → `menu()`. The golden engine's own
+AudioPlayer, run headless on the same hex, prints AC rms 7 681..8 056 with 3..17 transitions in frames
+1..34 of the same 120 — **a loud square wave on the golden axis too**.
+
+> Repro (no key presses on either side; the golden side's press frames are out of range):
+> ```
+> $ tests/probe_audio tests/games/braverats.ino.hex 120 0=0 --first=30      # 469 writes, PC 0x17F2
+> $ node tests/golden/golden_trace.js tests/games/braverats.ino.hex -1 -1 120 --audio | grep '^AF' | head
+> ```
+
+So "the title has no sound" is a property of the **web app's audio path**, not of the model:
+`AudioPlayer.js:11-18` creates the `AudioContext` at page load and wires `context.resume()` to a click
+on `#unmute`; a suspended context never calls `onaudioprocess`, so nothing is audible. The hardware side
+(§6.1) is the tiebreaker and it says the real Gamebuino plays this jingle.
+
+**2. What makes our stream buzz is our own DC-block, measured on all five titles.**
+`GBUC_AUDIO_DCBLOCK = 1` (the shipped default) subtracts the running mean of every level the model has
+played, so its time constant **is `dc_n` samples and it grows for the whole run** (dc_n = 88 200 after
+120 frames = 2 s). A level step therefore swings against a mean that never catches up:
+
+| 120 frames, no keys | peak | max transitions/frame (`chg`) | avg rms |
+|---|---|---|---|
+| golden's own AudioPlayer, all five titles | 8 192 | **17** (every title, frames 14-17) | ~7 831 (braverats) |
+| ours, shipped default (DCBLOCK=1) | **16 384** | **734** (every title, frame 1) | 3 132 (braverats) |
+| ours, DCBLOCK=0 | 8 192 | 17..18 | 7 282 (braverats) |
+
+> ```
+> $ tools/audio-compare.sh tests/games/braverats.ino.hex 120 999 999      # ours vs golden, per frame
+>   chg (sample transitions/frame): ours max 734 (f=1) | golden max 17 (f=16)
+> $ make BUILDDIR=/tmp/gbuc-dc0 EXTRA_CFLAGS=-DGBUC_AUDIO_DCBLOCK=0        # then relink the probe WITH the
+> $ gcc … -DGBUC_AUDIO_DCBLOCK=0 -o /tmp/probe_dc0 tests/probe_audio.c /tmp/gbuc-dc0/obj/*.o -lm   # same -D flags
+> ```
+
+Per frame, with the DC term removed (the `ac=` column unit 5 added, `sqrt(rms² − mean²)`), the shipped
+build tracks golden closely — braverats `ac` delta mean **97.3** int16 units, so the ENVELOPE is right;
+what is wrong is the shape inside each frame: golden emits flat plateaus (3-17 sample changes), we emit
+a ramp that changes at **every** sample, peaking at twice the mapping's full scale (16 384 against the
+mapping's ±8 192). Every level change is therefore a long low-frequency "boing", and the title's tone
+bursts arrive a few times per second. That is the reported symptom.
+
+**3. The device axis is a second, independent amplifier (open).** tg5040 runs the core at 35-37 % of
+real time (moumou, 2026-11-23: 6.00/5.81/5.68 M AVR cycles/s). One libretro frame emits exactly 735
+samples (plan.md §5), so ~21 frames/s produce ~15 400 samples/s while the device consumes 44 100/s:
+two thirds of the audio buffer has nothing in it, which is a gap-and-repeat at ~39/s — literally
+"repeating short buzzes, faster than 1 per second". Measured on host, our stream is complete; the
+underrun is a property of running a 16 MHz machine at 5.7 MHz on this device. The perf line now carries
+the audio census (`audio w=… chg=… ac=… tone=…Hz rms=… peak=… gaps=…`) and a WARN at chg > 17 fires on
+device with logging off, so the next braverats run separates the two effects.
+
+What it convicts: plan2-port §12 **D18**'s "measured why it must be the default" (it measured DC and
+rms at idle, not the per-frame SHAPE) → see the new **D27**. It convicts nothing in the gates: the frozen
+600-frame snapshot still matches frame for frame (`./tools/freeze-golden.sh --check`, all five titles,
+rc=0), because unit 5 added census only — no emitted sample changed.
+
+Open: the D27 ruling (fix the time constant vs ship `GBUC_AUDIO_DCBLOCK = 0`), the §10.5 RC calibration
+(the same device leg as D20), and the device run in doc/device_runs.md.
+
 ## Rules for whoever picks these up
 
 - Measure before designing: name the exact instruction (PC + opcode + register state). Start from

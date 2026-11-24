@@ -39,8 +39,13 @@ void gbuc_log(enum retro_log_level level, const char *fmt, ...)
 	va_start(ap, fmt);
 	/* Always format into our own buffer first: the frontend's callback is variadic
 	 * and takes the format string, so a mismatch dies inside the frontend and takes
-	 * the whole process with it (that is how the core dies when minarch crashes). */
-	char buf[512];
+	 * the whole process with it (that is how the core dies when minarch crashes).
+	 * 1024, not 512: measured 2026-11-26 (plan2-port §4 P3 unit 5) the audio
+	 * transition WARN is ~640 bytes with its repro command, and at 512 the line was
+	 * CUT mid-path — a truncated repro command in a device log is worse than a long
+	 * one. The longest line the core has measured since then is the same WARN at 641 B
+	 * and the perf line at ~700 B, both inside this buffer. */
+	char buf[1024];
 	vsnprintf(buf, sizeof(buf), fmt, ap);
 	va_end(ap);
 

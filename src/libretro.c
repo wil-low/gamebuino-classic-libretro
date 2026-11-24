@@ -61,6 +61,23 @@
  * (gbuc_logging, plan.md §6.10). INFO, so it is visible with logging off. */
 #define GBUC_PERF_LOG_FRAMES 60u
 
+/* plan2-port §4 P3 unit 5 (the tg5040 braverats buzz). Golden's own AudioPlayer, run
+ * on all five corpus titles at 120 frames with the house key script, never exceeds
+ * 17 sample-to-sample transitions in one frame:
+ *   node tests/golden/golden_trace.js tests/games/<t>.hex 30 42 120 --audio
+ * 2026-11-26, chg=17 on blocks/a2k/moumou/sndfx/braverats, always in the first 20
+ * frames. A frame with more transitions than that is not a tone the guest wrote; it
+ * is the model moving the level on its own, which is what a piezo hears as a buzz.
+ * Our shipped DCBLOCK=1 side measures 734 (every sample of every frame); DCBLOCK=0
+ * measures 17..18. The WARN is therefore a MEASURED bound, not a tuned one (§10.5). */
+#define GBUC_AUDIO_CHG_ALARM 17u
+
+/* How often the WARN above repeats: it fires once per second of gameplay while the
+ * condition holds, which on the shipped DCBLOCK=1 side is nearly every second of a
+ * run. Three lines name it, the fourth says how many there were, the rest are kept
+ * out of GBUC.txt so the log stays readable (plan.md §6.12). */
+#define GBUC_AUDIO_WARN_MAX 3u
+
 /* Startup breadcrumbs (device debugging).
  *
  * Every libretro entry point a frontend calls in sequence, plus each stage of
@@ -100,6 +117,10 @@ static uint16_t g_fb[GBUC_W * GBUC_H];
 static int16_t g_audio[GBUC_SAMPLES_PER_FRAME];
 static uint64_t g_frame_cycle;   /* the machine cycle the current frame's budget started at */
 static uint32_t g_frame;
+/* The transition-WARN tally of the loaded run (GBUC_AUDIO_CHG_ALARM, unit 5): it
+ * counts every perf line that fired, so the 4th line can report how many there were.
+ * Reset with the content (retro_load_game / retro_reset). */
+static uint64_t g_audio_warn;
 static uint32_t g_pad;
 static uint32_t g_rom_crc32;  /* CRC32 of the loaded flash image (ihex.c, §6.1) */
 static uint32_t g_rom_size;   /* loaded image size = max_addr + 1             */
@@ -468,6 +489,7 @@ void retro_reset(void)
 	gbuc_board_reset(&g_board);
 	eeprom_file_open();
 	g_frame = 0;
+	g_audio_warn = 0;
 	LOGI("reset: PC=0, SP=0x%X", (unsigned)g_board.ctx.sp);
 }
 
@@ -518,6 +540,7 @@ bool retro_load_game(const struct retro_game_info *game)
 	g_rom_crc32 = st.crc32;
 	g_have_rom = 1;
 	g_frame = 0;
+	g_audio_warn = 0;
 	snprintf(g_rom_path, sizeof(g_rom_path), "%s", game->path ? game->path : "");
 
 	/* handoff §7.5: pack the 32 KB image into ctx->flash (low byte at the even
@@ -553,6 +576,7 @@ void retro_unload_game(void)
 	g_rom_size = 0;
 	g_rom_crc32 = 0;
 	g_frame = 0;
+	g_audio_warn = 0;
 	memset(g_flash, 0xFF, sizeof(g_flash));
 	gbuc_board_load_flash(&g_board, g_flash, GBUC_FLASH_SIZE);
 }
@@ -759,6 +783,7 @@ void retro_run(void)
 			g_audio, GBUC_SAMPLES_PER_FRAME, gbuc_opt.audio_enabled,
 			(unsigned)gbuc_opt.audio_volume);
 		LOGD("audio: w=%llu samples=%llu peak=%d rms=%d dc=%d muted=%llu lost=%llu "
+			"chg=%u ac=%d tone=%u.%02uHz dc_n=%llu gaps=%llu/%llu/%llu "
 			"mode=%u d=%u dw=%llu frz=%llu "
 			"(audio=%d vol=%d, GBUC_AUDIO_GOLDEN=%d GBUC_AUDIO_DCBLOCK=%d "
 			"GBUC_AUDIO_MODE=%d GBUC_AUDIO_RC=%d)",
@@ -767,6 +792,14 @@ void retro_run(void)
 			(int)g_board.audio.peak_frame, (int)g_board.audio.rms_frame,
 			(int)g_board.audio.dc, (unsigned long long)g_board.audio.muted,
 			(unsigned long long)g_board.audio.events_lost,
+			(unsigned)g_board.audio.chg_frame,
+			(int)gbuc_audio_ac_frame(&g_board.audio),
+			(unsigned)(g_board.audio.tone_hz100 / 100u),
+			(unsigned)(g_board.audio.tone_hz100 % 100u),
+			(unsigned long long)g_board.audio.dc_n,
+			(unsigned long long)(g_board.audio.gap_n ? g_board.audio.gap_min : 0u),
+			(unsigned long long)(g_board.audio.gap_n ? g_board.audio.gap_sum / g_board.audio.gap_n : 0u),
+			(unsigned long long)g_board.audio.gap_max,
 			(unsigned)g_board.audio.mode_cur, (unsigned)(g_board.audio.d16 >> 8),
 			(unsigned long long)g_board.audio.wave_changed,
 			(unsigned long long)g_board.audio.wave_frozen,
@@ -814,12 +847,61 @@ void retro_run(void)
 		gbuc_diag_summary(d, sum, sizeof(sum));
 		gbuc_bus_summary(&g_board.ctx, bus, sizeof(bus));
 		LOGI("perf: %.2f M AVR cycles/s = %.0f%% of 16 MHz | frame %llu PC=0x%X "
-			"halted=%d stalls=%llu pad=0x%04X | lcd %s lit=%u sent=%llu | %s | %s",
+			"halted=%d stalls=%llu pad=0x%04X | lcd %s lit=%u sent=%llu | "
+			"audio w=%llu chg=%u ac=%d tone=%u.%02uHz rms=%d peak=%d gaps=%llu/%llu/%llu "
+			"| %s | %s",
 			mcs, mcs * 6.25, (unsigned long long)g_board.frames_ran,
 			(unsigned)g_board.ctx.pc, (int)g_board.ctx.halted,
 			(unsigned long long)g_board.stalls, g_pad,
 			gbuc_lcd_mode_name(l), (unsigned)gbuc_lcd_lit_pixels(l),
-			(unsigned long long)l->bytes_data, sum, bus);
+			(unsigned long long)l->bytes_data,
+			(unsigned long long)g_board.audio.w,
+			(unsigned)g_board.audio.chg_frame,
+			(int)gbuc_audio_ac_frame(&g_board.audio),
+			(unsigned)(g_board.audio.tone_hz100 / 100u),
+			(unsigned)(g_board.audio.tone_hz100 % 100u),
+			(int)g_board.audio.rms_frame, (int)g_board.audio.peak_frame,
+			(unsigned long long)(g_board.audio.gap_n ? g_board.audio.gap_min : 0u),
+			(unsigned long long)(g_board.audio.gap_n ? g_board.audio.gap_sum / g_board.audio.gap_n : 0u),
+			(unsigned long long)g_board.audio.gap_max,
+			sum, bus);
+
+		/* Device-visible switch of the buzz census: the frame that ends this line
+		 * transitioned the output more often than golden's own AudioPlayer ever does
+		 * on any corpus title (17, measured above), so what the piezo is being fed is
+		 * the model's own ramps, not a tone the guest wrote. Fires with gbuc_logging
+		 * off. `mode=/GBUC_AUDIO_DCBLOCK=` names the side of the knobs it fired on. */
+		if (g_board.audio.chg_frame > GBUC_AUDIO_CHG_ALARM) {
+			LOGW("audio: frame %llu made %u sample transitions (golden's own "
+				"AudioPlayer never exceeds %u on any corpus title). duty=%u "
+				"rms=%d ac=%d tone=%u.%02uHz, OCR2B writes %llu (gaps %llu..%llu cycles), "
+				"mode=%u dc=%d dc_n=%llu, GBUC_AUDIO_DCBLOCK=%d GBUC_AUDIO_MODE=%d. "
+				"chg>17 = the model is moving the level itself: the DC-block's running mean "
+				"(dc_n) has a time constant of dc_n samples, so it never settles and every "
+				"sample of the frame differs from the last. Compare per frame: "
+				"tools/audio-compare.sh %s %llu",
+				(unsigned long long)g_board.frames_ran, (unsigned)g_board.audio.chg_frame,
+				(unsigned)GBUC_AUDIO_CHG_ALARM,
+				(unsigned)(g_board.audio.d16 >> 8),
+				(int)g_board.audio.rms_frame, (int)gbuc_audio_ac_frame(&g_board.audio),
+				(unsigned)(g_board.audio.tone_hz100 / 100u),
+				(unsigned)(g_board.audio.tone_hz100 % 100u),
+				(unsigned long long)g_board.audio.w,
+				(unsigned long long)(g_board.audio.gap_n ? g_board.audio.gap_min : 0u),
+				(unsigned long long)g_board.audio.gap_max,
+				(unsigned)g_board.audio.mode_cur,
+				(int)g_board.audio.dc, (unsigned long long)g_board.audio.dc_n,
+				GBUC_AUDIO_DCBLOCK, GBUC_AUDIO_MODE,
+				g_rom_path, (unsigned long long)g_board.frames_ran);
+			g_audio_warn++;
+			if (g_audio_warn == GBUC_AUDIO_WARN_MAX) {
+				LOGW("audio: %llu frames in this run tripped the transition WARN; "
+					"GBUC.txt keeps the first %u, the rest are suppressed",
+					(unsigned long long)g_audio_warn, (unsigned)GBUC_AUDIO_WARN_MAX);
+			} else if (g_audio_warn > GBUC_AUDIO_WARN_MAX) {
+				g_audio_warn = GBUC_AUDIO_WARN_MAX * 1000u;   /* stay silent */
+			}
+		}
 
 		watch = gbuc_diag_watch(d, l->bytes_data, (uint64_t)gbuc_lcd_lit_pixels(l));
 		if (watch == 1) {

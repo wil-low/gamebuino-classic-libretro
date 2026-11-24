@@ -1662,6 +1662,35 @@ Local material
   golden-side re-audit (F1 item 8, §F2, §F8), the frame-34 restart-vs-start axis, `k` calibrated on the
   unit (§10.5), the tg5040 `sndfx` acceptance leg (parked), and the ratification queue.
 
+- **2026-11-26 — plan2-port §4 P3 unit 5: the tg5040 braverats buzz, measured per frame; census only, no
+  sample moved (decision D27, flaws §F11).** The owner's report: braverats in Simbuino4Web on the title,
+  no presses = no sound ("correct"); the same title on tg5040 = repeating short buzzes faster than 1/s.
+  **The title is not silent on the machine.** braverats writes `OCR2B` 469 times in 120 frames with no
+  key pressed, `0x00`/`0xFC` alternating every 30 800 cycles from PC word `0x17F2` = byte `0x2FE4`, inside
+  `ISR(TIMER1_COMPA_vect)` → the library's `Sound::generateOutput()`/`updateOutput()` (`Sound.cpp:455/:523`,
+  `avr-objdump -b binary -m avr5 -D --start-address=0x2FC0` shows `sts 0x00B4, r24` then `reti`): a ~260 Hz
+  square wave at amplitude 252 (volume 9 × 28). The source is `Sound::begin()`'s startup pattern, which
+  `gb.begin()` starts on every channel (`Gamebuino.cpp:64-73`) before `ui.showTitle()`. Golden agrees:
+  its own AudioPlayer, headless on the same hex, prints AC rms 7 681..8 056 in frames 1..34 — the golden
+  model has the sound too, so the web app's silence is its own audio gate (`AudioPlayer.js:16-18`,
+  `context.resume()` wired to the `#unmute` click; a suspended context never calls `onaudioprocess`).
+  **Our stream is louder and shaped by our own filter:** the DC-block's running mean has a time constant
+  of `dc_n` samples, which grows all run (88 200 = 2 s at 120 frames), so a step peaks at **16 384**
+  (2× the mapping's ±8 192) and every sample of every frame differs — `chg` max **734** on all five
+  titles, where golden's own AudioPlayer never exceeds **17** (measured on all five); `GBUC_AUDIO_DCBLOCK=0`
+  measures 17..18 with peak 8 192 and joins golden exact on `first/last/min/max/peak/chg/tr` in **49/120**
+  frames per title (`ac` delta mean 95..126, `tone` delta mean 8.4..9.4 Hz). The third axis is the device
+  speed: at 35-37 % of real time ~21 frames/s × 735 samples = 15.4 k samples/s against the 44.1 k/s the
+  device consumes, so two thirds of the buffer is empty at ~39 gaps/s. Added: `mean_frame`, `chg_frame`,
+  `chg_max`, `tone_hz100` (derived `44 100·chg/(2n)`) and `gap_min/sum/max` in `struct gbuc_audio`,
+  `gbuc_audio_ac_frame()`, `ac=`/`tone=` on both `AF` lines, `ACTOL`/`TONETOL` + a per-side max-`chg`
+  summary in `tools/audio-compare.sh`, the audio columns on the INFO `perf:` line and a `WARN` above
+  `GBUC_AUDIO_CHG_ALARM = 17` (3 lines, then a count) in `src/libretro.c`. Gates: `make -j8`
+  warning-free; `tests/run-tests.sh` rc=1 = the same two by-design `PC=0x3FFE` stalls, `tests/board_test`
+  **432 checks / 2 failures** (baseline, unchanged); `./tools/freeze-golden.sh --check` → "600 frames
+  compared, no diff frame" ×5, rc=0 — the census moved no emitted sample. **Open:** the D27 ruling, the
+  device leg in `doc/device_runs.md`, and §10.5's `k` calibration (the same leg as D20).
+
 - `/home/willow/Arduino/Simbuino4Web-patched/` — JS engine + 6 test `.hex` games.
 - `/home/willow/Downloads/simavr/simavr-master` + gbsim clone
   `/tmp/pi-github-repos/.../240f0644...` (gbsim README, `main.c:40-46` keydefs,

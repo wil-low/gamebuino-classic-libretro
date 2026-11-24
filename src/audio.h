@@ -134,6 +134,21 @@
  *        becomes ±amp/2.
  *     0: the raw mapping, which is AudioPlayer.js's output (it blocks nothing).
  *
+ *     MEASURED, 2026-11-26 (plan2-port §4 P3 unit 5, doc/simulation-flaws.md F11): the
+ *     mean is taken over EVERY sample this model has played, so its time constant IS
+ *     dc_n samples and it GROWS for the whole run (dc_n = 88 200 after 120 frames = 2 s).
+ *     A level step therefore swings (level - the mean it has not caught up with) and
+ *     decays over seconds, so:
+ *       - a step peaks at TWICE the mapping's full scale (measured peak 16384 against
+ *         golden's 8192, on all five corpus titles), and
+ *       - the emitted stream changes at EVERY sample: sample-to-sample transitions per
+ *         frame measure 734 (max over all five titles, frame 1) where the golden
+ *         engine's own AudioPlayer never exceeds 17 (measured on all five, 120 frames),
+ *         and DCBLOCK=0 measures 17..18 with peak 8192, i.e. the golden side.
+ *     That dense ramp, not the tone, is what the tg5040 hears as repeating buzzes. The
+ *     A/B command is in the flaws ledger; the default is the owner's call (plan.md §12
+ *     ratification queue), so it stays 1 here until that ruling lands.
+ *
  * Volume and enable are plan.md §6.10 core options (gbuc_audio_volume 0..100,
  * default 80; gbuc_audio_enabled 1), applied as `sample * volume / 100` and mute.
  * They are the device-visible switch of this feature. The mapping's full scale is
@@ -278,6 +293,34 @@ struct gbuc_audio {
 	int32_t  rms_frame;        /* root mean square of the last frame's samples */
 	int32_t  dc;               /* the DC term removed from the last sample */
 	uint8_t  val_min, val_max; /* the OCR2B value range (census only) */
+
+	/* The buzz census (plan2-port §4 P3 unit 5, 2026-11-26): what the emitted stream
+	 * DOES at the sample axis, which is the axis the ear is on. rms alone does not
+	 * separate a tone from a DC offset — a flat -8192 frame (golden's idea of the
+	 * library's silence) measures rms 8192 and makes no sound on the piezo, while a
+	 * 260 Hz square wave at the same rms is loud. So:
+	 *   chg_frame  = sample-to-sample transitions of the last frame. The golden
+	 *      engine's own AudioPlayer, measured on all five corpus titles
+	 *      (`node tests/golden/golden_trace.js tests/games/<t>.hex 30 42 120 --audio`),
+	 *      never exceeds chg=17; our DC-block side reaches 734 (every sample of every
+	 *      frame), which is the ramp the tg5040 hears as a buzz. DCBLOCK=0 measures
+	 *      17..18, i.e. the golden side of this column.
+	 *   mean_frame = the frame's arithmetic mean, so `ac = sqrt(rms^2 - mean^2)` is the
+	 *      audible part of the frame's energy (the DC term the piezo passes at 0 Hz).
+	 *   tone_hz100 = the baseband this frame's transitions describe, DERIVED from the
+	 *      transition count, never from a table: transitions/s = 44100*chg/n and a full
+	 *      period is two transitions, so f = 44100*chg/(2n) -> hz100 = 50*44100*chg/n.
+	 *      For the corpus's 260 Hz square wave the frames that carry it measure 16..17
+	 *      transitions, i.e. ~240 Hz, and a flat frame measures 0.
+	 * The gap_* census is the write cadence in machine cycles (min/max/mean over the
+	 * run): the ISR rate the guest drives the sound pin at, measured, not assumed. */
+	int32_t  mean_frame;
+	uint32_t tone_hz100;       /* 1/100 Hz, derived from chg_frame */
+	unsigned chg_frame;        /* transitions of the last frame */
+	unsigned chg_max;          /* transitions of the densest frame of the run */
+	uint64_t gap_min, gap_max, gap_sum, gap_n;
+	uint64_t last_ev_cycle;
+	int      have_ev_cycle;
 };
 
 /* Attach the model to one machine. It subscribes to OCR2B (data 0xB4) — the one
@@ -314,5 +357,10 @@ unsigned gbuc_audio_prescaler(uint8_t cs22_0);
  * AudioPlayer.js:50's `newVal = (newVal - 128) / 512`, as an int16-scale
  * integer (GBUC_AUDIO_STEP). */
 int32_t gbuc_audio_level(uint8_t ocr2b);
+
+/* The frame's audible energy: sqrt(rms^2 - mean^2) of the last frame, int16 units.
+ * Exported so the log, the probe and the gate read ONE definition of "loud", and
+ * `rms` keeps its own meaning (energy including the DC term). */
+int32_t gbuc_audio_ac_frame(const struct gbuc_audio *a);
 
 #endif /* GBUC_AUDIO_H */

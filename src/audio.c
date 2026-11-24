@@ -247,6 +247,7 @@ static void gbuc_audio_note(struct gbuc_audio *a, struct gbuc_ctx *ctx, uint8_t 
 		a->d16 = GBUC_AUDIO_DUTY_FULL;      /* what the reset leaves on the pin (§6.3) */
 		a->rc = gbuc_audio_duty_level(a->d16);
 		a->mode_cur = 0u;
+		a->have_ev_cycle = 0;   /* the gap census restarts with the clock */
 	}
 	a->last_cycle = ctx->cycles;
 	a->have_last_cycle = 1;
@@ -282,6 +283,23 @@ static void gbuc_audio_note(struct gbuc_audio *a, struct gbuc_ctx *ctx, uint8_t 
 		a->ev_val[a->ev_n] = ctx->io[GBUC_IO_OCR2B];
 		a->ev_lvl[a->ev_n] = lvl;
 		a->ev_n++;
+
+		/* The write cadence, in machine cycles (the buzz census's machine side):
+		 * the corpus's densest titles write the sound pin at the library's Timer1
+		 * ISR rate, and this census is what names that rate without assuming it. */
+		if (a->have_ev_cycle) {
+			const uint64_t d = ctx->cycles >= a->last_ev_cycle
+				? ctx->cycles - a->last_ev_cycle : 0u;
+
+			if (d < a->gap_min)
+				a->gap_min = d;
+			if (d > a->gap_max)
+				a->gap_max = d;
+			a->gap_sum += d;
+			a->gap_n++;
+		}
+		a->last_ev_cycle = ctx->cycles;
+		a->have_ev_cycle = 1;
 	} else {
 		/* A frame with more than GBUC_AUDIO_EVENTS writes: counted, never silently
 		 * dropped (the bus.c chain-bound rule). */
@@ -343,6 +361,16 @@ void gbuc_audio_reset(struct gbuc_audio *a)
 	a->peak = 0;
 	a->peak_frame = 0;
 	a->rms_frame = 0;
+	a->mean_frame = 0;
+	a->tone_hz100 = 0u;
+	a->chg_frame = 0u;
+	a->chg_max = 0u;
+	a->gap_min = ~0ull;
+	a->gap_max = 0u;
+	a->gap_sum = 0u;
+	a->gap_n = 0u;
+	a->last_ev_cycle = 0u;
+	a->have_ev_cycle = 0;
 	a->dc = 0;
 	a->val_min = 255u;
 	a->val_max = 0u;
@@ -387,6 +415,25 @@ int32_t gbuc_audio_level(uint8_t ocr2b)
 	/* plan.md §6.5 + AudioPlayer.js:50: y = (v - 128)/512, in int16 units
 	 * (GBUC_AUDIO_STEP = 64 is the integer image of 32767/512 = 63.96). */
 	return ((int32_t)ocr2b - 128) * GBUC_AUDIO_STEP;
+}
+
+int32_t gbuc_audio_ac_frame(const struct gbuc_audio *a)
+{
+	int64_t sq;
+	int32_t ac;
+
+	if (a == NULL)
+		return 0;
+
+	sq = (int64_t)a->rms_frame * (int64_t)a->rms_frame
+		- (int64_t)a->mean_frame * (int64_t)a->mean_frame;
+	if (sq <= 0)
+		return 0;
+
+	/* Integer square root, no libm in the hot path (the same rule as isqrt_u64). */
+	for (ac = 1; (int64_t)ac * (int64_t)ac <= sq; ac++)
+		;
+	return ac - 1;
 }
 
 /* Integer square root for the RMS census (no libm in the hot path). */
@@ -543,6 +590,30 @@ void gbuc_audio_frame(struct gbuc_audio *a, uint64_t t0, uint64_t span,
 	}
 #endif
 	(void)i;
+
+	/* The buzz census of THIS frame's emitted stream (see the header's block for what
+	 * each column means and for the golden-side numbers it is compared against).
+	 * Counted on the samples that go out, after the DC-block/volume, because that is
+	 * the signal the device plays. */
+	{
+		int64_t sum = 0;
+		unsigned chg = 0u;
+		unsigned j;
+
+		for (j = 0u; j < n; j++) {
+			sum += (int32_t)out[j];
+			if (j && out[j] != out[j - 1u])
+				chg++;
+		}
+		a->chg_frame = chg;
+		if (chg > a->chg_max)
+			a->chg_max = chg;
+		a->mean_frame = (int32_t)(sum / (int64_t)n);
+		a->tone_hz100 = chg
+			? (uint32_t)(((uint64_t)50u * GBUC_AUDIO_SAMPLE_RATE * (uint64_t)chg)
+				/ (uint64_t)n)
+			: 0u;
+	}
 
 	a->frames++;
 	a->rms_frame = (int32_t)isqrt_u64(sq / (uint64_t)n);

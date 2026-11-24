@@ -40,10 +40,13 @@
  *        --stream=N (print the first 120 samples of frame N)
  *        --scope=N (ASCII scope of frame N, 60 rows between min and max)
  *        --perframe (one `AF` line per frame: the frame's emitted sample stream as
- *                   first/last/min/max/mean/rms/peak/chg + the transition list, the
- *                   exact columns tests/golden/golden_trace.js --audio prints from
+ *                   first/last/min/max/mean/rms/peak/chg/ac/tone + the transition list,
+ *                   the exact columns tests/golden/golden_trace.js --audio prints from
  *                   the golden engine's own AudioPlayer, so tools/audio-compare.sh
- *                   joins the two engines FRAME by FRAME — plan2-port §4 P3 unit 3)
+ *                   joins the two engines FRAME by FRAME — plan2-port §4 P3 unit 3.
+ *                   ac= and tone= are the audible axis unit 5 added: ac =
+ *                   sqrt(rms^2-mean^2) (a flat frame's rms is its DC term, which the
+ *                   piezo does not pass), tone = 44100*chg/(2n) in Hz, derived)
  */
 #include <math.h>
 #include <stdio.h>
@@ -361,13 +364,27 @@ int main(int argc, char **argv)
 					}
 				}
 				(void)k2;
-				printf("AF f=%u n=%u first=%d last=%d min=%d max=%d mean=%.1f rms=%.1f "
-					"peak=%d chg=%u tr=%s\n", f, GBUC_AUDIO_SAMPLES_PER_FRAME,
-					(int)sbuf[0], (int)sbuf[GBUC_AUDIO_SAMPLES_PER_FRAME - 1u],
-					(int)fmin, (int)fmax,
-					(double)fsum / (double)GBUC_AUDIO_SAMPLES_PER_FRAME,
-					sqrt((double)fsq / (double)GBUC_AUDIO_SAMPLES_PER_FRAME),
-					(int)frame_peak, chg, tr);
+				{
+					/* The audible axis, same definition both sides
+					 * (plan2-port §4 P3 unit 5): ac = sqrt(rms^2 - mean^2) is the frame's
+					 * energy with its DC term removed (the piezo passes no steady current,
+					 * plan.md §2), and tone is the baseband the transition count describes,
+					 * 44100*chg/(2n), derived, never from a table. */
+					const double rms = sqrt((double)fsq / (double)GBUC_AUDIO_SAMPLES_PER_FRAME);
+					const double mean = (double)fsum / (double)GBUC_AUDIO_SAMPLES_PER_FRAME;
+					double ac = rms * rms - mean * mean;
+					unsigned tone;
+
+					ac = ac > 0.0 ? sqrt(ac) : 0.0;
+					tone = (unsigned)((50.0 * 44100.0 * (double)chg)
+						/ (double)GBUC_AUDIO_SAMPLES_PER_FRAME);
+					printf("AF f=%u n=%u first=%d last=%d min=%d max=%d mean=%.1f rms=%.1f "
+						"peak=%d chg=%u ac=%.1f tone=%u.%02u tr=%s\n", f,
+						GBUC_AUDIO_SAMPLES_PER_FRAME,
+						(int)sbuf[0], (int)sbuf[GBUC_AUDIO_SAMPLES_PER_FRAME - 1u],
+						(int)fmin, (int)fmax, mean, rms,
+						(int)frame_peak, chg, ac, tone / 100u, tone % 100u, tr);
+				}
 			}
 			if ((stream_want && f == stream_want)
 				|| (scope_want && f == scope_want)) {
@@ -468,7 +485,7 @@ int main(int argc, char **argv)
 		       (int)s_loud_peak, s_loud_frame, (unsigned long long)s_clip);
 		printf("  model census: w=%llu lost=%llu clock_back=%llu muted=%llu dc=%d (dc_n=%llu) "
 		       "samples=%llu peak=%d valrange=%u..%u | mode=%u d=%u..%u f=%u.%02u kHz dw=%llu frz=%llu "
-		       "top0=%llu w_wave=%llu\n",
+		       "top0=%llu w_wave=%llu | chg_max=%u gaps=%llu/%llu/%llu cycles\n",
 		       (unsigned long long)a->w, (unsigned long long)a->events_lost,
 		       (unsigned long long)a->clock_back,
 		       (unsigned long long)a->muted, (int)a->dc,
@@ -477,7 +494,11 @@ int main(int argc, char **argv)
 		       (unsigned)a->mode_cur, (unsigned)(a->d16_min >> 8), (unsigned)(a->d16_max >> 8),
 		       (unsigned)(a->hz100_max / 100u), (unsigned)(a->hz100_max % 100u),
 		       (unsigned long long)a->wave_changed, (unsigned long long)a->wave_frozen,
-		       (unsigned long long)a->wave_top0, (unsigned long long)a->w_wave);
+		       (unsigned long long)a->wave_top0, (unsigned long long)a->w_wave,
+		       (unsigned)a->chg_max,
+		       (unsigned long long)(a->gap_n ? a->gap_min : 0u),
+		       (unsigned long long)(a->gap_n ? a->gap_sum / a->gap_n : 0u),
+		       (unsigned long long)(a->gap_n ? a->gap_max : 0u));
 		if (stream_want && slog_n) {
 			printf("  frame %u samples:", slog_frame);
 			for (i = 0u; i < STREAM_LOG; i++)

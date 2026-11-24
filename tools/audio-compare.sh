@@ -16,6 +16,17 @@
 # a 0.14 % axis difference on any statistic. Everything else (first, last, min, max,
 # peak, chg) is compared for exact equality.
 #
+# Unit 5 (2026-11-26, the tg5040 braverats buzz) added the AUDIBLE axis, because rms
+# alone does not separate a tone from a DC offset: golden's idea of the library's
+# silence is a flat -8192 frame, rms 8192, inaudible on a piezo.
+#   ac   = sqrt(rms^2 - mean^2): the frame's energy with its DC term removed (ACTOL,
+#          default 300 int16 units).
+#   tone = 44100*chg/(2n) in Hz, the baseband the transitions describe (TONETOL,
+#          default 10 Hz, which absorbs the 0.22 % sample-clock axis).
+#   chg  is compared exactly, and the summary prints each side's max: the golden
+#          engine never exceeds 17 on any corpus title at 120 frames (measured 2026-11-26,
+#          all five), so a bigger number on our side is the model moving the level itself.
+#
 # Knob side: run it on the build you want to compare. The parity side is
 #   -DGBUC_AUDIO_GOLDEN=1 -DGBUC_AUDIO_DCBLOCK=0 -DGBUC_AUDIO_MODE=0 -DGBUC_AUDIO_RC=0
 # (AudioPlayer.js's own mapping, timing and no DC block), the shipped side is the
@@ -56,7 +67,7 @@ echo "  ours   $(wc -l < "$TMP/ours.af") AF lines (probe_audio, build knobs: $(g
 echo "  golden $(wc -l < "$TMP/golden.af") AF lines + $(grep -c '^audio census' "$TMP/golden.txt") census line"
 grep -E '^(decode|model stream|  model census|audio census)' "$TMP/ours.txt" "$TMP/golden.txt" | sed 's/^/  ref: /'
 
-awk -v MEANTOL="${MEANTOL:-40}" -v RMSTOL="${RMSTOL:-60}" -v SHOW="${SHOW:-4}" '
+awk -v MEANTOL="${MEANTOL:-40}" -v RMSTOL="${RMSTOL:-60}" -v ACTOL="${ACTOL:-300}" -v TONETOL="${TONETOL:-10}" -v SHOW="${SHOW:-4}" '
 function col(line, name,   _n, _i, _p, _a) {
 	_n = split(line, _a, " ")
 	for (_i = 1; _i <= _n; _i++) {
@@ -73,10 +84,17 @@ $1 == "AF" {
 	n++
 	dm = col(o, "mean") - col(g, "mean"); if (dm < 0) dm = -dm
 	dr = col(o, "rms")  - col(g, "rms");  if (dr < 0) dr = -dr
-	sumdm += dm; sumdr += dr
+	da = col(o, "ac")   - col(g, "ac");   if (da < 0) da = -da
+	dt = col(o, "tone") - col(g, "tone"); if (dt < 0) dt = -dt
+	sumdm += dm; sumdr += dr; sumda += da; sumdt += dt
 	if (dm > maxdm) { maxdm = dm; maxdmf = f }
 	if (dr > maxdr) { maxdr = dr; maxdrf = f }
-	if (dm <= MEANTOL && dr <= RMSTOL) near++
+	if (da > maxda) { maxda = da; maxdaf = f }
+	if (dt > maxdt) { maxdt = dt; maxdtf = f }
+	oc = col(o, "chg") + 0; gc = col(g, "chg") + 0
+	if (oc > ochgmax) { ochgmax = oc; ochgmaxf = f }
+	if (gc > gchgmax) { gchgmax = gc; gchgmaxf = f }
+	if (dm <= MEANTOL && dr <= RMSTOL && da <= ACTOL && dt <= TONETOL) near++
 	same = 1
 	split("first last min max peak chg", cs, " ")
 	for (k in cs) {
@@ -94,9 +112,14 @@ $1 == "AF" {
 END {
 	printf "  frames joined=%d  exact on first/last/min/max/peak/chg/tr=%d (first f=%s)\n",
 		n, exactsame, (firstsame ? firstsame : "-")
-	printf "  within tolerance (|mean|<=%d |rms|<=%d): %d/%d\n", MEANTOL, RMSTOL, near, n
+	printf "  chg (sample transitions/frame): ours max %d (f=%s) | golden max %d (f=%s)\n",
+		ochgmax, ochgmaxf, gchgmax, gchgmaxf
+	printf "  within tolerance (|mean|<=%d |rms|<=%d |ac|<=%d |tone|<=%d): %d/%d\n",
+		MEANTOL, RMSTOL, ACTOL, TONETOL, near, n
 	printf "  mean delta: max %.1f (f=%s) mean %.1f | rms delta: max %.1f (f=%s) mean %.1f\n",
 		maxdm, maxdmf, n ? sumdm / n : 0, maxdr, maxdrf, n ? sumdr / n : 0
+	printf "  ac delta:   max %.1f (f=%s) mean %.1f | tone delta: max %.2f (f=%s) mean %.2f (Hz)\n",
+		maxda, maxdaf, n ? sumda / n : 0, maxdt, maxdtf, n ? sumdt / n : 0
 	printf "  column mismatches:"
 	for (c in miss) printf " %s=%d", c, miss[c]
 	printf "\n"

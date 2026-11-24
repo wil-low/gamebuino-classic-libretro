@@ -210,7 +210,16 @@ function audioStream(n) {
 }
 
 /* One comparable line per frame: the same column names tests/probe_audio --perframe
- * prints, so tools/audio-compare.sh can join the two engines frame by frame. */
+ * prints, so tools/audio-compare.sh can join the two engines frame by frame.
+ * ac= and tone= are the audible axis the tg5040 buzz investigation added (plan2-port
+ * §4 P3 unit 5), computed from this engine's OWN stream: ac = sqrt(rms^2 - mean^2)
+ * removes the DC term a piezo passes no steady current through (plan.md §2), and
+ * tone = 44100*chg/(2n) printed in Hz — the baseband the transitions describe. Both
+ * sides use 44 100 Hz in the tone formula; this engine's own sample clock is the fixed
+ * 362 cycles/sample = 44 199 Hz, the 0.22 % axis difference plan2-port §2 D17 already
+ * records, so the tone column is comparable to ±0.3 Hz, not to the last digit. */
+const acOf = (msq, mean) => Math.sqrt(Math.max(0, msq - mean * mean));
+const toneOf = (chg, n) => 50 * 44100 * chg / n;
 function audioLine(f, s, filled, pad, n) {
 	let sum = 0, sq = 0, mn = 1e9, mx = -1e9, peak = 0, chg = 0;
 	const tr = [];
@@ -224,7 +233,8 @@ function audioLine(f, s, filled, pad, n) {
 	}
 	console.log(`AF f=${f} n=${n} filled=${filled} pad=${pad} first=${s[0]} last=${s[n - 1]} ` +
 		`min=${mn} max=${mx} mean=${(sum / n).toFixed(1)} rms=${Math.sqrt(sq / n).toFixed(1)} ` +
-		`peak=${peak} chg=${chg} tr=${tr.join(' ')}`);
+		`peak=${peak} chg=${chg} ac=${acOf(sq / n, sum / n).toFixed(1)} ` +
+		`tone=${(toneOf(chg, n) / 100).toFixed(2)} tr=${tr.join(' ')}`);
 }
 
 /* Instruction-granularity SP trace: run the CPU one clock at a time and log

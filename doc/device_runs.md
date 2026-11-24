@@ -34,6 +34,30 @@ One key at a time, slow and separated: **press, hold ~1 s, release, wait ~2 s** 
 ## High-value run: blocks.hex, ~60 s
 blocks is the title that halts on host at `PC=0x3FFE` with `stalls=503`. On device I need to know if the panel keeps moving and `stalls=` stays 0 (the perf line prints both). If it plays, the flaw is a **state divergence in our engine**, and the perf line's `PC=0x…` tells me which region to disassemble. That is F1/F2's missing half.
 
+## High-value run: braverats on the title screen, the audio census (flaws §F11, 2026-11-26)
+
+The report is: braverats on tg5040 emits **repeating short buzzes, faster than 1 per second**, while the
+same title in Simbuino4Web is silent. Host measurement says the title is NOT silent on the machine (the
+guest drives OC2B in a ~260 Hz square wave at full amplitude from the library's startup jingle) and that
+our DC-block adds long ramps on top of it. Two candidate causes, and this run separates them.
+
+1. Install the `.pakz` built **after** the unit-5 commit, start braverats, **touch nothing**, leave it on
+   the title for 60 s. Logging **off** is enough: the audio census is on the INFO `perf:` line
+   (`audio w=… chg=… ac=… tone=…Hz rms=… peak=… gaps=min/mean/max`), and the WARN for
+   `chg > 17` is INFO-level too.
+2. Note the buzz rate by eye/ear against the log: if the buzzes align with the frames whose line shows
+   `chg` 700+ and `rms` 8 000, the model's ramps are the sound. If the buzzes are steady at ~2-3/s while
+   `chg` is small, the audio buffer is starving.
+3. Read the `perf:` `M AVR cycles/s` on the same lines: at 35-37 % the core emits ~21 frames/s × 735
+   samples = ~15.4 k samples/s against the 44 100/s the device consumes — two thirds of the stream
+   missing at ~39 gaps/s, which is itself "buzzes faster than 1 per second".
+4. Press **B** on the title (the library's volume toggle) and press nothing else: the buzz should change
+   with the guest's amplitude (252 → 224 → …), which is the guest's tone moving, not our ramps.
+
+Send the raw `.txt` (I compress). What this buys: the first device-side audio numbers for any title, the
+host/device agreement on `chg`/`ac`/`tone`, and the split between "our filter" (D27) and "the device is
+3× too slow" (R1's speed menu).
+
 ## Nice-to-have: braverats / sndfx, ~30 s each
 Pure perf: one number per title (we have a real number for moumou now — 6.00/5.81/5.68 M AVR cycles/s = 37/36/35 % at frames 120/180/240 — and braverats from 2026-11-21; blocks/sndfx have never been measured on device). R1's speed menu needs a per-title baseline.
 
