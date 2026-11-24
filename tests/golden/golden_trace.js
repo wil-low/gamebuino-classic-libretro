@@ -143,6 +143,28 @@ AtmelProcessor.InitInstrTable();
 
 const CPF = Math.floor(AtmelProcessor.ClockSpeed / 60);
 
+/* --keys=55=256,58=0 — a press schedule in the probes' encoding: frame=mask, mask
+ * is a libretro joypad bitmask read in base 0 (A = 256 = 1<<8, B = 1, UP = 16,
+ * DOWN = 32, LEFT = 64, RIGHT = 128, X/C = 512). Sticky like tests/probe_draw: a
+ * mask holds until the next one, which is what a player's pad state is.
+ *
+ * Golden has no pad, so this drives the same signal the real UI drives:
+ * Simulation.js:87-102 ProcessKey → Buttons.A().set(true), and Buttons.js:44-84
+ * writes the PIN bit ("value ? 0 : 1", active low). Doing it here keeps the press
+ * at the pin, where Buttons::update() samples it, instead of in the game's state. */
+const keySched = FLAGS.keys === undefined ? [] : String(FLAGS.keys).split(',')
+	.filter((s) => s.length)
+	.map((s) => { const i = s.indexOf('='); return { f: +s.slice(0, i), m: +s.slice(i + 1) }; })
+	.sort((a, b) => a.f - b.f);
+const PAD_KEYS = [[0, 'B'], [4, 'Up'], [5, 'Down'], [6, 'Left'], [7, 'Right'],
+	[8, 'A'], [9, 'C']];
+function applyKeys(f) {
+	let m = null;
+	for (const k of keySched) if (k.f <= f) m = k.m;
+	if (m === null) return;
+	for (const [bit, name] of PAD_KEYS) Buttons[name]().set((m & (1 << bit)) !== 0);
+}
+
 /* Count interrupts taken: the vector table's jmp targets the CPU lands on. */
 const vecSeen = new Map();
 const frameVec = new Map();
@@ -184,6 +206,27 @@ if (AUDIO) {
 const CPS = ap ? ap.CyclesPerSample : 0;                     /* 362, AudioPlayer.js:24 */
 const GOLD_N = ap ? Math.floor(CPF / CPS) : 0;               /* 736 per 266 666-cycle frame */
 const AFR = FLAGS['audio-frames'] !== undefined ? +FLAGS['audio-frames'] : 1e9;
+
+/* --peek=ADDR[,ADDR] (the braverats freeze leg): a 32-bit little-endian SRAM word of
+ * the guest, printed on every frame line, so a game timer (the library's millis
+ * counter at 0x18A) can be compared frame by frame with tests/probe_draw --peek=,
+ * which reads the same bytes out of struct gbuc_ctx.sram. */
+function peekFields() {
+	if (FLAGS.peek === undefined) return '';
+	let s = '';
+	for (const a of FLAGS.peek.split(',')) {
+		let v = 0;
+		for (let k = 3; k >= 0; k--) {
+			/* The engine's own read path (AtmelProcessor.js:174 RAM[address].get()):
+			 * RAM is one flat array indexed by the byte address (regs 0..0x1F, I/O
+			 * 0x20..0xFF, SRAM 0x100..0x8FF). AtmelContext has no get(addr). */
+			const c = AtmelContext.RAM[+a + k].get();
+			v = v * 256 + (c | 0);
+		}
+		s += ` peek0x${(+a).toString(16)}=0x${v.toString(16).padStart(8, '0')}`;
+	}
+	return s;
+}
 const obuf = new Float32Array(4096);
 const s16 = (x) => Math.round(x * 32768);
 let ap_writes = 0, ap_padsum = 0, ap_filledsum = 0;
@@ -276,6 +319,24 @@ if (ap && FLAGS.script !== undefined) {
 
 if (ap) audioAnchor(AtmelContext.Clock);   /* frame 0 starts with the window anchored at Clock */
 
+/* --sramdiff (the braverats freeze leg): print every SRAM byte that moves at a frame
+ * boundary, with its old and new value. The twin of tests/probe_draw --sramdiff; a
+ * game state byte (a mode, a button state, a counter) is found without knowing the
+ * compiler's layout. SRAM is 0x100..0x8FF = RAM[addr], a plain MemoryMappedRegister,
+ * so reading it here has no side effect. */
+const sramPrev = new Array(0x900).fill(0);
+function sramDiff(f) {
+	if (!FLAGS.sramdiff) return;
+	for (let a = 0x100; a < 0x900; a++) {
+		const v = AtmelContext.RAM[a].get();
+		if (v !== sramPrev[a]) {
+			console.log(`   sram f=${f} 0x${a.toString(16).padStart(3, '0')} ` +
+				`${sramPrev[a].toString(16).padStart(2, '0')}->${v.toString(16).padStart(2, '0')}`);
+			sramPrev[a] = v;
+		}
+	}
+}
+
 const watchAt = (pc) => {
 	if (!watchPc.includes(pc) || nPcLog >= 300) return;
 	nPcLog++;
@@ -291,13 +352,14 @@ const watchAt = (pc) => {
 };
 
 for (let f = 0; f < frames; f++) {
+	applyKeys(f);
 	if (f === pressAt) Buttons.A().set(true);
 	if (f === releaseAt) Buttons.A().set(false);
 	const tracing = f >= traceFrom && f <= traceTo;
 	if (tracing) {
 		const stop = AtmelContext.Clock + CPF;
 		let prevPc = AtmelContext.PC;
-		while (AtmelContext.Clock < stop) {
+	while (AtmelContext.Clock < stop) {
 			watchAt(AtmelContext.PC);
 			const pcBefore = AtmelContext.PC;
 			const op = AtmelContext.Flash[pcBefore];
@@ -334,10 +396,19 @@ for (let f = 0; f < frames; f++) {
 	 * counters (0x16 = Timer1 COMPA, 0x20 = ADC). */
 	console.log(`frame ${f}: PC=${hexOf(pc)} SP=${hexOf(sp)} ` +
 		`x=${Lcd.CurrentX} y=${Lcd.CurrentY} lit=${litCount()} ` +
-		`v16=${frameVec.get(0x16) || 0} v20=${frameVec.get(0x20) || 0}`);
+		`v16=${frameVec.get(0x16) || 0} v20=${frameVec.get(0x20) || 0}` + peekFields());
 	if (ap && f < AFR) {
 		const r = audioStream(GOLD_N);
 		audioLine(f, r.s, r.filled, r.pad, GOLD_N);
+	}
+	sramDiff(f);
+	if (FLAGS.fbdump !== undefined && String(FLAGS.fbdump).split(',').map(Number).includes(f)) {
+		console.log(`   --- panel at frame ${f} (${Lcd.Width}x${Lcd.Height}, '#' = lit) ---`);
+		for (let r = 0; r < Lcd.Height; r++) {
+			let row = '  ';
+			for (let c = 0; c < Lcd.Width; c++) row += Lcd.Pixels[r * Lcd.Width + c] ? '#' : '.';
+			console.log(row);
+		}
 	}
 }
 if (ap) {

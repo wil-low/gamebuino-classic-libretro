@@ -97,12 +97,21 @@ static uint32_t scripted_pad(unsigned frame, const uint32_t *masks, unsigned nm)
 		1u << GBUC_PAD_X, 0u
 	};
 	const unsigned dwell = 12u;
-	unsigned i;
+	uint32_t sticky = 0u;
+	int seen = 0, i;
 
-	for (i = 0u; i < nm; i++) {
-		if ((masks[i] >> 16) == frame)
-			return masks[i] & 0xFFFFu;
+	/* Masks given = a scripted session: a mask holds until the next mask, which is
+	 * what a player's pad state is on a device (press, release, keep released).
+	 * Exact-match-only semantics would fall back to the demo script the moment the
+	 * last release frame passed, so a freeze that needs "no more input" never shows. */
+	for (i = 0; i < (int)nm; i++) {
+		if ((masks[i] >> 16) <= frame) {
+			sticky = masks[i] & 0xFFFFu;
+			seen = 1;
+		}
 	}
+	if (seen)
+		return sticky;
 	return slots[(frame / dwell) % 10u];
 }
 
@@ -115,6 +124,16 @@ int main(int argc, char **argv)
 	struct ihex_stats st;
 	unsigned frames = 600u, from = 0u;
 	unsigned pixel_w = 0x910u, line_w = 0x9D2u, chk_w = 0x9DEu;
+	unsigned peek[8];
+	unsigned npeek = 0u;
+	int sramdiff = 0;
+	int fbhash = 0;   /* --fbhash: per-frame fingerprint of the 84x48 panel; the twin of
+				* golden_trace.js --fbhash, so "which screen at which frame" is
+				* comparable between the two engines. */
+	unsigned fbdump[6];
+	unsigned nfbdump = 0u;   /* --fbdump=N[,N…]: ASCII-print the panel at those frames. */
+	static uint16_t fb_px[GBUC_LCD_W * GBUC_LCD_H];
+	static uint8_t sram_prev[GBUC_SRAM_SIZE];
 	uint32_t masks[64];
 	unsigned nm = 0u;
 	uint64_t last_sent = 0;
@@ -127,13 +146,36 @@ int main(int argc, char **argv)
 		else if (!strncmp(argv[argi], "--line=", 7)) line_w = (unsigned)strtoul(argv[argi] + 7, NULL, 0);
 		else if (!strncmp(argv[argi], "--chk=", 6)) chk_w = (unsigned)strtoul(argv[argi] + 6, NULL, 0);
 		else if (!strncmp(argv[argi], "--from=", 7)) from = (unsigned)atoi(argv[argi] + 7);
+		else if (!strncmp(argv[argi], "--peek=", 7)) {
+			/* A guest SRAM word, printed per frame: the twin of golden_trace.js --peek=.
+			 * Comma-separated SRAM addresses; each prints the 32-bit little-endian value,
+			 * so a game timer (the library's millis counter at 0x18A) can be compared
+			 * frame by frame with the golden engine. */
+			const char *p = argv[argi] + 7;
+
+			while (*p && npeek < 8u) {
+				peek[npeek++] = (unsigned)strtoul(p, (char **)&p, 0);
+				if (*p == ',') p++;
+			}
+		}
+		else if (!strcmp(argv[argi], "--sramdiff")) sramdiff = 1;
+		else if (!strcmp(argv[argi], "--fbhash")) fbhash = 1;
+		else if (!strncmp(argv[argi], "--fbdump=", 9)) {
+			const char *p = argv[argi] + 9;
+
+			while (*p && nfbdump < 6u) {
+				fbdump[nfbdump++] = (unsigned)strtoul(p, (char **)&p, 0);
+				if (*p == ',') p++;
+			}
+		}
+		else if (strchr(argv[argi], '=')) { /* a pressmask, not the frame count */ }
 		else frames = (unsigned)atoi(argv[argi]);
 	}
 	for (argi = 2; argi < argc; argi++) {
 		char *eq = strchr(argv[argi], '=');
 		if (eq && argv[argi][0] >= '0' && argv[argi][0] <= '9') {
 			unsigned idx = (unsigned)atoi(argv[argi]);
-			uint32_t m = (uint32_t)strtoul(eq + 1, NULL, 16);
+			uint32_t m = (uint32_t)strtoul(eq + 1, NULL, 0); /* base 0 = probe_restart's rule: */
 			if (nm < 64u) masks[nm++] = ((uint32_t)idx << 16) | m;
 		}
 	}
@@ -153,7 +195,6 @@ int main(int argc, char **argv)
 	       pixel_w, line_w, chk_w);
 
 	for (f = 0u; f < frames; f++) {
-		uint64_t budget = GBUC_CYCLES_PER_FRAME;
 		struct fr c;
 		const uint64_t cyc0 = b.ctx.cycles;
 
@@ -161,7 +202,7 @@ int main(int argc, char **argv)
 		gbuc_keys_update(&keys, scripted_pad(f, masks, nm), 0, 0);
 		gbuc_board_set_keys(&b, &keys);
 
-		while (budget > 0u && !b.ctx.halted) {
+		while ((b.ctx.cycles - cyc0) < GBUC_CYCLES_PER_FRAME && !b.ctx.halted) {
 			uint64_t used;
 			uint32_t pc = b.ctx.pc;
 
@@ -189,18 +230,89 @@ int main(int argc, char **argv)
 				(void)i28;
 			}
 			used = gbuc_cpu_step(&b.ctx);
-			budget = (used >= budget) ? 0u : (budget - used);
-			if (used == 0u && b.ctx.halted) break;
+			(void)used;
+			/* Frame length = plan.md §5's budget on the MACHINE CLOCK, exactly like
+			 * gbuc_board_run_frame(): a step that services an interrupt charges its
+			 * 4-cycle latency inside step() and returns 0, so the returned count is
+			 * not the account. Subtracting it made this probe run 270 598 cycles per
+			 * frame (T16's bug, src/board.c), i.e. 1.4 % more machine time per frame
+			 * than the core runs, which puts its frame numbers out of phase with a
+			 * device log. */
+			if (used == 0u && b.ctx.halted)
+				break;
 		}
 		b.frames_ran++;
 
-		if (f >= from) {
-			printf("frame %4u cyc=%-7llu sent=%-7lld lit=%-4u px=%-6llu line=%-4llu iters=%-6llu maxbound=%-3u over=%-3d%s\n",
-			       f, (unsigned long long)(b.ctx.cycles - cyc0),
+			if (f >= from) {
+				char pk[256];
+				unsigned q;
+
+			pk[0] = '\0';
+			for (q = 0u; q < npeek; q++) {
+				const uint32_t a = peek[q];
+				uint32_t v = 0;
+
+				if (a >= GBUC_SRAM_BASE && a + 3u < GBUC_SRAM_BASE + GBUC_SRAM_SIZE) {
+					const uint8_t *s = &b.ctx.sram[a - GBUC_SRAM_BASE];
+
+					v = ((uint32_t)s[3] << 24) | ((uint32_t)s[2] << 16)
+					  | ((uint32_t)s[1] << 8) | s[0];
+				}
+				snprintf(pk + strlen(pk), sizeof(pk) - strlen(pk), " peek0x%X=0x%08X",
+					(unsigned)a, (unsigned)v);
+			}
+			printf("frame %4u cyc=%-7llu pc=0x%-5X sent=%-7lld lit=%-4u w=%-6llu px=%-6llu line=%-4llu iters=%-6llu maxbound=%-3u over=%-3d%s%s\n",
+			       f, (unsigned long long)(b.ctx.cycles - cyc0), (unsigned)b.ctx.pc,
 			       (long long)b.lcd.bytes_data, (unsigned)gbuc_lcd_lit_pixels(&b.lcd),
+			       (unsigned long long)b.audio.w,
 			       (unsigned long long)c.pixel_calls, (unsigned long long)c.line_calls,
 			       (unsigned long long)c.iters, (unsigned)c.max_bound,
-			       c.bound_over, b.ctx.halted ? " HALTED" : "");
+				c.bound_over, pk, b.ctx.halted ? " HALTED" : "");
+
+			if (fbhash) {				uint32_t h = 2166136261u;
+				unsigned z;
+
+				gbuc_lcd_compose(&b.lcd, fb_px, 31); /* bright background: dark pixels = ink */
+				for (z = 0u; z < GBUC_LCD_W * GBUC_LCD_H; z++) {
+					h = (h ^ (uint32_t)(fb_px[z] == 0u)) * 16777619u; /* fb is RGB565, not 0/1: dark = ink */
+				}
+				printf("   fbhash f=%u 0x%08X\n", f, (unsigned)h);
+			}
+
+			/* The screen itself: which of the game's screens (title / menu / board /
+			 * card) a given frame is, read by eye instead of guessed from lit. */
+			{
+				unsigned d;
+
+				for (d = 0u; d < nfbdump; d++) {
+					unsigned r, cix;
+
+					if (fbdump[d] != f) continue;
+					gbuc_lcd_compose(&b.lcd, fb_px, 31); /* bright background: dark pixels = ink */
+					printf("   --- panel at frame %u (84x48, '#' = lit) ---\n", f);
+					for (r = 0u; r < GBUC_LCD_H; r++) {
+						fputs("  ", stdout);
+						for (cix = 0u; cix < GBUC_LCD_W; cix++) {
+							putchar(fb_px[r * GBUC_LCD_W + cix] == 0u ? '#' : '.'); /* dark = ink */
+						}
+						putchar('\n');
+					}
+				}
+			}
+
+			/* --sramdiff: every SRAM byte this frame boundary sees move, with its old and
+			 * new value. The twin of golden_trace.js --sramdiff; it is how a game state
+			 * byte (a mode, a button state, a counter) is found without knowing the
+			 * compiler's layout. */
+			if (sramdiff) {
+				for (q = 0u; q < GBUC_SRAM_SIZE; q++) {
+					if (sram_prev[q] != b.ctx.sram[q]) {
+						printf("   sram f=%u 0x%03X %02X->%02X\n", f,
+							(unsigned)(GBUC_SRAM_BASE + q), sram_prev[q], b.ctx.sram[q]);
+						sram_prev[q] = b.ctx.sram[q];
+					}
+				}
+			}
 		}
 
 		if ((f % 30u) == 29u) {
@@ -209,7 +321,6 @@ int main(int argc, char **argv)
 			frozen = (sent == last_sent) ? frozen + 1u : 0u;
 			if (frozen == 2u && first_freeze == 0u) first_freeze = f;
 			last_sent = sent;
-			(void)last_cycles;
 		}
 	}
 
