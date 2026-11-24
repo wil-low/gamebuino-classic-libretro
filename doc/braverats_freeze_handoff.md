@@ -158,8 +158,9 @@ The patch belongs to **our core**, because real hardware runs this gate all day 
    frameEndMicros`. That is the instrument for C-A/C-B and the regression guard for this class.
    Its output must be usable on device (argv-only, no stdin — tg5040 rule).
 2. **P-2 — fix the named model defect** (file depends on §7's answer):
-   * C-A → the µs source: our Timer0 model (`src/timer.c`, `src/timer.h`) and the `micros()`
-     read path (`src/io.c` TCNT0/TCNT1 reads). Accept: `micros()` is never 0 outside t=0, and the
+   * C-A → the µs source: our Timer0 model (`src/timer.c`, `src/timer.h` — `TCNT0` is advanced at
+     `src/timer.c:157-165`, and the register bytes live in `ctx->io[]`, `src/ctx.c`; there is no
+     `src/io.c`). Accept: `micros()` is never 0 outside t=0, and the
      per-frame µs delta stays 16666 at 60 fps with golden agreement ≤ 1 ms (§3 item 8).
    * C-B → the `millis` source / Timer0 overflow cadence (same files) with the same gate.
 3. **P-3 — device-visible switch** (project rule): the fix must show on tg5040, so ship it with
