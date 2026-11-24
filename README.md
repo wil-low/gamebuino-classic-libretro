@@ -13,8 +13,9 @@ The core decodes a `.hex` into the 32 KB flash image, validates it (record types
 `0x7800` boot region, the reset vector) and reports a CRC32 + size for the save-state
 header (§6.11); `struct gbuc_ctx` now owns flash/RAM/EEPROM/IO with the bus hook tables
 and the timer scheduling constants (handoff §6/§7). It still draws the fixed 84x48 test
-card, reports the §6.10 core-options menu, polls input and emits silent audio: the ATmega
-decoder (`src/cpu.c`) is the rest of this M1 unit.
+card, reports the §6.10 core-options menu, polls input, and emits 735 audio samples per
+frame from the OCR2B duty stream (plan.md §6.5, plan2-port §4 P3 unit 1, `src/audio.c`):
+the ATmega decoder (`src/cpu.c`) is the rest of this M1 unit.
 
 | | |
 |---|---|
@@ -22,7 +23,7 @@ decoder (`src/cpu.c`) is the rest of this M1 unit.
 | Core name / tag | `gbuc` / `GBUC` |
 | Content | `.hex` (Intel HEX), loaded at flash `0x0000`, no bootloader |
 | Screen | 84x48, 7:4, square pixels, no border, 60 fps |
-| Audio | mono 44.1 kHz |
+| Audio | mono 44.1 kHz — 735 samples per frame, from the OCR2B duty stream (§6.5) |
 | Licence | MIT, derived from [Simbuino](https://github.com/Myndale/Simbuino) (MIT) — see [`NOTICE`](NOTICE), [`THIRD-PARTY.md`](THIRD-PARTY.md) |
 
 ## Install

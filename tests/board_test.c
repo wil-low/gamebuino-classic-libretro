@@ -55,6 +55,14 @@
  *          create-on-first-write rule, temp+rename, the ~10 s tick on the machine
  *          clock, and the reset round trip that is plan.md §9 M2's "high score
  *          survives reboot". Everything runs on BOTH GBUC_EE_FILE values.
+ * stage 16 the AUDIO model (plan.md §6.5, plan2-port §4 P3, src/audio.c): OCR2B's
+ *          write stream -> 735 samples per frame, asserted on BOTH values of both
+ *          knobs (GBUC_AUDIO_GOLDEN = AudioPlayer.js:52-62's fill-backward timing,
+ *          0 = plan.md §6.5's cycle-delta grid; GBUC_AUDIO_DCBLOCK = the piezo
+ *          DC-block of plan.md §2's schematics, 0 = golden's raw mapping), plus the
+ *          mapping, the volume/mute gating of §6.10, the counted over-full frame
+ *          window, the cross-frame held level, the diag column, and the shipped
+ *          board running a title that plays.
  *
  * Exit code: 0 = all good, 1 = any failure.
  */
@@ -67,14 +75,17 @@
 #include <unistd.h>
 
 #include "../src/adc.h"
+#include "../src/audio.h"
 #include "../src/board.h"
 #include "../src/bus.h"
 #include "../src/cpu.h"
+#include "../src/diag.h"
 #include "../src/eeprom.h"
 #include "../src/ctx.h"
 #include "../src/ihex.h"
 #include "../src/input.h"
 #include "../src/log.h"
+#include "../src/timer.h"
 #include "../src/usart.h"
 
 static int g_fails;
@@ -2129,6 +2140,298 @@ static void test_eeprom_file(void)
 #endif
 }
 
+/* --------- stage 16: the audio model (plan.md §6.5, plan2-port §4 P3, src/audio.c)
+ *
+ * Part A drives the ONE register the model subscribes to — OCR2B, data 0xB4, the
+ * single register Simbuino4Web's AudioPlayer.js:44 subscribes to — on a bare
+ * machine with cycle stamps under the test's control, and asserts on BOTH values of
+ * both knobs of the model:
+ *   GBUC_AUDIO_GOLDEN  the timing axis: plan.md §6.5's "emit samples between
+ *                      successive writes using cycle deltas from the CPU clock"
+ *                      (a level applies from its write's cycle FORWARD) against
+ *                      AudioPlayer.js:52-62 verbatim (the write fills
+ *                      [CurrentSample, sampleNum] with ITS OWN value, so every
+ *                      level starts EARLY, and the tail is padded with the last one
+ *                      at :35-38). One write at the LAST cycle of a frame separates
+ *                      the two sides with no arithmetic at all: the default emits it
+ *                      on the last sample only, golden emits it from sample 0.
+ *   GBUC_AUDIO_DCBLOCK plan.md §6.5's "DC-block": 1 subtracts the running mean of
+ *                      the played levels (the piezo buzzer of plan.md §2's
+ *                      schematics — Q1 2N2222 + R10 1k + D1 LL4148 — passes no
+ *                      steady current, so a constant drive is silent), 0 ships
+ *                      golden's raw mapping, which blocks nothing.
+ * Plus the parts no knob moves: the mapping (v-128)/512 scaled to int16, the 735
+ * samples per frame (plan.md §5), the volume/mute gating of plan.md §6.10, the
+ * over-full frame window being COUNTED, the cross-frame held level, and the diag
+ * column the model feeds.
+ *
+ * Part B is the device-visible leg: the shipped board (board.c attaches the model)
+ * running a corpus title that plays, with the census printed for the record. The
+ * numbers the corpus A/B quotes are tests/probe_audio's, not this stage's. */
+static void aw_write(struct gbuc_ctx *ctx, uint64_t cycle, uint8_t v)
+{
+	ctx->cycles = cycle;
+	gbuc_io_write(ctx, GBUC_IO_OCR2B, v);
+}
+
+static unsigned aw_transitions(const int16_t *out, unsigned n, unsigned *idx, unsigned max)
+{
+	unsigned k, c = 0u;
+
+	for (k = 1u; k < n; k++) {
+		if (out[k] != out[k - 1u]) {
+			if (c < max)
+				idx[c] = k;
+			c++;
+		}
+	}
+	return c;
+}
+
+static void test_audio(const char *games_dir)
+{
+	static struct gbuc_ctx ctx;
+	static struct gbuc_audio a;
+	static struct gbuc_board b;
+	struct gbuc_diag d;
+	int16_t out[GBUC_AUDIO_SAMPLES_PER_FRAME];
+	unsigned idx[8];
+	const uint64_t t0 = 10000000u;
+	const uint64_t span = GBUC_CYCLES_PER_FRAME;   /* 266 666, the §5 budget */
+	const unsigned n = GBUC_AUDIO_SAMPLES_PER_FRAME;
+	const int32_t lvl0 = gbuc_audio_level(0);
+	const int32_t lvl50 = gbuc_audio_level(50);
+	const int32_t lvl100 = gbuc_audio_level(100);
+	const int32_t lvl200 = gbuc_audio_level(200);
+	const int32_t lvl252 = gbuc_audio_level(252);
+	unsigned i, nt;
+	char sum[GBUC_DIAG_SUMMARY_LEN];
+	size_t sumlen;
+
+	/* ---- A1: the mapping, shared by both sides of both knobs */
+	CHECK(gbuc_audio_level(128) == 0,
+	      "the mapping's zero is duty 128 (AudioPlayer.js:50 (val-128)/512)");
+	CHECK(lvl0 == -8192,
+	      "duty 0 is the LARGEST magnitude of the mapping (-0.25) — the library's silence is inverted");
+	CHECK(lvl252 == 7936, "the corpus's max value 252 (tests/probe_audio) is 7936 of int16");
+	CHECK(gbuc_audio_level(255) == 8128 && lvl0 > -32768,
+	      "the mapping's full scale is ±8192, so NO volume value can clip (§6.5 normalize-to-16-bit)");
+
+	/* ---- A2: one write at the LAST cycle of the frame: the timing knob, exactly */
+	memset(&d, 0, sizeof(d));
+	gbuc_ctx_init(&ctx);
+	gbuc_audio_attach(&a, &ctx, &d);
+	gbuc_audio_reset(&a);
+	aw_write(&ctx, t0 + span - 1u, 200u);
+	gbuc_audio_frame(&a, t0, span, out, n, 1, 100u);
+	CHECK(a.samples == n, "one frame emits 735 samples at 44 100 Hz (plan.md §5)");
+#if GBUC_AUDIO_GOLDEN
+	CHECK(out[0] == lvl200,
+	      "golden fills BACKWARD: a write at the last cycle paints the WHOLE frame (AudioPlayer.js:60-62)");
+	CHECK(a.peak == lvl200, "golden: the census sees the same peak");
+#else
+	CHECK(out[0] == 0, "default: nothing is held before the first write, so the frame starts silent");
+	CHECK(out[n - 1u] == lvl200,
+	      "default: a write at the last cycle covers the last sample only (plan.md §6.5 cycle deltas)");
+	CHECK(a.peak == lvl200, "default: the census sees the same peak");
+#endif
+
+	/* ---- A3: the sample grid: writes at sample boundaries 0, 10, 20 */
+#if !GBUC_AUDIO_DCBLOCK && !GBUC_AUDIO_GOLDEN
+	/* The grid geometry is the GBUC_AUDIO_GOLDEN = 0 side (t0 + k*span/n); the level
+	 * identity is only directly observable with the DC block off. The DC side of the
+	 * axis is A4, which is where its own knobs are asserted. */
+	gbuc_audio_reset(&a);
+	for (i = 0u; i < 3u; i++)
+		aw_write(&ctx, t0 + (uint64_t)((i * 10u * span) / n),
+			(uint8_t)(i == 0u ? 50u : (i == 1u ? 100u : 200u)));
+	gbuc_audio_frame(&a, t0, span, out, n, 1, 100u);
+	nt = aw_transitions(out, n, idx, 8u);
+	CHECK(nt == 2u, "three writes land on three distinct samples -> exactly two level changes");
+	CHECK(nt == 2u && idx[0] == 10u && idx[1] == 20u,
+	      "the grid is t0 + k*span/n: 735 samples over 266 666 cycles, no drift (362.8 cycles/sample)");
+	CHECK(out[0] == lvl50 && out[9u] == lvl50, "level 1 held for samples 0..9");
+	CHECK(out[10u] == lvl100 && out[19u] == lvl100, "level 2 held for samples 10..19");
+	CHECK(out[20u] == lvl200 && out[n - 1u] == lvl200, "level 3 held to the end of the frame");
+	CHECK(a.peak == 4992 && a.rms_frame > 0,
+	      "peak census = 4992 = |level(50)|: the mapping's magnitude grows AWAY from 128, so duty 50 is louder here than duty 200 (and duty 0, the library's silence, is the loudest thing it can write: -8192)");
+#elif !GBUC_AUDIO_DCBLOCK
+	/* The grid geometry asserted here belongs to GBUC_AUDIO_GOLDEN = 0; on the golden
+	 * side the level positions come from its fill-backward, which A2 measures. */
+	(void)lvl50;
+	(void)lvl100;
+#endif
+
+	/* ---- A4: the DC-block axis on a constant level */
+	gbuc_audio_reset(&a);
+	aw_write(&ctx, t0, 200u);
+	gbuc_audio_frame(&a, t0, span, out, n, 1, 100u);
+#if GBUC_AUDIO_DCBLOCK
+	CHECK(out[0] == lvl200, "DCBLOCK: the first sample is raw (the DC term of an empty history is 0)");
+	CHECK(out[1] == 0 && a.dc == lvl200,
+	      "DCBLOCK: a constant level's mean IS the level, so it cancels to silence (the piezo fact)");
+	gbuc_audio_frame(&a, t0 + span, span, out, n, 1, 100u);
+	CHECK(a.rms_frame == 0 && out[n - 1u] == 0,
+	      "DCBLOCK: a held constant drive is silent, not a full-scale DC (§6.5 DC-block)");
+	CHECK(a.peak == lvl200, "DCBLOCK: the census still records the one sample that carried it");
+#else
+	for (i = 0u; i < n; i++)
+		out[i] = 0;
+	CHECK(a.rms_frame == lvl200, "DCBLOCK = 0: no DC block, a constant level is a constant output");
+	CHECK(a.dc == 0, "DCBLOCK = 0: the DC term is not computed at all (AudioPlayer.js blocks nothing)");
+#endif
+
+	/* ---- A5: volume + mute (the plan.md §6.10 options: the device-visible switch) */
+	gbuc_audio_reset(&a);
+	aw_write(&ctx, t0, 200u);
+	gbuc_audio_frame(&a, t0, span, out, n, 1, 0u);
+	CHECK(a.peak == 0, "gbuc_audio_volume = 0 is silence");
+	gbuc_audio_reset(&a);
+	aw_write(&ctx, t0, 200u);
+	gbuc_audio_frame(&a, t0, span, out, n, 0, 100u);
+	CHECK(a.peak == 0 && a.muted == n,
+	      "gbuc_audio_enabled = 0 mutes the whole frame AND is censused (the switch is measurable)");
+#if !GBUC_AUDIO_DCBLOCK
+	gbuc_audio_reset(&a);
+	aw_write(&ctx, t0, 200u);
+	gbuc_audio_frame(&a, t0, span, out, n, 1, 50u);
+	CHECK(out[0] == lvl200 / 2, "volume scales linearly (plan.md §6.10 0..100)");
+	gbuc_audio_reset(&a);
+	aw_write(&ctx, t0, 200u);
+	gbuc_audio_frame(&a, t0, span, out, n, 1, 140u);
+	CHECK(out[0] == lvl200, "a volume above 100 clamps to 100, it cannot clip");
+#endif
+
+	/* ---- A6: the frame window is a COUNT, not a silent drop */
+	gbuc_audio_reset(&a);
+	for (i = 0u; i < 300u; i++)
+		aw_write(&ctx, t0 + i, (uint8_t)i);
+	gbuc_audio_frame(&a, t0, span, out, n, 1, 100u);
+	CHECK(a.w == 300u, "every OCR2B write is counted, even the ones the window cannot hold");
+	CHECK(a.events_lost == 300u - GBUC_AUDIO_EVENTS,
+	      "an over-full frame window is COUNTED, never silently dropped (the bus.c bound rule)");
+	CHECK(a.samples == n, "a dropped write never changes the 735-sample frame size");
+
+	/* ---- A7: the level is HELD across the frame boundary. The write lands in the
+	 * LAST window of frame 1, frame 2 has NO writes at all, so everything frame 2
+	 * plays is what the model carries in its own state. */
+	gbuc_audio_reset(&a);
+	memset(&d, 0, sizeof(d));   /* diag accumulates for the whole run: zero it together
+	                             * with the model so A8 compares the same window */
+	aw_write(&ctx, t0 + span - 100u, 252u);
+	gbuc_audio_frame(&a, t0, span, out, n, 1, 100u);
+	gbuc_audio_frame(&a, t0 + span, span, out, n, 1, 100u);
+	nt = aw_transitions(out, n, idx, 8u);
+	CHECK(a.frames == 2u && a.samples == 2u * n, "two frames, 1470 samples");
+#if !GBUC_AUDIO_DCBLOCK
+	CHECK(nt == 0u && out[0] == lvl252 && out[n - 1u] == lvl252,
+	      "the level a write installs is HELD into the next frame, unbroken (plan.md §6.5 'held from each write')");
+#elif GBUC_AUDIO_GOLDEN
+	/* Measured on this side: frame 1 = 7936 then silence, dc = 7936, frame 2 rms 0. */
+	CHECK(nt == 0u && a.rms_frame == 0 && a.dc == lvl252,
+	      "DCBLOCK + GOLDEN: the fill-backward paints the level over the WHOLE frame, so the DC tracker reaches the level inside that frame and the held drive is silent from the next frame on (no ramp at all)");
+#else
+	/* Measured (frame index → last sample of the frame, level 7936):
+	 *   2 → 3966, 3 → 2643, 4 → 1982, 5 → 1586, 6 → 1322, 8 → 991
+	 * i.e. the residual is exactly level/frame: the DC tracker is the running mean of
+	 * EVERY level played, so its mean over N frames of one constant is level*(N-1)/N.
+	 * The block therefore settles as 1/N — half the level after one 16.7 ms frame,
+	 * 1/16 after 267 ms, 1.6 % after a second. That is a DC-blocking capacitor's
+	 * settling (the piezo of plan.md §2 passes no steady current), and it is what
+	 * keeps a tone of a few hundred Hz at full amplitude while a constant drive
+	 * falls away. */
+	CHECK(out[0] > lvl252 - lvl252 / 16,
+	      "DCBLOCK: a level that starts late is played at FULL size at the next frame's start");
+	CHECK(out[n - 1u] > lvl252 / 3 && out[n - 1u] < lvl252 * 2 / 3,
+	      "DCBLOCK: one frame later the same level is at HALF size (residual = level/frame)");
+	CHECK(nt == n - 1u, "DCBLOCK: a held constant level is a monotone decaying ramp, every sample differs");
+	for (i = 0u; i < 4u; i++)
+		gbuc_audio_frame(&a, t0 + span * (uint64_t)(2u + i), span, out, n, 1, 100u);
+	CHECK(out[n - 1u] > lvl252 / 7 && out[n - 1u] < lvl252 / 5,
+	      "DCBLOCK: at frame 6 the same drive is at a sixth of its level (measured 1322 of 7936)");
+	for (i = 0u; i < 26u; i++)
+		gbuc_audio_frame(&a, t0 + span * (uint64_t)(6u + i), span, out, n, 1, 100u);
+	CHECK(out[n - 1u] >= 0 && out[n - 1u] <= lvl252 / 16,
+	      "DCBLOCK: 0.5 s of the same constant drive is under 1/16 of the level: silence, the piezo fact");
+	CHECK(a.dc > lvl252 * 15 / 16 && a.dc <= lvl252,
+	      "DCBLOCK: the DC tracker converges on the level it is playing (dc census vs the level)");
+	CHECK(a.frames == 32u && a.samples == 32u * n, "DCBLOCK: 32 frames, 23 520 samples");
+#endif
+
+	/* ---- A8: diag is fed by the model (it owns OCR2B, so diag has no hook there) */
+	CHECK(d.audio_w == a.w, "diag's audio w= is the model's write count (the spi/usart/eeprom precedent)");
+	CHECK(d.audio_min <= d.audio_max && d.audio_w > 0u, "diag's audio value range is real");
+	CHECK(d.audio_samples == a.samples, "diag's audio s= is the model's sample count");
+	CHECK(d.audio_muted == a.muted && d.audio_lost == a.events_lost,
+	      "diag's audio muted=/lost= are the model's censuses");
+
+	/* ---- A9: reset forgets the stream, not the hook */
+	gbuc_audio_reset(&a);
+	CHECK(a.w == 0u && a.samples == 0u && a.dc == 0 && a.peak == 0 && !a.have_held
+		&& a.clock_back == 0u,
+	      "gbuc_audio_reset clears the stream, the held level, the DC mean and the census");
+	aw_write(&ctx, t0, 200u);
+	CHECK(a.w == 1u, "the hook survived the reset (board.c re-attaches, the chain is idempotent)");
+
+	/* ---- A11: the guest resets its own machine (the blocks.hex "press A -> the title
+	 * again" restart that tests/probe_restart was built to name): ctx->cycles moves
+	 * BACK, and the writes queued for the old era are stamped in the new era's future. */
+	gbuc_audio_reset(&a);
+	for (i = 0u; i < 30u; i++)
+		aw_write(&ctx, t0 + span - 30u + i, 200u);
+	CHECK(a.ev_n == 30u, "30 writes queue up in the tail of this frame");
+	ctx.cycles = t0 - 50000u;                      /* gbuc_ctx_reset(): the clock goes back */
+	gbuc_io_write(&ctx, GBUC_IO_OCR2B, 0u);        /* the io file resets with it */
+	CHECK(a.clock_back == 1u && a.ev_n == 1u,
+	      "a machine clock that moved back is DETECTED and its queued stream is dropped (plan.md §9 M4 reset path)");
+	gbuc_audio_frame(&a, t0, span, out, n, 1, 100u);
+	CHECK(a.events_lost == 0u, "the dropped stream costs nothing: no write is counted lost");
+	CHECK(a.samples == n, "the fill after a machine reset is a full frame again");
+
+	/* ---- A10: the device-visible leg: the shipped board, a title that plays */
+	if (games_dir) {
+		gbuc_board_init(&b);
+		if (load_game(&b, games_dir, "sndfx.ino.hex")) {
+			struct gbuc_audio *ba = gbuc_board_audio(&b);
+
+			for (i = 0u; i < 60u; i++) {
+				uint64_t c0 = b.ctx.cycles;
+
+				gbuc_board_run_frame(&b);
+				gbuc_audio_frame(ba, c0, GBUC_CYCLES_PER_FRAME, out, n, 1, 80u);
+			}
+			CHECK(b.frames_ran == 60u && !b.ctx.halted, "sndfx runs 60 frames on the audio build");
+			CHECK(ba->w > 0u, "sndfx writes OCR2B: the model sees the title's sound stream");
+			CHECK(ba->samples == 60u * n, "60 frames x 735 samples, the libretro audio contract");
+			CHECK(ba->muted == 0u, "audio enabled: nothing was muted");
+			CHECK(ba->peak > 0, "the title's sound produces a non-zero peak");
+			CHECK(ba->events_lost == 0u, "no write was lost (measured max is 18 writes per frame)");
+			CHECK(gbuc_board_cycles_ran(&b) >= 60u * GBUC_CYCLES_PER_FRAME
+				&& gbuc_board_cycles_ran(&b) <= 60u * (GBUC_CYCLES_PER_FRAME + 256u),
+			      "the audio model adds NO machine cycles: the frame budget is untouched");
+			gbuc_diag_summary(gbuc_board_diag(&b), sum, sizeof(sum));
+			sumlen = strlen(sum);
+			CHECK(sumlen < GBUC_DIAG_SUMMARY_LEN, "the diag summary line fits its constant");
+			printf("  ok: GBUC_AUDIO_GOLDEN=%d GBUC_AUDIO_DCBLOCK=%d | sndfx 60f: w=%llu "
+			       "range=%u..%u <128=%llu ==128=%llu s=%llu peak=%d rms=%d dc=%d lost=%llu clock_back=%llu\n",
+			       GBUC_AUDIO_GOLDEN, GBUC_AUDIO_DCBLOCK,
+			       (unsigned long long)ba->w, (unsigned)ba->val_min, (unsigned)ba->val_max,
+			       (unsigned long long)b.diag.audio_below128,
+			       (unsigned long long)b.diag.audio_eq128,
+			       (unsigned long long)ba->samples, (int)ba->peak, (int)ba->rms_frame,
+			       (int)ba->dc, (unsigned long long)ba->events_lost,
+			       (unsigned long long)ba->clock_back);
+			printf("  ok: diag summary line = %lu bytes (GBUC_DIAG_SUMMARY_LEN = %d)\n",
+			       (unsigned long)sumlen, GBUC_DIAG_SUMMARY_LEN);
+			printf("  diag: %s\n", sum);
+		}
+	}
+	(void)idx;
+	(void)nt;
+	(void)lvl50;
+	(void)lvl100;
+}
+
 int main(int argc, char **argv)
 {
 	const char *games_dir = (argc > 1) ? argv[1] : "tests/games";
@@ -2176,6 +2479,9 @@ int main(int argc, char **argv)
 	test_eeprom();
 	printf("== stage 15: EEPROM file persistence (plan.md §6.6, plan2-port P2 unit 2, GBUC_EE_FILE)\n");
 	test_eeprom_file();
+
+	printf("== stage 16: audio model (plan.md §6.5, plan2-port P3, GBUC_AUDIO_GOLDEN + GBUC_AUDIO_DCBLOCK)\n");
+	test_audio(games_dir);
 
 	printf("board_test: %d checks, %d failures\n", g_checks, g_fails);
 	return g_fails ? 1 : 0;

@@ -200,6 +200,10 @@ static void models_attach(struct gbuc_board *b)
 	gbuc_eeprom_attach(&b->eeprom, &b->ctx, &b->diag); /* §6.6 + plan2-port P2:
 	                                     * EECR read+write (+ EEDR read at
 	                                     * GBUC_EE_GOLDEN); diag is fed by it */
+	gbuc_audio_reset(&b->audio);
+	gbuc_audio_attach(&b->audio, &b->ctx, &b->diag);  /* §6.5 + plan2-port §4 P3:
+	                                     * the one register AudioPlayer.js:44
+	                                     * subscribes to, OCR2B (data 0xB4) */
 	gbuc_diag_attach(&b->diag, &b->ctx);   /* counters, last in every chain */
 	for (p = 0; p < 3; p++) {
 		pin_publish(b, p);
@@ -254,6 +258,9 @@ void gbuc_board_reset(struct gbuc_board *b)
 	gbuc_ctx_reset(&b->ctx);          /* keeps the hook tables (src/ctx.c) */
 	gbuc_timer_init(&b->ctx);
 	gbuc_keys_zero(&b->keys);
+	/* The sound stream is frame state: a reset forgets the in-flight write window,
+	 * the held level and the DC mean (plan2-port §4 P3). */
+	gbuc_audio_reset(&b->audio);
 	models_attach(b);
 	b->stall_logged = 0;
 	/* Counters (cycles_ran/frames_ran/slices_ran) are deliberately cumulative:
@@ -406,6 +413,11 @@ struct gbuc_usart *gbuc_board_usart(struct gbuc_board *b)
 struct gbuc_eeprom *gbuc_board_eeprom(struct gbuc_board *b)
 {
 	return b ? &b->eeprom : NULL;
+}
+
+struct gbuc_audio *gbuc_board_audio(struct gbuc_board *b)
+{
+	return b ? &b->audio : NULL;
 }
 
 /* plan.md §6.4: paint the panel. The 1-bit stream is composed every libretro

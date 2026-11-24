@@ -53,6 +53,8 @@ frameskip (plan.md §6.10).
 | D12 | **The RST edge + what gates a MOSI byte** (found by P0.6's measurement): upstream acts on the RST **rising** edge only and gates on CE alone (`LcdDevice.cs:132-143` + `:235-241`) vs plan.md §6.4 + the chip (low level = reset, bytes while low ignored) | keep §6.4 as default (`GBUC_LCD_RST_GATE = 1`), ship upstream verbatim as the knob; both values measured, byte-identical on the corpus (`rst_low = 0`, `ignored = 0` ×5) | P0.6 (shipped 2026-11-24, awaiting ratification) |
 | D13 | **The Set-Y page clamp** (found by P0.6's 512-case sweep): upstream clamps the page to `Height-1` = 47 rows (`:273`), so `0x46`/`0x47` put CurrentY at 6/7 and its SetPixel writes past the 84x48 panel (C# `IndexOutOfRange`, JS grows the array) | clamp to the last page (5) and count it (`sety_oob`); the corpus sends neither byte (`sety_oob = 0` ×5), so it is a legality fix with no corpus effect | P0.6 (shipped 2026-11-24, awaiting ratification) |
 | D16 | **The USART0 transmitter's register + the cost of a character** (found by P1's measurement): upstream's `UCSR0A` read answers the constant `UDRE0|TXC0` (`USART.cs:66`) and its write handler is empty (`:70-79`), so the register file byte (ClearRAM-zeroed → `0x00` at reset) is never visible to a reader; a `UDR0` write costs no time at all | ship the live register (reset `0x20` = UDRE0 1/TXC0 0, write-1 clears TXC0, U2X0/MPCM0 pass through, RXC0 never set, FE0/DOR0/UPE0 forced 0 — DS40011 §19.10.2/§19.6.3) with upstream's constant behind `GBUC_USART_GOLDEN = 1`, both sides measured; **the 10 bit times stay unmodelled on both sides** (10 420 cycles at UBRR0 = 103, U2X0 halves it) | P1 (shipped 2026-11-24, awaiting ratification; plan.md §12) |
+| D17 | **Which cycle an OCR2B duty change is audible from** (found by P3's census): `AudioPlayer.js:52-62` fills **backward** — the write's own value is written into every sample from `CurrentSample` to `sampleNum = (cycle − StartCycle)/362`, so a level starts at the sample that CONTAINS its write (and a write in the last window paints the whole frame), its tail is padded with the last value (`:35-38`), and its sample clock is the fixed 362 cycles/sample (`:24`) = **44 199 Hz**, 0.22 % fast against the 44 100 Hz the frame budget gives | ship plan.md §6.5's own words (the cycle-delta grid `t0 + k*span/n`, a level applying **from its write's cycle forward** — 362.81 cycles/sample, 735 samples in 266 666 cycles with no drift, the write moving the sample whose window contains it, matching the 16 µs compare latency of a real OC2B), with the JS fill verbatim behind `GBUC_AUDIO_GOLDEN = 1`; **both sides measured** (peak blocks 12 305 vs 16 093, rms 4 938 vs 5 045, 120 frames, five titles) | P3 unit 1 (shipped 2026-11-25, awaiting ratification; plan.md §12) |
+| D18 | **DC block on the sound stream** — upstream has none: `AudioPlayer.js:50` maps `(val−128)/512` and emits it | ship the DC removal as the default: subtract the running mean of the played LEVELS (nothing tuned — the mean IS the DC term); the hardware side is the piezo buzzer of plan.md §2's schematics (Q1 2N2222, R10 1 k, D1 LL4148), which passes no steady current. Measured why it must be the default: at `GBUC_AUDIO_DCBLOCK = 0` the corpus runs carry a **−4 970..−6 712 DC** at idle and rms 7 006..7 923, because the mapping's magnitude grows away from 128 and the library's silence is duty **0** → −8 192 (431 of blocks' 854 writes) — golden plays silence as a full-scale negative rail. At `= 1`: mean −1 203, rms 4 938, peak 12 305 (blocks), a 1/N settling (last sample of frames 2..8 of a constant 7 936 drive: 3 966, 2 643, 1 982, 1 586, 1 322, 991) | P3 unit 1 (shipped 2026-11-25, awaiting ratification; plan.md §12) |
 
 ## 3. Phase P0 — close the gaps in the ported modules (first step)
 
@@ -330,6 +332,20 @@ Same per-phase ship list as P0. Upstream source named per phase; MIT headers + p
   `COM2B1` + first-order RC + DC block, calibrated per §10.5. Ships with the missing
   `tests/smoke.c` + `tools/freeze-golden.sh` (§10.1) and an RMS column; acceptance = `sndfx`
   recognisable on tg5040 and perf ≥ baseline.
+  **Unit 1 shipped 2026-11-25** (`src/audio.c` + `src/audio.h` + `src/board.c` + `src/libretro.c`
+  + `src/diag.c`; knobs `GBUC_AUDIO_GOLDEN`, `GBUC_AUDIO_DCBLOCK` → plan.md §13 record,
+  `THIRD-PARTY.md` §6 **D20/D21/D22**, decisions **D17/D18** above): the OCR2B write stream → 735
+  samples/frame at 44 100 Hz, duty-only; the census probe first (`tests/probe_audio`), then the model
+  on its numbers — only `TCCR2A/B` + `OCR2B` are written by the corpus, `TCCR2A = 0x21`/`TCCR2B = 0x01`
+  = phase-correct PWM TOP 0xFF prescaler 1 = **31.25 kHz** carrier (plan.md §6.5's 62.5 kHz is the
+  FAST-PWM derivation, the corpus does not select it), values 0..252 with **128 written by nobody**,
+  max **18** writes in one frame. All four knob builds warning-free and green (`tests/board_test`
+  **stage 16**, 384 checks 2 failures = the by-design halts); corpus A/B `tests/probe_audio
+  tests/games/blocks.hex 120 --audio=0|--audio=1` → 31 999 984 cycles both, the five 600-frame numbers
+  unchanged (audio moves no emulated cycle); the RMS column is in `src/diag.c` (473 B of the 576 B
+  summary line). **Open:** unit 2 (mode-aware duty from `TCCR2A/B` + `COM2B1` + first-order RC, §10.5),
+  the per-frame audio comparison against golden (`tests/golden/golden_trace.js`), `tests/smoke.c` +
+  `tools/freeze-golden.sh`, and the device acceptance leg (parked by the owner, see `progress.txt`).
 * **P4 `src/sd_stub.c`** (plan.md §6.7): PB2 CS active → `sd_freeze`, notice in the framebuffer,
   one log line, silent audio, MISO stays 0xFF so Fat16 probe loops terminate; optional P4b =
   `SdDevice.cs` read-only CMD0/8/16/17/23/55/58 over the P0.1 SPI module (needs an image path on

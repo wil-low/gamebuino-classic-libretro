@@ -1421,6 +1421,66 @@ Local material
   (risk **R1**, plan2-port §7). blocks/a2k keep their host tails (503/501) and hardware plays a2k,
   so §F2's acceptance question is unchanged.
 
+- **Measured 2026-11-25 (plan2-port §4 P3 unit 1 — the AUDIO model, `src/audio.c` +
+  `src/audio.h` + `src/board.c` + `src/libretro.c` + `src/diag.c`; knobs
+  `GBUC_AUDIO_GOLDEN`, `GBUC_AUDIO_DCBLOCK`; provenance + divergence rows
+  `THIRD-PARTY.md` §6 D20/D21/D22).** §6.5's first cut is built: the OCR2B write stream →
+  **735 samples per frame at 44 100 Hz**, `y = (v-128)/512` in int16 units
+  (`GBUC_AUDIO_STEP = 64`, so the mapping's full scale is ±8192 and NO volume value can
+  clip), `gbuc_audio_enabled`/`gbuc_audio_volume` honoured (mute is censused: `muted = n`),
+  volume > 100 clamped. The model subscribes to the ONE register the golden engine
+  subscribes to — `AudioPlayer.js:44` is `AtmelContext.RAM[AtmelIO.OCR2B]` — has **no read
+  hook** and **no bus veto**, and `src/libretro.c` fills the frame window (the frame BUDGET,
+  266 666 cycles, not the cycles the CPU ran: a halted core keeps producing frames, plan.md
+  §9 M4) and emits the batch.
+  **What the corpus said before it was written** (`tests/probe_audio`, 120 frames, five
+  titles): only `TCCR2A/B` + `OCR2B` are written (`TCNT2`/`OCR2A`: 0 writes); the library's
+  own `begin()` values are `TCCR2A = 0x21`, `TCCR2B = 0x01` (`Sound.cpp:61-62`) =
+  **phase-correct PWM, TOP = 0xFF, prescaler 1 → carrier 31.25 kHz**, which is the library's
+  own comment ("30 kHz"); plan.md §6.5's `16e6/256 = 62.5 kHz` is the FAST-PWM derivation and
+  the corpus registers do not select it, so unit 1 is **duty-only** and the mode-aware carrier
+  is unit 2. Values: 11 distinct in blocks `{0,1,28,…,252}`, 9 in sndfx, max **252**; 128 —
+  golden's zero point — is written by **nobody** (`==128 = 0` ×5); duty 0, the library's
+  silence, is ~50 % of blocks' writes (431/854) and maps to **−8192**, the largest magnitude
+  in the mapping. Cadence: max **18** writes in one frame, mean 7.12, gaps 10 000..50 000
+  cycles for 817 of 853 → a level is held for tens of samples.
+  **Both values of both knobs measured** (four builds, `EXTRA_CFLAGS=-DGBUC_AUDIO_GOLDEN=…
+  -DGBUC_AUDIO_DCBLOCK=…`, `tests/probe_audio tests/games/<title>.hex 120` = the stream line
+  + the model census, `tests/board_test` stage 16 green in all four): peak blocks **12 305**
+  (0,1) / **16 093** (1,1) / **8 192** (DCBLOCK = 0, every title); rms 4 938 / 5 045 / 7 006;
+  mean at `DCBLOCK = 0` is a **−4 970 DC** (blocks) … −6 712 (a2k) at idle, i.e. golden's raw
+  mapping plays the library's silence as a full-scale negative rail, which is why `= 1` is the
+  hardware side (the piezo of plan.md §2's schematics — Q1 2N2222, R10 1 k, D1 LL4148 — passes
+  no steady current). The block is a 1/N settling, measured on a constant 7 936 drive: last
+  sample of frames 2..8 = 3 966, 2 643, 1 982, 1 586, 1 322, 991 → 1/16 of the level after
+  267 ms. `clip = 0` and `events_lost = 0` everywhere (256-slot window vs 18 measured).
+  **Three semantics the corpus forced, each measured:** the per-frame fill **compacts** its
+  pending writes (without it the array only grows: 598 of blocks' 854 writes were counted
+  "lost" on a 120-frame run, 0 after the fix); a machine clock that moves BACK (the guest
+  resetting itself, the blocks.hex press-A restart `tests/probe_restart` exists to name) drops
+  the pending stream — `clock_back` is measured **0** on the corpus, so that is a safety net,
+  not a corpus behaviour; and a write in the tail of a sample's window moves **that** sample
+  (a real OC2B duty changes 16 µs after the OUT, inside one 362-cycle sample), which is also
+  the sample the JS fill lands on. Golden's side has the `AudioPlayer.js:52-62` fill BACKWARD
+  (a write at the last cycle paints the whole frame: `tests/board_test` stage 16 A2 separates
+  the two sides with no arithmetic), its tail padded with the last value, and its fixed 362
+  cycles/sample = **44 199 Hz**, 0.22 % fast against the 44 100 Hz the frame budget gives.
+  **Gates:** `make -j8` warning-free on all four knob builds; `tests/run-tests.sh` rc=1 with
+  the same two by-design halts (blocks 503, a2k 501 stalls, `PC=0x3FFE`) and the frame-hash
+  stage still SKIPping (`tests/smoke` + `tools/freeze-golden.sh` land with P3's later unit);
+  `tests/board_test` 384 checks 2 failures (377 on the golden-timing builds); the five 600-frame
+  corpus numbers identical to the P2 record (blocks 159 999 934/0x152C, a2k 159 999 854/0x095A,
+  braverats 159 999 842/0x0A4A, moumou 159 999 869/0x0016, sndfx 159 999 833/0x09B7) and to the
+  same run with the model filling nothing (`--audio=0`): **the audio model moves no emulated
+  cycle**. The §6.5 RMS column is live in `src/diag.c` (`audio w= … s= … muted= … lost= …
+  rms= peak=`), measured 473 B of the 576 B summary line.
+  **Open:** P3 unit 2 = the mode-aware duty from `TCCR2A/B` + `COM2B1` and the first-order RC
+  of the piezo, calibrated per §10.5; the per-frame audio comparison against the golden engine
+  (`tests/golden/golden_trace.js`, engines compared per frame, never per instruction);
+  `tests/smoke.c` + `tools/freeze-golden.sh` (§10.1); and P3's acceptance bar, **sndfx
+  recognisable on tg5040 with perf ≥ baseline** — a device run, with the device runs postponed
+  per the parked note above.
+
 - `/home/willow/Arduino/Simbuino4Web-patched/` — JS engine + 6 test `.hex` games.
 - `/home/willow/Downloads/simavr/simavr-master` + gbsim clone
   `/tmp/pi-github-repos/.../240f0644...` (gbsim README, `main.c:40-46` keydefs,

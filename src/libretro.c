@@ -11,7 +11,7 @@
  *   - pixel format 0RGB1555 with XRGB8888 / RGB565 fallbacks  (§6.12)
  *   - the §6.10 core-options menu, registered and read
  *   - input polled once per frame                             (§6.9)
- *   - 44.1 kHz mono silent audio, 735 samples per frame       (§5, §6.5)
+ *   - 44.1 kHz mono audio, 735 samples per frame, from the OCR2B sound model
  *   - header-only save state; the body lands with state.c     (§6.11)
  *   - M0 test card from pattern.c, replaced by lcd.c at M1
  * M1-a (plan.md §6.1) adds the Intel HEX loader: retro_load_game() decodes the
@@ -97,7 +97,8 @@ static const char *g_save_dir;
 static int g_have_bitmasks;
 
 static uint16_t g_fb[GBUC_W * GBUC_H];
-static int16_t g_silence[GBUC_SAMPLES_PER_FRAME];
+static int16_t g_audio[GBUC_SAMPLES_PER_FRAME];
+static uint64_t g_frame_cycle;   /* the machine cycle the current frame's budget started at */
 static uint32_t g_frame;
 static uint32_t g_pad;
 static uint32_t g_rom_crc32;  /* CRC32 of the loaded flash image (ihex.c, §6.1) */
@@ -725,6 +726,7 @@ void retro_run(void)
 	 * board.c attaches (plan.md §6.4), so there is nothing to post-process.
 	 * Audio drains hang off the same loop at §6.5 (M2): nothing to drain yet. */
 	if (g_have_rom) {
+		g_frame_cycle = g_board.ctx.cycles;   /* the plan.md §5 window start */
 		gbuc_board_run_frame(&g_board);
 
 		/* plan.md §6.6: "flush ... every ~10 s of gameplay" — counted on the machine
@@ -747,18 +749,38 @@ void retro_run(void)
 			(unsigned long long)gbuc_board_lcd(&g_board)->frames_sent,
 			(unsigned long long)gbuc_board_lcd(&g_board)->bytes_ignored,
 			(unsigned long long)gbuc_board_lcd(&g_board)->bytes_ce_high);
+
+		/* plan.md §6.5, plan2-port §4 P3 unit 1: the OCR2B write stream of this frame
+		 * -> 735 samples. The window is the frame BUDGET (266 666 cycles), not the
+		 * cycles the CPU ran: a halted machine (plan.md §9 M4 — a halted core keeps
+		 * producing frames) is silent, never a click, and every frame costs exactly 735
+		 * samples at the declared 44 100 Hz. Volume/mute are the §6.10 options. */
+		gbuc_audio_frame(gbuc_board_audio(&g_board), g_frame_cycle, GBUC_CYCLES_PER_FRAME,
+			g_audio, GBUC_SAMPLES_PER_FRAME, gbuc_opt.audio_enabled,
+			(unsigned)gbuc_opt.audio_volume);
+		LOGD("audio: w=%llu samples=%llu peak=%d rms=%d dc=%d muted=%llu lost=%llu "
+			"(audio=%d vol=%d, GBUC_AUDIO_GOLDEN=%d GBUC_AUDIO_DCBLOCK=%d)",
+			(unsigned long long)g_board.audio.w,
+			(unsigned long long)g_board.audio.samples,
+			(int)g_board.audio.peak_frame, (int)g_board.audio.rms_frame,
+			(int)g_board.audio.dc, (unsigned long long)g_board.audio.muted,
+			(unsigned long long)g_board.audio.events_lost,
+			gbuc_opt.audio_enabled, gbuc_opt.audio_volume,
+			GBUC_AUDIO_GOLDEN, GBUC_AUDIO_DCBLOCK);
 	} else {
 		/* No content: the M0 packaging test card (plan.md §9 M0). minarch always
 		 * starts this core with a .hex, so this is the diagnostic screen a core
-		 * launched without a game shows; the M0 device checklist uses it. */
+		 * launched without a game shows; the M0 device checklist uses it. Silent. */
 		gbuc_pattern_render(g_fb, g_frame, gbuc_options_white_level(), g_pad);
+		memset(g_audio, 0, sizeof(g_audio));
 	}
 	emit_frame();
 
-	/* Silent 735-sample frame: the OCR2B DSP lands in M2 (plan.md §6.5).
-	 * Volume/mute gating is honoured now so the option is observable. */
+	/* One batch per frame, plan.md §5: 735 samples at 44.1 kHz. The samples are the
+	 * OCR2B model's (plan.md §6.5, plan2-port §4 P3 unit 1); the no-content card is
+	 * silence. */
 	if (g_audio_batch)
-		g_audio_batch(g_silence, GBUC_SAMPLES_PER_FRAME);
+		g_audio_batch(g_audio, GBUC_SAMPLES_PER_FRAME);
 
 	g_frame++;
 

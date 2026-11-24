@@ -295,6 +295,44 @@ static uint8_t pin_read_hook(void *user, struct gbuc_ctx *ctx, unsigned addr,
  * stores as guest writes, which is what diag's old UDR0 hook did before plan2-port
  * P1 attached a model there. Counters only: no write to ctx->io, no veto, so the
  * census cannot change what a game sees. */
+/* The audio census is fed by src/audio.c, which owns OCR2B (the spi/usart/eeprom
+ * rule: a hook on an address a model owns would count the model's own stores as
+ * guest writes, and audio.c has no store to OCR2B at all — it is a pure sink). */
+void gbuc_diag_audio_write(struct gbuc_diag *d, uint8_t val)
+{
+	if (d == NULL) {
+		return;
+	}
+	if (!d->audio_seen) {
+		d->audio_seen = 1;
+		d->audio_min = val;
+		d->audio_max = val;
+	} else {
+		if (val < d->audio_min)
+			d->audio_min = val;
+		if (val > d->audio_max)
+			d->audio_max = val;
+	}
+	d->audio_w++;
+	if (val < 128u)
+		d->audio_below128++;
+	else if (val == 128u)
+		d->audio_eq128++;
+}
+
+void gbuc_diag_audio_frame(struct gbuc_diag *d, unsigned samples, unsigned muted,
+	uint64_t lost, int32_t peak, int32_t rms)
+{
+	if (d == NULL) {
+		return;
+	}
+	d->audio_samples += samples;
+	d->audio_muted += muted;
+	d->audio_lost = lost;
+	d->audio_peak = peak;
+	d->audio_rms = rms;
+}
+
 void gbuc_diag_usart_tx(struct gbuc_diag *d, uint8_t ch, uint64_t frame,
 	uint32_t pc)
 {
@@ -477,7 +515,9 @@ void gbuc_diag_summary(const struct gbuc_diag *d, char *buf, size_t len)
 		" | usart tx=%llu rd=%llu w=%llu/%llu ubrr=%llu held=%llu last=0x%02X f%u@0x%X"
 		" | spi w=%llu active=%llu r=%llu bytes=%llu rx=%llu held=%llu bitbang=%llu sub=%u"
 		" | ports c=%llu d=%llu"
-		" | pin r=%llu/%llu/%llu obs=%02X/%02X/%02X first=%c@f%u %02X ddr=%02X pc=%X",
+		" | pin r=%llu/%llu/%llu obs=%02X/%02X/%02X first=%c@f%u %02X ddr=%02X pc=%X"
+		" | audio w=%llu range=%u..%u <128=%llu ==128=%llu s=%llu muted=%llu lost=%llu "
+		"rms=%d peak=%d",
 		(unsigned long long)d->eeprom_w, (unsigned long long)d->eeprom_r,
 		(unsigned long long)d->ee_ok,
 		(unsigned long long)d->ee_no, (unsigned long long)d->ee_busy,
@@ -506,7 +546,13 @@ void gbuc_diag_summary(const struct gbuc_diag *d, char *buf, size_t len)
 		(unsigned)d->pin_obs[GBUC_PORT_D],
 		d->pin_first_seen ? "BCD"[d->pin_first_port] : '-',
 		(unsigned)d->pin_first_frame, (unsigned)d->pin_first_val,
-		(unsigned)d->pin_first_ddr, (unsigned)d->pin_first_pc);
+		(unsigned)d->pin_first_ddr, (unsigned)d->pin_first_pc,
+		(unsigned long long)d->audio_w,
+		(unsigned)d->audio_min, (unsigned)d->audio_max,
+		(unsigned long long)d->audio_below128, (unsigned long long)d->audio_eq128,
+		(unsigned long long)d->audio_samples, (unsigned long long)d->audio_muted,
+		(unsigned long long)d->audio_lost,
+		(int)d->audio_rms, (int)d->audio_peak);
 }
 
 /* Progress = the panel is being REFRESHED, i.e. the game's Display::update() is

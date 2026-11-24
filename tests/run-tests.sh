@@ -22,8 +22,10 @@
 #     NextTimerEvent scheduler, the illegal-opcode path.
 # 3c. §6.3/§6.9/§5 board glue (tests/board_test): the plan.md §2 pin map, the §6.3
 #     open-collector + pull-up rule (risk R5), the §6.9 joypad/stick mapping, the
-#     266 666-cycle frame budget, a corpus run with keys, and the §10.2 AVR
-#     cycles/s report (informational on host: the §10.2 gate is the tg5040 number).
+#     266 666-cycle frame budget, a corpus run with keys, the §10.2 AVR cycles/s
+#     report (informational on host: the §10.2 gate is the tg5040 number), and one
+#     stage per model since then — including stage 16, the §6.5 audio model
+#     (plan2-port §4 P3) on both GBUC_AUDIO_GOLDEN x GBUC_AUDIO_DCBLOCK sides.
 # 3d. §6.4 panel (tests/lcd_test): the PCD8544 command table, page/column
 #     addressing, the PC0/PC1/PC2 (RST/CE/DC) gating on the §2 pins, the SPI/SPDR
 #     delivery rule + SPIF, the 1-bit -> 0RGB1555 composition with the

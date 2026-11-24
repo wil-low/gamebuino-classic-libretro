@@ -162,6 +162,18 @@ tests/probe_lpm: tests/probe_lpm.c $(filter-out $(OBJDIR)/libretro.o,$(OBJS)) | 
 	    $(filter-out $(OBJDIR)/libretro.o,$(OBJS)) $(LDLIBS)
 endif
 
+# Dev-only Timer2/OCR2B sound-path census probe (tests/probe_audio.c): plan2-port
+# §4 P3 must be built from the OCR2B write stream, and nothing in src/ has ever
+# watched those five registers. Counts the writes, the value distribution, the write
+# cadence and the writing PCs per title — and, since P3 unit 1, runs the shipped model
+# on every frame of the same run (`--audio=0` is the machine-side A/B) and prints the
+# sample range/mean/rms/peak/clip of the stream it produces. Outside `all`, never a gate.
+ifneq ($(wildcard tests/probe_audio.c),)
+tests/probe_audio: tests/probe_audio.c $(filter-out $(OBJDIR)/libretro.o,$(OBJS)) | $(BUILDDIR)
+	$(CC) $(CFLAGS) -o $@ tests/probe_audio.c \
+	    $(filter-out $(OBJDIR)/libretro.o,$(OBJS)) $(LDLIBS)
+endif
+
 # Dev-only host preview harness: dlopen the core, render the M0 test card to PPM
 # frames, then tools/host-view.sh turns them into an MP4/GIF. NOT part of `all`
 # (the default gate surface stays host build + test loop + audits); dlopen-only,
@@ -183,7 +195,7 @@ clean:
 	rm -rf $(BUILDDIR) tests/smoke tests/ihex_test tests/cpu_test tests/board_test \
 	       tests/lcd_test tests/hostview tests/probe_halt tests/probe_stall \
 	       tests/probe_draw tests/probe_lcdpins tests/probe_union tests/probe_lpm \
-	       tests/probe_restart
+	       tests/probe_restart tests/probe_audio
 
 distclean: clean
 	rm -rf out tests/games

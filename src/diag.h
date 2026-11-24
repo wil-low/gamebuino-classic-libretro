@@ -116,6 +116,19 @@ struct gbuc_diag {
 	unsigned spi_sub_last;    /* subscribers the last transfer reached */
 	uint32_t spi_pc;
 
+	/* Audio (§6.5 + plan2-port §4 P3, src/audio.c): the OCR2B writes the sound model
+	 * saw, the value range it saw, how many sit BELOW the golden mapping's zero
+	 * point 128 (the phase census: on this corpus 128 is written by NOBODY and half
+	 * the writes are 0, the library's silence, so the mapping inverts their phase),
+	 * the samples emitted, the samples gbuc_audio_enabled = 0 muted, the writes that
+	 * did not fit the frame window, the last frame's RMS and the largest |sample| of
+	 * the run. The model owns OCR2B, so diag has no hook there (the spi/usart/eeprom
+	 * precedent below). */
+	uint64_t audio_w, audio_below128, audio_eq128, audio_samples, audio_muted, audio_lost;
+	uint8_t  audio_min, audio_max;      /* 0/255 when no write happened */
+	int32_t  audio_peak, audio_rms;
+	int      audio_seen;
+
 	/* Progress watch, fed once per watched frame with the panel counters.
 	 * "progress" = panel refresh bytes advanced (see diag.c: a menu that draws
 	 * the same picture every frame still advances them, so it is not a stall). */
@@ -164,6 +177,13 @@ void gbuc_diag_spi_read(struct gbuc_diag *d, uint8_t miso);
 void gbuc_diag_spi_rx(struct gbuc_diag *d, uint8_t value);
 void gbuc_diag_spi_bitbang(struct gbuc_diag *d, uint8_t byte);
 
+/* Feed the audio census from the audio.c model (it owns OCR2B, diag.h): one call
+ * per guest OCR2B write (with the byte), one per emitted frame with the frame's
+ * numbers (samples, muted samples, lost writes, the run's peak, this frame's RMS). */
+void gbuc_diag_audio_write(struct gbuc_diag *d, uint8_t val);
+void gbuc_diag_audio_frame(struct gbuc_diag *d, unsigned samples, unsigned muted,
+	uint64_t lost, int32_t peak, int32_t rms);
+
 /* Feed the USART census from the usart.c model (it owns UDR0/UCSR0A/UCSR0B):
  * one call per transmitted character (with the byte), per UCSR0A read, per
  * UCSR0A/UCSR0B guest write, and per write ctx->active refused (D11). */
@@ -180,10 +200,15 @@ void gbuc_diag_usart_ucsr0b_w(struct gbuc_diag *d);
  * counters can print was measured at 316 bytes (moumou.ino.hex, 120 frames,
  * plan2-port P0.4) and at 358 bytes with the P1 usart column (same title, same
  * run: `tests/probe_restart tests/games/moumou.ino.hex 120 8=256 20=0`, the
- * `diag:` line, 355 B on the other four titles), and every column added since
- * (spi, ports, pin, usart) has grown it, so the call sites use the constant
- * rather than a local guess. */
-#define GBUC_DIAG_SUMMARY_LEN 448
+ * `diag:` line, 355 B on the other four titles), 405 B with the P2 EEPROM outcome
+ * columns (moumou, same command; progress.txt re-dates the claim to 448), and every
+ * column added since (spi, ports, pin, usart, ee-outcome, audio) has grown it, so the
+ * call sites use the constant rather than a local guess. Re-measured 2026-11-25 with
+ * the P3 audio column: `tests/probe_audio tests/games/<title>.hex 600 8=256 20=0`
+ * (the `diag:` line), number in progress.txt. snprintf truncates safely, so a short
+ * buffer shortens the line and never overflows; growing this constant is the fix for
+ * a line that reaches it. */
+#define GBUC_DIAG_SUMMARY_LEN 576
 void gbuc_diag_summary(const struct gbuc_diag *d, char *buf, size_t len);
 
 /* Called once per watched frame (every 60 frames from libretro.c).
