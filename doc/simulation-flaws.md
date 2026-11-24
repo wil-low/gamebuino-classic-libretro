@@ -596,11 +596,15 @@ watchdog · interrupt latency fixed at 7/8 cycles · `out SPL`/`out SPH` non-ato
 (the pair is applied per byte, which F1's chain depends on) · SRAM below `0x0100` is the register
 file (measured as a consequence of F4: the 11-bit experiment put `SP = 0x075` there).
 
-## F11. braverats buzzes on tg5040: our DC-block never settles (measured 2026-11-26, plan2-port §4 P3 unit 5)
+## F11. braverats buzzes on tg5040: the core handed MONO samples to a contract that counts STEREO frames (cause found 2026-11-26, plan2-port §4 P3 units 5-6)
 
 Report (owner, 2026-11-26): braverats in Simbuino4Web, no key presses, sitting on the title —
 **no sound** ("correct"); the same title on the TrimUI/tg5040 — **repeating short buzzes, faster
-than 1 per second**. Three separate facts came out of measuring it, in this order.
+than 1 per second**. Items 1-8 are the walk that got here (each ruled one axis out, all device A/B
+nulls); items 9-10 are the cause and the fix. Cause in one line: `retro_audio_sample_batch_t` counts
+**stereo** frames (2 × `int16_t`), the core passed 735 mono `int16_t` with `num_frames = 735`, so every
+frontend read half the frame's audio, underrunning its ring twice per frame — and played each tune an
+octave low.
 
 **1. The title is NOT silent on the machine, and golden agrees.** braverats writes OCR2B 469 times in
 120 frames with no key pressed, alternating `0x00`/`0xFC` from PC = word `0x17F2` = byte `0x2FE4`,
@@ -714,6 +718,48 @@ remaining candidate is the delivery axis (item 3), and the ladder that walks it 
 one at a time: volume 0 → audio disabled → logging off (frame rate rises, so the buzz rate must rise with it) →
 another title → a native game → another core — is written in `doc/device_runs.md`. Steps 2+3 are the fork: if
 all-zero samples still buzz, no knob inside `src/audio.c` can be the cause.
+
+**7. Steps 2+3 are NULL too — the buzz is not in the samples our core emits (owner, 2026-11-26).** On the device,
+**Emulator → Audio** (enabled/disabled) and **Emulator → Audio Volume** change *the game's sounds* (so the option
+path, the model and the `retro_sample_batch` wiring are all live and audible) and **change nothing about the buzz**.
+Combined with item 6 that closes the model side: with `audio=disabled` every sample the core hands the frontend is `0`
+(`emit()`'s `!enabled` branch, the `muted=` counter climbs), and the buzz is still there. So it is generated
+**downstream** of our samples — the audio pipeline fed in frame-sized bursts: at 22.5 frames/s the core delivers
+735 × 22.5 = 16 500 samples/s while the path consumes 44 100/s, so ~22.5 times per second the consumer is handed an
+under-filled buffer. Nothing in `src/audio.c` can change that rate; only the frame rate can (R1's speed axis), or the
+frontend's own buffering. Ladder status: steps 1, 2, 3 done (all NULL); 4-7 to run, and step 4 (logging off → fps
+rises) is the one that names the rate.
+
+**8. Ladder step 4 is NULL, and the device audio path is healthy (owner, 2026-11-26).** With `gbuc_logging=disabled`
+the buzz rate does not move — and it does not move because the logging cost is not what sets the frame rate, so the
+step did not change the variable it was meant to sweep (recorded as inconclusive, not as a falsification). The
+sharper fact from the same session: **other libretro cores and the native simulators (PICO-8) on the same device
+sound perfectly fine**, so the device's audio path, the DAC and minarch's ring are not defective — the difference is
+specific to our core.
+
+**9. Root cause found: the core was handing MONO samples to a contract that counts STEREO frames.** libretro's
+batch callback (docs.libretro.com → "Batch audio") defines one audio frame as **two `int16_t`, left then right**, and
+`num_frames` counts those pairs. `src/libretro.c` kept `int16_t g_audio[735]` and called
+`g_audio_batch(g_audio, 735)`, so every frontend read 735 `int16_t` = **367 stereo frames**: (a) the frame put
+735/44100 = 16.7 ms of machine time on the wire as **8.3 ms of audio** — the ring is fed half of each frame's time,
+which starves twice per frame at any frame rate, and (b) every other sample of a tune went to the left channel and
+every other one to the right, i.e. the tune plays **an octave low**. That is item 7's "downstream of our samples"
+named: the buzz is the underrun artifact, and it survives audio-disabled/volume-0 exactly because those change the
+*values*, not the *framing*. Host-side proof, `tests/hostview`'s delivery census (it now reads the batch as the
+frontend does): after the fix `735 frames/batch (min 735 max 735), L!=R in 0 of 88200 frames`; before the fix the
+same call carried 367 stereo frames. `run-tests.sh` stage 2b now fails on that census, so a mono regression cannot
+come back.
+
+**10. Half the deficit is not the framing: at 22 fps the ring still starves, and `gbuc_audio_pace` is the delivery
+knob for it (plan2-port §2 D28).** `tests/hostview --dwell MS` reproduces the device's frame rate on the host
+(22.1 fps wall at 41 ms/frame). Census, braverats, 120 frames: **pace off → 37 %** of the audio the frontend
+consumes; **pace on → 95 %** (mean 1892 stereo frames/batch, min 735 max 2000 = 44 100 × the measured frame time).
+Pacing duplicates each frame's 735 samples over the wall time the frame really took (nearest neighbour, clamped to
+[735, 4410]), so the pitch is preserved and the tempo is stretched; at full speed it is inert — measured: with
+`pace=on` and no dwell the census is `735 frames/batch (min 735 max 735)` and mean RMS 4296.0, identical to
+`pace=off` on the same run. The pacing clock is `CLOCK_MONOTONIC` (`mono_seconds()`), NOT `wall_seconds()`:
+measured, the perf interface is absent in the host harness, so `clock()` stood still during the dwell and pacing
+stayed clamped.
 
 What it convicts: plan2-port §12 **D18**'s "measured why it must be the default" (it measured DC and
 rms at idle, not the per-frame SHAPE) → see the new **D27**. It convicts nothing in the gates: the frozen

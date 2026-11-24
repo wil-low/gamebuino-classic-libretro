@@ -27,6 +27,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
 
 #include "../src/libretro.h"
 
@@ -81,6 +82,7 @@ static char *opts_a = (char *)"gbuc_logging=enabled";
 static char *opts_b = (char *)"gbuc_lcd_contrast_ramp=low";
 static int switch_frame = -1;
 static int stage;
+static unsigned dwell_us;          /* --dwell MS: wall time to spend per frame */
 static int core_opts_version = 2;   /* --core-options N: 2, 1 or 0 */
 
 static enum retro_pixel_format fmt = RETRO_PIXEL_FORMAT_0RGB1555;
@@ -88,6 +90,8 @@ static uint8_t *rgb;          /* w*h*3, RGB8 mirror of what the core drew */
 static unsigned vw, vh;
 static uint32_t pad_mask;
 static double audio_rms, audio_frames;
+static size_t audio_min, audio_max, audio_ch_diff, audio_total;
+static double audio_ms;
 static int ncore_opts;
 
 static void die(const char *msg)
@@ -352,15 +356,36 @@ static void video_cb(const void *data, unsigned w, unsigned h, size_t pitch)
 	}
 }
 
+/* The delivery contract (docs.libretro.com, "Batch audio"): `frames` counts STEREO
+ * frames, so the buffer the core hands over holds 2*frames int16_t, left first. This
+ * census reads all of them, splits the channels and times the delivery, because a core
+ * that hands mono samples as `frames` (measured 2026-11-26, flaws F11) is only visible
+ * on the frontend side: it reads 735 int16_t as 367 frames — half of the frame's audio
+ * on the wire, so the audio ring underruns twice per frame.
+ *
+ * The RMS is over every int16_t in the batch, which is the same value set the old
+ * mono-reading version saw, so the printed number is comparable across the fix. */
 static size_t audio_batch_cb(const int16_t *data, size_t frames)
 {
 	size_t i;
 	double acc = 0;
 
-	for (i = 0; i < frames; i++)
-		acc += (double)data[i] * (double)data[i];
-	audio_rms += sqrt(acc / (frames ? frames : 1));
+	for (i = 0; i < frames; i++) {
+		const int16_t l = data[2 * i];
+		const int16_t r = data[2 * i + 1];
+
+		acc += (double)l * (double)l + (double)r * (double)r;
+		if (l != r)
+			audio_ch_diff++;
+	}
+	audio_rms += sqrt(acc / (2.0 * (frames ? frames : 1)));
 	audio_frames += 1.0;
+	audio_total += frames;
+	if (audio_min == 0 || frames < audio_min)
+		audio_min = frames;
+	if (frames > audio_max)
+		audio_max = frames;
+	audio_ms += (double)frames / 44100.0 * 1000.0;   /* 44 100 Hz, plan.md §5 */
 	return frames;
 }
 
@@ -470,7 +495,7 @@ int main(int argc, char **argv)
 		fprintf(stderr,
 			"usage: %s <core.so> <rom.hex> <frames> <out-dir> [scale]"
 			" [--opts k=v;k=v] [--opts2 k=v;k=v] [--switch-frame N]"
-			" [--core-options 2|1|0]\n", argv[0]);
+			" [--core-options 2|1|0] [--dwell MS]\n", argv[0]);
 		return 2;
 	}
 	corepath = argv[1];
@@ -491,6 +516,8 @@ int main(int argc, char **argv)
 			opts_b = argv[i + 1u];
 		else if (strcmp(argv[i], "--switch-frame") == 0 && (size_t)(i + 1) < (size_t)argc)
 			switch_frame = atoi(argv[i + 1u]);
+		else if (strcmp(argv[i], "--dwell") == 0 && (size_t)(i + 1) < (size_t)argc)
+			dwell_us = (unsigned)atoi(argv[++i]) * 1000u;
 		else if (strcmp(argv[i], "--core-options") == 0 && (size_t)(i + 1) < (size_t)argc)
 			core_opts_version = atoi(argv[i + 1u]);
 	}
@@ -575,6 +602,13 @@ int main(int argc, char **argv)
 	for (i = 0; i < frames; i++) {
 		char path[560];
 
+		/* --dwell MS: spend wall time per frame, so the core sees the frontend's
+		 * pacing on purpose. With this the tg5040 condition (a core that cannot reach
+		 * 60 fps) is reproducible on the host, and the audio census below shows the
+		 * ring deficit that the device buzz is (plan2-port §2 D28, flaws F11). */
+		if (dwell_us > 0)
+			usleep(dwell_us);
+
 		if (switch_frame >= 0 && (int)i == switch_frame && opts_b && stage == 0) {
 			stage = 1;
 			nopt = 0;
@@ -597,6 +631,16 @@ int main(int argc, char **argv)
 		t1 - t0, (double)frames / (t1 - t0 > 0 ? t1 - t0 : 1.0), av.timing.fps);
 	printf("audio: %.0f batches, mean RMS %.1f\n", audio_frames,
 		audio_frames > 0 ? audio_rms / audio_frames : 0.0);
+	printf("audio deficit: %.1f ms of audio for %.1f ms of wall time = %.0f%% of the audio "
+		"the frontend consumes (--dwell %u us/frame, %.0f fps wall)\n",
+		audio_ms, (t1 - t0) * 1000.0, (t1 - t0) > 0 ? 100.0 * audio_ms / ((t1 - t0) * 1000.0) : 0.0,
+		dwell_us, (double)frames / (t1 - t0 > 0 ? t1 - t0 : 1.0));
+	printf("audio delivery: %.0f frames/batch (min %zu max %zu), %.1f ms of audio for %u "
+		"video frames (%.1f ms at %.0f fps), L!=R in %zu of %zu frames\n",
+		audio_frames > 0 ? (double)audio_total / audio_frames : 0.0,
+		(size_t)audio_min, (size_t)audio_max, audio_ms, frames,
+		(double)frames * 1000.0 / (av.timing.fps > 0 ? av.timing.fps : 60.0),
+		(double)av.timing.fps, audio_ch_diff, audio_total);
 	printf("input: scripted, %u frames (0.2 s) per press: A (start), release, then UP "
 		"DOWN LEFT RIGHT A B C, then release; full cycle %u frames\n",
 		KEY_DWELL, KEY_DWELL * KEY_SLOTS);

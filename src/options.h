@@ -18,6 +18,12 @@
  * gbuc_audio_dcblock is the device-visible side of the F11 A/B (plan2-port §2 D27):
  * GBUC_AUDIO_DCBLOCK is the reset default, this option is what the owner flips on the
  * device to hear the two sides of the running-mean DC-block on the same title.
+ *
+ * gbuc_audio_pace is the delivery axis (plan2-port §2 D28): with `off` the core hands the
+ * frontend exactly 735 samples per frame (the plan.md §5 contract); with `on` it hands the
+ * number of samples the wall time of that frame represents, so a core that cannot reach
+ * 60 fps stops starving the frontend's audio ring. It is a delivery-layer knob: the
+ * emulated machine's stream is unchanged, only how it is spread over wall time.
  */
 #ifndef GBUC_OPTIONS_H
 #define GBUC_OPTIONS_H
@@ -29,6 +35,7 @@ typedef struct {
 	int audio_enabled;     /* gbuc_audio_enabled            1 = on   */
 	int audio_volume;      /* gbuc_audio_volume             0..100   */
 	int audio_dcblock;     /* gbuc_audio_dcblock            1 = on   */
+	int audio_pace;        /* gbuc_audio_pace               0 = off  */
 	int gray_blend;        /* gbuc_lcd_gray_blend           1..4     */
 	int contrast_ramp;     /* gbuc_lcd_contrast_ramp        0/1/2    */
 	int rng_mode;          /* gbuc_rng_seed                 0/1/2    */

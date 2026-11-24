@@ -90,20 +90,39 @@ Record on every step, in the same place in the game (braverats title screen, no 
 | # | Switch (Emulator → Options) | What it turns off | If the cause is the DELIVERY axis | If the cause is our SAMPLES |
 |---|---|---|---|---|
 | 1 | `gbuc_audio_dcblock = disabled` — **done, NULL** | our running-mean DC-block | buzz unchanged ✓ (measured) | buzz changes ✗ (measured) |
-| 2 | `gbuc_audio_volume = 0` | every sample the core emits is `0` (`lvl*0/100`; the census still counts `samples`) | buzz unchanged | buzz gone |
-| 3 | `gbuc_audio_enabled = disabled` | the other path to all-zero samples (`out[k]=0`, the `muted=` counter climbs) | buzz unchanged | buzz gone |
-| 4 | `gbuc_logging = disabled` | ~2 census lines/frame (double-written) — real CPU time, so fps RISES | **buzz rate rises with `cycles/s`** | buzz rate stays tied to the music |
+| 2 | `gbuc_audio_volume = 0` — **done, NULL** | every sample the core emits is `0` (`lvl*0/100`; the census still counts `samples`) | buzz unchanged ✓ (measured) | buzz gone ✗ (measured; the game sounds DO change) |
+| 3 | `gbuc_audio_enabled = disabled` — **done, NULL** | the other path to all-zero samples (`out[k]=0`, the `muted=` counter climbs) | buzz unchanged ✓ (measured) | buzz gone ✗ (measured; the game sounds DO change) |
+| 4 | `gbuc_logging = disabled` — **done, INCONCLUSIVE** | ~2 census lines/frame (double-written) — real CPU time, so fps RISES | buzz rate unchanged ✓ (measured — and the fps did NOT move much, so this step did not sweep its variable: the logging cost is not what sets the frame rate) | — |
 | 5 | change title: braverats → `blocks.hex` → `sndfx.ino.hex` | the content entirely | buzz rate tracks each title's `cycles/s` | buzz tracks each title's melody |
 | 6 | a native game (Sokoban/2048, not libretro) | our core entirely | silence = the hardware path is quiet | — |
-| 7 | another libretro core at ~30 % speed (the ZXS core) | our core, keeping the frontend+audio path | it buzzes too → frontend/device-wide | it does not → ours |
+| 7 | other cores + native simulators (owner: PICO-8) — **done** | our core, keeping the frontend+audio path | it buzzes too → frontend/device-wide ✗ | it does not → **ours** ✓ (measured: "other libretro simulators and native PICO-8 are perfectly fine") |
 
 Reading it: steps 2+3 are the fork. If the buzz survives **all-zero samples**, no knob inside `src/audio.c` can be
 its cause and the ladder ends at R1 (the core is ~3x too slow, the audio FIFO starves; the fix is CPU speed, and the
 temporary mitigation is R1's `gbuc_cpu_speed` menu). If the buzz dies at step 2, it is our stream, and the ladder
 continues inside the model (`GBUC_AUDIO_GOLDEN`, `GBUC_AUDIO_RC`, the mapping).
 
-Step 4 is the cheapest decisive one: it changes only the frame rate. The underrun theory predicts the buzz rate
-moves with it (at 37 % ≈ 21.6/s, at 45 % ≈ 26/s); the model theory predicts it does not move at all.
+Step 4 was meant to sweep the frame rate, and it did not: logging off left the buzz rate where it was, and it
+barely moved `cycles/s`, so the step is recorded as inconclusive, not as a falsification.
+
+### Cause found (2026-11-26, plan2-port §4 P3 unit 6, flaws §F11 items 9-10)
+
+`retro_audio_sample_batch_t` counts **stereo** frames (2 × `int16_t`, left then right). The core passed its mono
+735-sample array with `num_frames = 735`, so every frontend read **367 stereo frames** = half the frame's audio:
+the ring underruns twice per frame at any frame rate (the buzz, which is why no audio knob moved it), and a tune
+is split odd/even across two channels (an octave low). Fixed in the glue (`L = R =` the sample, 735 stereo
+frames); the host census + gate are in `tests/hostview`/`run-tests.sh` stage 2b, and the residual deficit at
+22 fps is measured there too: `--dwell 41` reproduces the tg5040 rate (22.1 fps wall), **37 %** of the audio the
+frontend consumes, **95 %** with `gbuc_audio_pace = on`.
+
+**Device leg on the new `out/nextui.gbuc.tg5040.pakz` (one build, three observations, braverats title, no presses):**
+
+1. **Is the buzz gone?** If it is, F11 closes. If it is quieter but present, count buzzes/10 s and copy the
+   `perf:` line's new `av=… dt=…ms` columns — that is the 22 fps residual (R1's speed axis).
+2. **Is the startup jingle an octave higher than before?** (The host stream is unchanged; only the framing was
+   wrong, so the tune should now play at its measured 130/259/525 Hz.)
+3. **`Emulator → Options → Audio pacing` off → on:** the game sounds should get smoother/slower (tempo stretched,
+   pitch kept); record `cycles/s` and the buzz count for both sides.
 
 ## Nice-to-have: braverats / sndfx, ~30 s each
 Pure perf: one number per title (we have a real number for moumou now — 6.00/5.81/5.68 M AVR cycles/s = 37/36/35 % at frames 120/180/240 — and braverats from 2026-11-21; blocks/sndfx have never been measured on device). R1's speed menu needs a per-title baseline.

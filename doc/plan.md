@@ -273,7 +273,9 @@ Frame budget (16 MHz AVR, 60 fps output):
 - `266,666` AVR cycles per libretro frame.
 - Run in slices: `step(4096)` loop until slice budget exhausted, draining LCD/audio
   side-effects as they occur (hooks fire during stepping, so no post-pass is needed).
-- Audio: `735` samples per frame at 44.1 kHz (44100/60).
+- Audio: `735` samples per frame at 44.1 kHz (44100/60), handed over as **735 stereo frames**
+  (`num_frames` counts pairs of `int16_t`, left then right — docs.libretro.com "Batch audio"); the machine is
+  mono (one OC2B line), so `L = R =` the sample (plan2-port D28).
 - Video: push 84x48 RGB1555 every frame from `lcd.framebuffer`, applying the gray
   temporal filter over the last `N` frames (N from the gray-ramp option).
 
@@ -285,7 +287,7 @@ while (budget > 0) { n = min(budget, 4096); cpu_run(n); budget -= n; drain_audio
 if (sd_hit_freeze) draw_notice_and_return();
 lcd_compose(contrast_ramp, blend_depth);
 retro_video(pixels, 84*48*2);
-retro_audio(samples, 735);
+retro_audio(pairs, 735);   /* 735 stereo frames = 1470 int16_t, L = R = the mono sample */
 eeprom_maybe_flush(now);
 ```
 
@@ -499,6 +501,7 @@ in-game **Emulator → Options** menu. Persisted by minarch in
 | `gbuc_audio_enabled` | enabled / disabled | enabled |
 | `gbuc_audio_volume` | 0…100 | 80 |
 | `gbuc_audio_dcblock` | enabled / disabled | enabled |
+| `gbuc_audio_pace` | off / on | off |
 | `gbuc_lcd_gray_blend` | off (1-bit) / 2 / 3 / 4 frames | 3 |
 | `gbuc_lcd_contrast_ramp` | low / normal / high (white level mapping) | normal |
 | `gbuc_rng_seed` | fixed / random / per-game deterministic | fixed 1 |
@@ -513,6 +516,13 @@ rebuild (§10.4). The `gbuc_lcd_pinmap` code and its tests were removed the same
 model's running mean is the shipped `enabled`, `disabled` plays the mapped duty as-is (= the golden
 engine's own output). Switching sides resets that mean (`src/audio.h`); the open ruling is plan2-port
 **D27** and it is being settled on device evidence, so the shipped default stays `enabled`.
+
+`gbuc_audio_pace` (added 2026-11-26, §13) is the delivery-axis switch (plan2-port **D28**): `off` hands the
+frontend exactly 735 stereo frames per frame, the §5 contract; `on` hands the number of samples the frame's
+measured wall time represents, so a core that cannot reach 60 fps stops starving the frontend's audio ring
+(measured at the reproduced tg5040 rate: 37 % → 95 % of the audio consumed, flaws §F11 item 10). It changes
+delivery only — the machine's 735 samples per frame and their order are untouched, so pitch is preserved and
+the tempo stretches.
 
 Explicitly **not** shipped (turns #38, #51): frameskip, and CPU % / turbo **unless** the
 M1 aarch64 perf spike shows tg5040 cannot sustain 16 MHz — turn #51 authorises adding
@@ -1722,6 +1732,30 @@ Local material
   now expects **7** options, not 6. Cross build + audit + pakz cut from this state
   (`out/nextui.gbuc.tg5040.pakz`), so the D27 A/B is a menu flip on one build.
 
+- **2026-11-26 — plan2-port §4 P3 unit 6: F11's cause found — the frame's audio was handed over as MONO
+  samples to a contract that counts STEREO frames (D28, flaws §F11 items 6-10).** The exclusion ladder's device
+  nulls (DC-block side, `gbuc_audio_enabled`, `gbuc_audio_volume`, logging: the buzz is present with every
+  combination, and it affects the game's sounds) plus "other cores and the native PICO-8 sound perfectly fine
+  on this device" left the delivery framing as the only axis we own. `retro_audio_sample_batch_t`'s unit is a
+  **stereo frame = 2 × `int16_t`, left then right** (docs.libretro.com, "Batch audio"); `src/libretro.c` passed
+  its mono `int16_t g_audio[735]` with `num_frames = 735`, so the frontend read 735 `int16_t` = **367 stereo
+  frames**: the frame's 16.7 ms of machine time reached the wire as 8.3 ms of audio (every frontend ring
+  underruns twice per frame at any frame rate — the buzz), and a tune's odd samples went to one channel, even
+  to the other (an octave low). Fixed in the glue: 16-byte-aligned `int32_t` pair buffer, `L = R =` the sample.
+  New host instrument: `tests/hostview` reads each batch as a frontend does and prints the delivery census,
+  `run-tests.sh` stage 2b gates it (`min 735 max 735`, `L!=R in 0 of …`); `tests/hostview --dwell MS` reproduces
+  the device's frame rate on the host. Measured on braverats, 120 frames, **22.1 fps wall**: pace off →
+  **37 %** of the audio the frontend consumes; `gbuc_audio_pace=on` → **95 %** (mean 1892 stereo frames/batch,
+  max 2000 = 44 100 × the measured frame time), and at full speed pacing is inert (`735 frames/batch
+  min 735 max 735`, mean RMS 4296.0 = the `off` run). Pacing clock = `CLOCK_MONOTONIC`: with the perf interface
+  absent, libc `clock()` stood still during the dwell and the pacing never engaged (measured, and the reason
+  `mono_seconds()` is separate from `wall_seconds()`). New §6.10 option **`gbuc_audio_pace`** (off/on, default
+  **off** = the §5 stream), `GBUC_NOPTS` 7 → 8. Gates: `make -j8` warning-free; `tests/board_test` **439 checks /
+  2 failures** (the two by-design `PC=0x3FFE` stalls); stage 2b green on all three wire formats with the delivery
+  census. **Gate-constant change to ratify:** stage 2b now expects **8** options, not 7. Device leg to run:
+  `doc/device_runs.md` (the buzz should now be gone at 60 fps-target titles; the 22 fps residual is R1's speed
+  axis, `gbuc_audio_pace` is the mitigation on one build).
+
 - `/home/willow/Arduino/Simbuino4Web-patched/` — JS engine + 6 test `.hex` games.
 - `/home/willow/Downloads/simavr/simavr-master` + gbsim clone
   `/tmp/pi-github-repos/.../240f0644...` (gbsim README, `main.c:40-46` keydefs,
@@ -1744,6 +1778,9 @@ Web
 - NextUI pak guide <https://nextui.loveretro.games/paks/making-paks/>
 - NextUI supported emulators <https://nextui.loveretro.games/getting-started/emulators/>
 - Jose Diaz-Gonzalez pak guide <http://josediazgonzalez.com/2025-06-16/writing-a-pak-for-the-minui-and-nextui-launchers/>
+- libretro core development guide <https://docs.libretro.com/development/cores/developing-cores/> —
+  "Audio callback options / Batch audio": one audio frame = 2 × `int16_t` (left, right) and `num_frames`
+  counts those pairs; the frame must carry `1/fps` s of audio. F11's cause was found against this
 - simavr <https://github.com/buserror/simavr> (GPLv3 `COPYING`)
 - gbsim <https://github.com/33d/gbsim> (GPLv3, last commit 2017)
 - Simbuino <https://github.com/Myndale/Simbuino> (MIT, C#/WPF, Simbuino4Web port in-repo)

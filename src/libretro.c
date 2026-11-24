@@ -115,6 +115,26 @@ static int g_have_bitmasks;
 
 static uint16_t g_fb[GBUC_W * GBUC_H];
 static int16_t g_audio[GBUC_SAMPLES_PER_FRAME];
+
+/* The libretro batch contract (docs.libretro.com, "Batch audio"): one audio frame is TWO
+ * int16_t, left then right, and num_frames counts stereo frames. The Gamebuino has ONE
+ * PWM line, so src/audio.c is mono by design and the pairing belongs to this glue.
+ * Measured 2026-11-26: the core used to pass the mono array as num_frames int16_t, so the
+ * frontend read 735 int16_t = 367 stereo frames — half of the frame's time on the wire
+ * (an audio-ring underrun twice per frame: the F11 buzz that no audio knob moves) and
+ * every other sample of a tune on a channel (pitch an octave low).
+ *
+ * plan2-port §2 D28 (the same delivery axis): `gbuc_audio_pace=on` spreads the frame's
+ * samples over the frame's measured wall time, so a core that cannot reach 60 fps stops
+ * starving the frontend's ring. Inert at full speed — the count is clamped to >= 735, so
+ * `on` at 60 fps is the plan.md §5 stream bit for bit. */
+#define GBUC_AUDIO_EMIT_MAX 4410u   /* 100 ms at 44 100 Hz: the pacing clamp */
+static int32_t g_audio_st[GBUC_AUDIO_EMIT_MAX] __attribute__((aligned(16)));
+static double g_pace_dt = 1.0 / GBUC_FPS;   /* EMA of wall seconds per frame */
+static double g_pace_t_last;
+static int g_pace_have_t;
+static unsigned g_pace_last_n;
+static uint64_t g_pace_emit, g_pace_stretch, g_pace_frames;
 static uint64_t g_frame_cycle;   /* the machine cycle the current frame's budget started at */
 static uint32_t g_frame;
 /* The transition-WARN tally of the loaded run (GBUC_AUDIO_CHG_ALARM, unit 5): it
@@ -147,6 +167,21 @@ static struct gbuc_keys g_keys;
 static struct retro_perf_callback g_perf;
 static double g_perf_t_base;
 static uint64_t g_perf_c_base;
+
+/* The pacing clock: CLOCK_MONOTONIC, not wall_seconds(). The §10.2 speed line can use
+ * libc clock() because a single-threaded core's CPU time tracks wall time while it runs,
+ * but the pacing measures the time the FRONTEND spent on a frame, which is wall time
+ * including everything the core does not spend CPU on. Measured 2026-11-26 on the host
+ * harness with --dwell: with the perf interface absent, clock() stood still during the
+ * dwell and the pacing stayed clamped. */
+static double mono_seconds(void)
+{
+	struct timespec ts;
+
+	if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0)
+		return 0.0;
+	return (double)ts.tv_sec + (double)ts.tv_nsec / 1e9;
+}
 
 static double wall_seconds(void)
 {
@@ -694,6 +729,24 @@ bool retro_unserialize(const void *data, size_t size)
 
 /* --------------------------------------------------------------------- run */
 
+/* The frame's delivery size, in STEREO frames (the unit the batch callback counts):
+ * 735 with pacing off, and with `gbuc_audio_pace=on` the number of samples the frame's
+ * measured wall time represents (plan2-port §2 D28), clamped to [735, GBUC_AUDIO_EMIT_MAX]
+ * so a frame's own audio is never dropped. */
+static unsigned gbuc_audio_emit_frames(void)
+{
+	unsigned n = GBUC_SAMPLES_PER_FRAME;
+
+	if (!gbuc_opt.audio_pace)
+		return n;
+	n = (unsigned)(GBUC_SAMPLE_RATE * g_pace_dt + 0.5);
+	if (n < GBUC_SAMPLES_PER_FRAME)
+		return GBUC_SAMPLES_PER_FRAME;
+	if (n > GBUC_AUDIO_EMIT_MAX)
+		return GBUC_AUDIO_EMIT_MAX;
+	return n;
+}
+
 void retro_run(void)
 {
 	static const unsigned ids[14] = {
@@ -711,6 +764,19 @@ void retro_run(void)
 
 	TRACE("retro_run: enter (frame %u, rom=%d, pixfmt=%d, have_rom=%d)",
 		(unsigned)g_frame, (int)g_have_rom, (int)g_pixfmt, (int)g_have_rom);
+
+	/* Delivery pacing measures the wall time between two retro_run() calls — exactly what
+	 * the frontend spent on a frame (plan2-port §2 D28) — measured before the machine runs. */
+	if (gbuc_opt.audio_pace) {
+		const double t = mono_seconds();
+		if (g_pace_have_t) {
+			const double dt = t - g_pace_t_last;
+			if (dt > 1.0 / 4000.0 && dt < 1.0 / 4.0)
+				g_pace_dt += (dt - g_pace_dt) * 0.1;   /* EMA, ~10 frames */
+		}
+		g_pace_t_last = t;
+		g_pace_have_t = 1;
+	}
 
 	/* One poll per frame (plan.md §6.9); MASK when the frontend offers it. */
 	if (g_input_poll)
@@ -815,11 +881,26 @@ void retro_run(void)
 	}
 	emit_frame();
 
-	/* One batch per frame, plan.md §5: 735 samples at 44.1 kHz. The samples are the
-	 * OCR2B model's (plan.md §6.5, plan2-port §4 P3 unit 1); the no-content card is
-	 * silence. */
-	if (g_audio_batch)
-		g_audio_batch(g_audio, GBUC_SAMPLES_PER_FRAME);
+	/* One batch per frame, plan.md §5: the frame's 735 samples at 44.1 kHz, as the
+	 * OCR2B model made them (plan.md §6.5, plan2-port §4 P3 unit 1); the no-content card
+	 * is silence. Mono on the machine, stereo on the wire: every sample goes out on both
+	 * channels, and `gbuc_audio_pace` spreads them over the frame's measured wall time. */
+	if (g_audio_batch) {
+		const unsigned n = gbuc_audio_emit_frames();
+		unsigned i;
+
+		for (i = 0; i < n; i++) {
+			const unsigned src = (unsigned)((uint64_t)i * GBUC_SAMPLES_PER_FRAME / n);
+			const uint32_t v = (uint32_t)(uint16_t)g_audio[src];
+			g_audio_st[i] = (int32_t)(v * 0x00010001u);   /* L = R = the sample */
+		}
+		g_pace_last_n = n;
+		g_pace_emit += n;
+		g_pace_frames++;
+		if (n != GBUC_SAMPLES_PER_FRAME)
+			g_pace_stretch++;
+		g_audio_batch((const int16_t *)g_audio_st, n);
+	}
 
 	g_frame++;
 
@@ -850,7 +931,7 @@ void retro_run(void)
 		LOGI("perf: %.2f M AVR cycles/s = %.0f%% of 16 MHz | frame %llu PC=0x%X "
 			"halted=%d stalls=%llu pad=0x%04X | lcd %s lit=%u sent=%llu | "
 			"audio w=%llu chg=%u ac=%d tone=%u.%02uHz rms=%d peak=%d gaps=%llu/%llu/%llu "
-			"| %s | %s",
+			"| av=%u stereo frames/frame (%u int16) dt=%.2fms stretch=%llu | %s | %s",
 			mcs, mcs * 6.25, (unsigned long long)g_board.frames_ran,
 			(unsigned)g_board.ctx.pc, (int)g_board.ctx.halted,
 			(unsigned long long)g_board.stalls, g_pad,
@@ -865,6 +946,8 @@ void retro_run(void)
 			(unsigned long long)(g_board.audio.gap_n ? g_board.audio.gap_min : 0u),
 			(unsigned long long)(g_board.audio.gap_n ? g_board.audio.gap_sum / g_board.audio.gap_n : 0u),
 			(unsigned long long)g_board.audio.gap_max,
+			g_pace_last_n, (unsigned)(2u * g_pace_last_n), g_pace_dt * 1000.0,
+			(unsigned long long)g_pace_stretch,
 			sum, bus);
 
 		/* Device-visible switch of the buzz census: the frame that ends this line

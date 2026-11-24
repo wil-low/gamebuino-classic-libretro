@@ -128,19 +128,33 @@ if [ -f "$HERE/tests/hostview.c" ] && [ -f "$CORE" ]; then
 			fail "SET_CORE_OPTIONS_V2 sent categories == NULL: minarch dereferences it and SEGFAULTS"
 		fi
 		N="$(echo "$OUT" | sed -n 's/^core options seen: //p' | head -1)"
-		# 7 = the §6.10 table + gbuc_audio_dcblock (the F11/D27 device-visible switch,
-		# 2026-11-26). This constant is the option COUNT, not a behaviour: adding an
-		# option to the menu moves it, and the check's point is that all three wire
-		# formats register the SAME count the core table holds.
-		if [ "$N" != "7" ]; then
+		# 8 = the §6.10 table + gbuc_audio_dcblock (the F11/D27 device-visible switch)
+		# + gbuc_audio_pace (the D28 delivery switch), both added 2026-11-26. This constant
+		# is the option COUNT, not a behaviour: adding an option to the menu moves it, and
+		# the check's point is that all three wire formats register the SAME count the core
+		# table holds.
+		if [ "$N" != "8" ]; then
 			rm -rf "$OPT_TMP"
-			fail "frontend core options version $v registered ${N:-0} options (want 7)"
+			fail "frontend core options version $v registered ${N:-0} options (want 8)"
 		fi
 		if ! echo "$OUT" | grep -q "core options registered: "; then
 			rm -rf "$OPT_TMP"
 			fail "frontend core options version $v: core logged no registration line"
 		fi
-		echo "  ok: version $v -> 7 options registered, payload minarch-safe"
+		# The audio delivery contract (docs.libretro.com, "Batch audio"): num_frames counts
+		# STEREO frames, so a 735-sample frame must arrive as 735 frames with L == R.
+		# Measured 2026-11-26: the core used to pass the mono array as num_frames int16_t,
+		# which every frontend reads as 367 frames = half the frame's audio on the wire
+		# (flaws ledger F11, the buzz no audio knob moves).
+		AV="$(echo "$OUT" | sed -n 's/^audio delivery: //p' | head -1)"
+		case "$AV" in
+			*"min 735 max 735"*"L!=R in 0 of"*) ;;
+			*)
+				rm -rf "$OPT_TMP"
+				fail "audio delivery contract (stereo frames/batch): ${AV:-tests/hostview printed no census}"
+				;;
+		esac
+		echo "  ok: version $v -> 8 options registered, payload minarch-safe, audio wire stereo 735"
 	done
 	rm -rf "$OPT_TMP"
 else

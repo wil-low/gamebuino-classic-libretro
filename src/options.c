@@ -19,7 +19,7 @@ static struct retro_core_option_value vol_values[VOL_STEPS + 1];
 /* GBUC_NOPTS = the option count; every table below is sized GBUC_NOPTS + 1 so the
  * last entry is the terminator each wire format needs (v2/v1: a zeroed definition,
  * v0: a zeroed retro_variable). Adding an option = GBUC_NOPTS + 1 + one set_opt(). */
-#define GBUC_NOPTS 7
+#define GBUC_NOPTS 8
 #define GBUC_NSTR(x) #x
 #define GBUC_N(x) GBUC_NSTR(x)
 
@@ -130,6 +130,13 @@ static void build_defs(void)
 		"own output (plan2-port D27, flaws ledger F11).",
 		"enabled", "disabled", NULL, NULL, NULL, "enabled");
 
+	set_opt(7, "gbuc_audio_pace", "Audio pacing",
+		"Deliver the frame's audio by wall time instead of by frame: a core that cannot "
+		"reach 60 fps starves the frontend's audio ring, and this spreads each frame's "
+		"samples over the time that frame really took. off = exactly 735 samples per "
+		"frame, the plan.md §5 contract (plan2-port §2 D28, flaws ledger F11).",
+		"off", "on", NULL, NULL, NULL, "off");
+
 	build_legacy_tables();
 }
 
@@ -176,6 +183,7 @@ void gbuc_options_set_defaults(void)
 	gbuc_opt.audio_enabled = 1;
 	gbuc_opt.audio_volume  = 80;
 	gbuc_opt.audio_dcblock = 1;   /* GBUC_AUDIO_DCBLOCK's default */
+	gbuc_opt.audio_pace    = 0;   /* gbuc_audio_pace: off (plan2-port D28) */
 	gbuc_opt.gray_blend    = 3;
 	gbuc_opt.contrast_ramp = 1; /* normal */
 	gbuc_opt.rng_mode      = 0; /* fixed   */
@@ -267,6 +275,7 @@ bool gbuc_options_read(retro_environment_t env)
 	static const char *const blend[4]      = { "off", "2", "3", "4" };
 	static const char *const ramp[3]       = { "low", "normal", "high" };
 	static const char *const seed[3]       = { "fixed", "random", "per-game" };
+	static const char *const pace[2]       = { "off", "on" };
 	gbuc_options prev = gbuc_opt;
 	struct retro_variable v;
 	int n;
@@ -282,6 +291,7 @@ bool gbuc_options_read(retro_environment_t env)
 	gbuc_opt.logging       = (n == 0) ? 1 : 0;
 	n = read_str(env, "gbuc_audio_dcblock", on_off, 2, 0);
 	gbuc_opt.audio_dcblock = (n == 0) ? 1 : 0;
+	gbuc_opt.audio_pace    = read_str(env, "gbuc_audio_pace", pace, 2, 0);
 
 	/* blend: off -> 1 frame (raw 1-bit), 2/3/4 frames */
 	n = read_str(env, "gbuc_lcd_gray_blend", blend, 4, 3);

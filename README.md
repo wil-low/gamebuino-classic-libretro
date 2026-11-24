@@ -14,7 +14,9 @@ The core decodes a `.hex` into the 32 KB flash image, validates it (record types
 header (§6.11); `struct gbuc_ctx` now owns flash/RAM/EEPROM/IO with the bus hook tables
 and the timer scheduling constants (handoff §6/§7). It still draws the fixed 84x48 test
 card, reports the §6.10 core-options menu, polls input, and emits 735 audio samples per
-frame from the OCR2B duty stream (plan.md §6.5, plan2-port §4 P3 unit 1, `src/audio.c`):
+frame from the OCR2B duty stream (plan.md §6.5, plan2-port §4 P3 unit 1, `src/audio.c`), handed
+to the frontend as 735 **stereo** frames (`L = R =` the sample — libretro's batch unit is a pair of
+`int16_t`, plan2-port **D28**):
 the ATmega decoder (`src/cpu.c`) is the rest of this M1 unit.
 
 | | |
@@ -109,7 +111,11 @@ scaled PPM; the script encodes `out/hostview/gbuc.mp4` (+ `--gif`) and can play 
 ```
 
 Printed summary: core name/version, base geometry, aspect, fps, sample rate, the
-accepted pixel format, wall fps and the audio RMS per frame.
+accepted pixel format, wall fps, the audio RMS per frame, and the **audio delivery census** — the batch
+sizes in stereo frames (`min`/`max`), how many ms of audio the run delivered against the wall time it
+spent, and whether `L != R` anywhere. `--dwell MS` spends wall time per frame on purpose, which
+reproduces the tg5040's "core cannot reach 60 fps" condition on the host (measured: 22.1 fps wall at
+41 ms/frame → 37 % of the audio consumed, 95 % with `gbuc_audio_pace=on`).
 
 ## Core options (plan.md §6.10)
 
@@ -121,6 +127,7 @@ minarch shows these under **Emulator → Options** (persisted in
 | `gbuc_audio_enabled` | enabled / disabled | enabled |
 | `gbuc_audio_volume` | 0…100 (steps of 5) | 80 |
 | `gbuc_audio_dcblock` | enabled / disabled | enabled |
+| `gbuc_audio_pace` | off / on | off |
 | `gbuc_lcd_gray_blend` | off / 2 / 3 / 4 | 3 |
 | `gbuc_lcd_contrast_ramp` | low / normal / high | normal |
 | `gbuc_rng_seed` | fixed / random / per-game | fixed |
@@ -133,11 +140,21 @@ ledger **F11**, decision **D27**): `enabled` subtracts the mean of every level t
 model has played, `disabled` plays the mapped duty as-is, which is what the golden
 engine's own `AudioPlayer` emits. Switching sides resets that mean (`src/audio.h`).
 
+`gbuc_audio_pace` is the delivery-axis switch (decision **D28**, flaws **F11**): `off` = exactly 735 stereo
+frames per frame (plan.md §5); `on` = the frame's samples spread over the frame's measured wall time, so a
+core that cannot reach 60 fps stops starving the frontend's audio ring (measured on the host at the
+reproduced tg5040 rate: 37 % → 95 % of the audio consumed; inert at full speed). Pitch is preserved,
+tempo stretched — it is a delivery knob, not a model one.
+
 **Measured on tg5040 (plan.md §10.2):** 5.26-5.97 M AVR cycles/s = **33-37 %** of the
 16 MHz the emulated ATmega328P runs at (braverats, `perf:` log lines, frames 120-240;
 host for comparison: 40-80 M). The device is therefore ~3x slower than real time,
 which is audible: the speaker buzzes, because the audio FIFO starves while the core
-burns its frame budget. That number authorises the turn #51 contingency
+burns its frame budget. Half of what the tg5040 buzzed on was ours — the core delivered
+mono samples to a contract that counts stereo frames, i.e. half the frame's audio on the
+wire (found 2026-11-26, flaws **F11**, decision **D28**); that is fixed, the frame-rate
+deficit is not, and `gbuc_audio_pace` is the mitigation that costs no fidelity. The cycles/s number authorises
+the turn #51 contingency
 (`gbuc_cpu_speed` 10/25/50/75/100 % + `gbuc_turbo` on L2, plan.md §6.10, risk **R1**);
 it is not implemented yet, so every game currently plays at ~1/3 speed. The core's
 own panel/audio state is unaffected by the option menu: read the `perf:` line in
