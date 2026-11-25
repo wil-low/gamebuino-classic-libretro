@@ -1333,7 +1333,9 @@ true ones.
 this core's 2-byte PC push and under the 328P's 3-byte push; `prev=` prints the 10 PCs that lead to the
 watched PC (slot 1 is the instruction that landed there, so a call site is named by its fall-through);
 `--watchy=<val>` logs every step that SETS Y to that value, with its prev chain; the `stack ledger` line
-counts PUSH (0x9200..0x921F) and POP (0x9000..0x901F) against the call/return net.
+counts PUSH (0x9200..0x921F) and POP (0x9000..0x901F) against the call/return net. The `--watchpc` lines
+also print **r18:r23** on both engines now (the argument registers of an avr-gcc call site — that is what
+names what a caller passes).
 
 *The entry to the base-0 routine, named.* The routine at word **0x22BC** (byte 0x4578: push r8..r17,
 r28, r29, then `movw r28,r24` = the object base) has **exactly two** call sites and no indirect entry
