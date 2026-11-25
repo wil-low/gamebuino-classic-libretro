@@ -1683,6 +1683,30 @@ another in `in r24,0x24 / ori 0x20 / out 0x24` = the read-modify-write of **TCCR
 PIND is 0x29). So this routine writes timer/port registers **from a value derived from its pin argument**,
 which is the mechanism behind the "we write 255 bytes in block 0x000 in frame 0" measurement above.
 
+**The delay loop's span source is a RESERVED address, so Timer2 (F9) is not what the loop waits on
+(measured 2026-11-28, and it corrects the routine's name).** The routine at byte 0x549C was put in the map as
+`micros()` because it "reads `TCNT2` twice (`in r18,0x36; in r19,0x37`)". Those are the **ATmega8** I/O
+addresses; on the ATmega328P `in` addresses map to MEM = I/O + 0x20 (`TCNT0 = _SFR_IO8(0x26)` is our
+`GBUC_IO_TCNT0 = 0x46`, `TCNT2 = _SFR_MEM8(0xB2)`), so I/O 0x36/0x37 are **MEM 0x56/0x57, and iom328p.h
+(Arduino 1.5.8's own copy, `/home/willow/program/arduino-1.5.8/hardware/tools/avr/avr/include/avr/`)
+defines NOTHING at 0x56/0x57**: they are reserved, so the chip reads 0 there, and so do we
+(`src/ctx.h` models no index 0x56/0x57). Consequence for F14: the loop the ledger named
+(`call 0x549C; …; cpi r22,0xE8; sbci r23,0x03; brcs back`) accumulates a 32-bit counter that increments once
+per iteration while its span source is a **constant 0**, so it is a fixed **1000-iteration count loop**, not a
+wait on a frozen timer: implementing the Timer2 counter (F9) cannot release it. Keep F9 open on its own merits
+(the TOV2/OCF2A/OCF2B vectors, `micros()` on a 328P build, the OC2B audio duty edges), not as an F14 lead.
+
+**Golden's start convention is paired with register presets, so it is not reproducible as a reset-word knob
+(measured 2026-11-28; the knob was built, measured and removed).** `GBUC_RESET_WORD` (a dev-only
+`ctx->pc = <word>` in `gbuc_ctx_reset()`, default off = PC 0 = the chip) run at golden's word:
+`make clean && make EXTRA_CFLAGS=-DGBUC_RESET_WORD=0x06DB && make tests/probe_restart &&
+tests/probe_restart tests/games/101STARS.HEX 120 100=256` → `PC=0x0000(word) SP=0x0382 SREG=42
+frames=120 cycles=0 lit=0 panel data=173 frames=0` — it **halts on the undecoded word 0 in frame 0**, because
+the mid-loop entry needs the loop's own registers (`r17 = 2`, `X = 0x0100`, `Z = 0x6A30`, `SP = 0x8FF`, and the
+JS harness's frame-0 first step shows Y = 0x08FF, Z = 0x6A3A). So golden's "flawless" frame 0 is a **preset
+state**, not the reset the chip performs, and copying it would mean inventing the presets. The knob is removed;
+PC = 0 stays the model.
+
 ## Rules for whoever picks these up
 
 - Measure before designing: name the exact instruction (PC + opcode + register state). Start from

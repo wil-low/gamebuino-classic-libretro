@@ -28,7 +28,7 @@ static int fails, checks;
 } while (0)
 
 /* Run one instruction from a hand-built flash image. */
-static void one(const char *what, const uint16_t *prog, size_t n,
+static void one(const char *what, const uint16_t *prog, size_t n, size_t steps,
 		uint16_t expect_pc, uint8_t expect_r28, uint8_t expect_r29,
 		uint16_t expect_sp)
 {
@@ -51,7 +51,7 @@ static void one(const char *what, const uint16_t *prog, size_t n,
 	GBUC_R(c, 29) = 0x08u;
 	c->sreg = GBUC_FLAG_I;                    /* interrupts enabled, global gate open */
 
-	for (i = 0; i < n; i++) {
+	for (i = 0; i < steps; i++) {
 		uint16_t pc = (uint16_t)(c->pc % GBUC_FLASH_WORDS);
 		uint16_t w = c->flash[pc];
 
@@ -78,25 +78,31 @@ int main(void)
 	/* The prologue shape from 101STARS byte 0x3D84 (word 0x1EC2), verbatim:
 	 *   rcall .+0 / rcall .+0 / push r1 / in r28,SPL / in r29,SPH
 	 * RCALL = 0xD000 (k=0), push r1 = 0x921F, in r28,0x3D = 0xB7CD,
-	 * in r29,0x3E = 0xB7DE. */
+	 * in r29,0x3E = 0xB7DE. Expectations are the measured, hardware-true numbers:
+	 * two RCALL push 2 words each and PUSH pushes one, so SP 0x8C2 -> 0x8BD, and
+	 * the prologue's frame pointer is that 0x8BD (not 0x8C2 - the pushes of the
+	 * entry sequence are already spent). */
 	static const uint16_t prologue[] = {
 		0xD000u, 0xD000u, 0x921Fu, 0xB7CDu, 0xB7DEu
 	};
-	/* The same two reads as LDS/STS through the data window (the shape the
-	 * golden engine and avr-libc's __epilogue_restores__ use):
-	 *   lds r24,0x005D / lds r25,0x005E / sts 0x005D,r24 / sts 0x005E,r25 */
+	/* The same two registers through the data window, the shape avr-libc's
+	 * __epilogue_restores__ uses (encodings from avr-as -mmcu=atmega328p,
+	 * 2026-11-28): in r24,SPL / subi r24,0x82 / ldi r25,0x08 /
+	 * sts 0x005D,r24 / sts 0x005E,r25 / lds r24,0x005D / lds r25,0x005E. */
 	static const uint16_t lds_sph[] = {
-		0x928Du, 0x005Du, 0x939Du, 0x005Eu
+		0xB78Du, 0x5882u, 0xE098u, 0x9380u, 0x005Du, 0x9390u, 0x005Eu,
+		0x9180u, 0x005Du, 0x9190u, 0x005Eu
 	};
 
 	printf("== IN of SPL/SPH with the registers pinned (F14) ==\n");
-	one("in r28,SPL only", (const uint16_t[]){ 0xB7CDu }, 1, 1u, 0xC2u, 0x08u, 0x8C2u);
-	one("in r29,SPH only", (const uint16_t[]){ 0xB7DEu }, 1, 1u, 0xC2u, 0x08u, 0x8C2u);
+	one("in r28,SPL only", (const uint16_t[]){ 0xB7CDu }, 1, 1, 1u, 0xC2u, 0x08u, 0x8C2u);
+	one("in r29,SPH only", (const uint16_t[]){ 0xB7DEu }, 1, 1, 1u, 0xC2u, 0x08u, 0x8C2u);
 	one("avr-libc prologue (2x rcall .+0, push r1, in SPL, in SPH)",
-	    prologue, sizeof(prologue) / sizeof(prologue[0]), 5u, 0xC2u, 0x08u, 0x8BAu);
-	printf("-- LDS of SPL/SPH (the data-window shape) --\n");
-	one("lds r24,SPL / lds r25,SPH", (const uint16_t[]){
-		    0x928Du, 0x005Du, 0x939Du, 0x005Eu }, 4, 4u, 0xC2u, 0x08u, 0x8C2u);
+	    prologue, sizeof(prologue) / sizeof(prologue[0]), 5, 5u, 0xBDu, 0x08u, 0x8BDu);
+	printf("-- LDS/STS of SPL/SPH (the data-window shape, 11-bit SP) --\n");
+	/* 11 words (LDS/STS are 32-bit) executed as 7 instructions. */
+	one("in SPL, subi, ldi SPH, sts SPL, sts SPH, lds SPL, lds SPH",
+	    lds_sph, sizeof(lds_sph) / sizeof(lds_sph[0]), 7, 11u, 0xC2u, 0x08u, 0x840u);
 
 	printf("\n%u checks, %d failures\n", checks, fails);
 	return fails ? 1 : 0;
