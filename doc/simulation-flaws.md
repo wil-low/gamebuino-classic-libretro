@@ -1402,10 +1402,46 @@ space — `d = 2*((w>>4)&0xF)`, `s = 2*(w&0xF)` in `src/cpu.c` — checked again
 the same encoding, so the 0xff00/0x0100 table row is complete). The Y = counter at the icall is therefore
 a value our core computed, not a mis-decoded pair move.
 
-**Next step, named:** the first value divergence is now the target — at the icall at byte 0x58B4 the
-caller's Y must be 0x04D8 (golden) and ours is a counter; trace the writer of that Y backwards in our
-core (the loop body at 0x5884..0x58B4 is 20 instructions; `--watchy=0x0002` plus `prev=` names it) and
-compare that writer's inputs with golden's (`E ICALL`/`watch` lines in the same frame window).
+**The counter-Y is normal code, not corruption (host + golden, 2026-11-28).** The writer of our
+Y = 0x0001 at the icall is named by `--watchy=1`:
+```
+$ tests/probe_restart tests/games/101STARS.HEX 3 100=256 --watchy=1
+  frame 1: Y SET to 0x0001 (was 0x0000) by PC=0x2C5B 0FC8 add: SP=08D3 X=04D9 Z=FFFF r24:r25=01:00
+  frame 1: Y SET to 0x0001 (was 0x00D8) by PC=0x220C 91CF pop: SP=08CA X=04D9 Z=FFFF r24:r25=01:00
+```
+Byte 0x58B6/0x58B8 are `add r28,r24` / `adc r29,r25` (objdump at 0x5898: `lpm r22,Z`,
+`movw r14,r30`, `movw r26,r16`, `ld r30,X+ / ld r31,X`, `ld r0,Z+ / ld r31,Z / mov r30,r0`,
+`movw r24,r16`, `icall`, `add r28,r24`, `adc r29,r25`, `movw r30,r14`, `rjmp 0x5898`,
+and at 0x58BE `movw r24,r28` = the return value). That is `Print::write(flash string)`: **the counter of
+bytes written lives in r28:r29 (Y) and is returned**, so a callee that pushes Y and pops it back
+restores a counter — in both engines. Golden's Y = 0x04D8 at the same callee is the *same* counter, just
+large (1240 chars printed); ours is small (0x00DB = 219), so "Y = 0x00DB with the correct low byte" is a
+short print, not a damaged frame pointer. What follows from it (the base read from a frame slot that
+holds a counter) is therefore a **path difference**, not a stack-layout difference.
+
+**Golden does not run the function I had named as the title-screen caller.** Watching word 0x23B3
+(byte 0x4766, the 18-register prologue that calls 0x46E4) in golden's frames 50-51 — where golden has
+`lit=1032` — gives **zero hits**; golden's frame-end PCs in that window are 0x22C3, 0x22E7, 0x0707,
+0x193D, 0x22DD, 0x1CD3, 0x22D5, 0x1CB2, 0x22D2, 0x2A42, 0x1D1D.
+
+**The two harnesses are now comparable per frame (probe: the frame-boundary PC on its per-frame line,
+the twin of golden's `frame N: PC=.. SP=.. lit=..`):**
+```
+$ tests/probe_restart tests/games/101STARS.HEX 8 100=256
+  frame 0: PC=073C IRQ=276 w22=261 w32=15  SP=08AD..8FF  sent=504
+  frame 1: PC=1F14 IRQ=772 w22=755 w32=17  SP=08A5..8DB  sent=504
+  frame 2..7: PC=1F0F 1EE7 1F18 1C5E 1F08 21EA  IRQ=16/frame  SP=08B5..8DB  sent=504
+$ node tests/golden/golden_trace.js tests/games/101STARS.HEX 52 42 60
+  frame 47..59: PC=22C3 22E7 0707 193D 22DD 1CD3 22D5 1CB2 22D2 2A42 1D1D  SP=8C5..8EB  lit=167->1032
+```
+Both engines idle in the same app region (word 0x1C00..0x2420 = byte 0x3800..0x4840); golden's lit
+grows and ours stays 0, and golden's IRQ/frame and SP band differ from ours
+(ours 16 IRQ/frame, SP 0x8B5..0x8DB; golden's SP band 0x8C5..0x8EB).
+
+**Next step, named:** compare the per-frame PC trajectories from frame 0 in both harnesses (both print
+PC/SP/lit at the boundary now) and name the **first frame** where the two trajectories leave the same
+routine; then trace only that frame window in golden (`traceFrom traceTo`) against our `--watchpc` on the
+same words. A per-frame comparison is the rule here — the engines are not instruction-exact.
 
 ## Rules for whoever picks these up
 

@@ -754,7 +754,10 @@ int main(int argc, char **argv)
 		}
 
 		if (f < 40u || (f % 30u) == 0u || panelhash) {
-			printf("   frame %3u: IRQ=%3u", f, irq_frame);
+			/* PC at the frame boundary: the twin of golden_trace.js'
+			 * per-frame line (`frame N: PC=.. SP=.. lit=..`), which is how the
+			 * two engines are compared per frame, never per instruction. */
+			printf("   frame %3u: PC=%04X IRQ=%3u", f, (unsigned)b.ctx.pc, irq_frame);
 			for (i = 0u; i < 40u; i++)
 				if (vec[i]) printf(" w%u=%u", i, vec[i]);
 			printf("  SP=%04X..%03X  sent=%llu%s", fsp_min, fsp_max,
