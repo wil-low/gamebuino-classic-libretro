@@ -1148,31 +1148,58 @@ bytes for the return address (`src/cpu.c:1443` CALL, `:1457` ICALL, `:2020` inte
 pops 2 (`src/cpu.c:1498-1501`); the ATmega328P with a 12-bit SP pushes/pops **3** (PC pair +
 filler byte, filler at the top). Push/pop are self-consistent for the guest, so it bites only code
 that reaches the stack through a *computed* pointer — which is exactly the shape item 6 shows
-(`pop r29` of a saved frame pointer reading 0x00 where frame 0 read 0x04). **C-E (new, engine)** the
-data 0x20..0xFF → I/O alias: on real hardware `ld/st` reach the I/O registers at **0x100..0x2FF**, so
-a `st` at data 0x81 writes reserved SRAM and cannot touch TCCR1B; our alias (and golden's flat RAM,
-which has the same alias) lets the base-0 stores kill the tick. **C-A, C-B, C-C unchanged.** Next
-step: **C-E** — gate the data 0x20..0xFF → I/O alias behind a fidelity switch, then reread
-`--watchpc=0x22C4`, `--ywatch`, `--watchaddr=0x4b0,…` and the 15-game gate: it is the only remaining
-candidate that explains both the 0x00-popped frame-pointer byte (reserved SRAM on real hardware, not a
-saved register byte) and the frame-0-only write burst in block 0x000.
+(`pop r29` of a saved frame pointer reading 0x00 where frame 0 read 0x04). **C-E (engine, TESTED
+2026-11-28, REFUTED — see below)** the data 0x20..0xFF → I/O alias: it is not an alias, it is the
+chip's map (`sts 0x0081` = TCCR1B in avr-libc's own output). **C-A, C-B, C-C unchanged.** Next step,
+in this order: (1) **C-B** — name the routine at word 0x22C4 from the corpus library source
+(`~/Arduino/libraries/Gamebuino` = Rodot/Gamebuino @ 599123a): a ~428-byte frame, 32-bit divisions,
+stores at base+0x7E/0x7F/0x80 and reads at base+0x4E/0x53/0x86/0xAA, reached through a pointer
+argument that is 0x048A in frame 0 and 0 from frame 1 → it reads like `Sound::play`/`playLoop` over a
+Sound object, i.e. the app is calling a member function whose `this` has become 0; the question is
+which store zeroes it, and the 12 watched words (0x4B0..0x500, `--watchaddr=`, both engines) are its
+body. (2) The **Timer0 tick rate** the delay helper measures: our counter increments 16×/frame,
+golden 7×/frame, and `src/timer.c:103`'s table is golden's (`{0,1,8,64,256,1024,1,1}` — selects 6/7 =
+1), while the ATmega328P's Timer0 selects 6/7 are /128 and /32; measure `TCCR0B`/`TCNT0`/`TIMSK0`
+with `tests/probe_irq tests/games/101STARS.HEX 6 8=256 20=0 --writes=100000` and print the same in
+`golden_trace.js`, per frame.
 
 **C-D measured out (host, 2026-11-28, engine change implemented, measured, reverted).** The 3-byte
 PC frame is datasheet-true, so I implemented it in `src/cpu.c` (a `gbuc_push_pc`/`gbuc_pop_pc` pair
 behind `GBUC_PC_PUSH3`, used by CALL/RCALL/ICALL/interrupt entry/RET/RETI: push high, low, then the
-filler, pop the word at SP+1/SP+2 with SP += 3) and measured it against the gate. Result: 101STARS
-is **unchanged** (`lit=0`, `mode=blank`, `SP 0x8A5..0x8FF`, no reset-area landing in 120 frames), and
-the corpus gets **worse**: blocks.hex takes a reset-area landing at frame 12 with `SP range
-0x494..0x8FF` (it was clean, `lit=986`, no landing), moumou.ino.hex halts at `PC=0x0094 (word)
-opcode=0x0004 illegal=1`, a2k stays at 0x3FFE — `board_test: 481 checks, 12 failures` vs the baseline
-2. The width is self-consistent for the guest (push and pop match), so all it does is shift every
-stack address by the number of live call frames — which reshuffles where these titles' wild pointers
-land. Reverted (engine back at the 2-byte layout, gate back to 2 failures: `git checkout src/cpu.c`).
-What that buys: C-D is not F14's cause, and it is not free to adopt — it is a corpus-visible change
-that needs the wild-pointer behaviour explained first (C-B/C-E), not the other way round.
-Repro (apply the helper patch, then): `make -j8 && tests/run-tests.sh | grep -E "checks,|FAIL"`;
-`tests/probe_restart tests/games/blocks.hex 120 8=256 20=0` → `reset-area landings=1 (first at frame
-12, PC=0x0000)`, `SP range 0x494..0x8FF`.
+filler, pop the word at SP+1/SP+2 with SP += 3) and measured it against the gate. Result: the corpus
+gets **worse**: blocks.hex halts at `PC=0x2E03 (word) opcode=0xFFFF illegal=1` (frame 600, stalls=523)
+with `SP range 0x112..0x8FF` in a 120-frame probe run (baseline: clean, `lit=986`), moumou.ino.hex
+halts at `PC=0x0094 (word) opcode=0x0004 illegal=1`, 101STARS halts on the undecoded word 0x0003, a2k
+stays at 0x3FFE — `board_test: 481 checks, 12 failures` vs the baseline 2. The width is self-consistent
+for the guest (push and pop match), so all it does is shift every stack address by the number of live
+call frames — which reshuffles where these titles' wild pointers land. Reverted (engine back at the
+2-byte layout, gate back to 2 failures). What that buys: C-D is not F14's cause, and it is not free to
+adopt — it is a corpus-visible change that needs the wild-pointer behaviour explained first (C-B), not
+the other way round.
+
+**C-E refuted (host, 2026-11-28): the data 0x20..0xFF → I/O alias IS the hardware map.** avr-libc's
+own addressing settles it — compile for the 328P and disassemble (`avr-gcc -mmcu=atmega328p -Os -c`
+on writes to `TCCR1B`, `TIMSK2`, `TCNT1`, `TCCR1A`, `PRR`, `ADCH`): `sts 0x0081` (TCCR1B),
+`sts 0x0070` (TIMSK2), `lds 0x0084/0x0085` (TCNT1L/H), `sts 0x0080` (TCCR1A), `sts 0x0064` (PRR),
+`lds 0x0079` (ADCH): `TCCR1B = _SFR_MEM8(0x81)`, `TIMSK2 = _SFR_MEM8(0x70)`. The LDS/STS window of
+the whole I/O space **is** data 0x20..0xFF (= I/O + 0x20), which is exactly the handoff §6 map the
+port verified, and SRAM starts at 0x100 (`RAMSTART 0x100`, `RAMEND 0x8FF`), so the two never collide.
+Implementing the 0x20-0x80 / 0x161-0x1C7 split I had hypothesised (behind a `GBUC_DATA_IOMAP=1`
+scratch knob) breaks the title immediately: `tests/probe_restart tests/games/101STARS.HEX 30
+8=256 20=0` → **`reset-area landings=773`, first at frame 0**, `SP range 0x8F9..0x8FF`, panel
+`data=0` — the boot sequence re-runs because the registers C compiles to are no longer reachable.
+Knob removed with the experiment (`git checkout src/ctx.c`). Item 2's base-0 stores therefore land on
+TCCR1B/TIMSK2 **on real hardware too**: the app writes to data 0x81 and the chip writes TCCR1B. That
+moves C-B (why is the pointer 0) to the front, and takes the "our alias kills the tick" story off the
+ledger.
+
+**Build rule earned the hard way (it invalidated one measurement, and it is in AGENTS' spirit):**
+`make EXTRA_CFLAGS=-D<knob>=1` does **not** recompile anything — the objects are current against the
+sources, so a knob flip needs `make clean` first, and the dev probes link the library objects, so they
+need relinking (`make tests/probe_restart`) too. My first C-D numbers (`101STARS unchanged`) came from
+a probe binary that still held the pre-change objects; the gate numbers (12 failures) were real
+because `tests/run-tests.sh` rebuilds. Re-measured with clean rebuilds, the numbers above are the
+true ones.
 
 ## Rules for whoever picks these up
 
