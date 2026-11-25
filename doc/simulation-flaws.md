@@ -992,10 +992,43 @@ only nibble 5), the datasheet's LPM row says `Z+`; golden is identical (measured
 0x0090 after a plain `lpm` at Z=0x90 in both engines), and the corpus contains no 0x95C8 word,
 so it is not F14's cause. Do not re-derive it as one.
 
-*The guest's own init is right.* `.data` verified byte-for-byte against its flash image (36 bytes
-at `0x6A30` → SRAM `0x100..0x123`, the `lpm r0,Z+ / st X+,r0` loop at byte 0xDB0): `101STARS`
+*The guest's own init is right.* `.data` verified byte-for-byte against its flash image (the
+`lpm r0,Z+ / st X+,r0` loop at byte 0xDB0): `101STARS`
 `--peek=0x100..0x11C` = `071C0000 00010080 01650000 49480030 43534847 3A45524F 4D414700 564F2045`
 on **both** sides, equal to the file's bytes.
+
+*Correction, measured 2026-11-28 (`--watchaddr=0x124,0x128,0x12c`): the `.data` image is **292 bytes,
+SRAM 0x0100..0x0224**, not 36.* The startup's copy loop ends where its own `cpi/cpc` pair says
+(`ldi r26,0x00; ldi r27,0x01` = start 0x0100; `cpi r26,0x24; cpc r27,r17` with `r17=2` = stop at
+0x0224), and the clear-bss loop runs 0x0224 → 0x071C (`cpi r26,0x1C; cpc r27,r18` with `r18=7`). So
+`__data_end = 0x0224`, `__bss_start = 0x0224` and **`__bss_end = 0x071C` = the heap start** — which is
+also why the delay loop's cycle counter sits at 0x0714, the tail of `.bss`. The copied bytes are the
+title's initialised strings, and the copy is identical on both engines (ours writes 4F 4D 50 4C /
+45 54 45 21 / 00 53 68 69 into 0x124..; golden's `--watchaddr` leaves the same words). The "36 bytes
+at 0x100..0x123" above was read off the loop's start, not its end. What that opens: the app's heap is
+0x071C..(SP−1) — with our `SP range 0x8A4..0x8FF` that is ~390 bytes, while golden's frames sit higher
+(`SP=8C2/8C4/8CD/8B6/8CF`), i.e. golden keeps ~18 more bytes free at the same moment. On a 2 KB part
+with 292 bytes of `.data` and 1272 of `.bss`, a failed `new`/`malloc` (return 0) is a live mechanism,
+and a null `this` is exactly C-B's shape: the callee at word 0x22C4 entered by icall with base 0, whose
+`base+0x7E/0x7F/0x80/0x86` stores land on TCCR1A/TCCR1B/TCCR1C/TIMSK2 — the chip's own data-space I/O
+window (`sts 0x0081` = TCCR1B, see the C-E block). Next measurement, both engines, frames 0-6: watch
+the malloc bookkeeping at the heap start (`--watchaddr=0x71c,0x720,0x724`) and the SP low-water per
+frame; the title's own `.data`/`.bss` map is now known, so a null allocation is checkable in the bytes.
+
+*That measurement came back empty, and what it leaves is sharper.* `--watchaddr=0x71c,0x71e,0x720`
+(malloc's free-list head sits at `__heap_start` = 0x071C) changes **nothing** in frames 0-5 on either
+engine — the app allocates nothing in this window, so the null `this` is not a failed `new` here. Then
+the executed-call census: `tests/probe_restart tests/games/101STARS.HEX 6 8=256 20=0 --stream=0,5` vs
+`node tests/golden/golden_trace.js tests/games/101STARS.HEX 30 42 6 0 5`, taken as sets of CALL targets
+(words): **ours 52 targets, golden 20, and the two sets are disjoint**. Golden spends frames 0-5 calling
+the cluster 0x1EF2/0x1F08/0x1F0C/0x1F0F/0x1F12/0x1F18/0x1F1B/0x1F1E (a table-like run of 3-word-spaced
+targets: the drawing/menu dispatch that produces its `lit=1032`) plus 0x06F7, 0x1C0F, 0x218E, 0x2196,
+0x21C2, 0x22BF, 0x232F, 0x2A61/0x2A67/0x2A69, 0x2B9F, 0x2BDB. We spend them in the display/SPI cluster
+0x1C00/0x1C07/0x1C25/0x1C36/0x1C7B, the trampoline pair 0x1BAA/0x1BE1, and the delay helpers
+0x2059/0x206D/0x2131/0x224C/0x2A4E. Two engines, same image, same `.data`/`.bss`, no shared routine in
+six frames: the split happens *before* frame 0 ends, and the census is the tool that names it. Before
+trusting the diff, normalize the convention (print targets as bytes on both sides and re-diff) — a
+disjoint pair of sets is exactly what a convention bug looks like, so check that first.
 
 *Frame 0 is where the app state splits.* `tests/probe_draw tests/games/101STARS.HEX 2 8=256 20=0
 --peek=…` vs `node tests/golden/golden_trace.js tests/games/101STARS.HEX 30 42 2 --peek=…` (frame 0
