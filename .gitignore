@@ -81,3 +81,4 @@ tests/probe_audio
 # frame-hash harness binary (Makefile `tests/smoke`, plan.md §10.1 gate stage 4;
 # the SOURCE tests/smoke.c is committed, the binary is a dev tool like the probes)
 tests/smoke
+gmon.out

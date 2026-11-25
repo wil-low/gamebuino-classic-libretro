@@ -30,7 +30,13 @@
  *   value little-endian — locate a pointer variable you do not know the address of,
  *   then hand the reported address to --watchaddr= to name the write that moves it)
  *   --ywatch --dumpwild (print the execution tail when a watched PC runs with
- *   Y outside SRAM) --savedir=<dir> (plan.md §6.6 EEPROM file: open
+ *   Y outside SRAM)
+ *   --stackshadow[=N] (shadow-stack leg: keep a probe-side copy of SP, updated only
+ *   by the instructions that must move it (PUSH/POP/CALL/RCALL/ICALL/RET/RETI/interrupt
+ *   entry), and print the first N steps where it disagrees with ctx->sp — that names
+ *   an instruction whose stack effect in the engine is not what the ISA says, plus the
+ *   guest's own SPL/SPH writes. F14: the base-0 chain starts with a `pop r29` whose
+ *   slot holds 0x00 where frame 0 held 0x08.) --savedir=<dir> (plan.md §6.6 EEPROM file: open
  *   <dir>/<rom basename>.eeprom at start, tick the ~10 s flush per frame, save at
  *   the end — the A/B of the GBUC_EE_FILE knob and of "the save comes back").
  */
@@ -288,12 +294,27 @@ int main(int argc, char **argv)
 	unsigned events = 0u, event_frame = 0u;
 	uint16_t event_pc = 0u;
 	unsigned n_jmp = 0u, n_call = 0u, n_ret = 0u, n_reti = 0u, n_ijmp = 0u, n_icall = 0u;
-	unsigned n_push = 0u, n_pop = 0u;   /* PUSH 0x9200..0x921F / POP 0x9000..0x901F */
+	/* PUSH/POP encodings = the engine's own table rows (src/cpu.c:206/220: mask 0xFE0F,
+	 * value 0x900F for POP and 0x920F for PUSH). The 0x9200..0x921F / 0x9000..0x901F
+	 * windows the first version of this probe used are not the families at all: they
+	 * match only r0/r1 and they also match LDS r24..r27 (0x9180..0x91BF) and STS, so the
+	 * 101STARS "the app restores its save-set by writing SPL/SPH" conclusion was counted
+	 * through a window that measured nothing. */
+	#define IS_PUSH(op) ((((op) & 0xFE0Fu) == 0x920Fu))
+	#define IS_POP(op)  ((((op) & 0xFE0Fu) == 0x900Fu))
+	unsigned n_push = 0u, n_pop = 0u;
+	unsigned stack_shadow = 0u;      /* --stackshadow[=N]: cap of the mismatch lines */
+	unsigned shadow = 0u, shadow_init = 0u, shadow_miss = 0u, shadow_sp_write = 0u;
 	unsigned sp_out_events = 0u, sp_out_frame = 0u;
 	unsigned y_bad_events = 0u, y_bad_total = 0u, y_low_events = 0u;
 	int y_watch = 0;
 	unsigned y_exact = 0u;
 	unsigned watch_y = 0u;   /* --watchy=<hex>: log every step that SETS Y to this value */
+	unsigned watch_yh = 0u, have_watch_yh = 0u, yh_events = 0u;
+	unsigned yh_cap = 60u;   /* --watchyhcap=N: how many --watchyh legs to print */
+	/* --watchyh=<hex>: the HIGH byte of Y (r29) becomes this value. F14's shape is
+	 * 0x08DB -> 0x00DB, i.e. the frame pointer's high byte going to 0 with the low byte
+	 * kept: this leg catches that root event with its prev chain. */
 	const char *save_dir = NULL;   /* --savedir=: the plan.md §6.6 EEPROM file A/B */
 	/* plan2-port §4 P5: the save-state A/B. `--state=FILE` writes the §6.11 blob at
 	 * frame `--stateframe=N`, `--restore=FILE` reads it back at the same frame, and
@@ -337,7 +358,20 @@ int main(int argc, char **argv)
 			continue;
 		}
 		if (!strncmp(argv[i], "--ywatch", 8)) { y_watch = 1; continue; }
+		if (!strncmp(argv[i], "--watchyh", 9)) {
+			watch_yh = argv[i][9] == '=' ? (unsigned)strtoul(argv[i] + 10, NULL, 0) : 0u;
+			have_watch_yh = 1;
+			continue;
+		}
+		if (!strncmp(argv[i], "--stackshadow", 13)) {
+			stack_shadow = argv[i][13] == '=' ? (unsigned)atoi(argv[i] + 14) : 200u;
+			continue;
+		}
 		if (!strncmp(argv[i], "--watchy=", 9)) { watch_y = (unsigned)strtoul(argv[i] + 9, NULL, 0); continue; }
+		if (!strncmp(argv[i], "--watchyhcap=", 13)) {
+			yh_cap = (unsigned)strtoul(argv[i] + 13, NULL, 0);
+			continue;
+		}
 	if (!strncmp(argv[i], "--savedir=", 10)) { save_dir = argv[i] + 10; continue; }
 		if (!strncmp(argv[i], "--state=", 8)) { state_file = argv[i] + 8; continue; }
 		if (!strncmp(argv[i], "--restore=", 10)) { restore_file = argv[i] + 10; continue; }
@@ -407,6 +441,8 @@ int main(int argc, char **argv)
 	       st.data_records, st.bytes_written, st.min_addr, st.max_addr, (unsigned)st.crc32);
 	printf("(guest SPL/SPH writes are logged with their PC; the reset-vector landing is\n"
 	       " reported with the instruction that caused it)\n");
+	if (stack_shadow)
+		shadow = (unsigned)b.ctx.sp, shadow_init = 1u;
 
 	for (f = 0u; f < frames; f++) {
 		uint64_t budget = GBUC_CYCLES_PER_FRAME;
@@ -606,8 +642,53 @@ int main(int argc, char **argv)
 			 * interrupt entries alone (each ISR entry pushes, no CALL matches).
 			 * F14 needs this number: the pops that restore a frame pointer as
 			 * 0x00xx read slots that hold a *counter*, not a saved Y. */
-			else if (op >= 0x9200u && op <= 0x921Fu) n_push++;
-			else if (op >= 0x9000u && op <= 0x901Fu) n_pop++;
+			else if (IS_PUSH(op)) n_push++;
+			else if (IS_POP(op)) n_pop++;
+			/* --stackshadow=: the probe's own copy of SP, moved only by the stack
+			 * instructions. A step where the engine's SP lands somewhere else is
+			 * (a) an instruction whose stack effect the engine implements differently,
+			 * (b) a guest SPL/SPH write (out/sts/std through a pointer), or (c) an
+			 * interrupt entry the leg did not predict. The line says which by naming
+			 * the opcode and the SPL/SPH data addresses the store can reach. */
+			if (stack_shadow && shadow_init) {
+				int delta = 0;
+				int known = 1;
+
+				if (irq)                     delta = -2;   /* this core: 2-byte frame */
+				else if (IS_PUSH(op))      delta = -1;
+				else if (IS_POP(op))       delta = +1;
+				else if (op == 0x940Eu || op == 0x9509u || (op & 0xF000u) == 0xD000u)
+					                         delta = -2;   /* CALL / ICALL / RCALL */
+				else if (op == 0x9508u || op == 0x9518u)
+					                         delta = +2;   /* RET / RETI */
+				else known = 0;
+
+				if (known) {
+					unsigned expect = (shadow + 0x10000u + (unsigned)delta) & 0xFFFu;
+
+					if (expect != ((unsigned)b.ctx.sp & 0xFFFu)) {
+						shadow_miss++;
+						if (shadow_miss <= stack_shadow) {
+							printf("!! frame %u: STACK-SHADOW miss %s PC=0x%04X %04X %s "
+							       "shadow=0x%03X engine=0x%03X delta=%d prev=",
+							       f, irq ? "(interrupt entry)" : "", before, op,
+							       gbuc_cpu_table_mnemonic(op), expect,
+							       (unsigned)b.ctx.sp & 0xFFFu, delta);
+							print_prev();
+							printf(" Y=%04X Z=%04X X=%04X\n", GBUC_Y(&b.ctx),
+							       GBUC_Z(&b.ctx), GBUC_X(&b.ctx));
+						}
+						shadow = (unsigned)b.ctx.sp & 0xFFFu;
+					} else {
+						shadow = expect;
+					}
+				} else {
+					/* The guest moved SP by itself (an out/sts of SPL/SPH, or a store through a
+					 * pointer that landed in data 0x5D/0x5E): resync, count it. */
+					if (shadow != ((unsigned)b.ctx.sp & 0xFFFu)) shadow_sp_write++;
+					shadow = (unsigned)b.ctx.sp & 0xFFFu;
+				}
+			}
 			budget = (used >= budget) ? 0u : (budget - used);
 
 			{
@@ -636,6 +717,18 @@ int main(int argc, char **argv)
 			 * the register file + I/O window, RAMSTART is 0x100). A frame pointer
 			 * there means the app's object pointer lost its high byte, and every
 			 * std around it lands on a register. F14: Y = 0x00DB in 101STARS. */
+			if (have_watch_yh && (GBUC_Y(&b.ctx) >> 8) == watch_yh &&
+			    (y_before >> 8) != watch_yh && yh_events < yh_cap) {
+				yh_events++;
+				printf("!! frame %u: Y HIGH 0x%02X -> 0x%02X by PC=0x%04X %04X %s: "
+				       "Y=0x%04X (was 0x%04X) SP=0x%04X X=0x%04X Z=0x%04X r24:r25=%02X:%02X prev=",
+				       f, (unsigned)(y_before >> 8), (unsigned)(GBUC_Y(&b.ctx) >> 8),
+				       before, op, gbuc_cpu_table_mnemonic(op), GBUC_Y(&b.ctx), y_before,
+				       (unsigned)b.ctx.sp, GBUC_X(&b.ctx), GBUC_Z(&b.ctx),
+				       GBUC_R(&b.ctx, 24), GBUC_R(&b.ctx, 25));
+				print_prev();
+				printf("\n");
+			}
 			if (watch_y && GBUC_Y(&b.ctx) == watch_y && y_before != watch_y && y_exact < 40u) {
 				y_exact++;
 				printf("!! frame %u: Y SET to 0x%04X (was 0x%04X) by PC=0x%04X %04X %s: "
@@ -784,6 +877,10 @@ int main(int argc, char **argv)
 		printf("   SP left SRAM %u time(s), first in frame %u\n", sp_out_events, sp_out_frame);
 	printf("computed transfers: JMP=%u CALL=%u RET=%u RETI=%u IJMP=%u ICALL=%u\n",
 	       n_jmp, n_call, n_ret, n_reti, n_ijmp, n_icall);
+	if (stack_shadow)
+		printf("stack shadow: misses=%u (printed cap %u), guest-SP-moves=%u, final shadow=0x%03X engine=0x%03X\n",
+		       shadow_miss, stack_shadow, shadow_sp_write, shadow,
+		       (unsigned)b.ctx.sp & 0xFFFu);
 	printf("stack ledger: PUSH=%u POP=%u  register net (PUSH-POP) = %d  "
 	       "call net (2*(CALL+ICALL+RETI) - 2*(RET+RETI)) = %d\n",
 	       n_push, n_pop, (int)n_push - (int)n_pop,

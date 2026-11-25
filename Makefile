@@ -158,6 +158,27 @@ tests/probe_restart: tests/probe_restart.c $(filter-out $(OBJDIR)/libretro.o,$(O
 	    $(filter-out $(OBJDIR)/libretro.o,$(OBJS)) $(LDLIBS)
 endif
 
+# Dev-only decode-table cross-check probe (tests/probe_table.c): compares the engine's
+# table row (mnemonic + size) for every word of a block against a binutils disassembly
+# of the same words (tests/expected9.inc, from avr-as ".word" + avr-objdump -d). The
+# 0x9000..0x9FFF block is where LDS/STS, ld/st, LPM, PUSH/POP and the ".word" holes
+# overlap. Outside `all`, never a gate.
+ifneq ($(wildcard tests/probe_table.c),)
+tests/probe_table: tests/probe_table.c tests/expected9.inc $(filter-out $(OBJDIR)/libretro.o,$(OBJS)) | $(BUILDDIR)
+	$(CC) $(CFLAGS) -o $@ tests/probe_table.c \
+	    $(filter-out $(OBJDIR)/libretro.o,$(OBJS)) $(LDLIBS)
+endif
+
+# Dev-only single-instruction probe (tests/probe_instr.c): runs hand-built words from
+# a 64-word flash image with registers/SP pinned, so one instruction's effect on the
+# register file and SP is measured, not inferred (the F14 `in r28,SPL` leg). Outside
+# `all`, never a gate.
+ifneq ($(wildcard tests/probe_instr.c),)
+tests/probe_instr: tests/probe_instr.c $(filter-out $(OBJDIR)/libretro.o,$(OBJS)) | $(BUILDDIR)
+	$(CC) $(CFLAGS) -o $@ tests/probe_instr.c \
+	    $(filter-out $(OBJDIR)/libretro.o,$(OBJS)) $(LDLIBS)
+endif
+
 # Dev-only register-file / SFR-window layout probe (tests/probe_union.c) and
 # Arduino pin-table LPM probe (tests/probe_lpm.c): both measure engine addressing,
 # both print measurements only. Outside `all`, never a gate.
