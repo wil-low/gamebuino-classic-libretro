@@ -1540,10 +1540,44 @@ them are exactly where our Y first drops below SRAM (`--ywatch`:
 function at byte 0x55A8 = `push r17,r28,r29; mov r17,r24; movw r28,r22; ldi r22,1; call 0x56B8;
 sbiw r28,0`).
 
-**Next step, named:** diff the **frame-0 event streams** (`--stream=0,0` in the probe; golden's traced
-`E …` lines with the window 0..0, same normalized format) and name the first transfer where the two
-engines diverge. Frame 0 is the only frame that matters now: every later state in both engines is
-downstream of it.
+**The frame-0 streams are diffed; the first line differs and it is golden's convention, not our bug.**
+```
+$ tests/probe_restart tests/games/101STARS.HEX 1 100=256 --stream=0,0 | grep '^E ' | head
+  E JMP 06CC @0000 SP=08FF        <- us
+  E CALL 31F9 @06EB SP=08FD
+  E CALL 2BF5 @06F0 SP=08FD       <- the init_array call (word 0x06F0, target word 0x2BF5 = byte 0x57EA)
+  E CALL 2A99 @2BF5 SP=08FB
+  E CALL 12F2 @2BF9 SP=08FB       <- the C++ global constructors
+$ node tests/golden/golden_trace.js tests/games/101STARS.HEX 1 42 60 0 0 | grep '^E ' | head
+  E JMP 06DB @0000 SP=08FF        <- golden
+  E RET @2BF4 SP=08EF
+```
+Our target is what the image contains: word 1 = 0x06CC = byte 0xD98, and objdump there reads
+`eor r1,r1 / out 0x3f,r1 / ldi r28,0xFF / ldi r29,0x08 / out 0x3e,r29 / out 0x3d,r28 / ldi r17,2 /
+ldi r26,0 / ldi r27,1 / ldi r30,0x30 / ldi r31,0x6A / rjmp +4 / lpm r0,Z+ / st X+,r0 …` = **the avr-libc
+`_start`** (SP set, `.data` copied from flash 0x6A30). Golden's 0x06DB = byte 0xDB6 = the `cpse r27,r17`
+*inside that `.data` copy loop*: golden's engine enters the app mid-init (it presets SP itself and skips
+the copy). So the reset-vector difference is golden's app-start convention; our start is the hardware-true
+one, and the streams cannot be compared line by line (golden also runs ~4 cycles/instruction, so its
+frame-0 stream has 682 events against our 13 296).
+
+**The object base is not in SRAM in either engine.** Watched at 0x048A (the value the app uses as `this`,
+and the constant `ldi r24,0x8A; ldi r25,0x04` at byte 0x327A): both engines show `FFFFFFFF->00000000` at
+the reset and **no further write** in frames 0-1, so 0x048A travels as a code constant and reaches the
+frame slot through the `std Y+8,r24 / std Y+9,r25` pair — which is the write the next leg must name.
+
+**Function boundaries from a linear disassembly are not trustworthy** (measured twice today): the
+`jmp 0x6a2c` that objdump reads at byte 0xDE4 as `_start`'s tail is never executed by **either** engine
+(watch on word 0x6A2C: zero hits in both), and golden never hits word 0x23B3 (the prologue I attributed to
+the function containing the call site 0x4838) while it does execute 0x241A/0x241C. Name routines by their
+**call targets** (the `0e 94 lo hi` pairs) — as with the callee at word 0x22BC, which has exactly two call
+sites and no indirect entry.
+
+**Next step, named:** name the `std Y+8,r24 / std Y+9,r25` that stores the object base into the frame the
+call at byte 0x4838 reads, with `--watchaddr=` on the *slot in the callee's frame* (start from the SP the
+callee's own prologue leaves, not from a stack address), and golden's `--watchaddr=` twin on the same
+address in a traced window; compare the stored word. Frame 0's `_start`/constructor leg is now known
+good on our side, so the target is that store.
 
 ## Rules for whoever picks these up
 
