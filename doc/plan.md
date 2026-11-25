@@ -419,8 +419,14 @@ permitted (§4); the C is ours, the behaviour and opcode semantics are Simbuino'
 ### 6.6 `eeprom.c`
 - 1 KB array: port of Simbuino `EEPROM.cs` (honour `EEARH/EEARL` address registers and
   `EECR` write-enable/ready handshake so erase-then-write timing is realistic).
-- File: `$SAVES_PATH/GBUC/<rom basename>.eeprom` (turn #29). Create on first write;
-  `0xFF`-initialised if absent.
+- File: `<the frontend's save directory>/<rom basename>.eeprom` (turn #29). On tg5040 minarch
+  reports that directory as `$SAVES_PATH/$EMU_TAG` (measured, every device log: `save dir:
+  /mnt/SDCARD/Saves/GBUC`, and EMU_TAG is `GBUC`), which is why the path reads
+  `$SAVES_PATH/GBUC/<rom>.eeprom`: **no extra subdirectory is added by the core and none is
+  created by `launch.sh`** (§7). `gbuc_eeprom_path()` is `dir` + `/` + the ROM basename with
+  non-`[A-Za-z0-9]` dropped + `.eeprom`; it returns 0 when the frontend serves no save directory,
+  and then nothing is persisted (log line says so). Create on first write; `0xFF`-initialised if
+  absent.
 - Flush: on `retro_unload_context`, on `retro_serialize`, and every ~10 s of
   gameplay; write via temp file + rename.
 - EEPROM is *not* stored in the state file body twice: it is part of the state (so
@@ -605,6 +611,8 @@ CORES_PATH=$(dirname "$0")
 EMU_TAG=$(basename "$(dirname "$0")" .pak)
 ROM="$1"
 mkdir -p "$BIOS_PATH/$EMU_TAG" "$SAVES_PATH/$EMU_TAG" "$CHEATS_PATH/$EMU_TAG"
+# No extra save subdirectory: the core writes <the save directory minarch reports>/<rom>.eeprom,
+# and minarch reports $SAVES_PATH/$EMU_TAG (§6.6, measured on device).
 HOME="$USERDATA_PATH"
 cd "$HOME"
 minarch.elf "$CORES_PATH/${EMU_EXE}_libretro.so" "$ROM" > "$LOGS_PATH/$EMU_TAG.txt" 2>&1
