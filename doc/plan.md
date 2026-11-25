@@ -951,6 +951,57 @@ folder, not a per-ROM file. Reopen triggers: a corpus title that drives CS **act
 `SETTINGS.HEX`; the LOADER `DDRC`/reset finding fixed. Design, comparison and repro commands:
 `doc/sdcard.md`; the dated record is §13.
 
+**OD-9 — OPEN, owner's ruling recorded 2026-11-28 (D30 of plan2-port §2): the step loop batches; the golden
+engine is the reference for the axis and for semantics, never for its timing.** Two halves.
+
+**(a) What is ported from where — the axis statement.** The machine side (CPU/ctx/bus/timer/ioport/opcode
+legality) is **translation-complete and frozen**: plan.md §6.2 + `doc/HANDOFF-M1b.md` §1-§8, and the flaws the
+corpus produced closed on app-side causes (F1, F2, F3, F4, F6, F9, F13 — `doc/simulation-flaws.md`). The model
+layer (the open rows F5 audio, F7/F12 SPI, F8 EEPROM, F10 SD, F14 input/pacing) is closed by **literal
+translation of the MIT vendor C#**, generalizing the OD-7 precedent (`UpdateInterruptFlags` ported verbatim,
+the *gate* made a knob): `LcdDevice.cs`→`src/lcd.c`, `AudioPlayer.cs`→`src/audio.c`, `EEPROM.cs`→`src/eeprom.c`,
+`SdDevice.cs`→`src/sd.c`, `USART.cs`→`src/usart.c`, the RNG bytes → `src/ctx.c`; one upstream class per C file,
+`VendorFile.cs:line` comments at each translation site, the golden JS used **only where the C# is silent** (the D20
+precedent: `AudioPlayer.js:52-62`'s backward fill, because `AudioPlayer.cs` has no body for it).
+What is **never** ported is the reference engine's *timing*: its OCR write is 16 cycles late (the chip's compare
+latency is DS40011 §18.2.2's own fact — `src/audio.c:63-64` cites the datasheet, not golden), its frames run
+**21/78/100 cycles past** the 266 667-cycle budget (measured, §13 2026-11-28), its frame hashes are the semantic
+target (P3 unit 4's picture/EEPROM/rms, never its sample instants). A new model row therefore starts by quoting
+the C# class and ends by naming, in `THIRD-PARTY.md` §6, every place our number is the chip's and not
+upstream's.
+
+**(b) The batch (the owner's ruling: "we'll need that batching, our performance is low compared to JS").**
+Measured, `tests/games/101STARS.HEX` × 200 frames = 53 333 400 emulated cycles: our core `tests/hostview
+build/gbuc_libretro.so tests/games/101STARS.HEX 200 /tmp/hv` → **1.580 s = 33.8 M cycles/s**; the golden JS
+`node tests/golden/golden_trace.js tests/games/101STARS.HEX -1 -1 200` → **0.611 s = 87.3 M cycles/s**, i.e. the
+JS engine runs **2.6×** our C core; on the device the core emits 6.00/5.81/5.68 M cycles/s = **37/36/35 %** of
+real time (`doc/device_runs.md`), which is below §10.2's ≥ 16 M gate, so §11's turn #51 contingency is
+authorised and this is the lever tried **before** `gbuc_cpu_speed`/`gbuc_turbo` (which sacrifice the clock).
+Where the time is, measured with gprof (`make EXTRA_CFLAGS="-pg -O1" && make tests/probe_restart
+EXTRA_CFLAGS="-pg -O1"`, 200 frames, 1.30 s sampled, 37 212 504 `gbuc_cpu_step` calls = one per instruction,
+1.43 cycles/instruction): **`gbuc_cpu_check_interrupts` 31.9 % of self time at 37 212 504 calls (one per
+instruction)**, `gbuc_cpu_step` 32.7 %, `gbuc_flags` 4.6 % (19 273 274 calls), `gbuc_sreg_set` 2.3 %.
+The licence source has no batch: `vendor/simbuino/src/Simbuino.Emulator/AtmelProcessor.cs:125-153` `Step()`
+executes **one** instruction and does its timer + interrupt work inside that call. The batch is Simbuino4Web's
+own performance decision (`Index_files/AtmelProcessor.js:179-193`): `do { if (Clock >= NextTimerEvent)
+UpdateTimers(); CheckInterrupts(); for (i=0;i<64;i++) InstrTable[PC](); } while (Clock < lastCycle)`, with
+`InstrTable` a **per-PC** handler array built once by `InitInstrTable` (`:85-95`) — the second lever, same class.
+
+Design the implementation must keep: knob **`GBUC_STEP_BATCH = n`**, default **1** = today's per-instruction gate
+(all gates unchanged), `n = 64` = golden's batch; device-visible core option `gbuc_step_batch` (§6.10 pattern).
+Inside a batch: execute instructions, then one `gbuc_timer_update()` + `gbuc_cpu_check_interrupts()` pair. A
+batch ends early on a taken vector, on a halt (illegal opcode/erase-flash tail), on a `SLEEP`/idle entry, and
+on any I/O write whose side effect is synchronous today (SPI transfer → panel, EEPROM strobe, SREG write).
+The **frame slice stays exact**: the batch is capped by the frame's cycle budget in `gbuc_cpu_run`, so we batch
+*inside* the frame and never overshoot it — golden overshoots by 21-100 cycles (measured), our frame contract
+(§5's budget, §10.5's 735 samples) does not. Cost statement to keep in the code comment: at `n` an interrupt is
+taken 0..n-1 instructions late and a timer flag lands up to ~(n-1)·1.4 cycles late (n = 64 → ≤ ~90 cycles =
+0.034 % of a frame), while the check calls drop 37.2 M → 582 k in 200 frames.
+Bar before any default changes: five titles × 120 frames at `8=256 20=0` with `n = 1` vs `n = 64` — cycles, panel
+byte stream (`--panelhash`), audio rms/peak, halts, the `probe_irq` vector census; then `make -j8` +
+`tests/run-tests.sh` on both values; then a device A/B run recording `cycles/s`. The axis is a **divergence from
+the licence source's loop** and is recorded as such (`THIRD-PARTY.md` §6 **D30**).
+
 Immediate next actions, in order (`doc/plan2-port.md` §5):
 
 1. `git init` (done); `LICENSE` (our MIT) + `LICENSE.TXT` (Simbuino, verbatim) + `NOTICE` +
@@ -1883,6 +1934,37 @@ Local material
   `tests/probe_irq` grew the census that found this: it now watches EICRA, PCICR, PCMSK0..2 and
   PIND/PORTD/DDRD alongside EIMSK/EIFR/PCIFR. Ratification queue: the W1C rule as a §12 decision
   (datasheet-rule class, with F9's Timer2 gap as the neighbouring open item).
+
+- **2026-11-28 — plan2-port §2 D30 → plan.md §12 OD-9 (owner's ruling): the step loop BATCHES; written as the
+  axis statement + the performance decision, no `src/` change this turn.** The axis: the machine side (CPU/ctx/
+  bus/timer/ioport/opcode legality) is frozen as translation-complete; the model layer is closed by literal
+  translation of the MIT vendor C# (OD-7's `UpdateInterruptFlags` precedent generalized: one upstream class per
+  C file, `VendorFile.cs:line` comments at each translation site), the golden JS used only where the C# is
+  silent, and the reference engine's **timing** never ported. Measured on `tests/games/101STARS.HEX`, 200 frames
+  = 53 333 400 emulated cycles, host: `tests/hostview build/gbuc_libretro.so tests/games/101STARS.HEX 200 /tmp/hv`
+  → **1.580 s = 33.8 M AVR cycles/s**; `tests/probe_restart tests/games/101STARS.HEX 200` → 1.838 s = 29.0 M;
+  `node tests/golden/golden_trace.js tests/games/101STARS.HEX -1 -1 200` → **0.611 s = 87.3 M cycles/s** — the JS
+  engine runs **2.6× our C core**. Device for the same axis: 6.00/5.81/5.68 M cycles/s = 37/36/35 % of real time
+  (`doc/device_runs.md` head), i.e. under §10.2's ≥ 16 M gate, so §11 R1/R4's turn #51 contingency is authorised
+  and the batch is tried **before** `gbuc_cpu_speed`/`gbuc_turbo` (a batch costs no clock fidelity, those do).
+  **Where the time goes** (gprof: `make clean && make EXTRA_CFLAGS="-pg -O1" && make tests/probe_restart
+  EXTRA_CFLAGS="-pg -O1"`, run in a writable dir, `gprof tests/probe_restart gmon.out`; 200 frames, 1.30 s sampled,
+  `gbuc_cpu_step` called 37 212 504× = once per instruction, 186 k instructions/frame, 1.43 cycles per
+  instruction): `gbuc_cpu_check_interrupts` **0.41 s self = 31.9 %** at 37 212 504 calls (one per instruction),
+  `gbuc_cpu_step` 0.42 s = 32.7 %, the probe harness's `main` 21.5 %, `gbuc_flags` 4.6 % (19 273 274 calls),
+  `gbuc_sreg_set` 2.3 % (19 319 665 calls), `gbuc_irq_rearm` 153 689 calls. That is exactly the cost golden
+  amortizes: `Index_files/AtmelProcessor.js:179-193` `RunTo` = `do { UpdateTimers if Clock >= NextTimerEvent;
+  CheckInterrupts; for (i=0;i<64;i++) InstrTable[PC](); } while (Clock < lastCycle)` over a **per-PC** handler
+  array built once by `InitInstrTable` (`:85-95`), `Skip` (`:264-266`) the 1-cycle nop for unmapped words. The
+  licence source has no such loop: `vendor/simbuino/src/Simbuino.Emulator/AtmelProcessor.cs:125-153` `Step()` runs
+  **one** instruction with the timer + interrupt work inside it and `AtmelContext.cs:87-92` advances timers +
+  registers per call — so the 64-batch is a Simbuino4Web performance decision, not upstream's model, which is why
+  it is booked as a divergence (`THIRD-PARTY.md` §6 **D30**) with `GBUC_STEP_BATCH = 1` keeping the licence-source
+  side. The same run dates golden's frame overshoot (`node /tmp/gt_count.js tests/games/101STARS.HEX 20`, a copy
+  of `golden_trace.js` wrapping `simulation.Step` + the LCD writes): frames of **266 688 / 266 745 / 266 767
+  cycles** against the 266 667-cycle budget (21/78/100 past it) from 3 074 / 3 592 / 3 334 harness iterations per
+  frame ≈ 64 instructions each. Gates: untouched (docs-only) — `make -j8` warning-free, `tests/run-tests.sh` rc=1
+  = the same two by-design `PC=0x3FFE` stalls (blocks 503, a2k 501).
 
 - `/home/willow/Arduino/Simbuino4Web-patched/` — JS engine + 6 test `.hex` games.
 - `/home/willow/Downloads/simavr/simavr-master` + gbsim clone

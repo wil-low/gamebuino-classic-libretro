@@ -912,7 +912,6 @@ hardware raised), the measurement that it is **not** the 101STARS cause, and the
 that show that. Ratification: queue entry for the W1C rule (§12).
 
 ## F14. OPEN (device 2026-11-24 + host 2026-11-27): 101STARS.HEX — golden draws the title, we never do
-
 Device: `doc/device-logs/GBUC-2026-11-24-101stars-notitle.txt` (owner): empty screen, no
 sound; panel RST pulses, VOP written twice, then vop=0. Real hardware and the golden engine
 **show the title**: `node tests/golden/golden_trace.js tests/games/101STARS.HEX 30 42 60`
@@ -1608,6 +1607,81 @@ call at byte 0x4838 reads, with `--watchaddr=` on the *slot in the callee's fram
 callee's own prologue leaves, not from a stack address), and golden's `--watchaddr=` twin on the same
 address in a traced window; compare the stored word. Frame 0's `_start`/constructor leg is now known
 good on our side, so the target is that store.
+
+**The same title rebuilt from source runs CLEAN on this core (host, 2026-11-28): F14 is image-specific,
+not engine-shape-specific.** `tests/probe_restart /tmp/gb101/out/_101starships.ino.hex 120 100=256` (md5
+`b08e7684ac0022ec38dfd4c46a51e69c`, 23766 B, built from `~/Arduino/gb/_101starships`) →
+`panel: data=17640 cmd=460 ignored=0 ce_high=0 rst_low=0 frames=42 lit=1032 mode=normal vop=60` — **golden's
+own `lit` number, on our engine, with `ce_high=0` and `mode=normal`**. The corpus image on the same command
+(md5 `326a8f39239acbb66c58249ee0c66038`, 27476 B): `data=504 lit=0 mode=blank ce_high=88924`. Three things
+this buys: (a) the engine runs this app's shape — title screen, panel pins, sound ISR, draw loop — to a lit
+panel, so "our core cannot run 101STARS" is **measured out**; (b) the rebuild ships symbols
+(`_101starships.ino.elf`), which the corpus image does not: it is the naming sibling for this title; (c) the
+residual is inside the corpus image's content/flow, not in a missing model.
+
+**Timer0's prescale axis closed on this title (measured 2026-11-28).** `tests/probe_irq tests/games/
+101STARS.HEX 6 100=256 --writes=100000` → `W f0 pc=0x2A9C TCCR0A 00->02`, `pc=0x2A9F TCCR0A 02->03`,
+`pc=0x2AA2 TCCR0B 00->02`, `pc=0x2AA5 TCCR0B 02->03`, `pc=0x2AAA TIMSK0 00->01`: the app programs Timer0
+**select 3 = /64** with TOIE0, and 3 is 64 in both golden's table (`src/timer.c:103` `{0,1,8,64,256,1024,1,1}`)
+and the chip's (DS40011 Table 18-8: 1, 8, 64, **128, 256, 1024**, ext). The measured rate agrees: 16 Timer0
+overflows/frame = 266 667 / (256·64) ✓. So the table's selects-4/5/6/7 divergence from the chip is real
+(it is F9-list material) but **cannot be F14's cause on this title**.
+
+**The Timer1 ISR preserves Y and SP exactly (measured 2026-11-28): the "ISR destroys the frame pointer"
+reading is out.** `tests/probe_restart tests/games/101STARS.HEX 2 100=256 --watchpc=0x2985,0x29a8` — the ISR's
+first instruction (word 0x2985 = byte 0x530A `push r1`) against its `reti` (word 0x29A8 = byte 0x5350): every
+pair has **SP in == SP out** (0x8E2, 0x8CD, 0x8C4, 0x8C0, 0x8C2) and **Y in == Y out** (0x08DB, 0x048A, 0x0494,
+0x0495, 0x0496, 0x0104), r18:r23 and r24:r25 identical. The prologue pushes 15 bytes (r1, r0, SREG, r18..r27,
+r30, r31) and the epilogue pops those 15 (`pop r31..r18`, `pop r0`, `out 0x3f,r0`, `pop r0`, `pop r1`);
+**r28/r29 are never touched** — which is what "the compiler proved the ISR body does not use Y" looks like.
+
+**The Y < 0x100 traffic is the app's own, legitimate (measured 2026-11-28): it is a PIN INDEX, not a frame
+pointer.** `tests/probe_restart tests/games/101STARS.HEX 6 100=256 --watchpc=0x2ad6` — the routine at byte
+0x55A8 (`push r17,r28,r29; mov r17,r24; movw r28,r22` = **Y := the pin argument**, entered by `call` at word
+0x272E and by a tail `jmp` from word 0x2EDF): 2 entries in 6 frames, with **r22:r23 = 0x00FF** (tail path,
+prev 258C…2EDD 2EDE 2EDF) and **r22:r23 = 0x0001** (call path, prev 271C…272E). The routine tests the sentinel
+`sbiw r28,0` / `cpi r28,0xFF / cpc r29,r1` (Y == 0x00FF = the app's "no pin"), reads its pin tables with
+`lpm` (bases `subi/sbci 0xF41F`, `0xF433`, `0xF447` → byte addresses 0xBFE1/0xBBCD/0xBBB9), bounds-checks at
+byte 0x56CE (`lpm r24, Z; and r24,r24; breq <return>`), then **pops r29/r28/r17 back and tail-jumps
+`jmp 0x572a` = `digitalWrite`**. So the ledger's "our Y first leaves SRAM at PC=0x2AD8" is normal app traffic
+inside a routine that restores Y before it jumps, and the `pop r29`-restores-0x00xx events are that index
+travelling through save/restore — **not** a frame pointer losing its 0x800 bit.
+
+**Golden is not in this code where it draws (2026-11-28).** `node tests/golden/golden_trace.js tests/games/
+101STARS.HEX 52 42 60 50 51 2ad6,241b` → **zero hits on both words** in frames 50-51 (its watch lines land on
+0x16/0x20 = its two vectors, and on 0x731, 0x1EE2, 0x1EFF, 0x1F17, 0x1F1B, 0x1F21); our core hits word 0x241B
+(the draw call, byte 0x4836) many times a frame with `r24:r25 = 00:00`, Y = 0x00DB. Our first pass through
+that site is golden's state exactly (`--watchpc=0x241b`: `Y=08DB r24:r25=8A:04`), every later pass has 0.
+
+**What is left, named.** Engine-shape out (rebuild clean), ISR axis out, Timer0 tick axis out, LPM/SPM axes out,
+C-D/C-E out, input axis out, golden demoted on the start convention. F14 is now one question: **why does this
+image reach the draw call (byte 0x4836) with the object pointer = 0 from our frame 1 on, when its own frame-0
+pass — and the rebuild's whole run — has 0x048A?** Golden can no longer answer it (zero hits in the frames
+where it draws), so the tools are: (1) the rebuild's **symbols** — name the corpus routine by call-graph shape
+against the rebuild's named functions (the method that worked, above), and read the app source
+`~/Arduino/gb/_101starships/*.ino` for the object whose pointer is stored by the `std Y+8,r24` at word 0x23CE
+(byte 0x479C, three 16-bit args, only call site word 0x122D = byte 0x245A, measured r24:r25 = 0x048A once in
+frame 0) and read at byte 0x4836; (2) the pin-sentinel path: `avr-objcopy -I ihex -O binary tests/games/
+101STARS.HEX /tmp/hv/101.bin && dd if=/tmp/hv/101.bin bs=1 skip=49376 count=16 | hexdump -C` — the guard byte
+at Z = pin + 0x10000 − 0xF41F for pin = 0xFF (0xC0E0), the byte that decides whether the path returns or walks
+into `digitalWrite` with Y = 0xFF; (3) the object's own bytes: `tests/probe_restart tests/games/101STARS.HEX
+40 100=256 --peek=0x48a,0x492` (the field pair the draw call reads) against the same peek on the rebuild.
+
+**The pin wrapper's two exits, and the erased-flash axis is inert on them (measured 2026-11-28).** Of the two
+wrapper entries measured above, the **sentinel** one (Y = 0x00FF) takes the branch at byte 0x55B8/0x55C0
+(`sbiw r28,0` then `cpi r28,0xFF / cpc r29,r1`) that **skips the callee entirely** and pops back to the tail
+`jmp 0x572a`: `--watchpc=0x2b5c,0x2b67,0x2b69,0x2b92,0x2ba5` (the callee at byte 0x56B8, its guard at 0x56CE,
+its proceed/return targets and the tail block) counts **0 hits on all five in 6 frames**. The pin path (Y = 1)
+reads the mode table at byte 0x55D4: `mov r30,r17; ldi r31,0; subi r30,0x47; sbci r31,0xF4; lpm r30, Z` =
+Z = value + 0x10000 − 0xF447 = **0x0BB9/0x0BBA**, i.e. **inside** the 27476-byte image — so the erased-flash
+fill (our 0xFF vs golden's 0x00 pad, plan.md §6.2) is not what separates the engines at this site; the LPM
+parity measured 2026-11-27 covers it. The out-of-image reads of this title therefore stay where the 2026-11-27
+block put them, and the next leg remains the object pointer at byte 0x4836. The dispatch that path reaches
+(objdump 0x55D4..0x5600) is a **mode switch on the table byte** — `cpi r30,0x01/0x02/0x03`, `brcc` to the
+`cpi 0x07 / cpi 0x08 / cpi 0x04` arm — and one arm ends in `out 0x28, r28` = **DDRD ← the low byte of Y**,
+another in `in r24,0x24 / ori 0x20 / out 0x24` = the read-modify-write of **TCCR0A** (I/O 0x24 is TCCR0A;
+PIND is 0x29). So this routine writes timer/port registers **from a value derived from its pin argument**,
+which is the mechanism behind the "we write 255 bytes in block 0x000 in frame 0" measurement above.
 
 ## Rules for whoever picks these up
 
