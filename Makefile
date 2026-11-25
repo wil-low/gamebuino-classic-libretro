@@ -136,6 +136,16 @@ tests/probe_lcdpins: tests/probe_lcdpins.c $(filter-out $(OBJDIR)/libretro.o,$(O
 	    $(filter-out $(OBJDIR)/libretro.o,$(OBJS)) $(LDLIBS)
 endif
 
+# Dev-only interrupt census probe (tests/probe_irq.c): which source takes a vector, on
+# which flag/enable bytes, and what the timer wiring is at that instant - the shape of
+# 101STARS.HEX (frames with 276/772 interrupts, then a vector landing in __bad_interrupt
+# = `jmp 0`). Census + register writes only, no engine API. Outside `all`, never a gate.
+ifneq ($(wildcard tests/probe_irq.c),)
+tests/probe_irq: tests/probe_irq.c $(filter-out $(OBJDIR)/libretro.o,$(OBJS)) | $(BUILDDIR)
+	$(CC) $(CFLAGS) -o $@ tests/probe_irq.c \
+	    $(filter-out $(OBJDIR)/libretro.o,$(OBJS)) $(LDLIBS)
+endif
+
 # Dev-only reset-vector probe (tests/probe_restart.c): the blocks.hex symptom -
 # title shown, press A, blink, title again (doc/device-logs/GBUC-blocks.txt) - is
 # the boot sequence running twice, so the CPU reached PC 0. This probe names the

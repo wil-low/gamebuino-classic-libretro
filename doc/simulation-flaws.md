@@ -876,6 +876,99 @@ store `Gamebuino.cpp:185` — that is the prime suspect for the permanently-clos
 golden divergence at the third press: golden enters a new animation (754↔755) where our core goes
 stale at 956; (c) the phantom presses of §5; (d) our one-loop-iteration lead over golden (§4).
 
+## F13. RESOLVED 2026-11-27 (host): flag registers were stored verbatim, so a guest write could arm a vector
+
+`src/ctx.c` (flag table + `gbuc_io_write_guest()`), funnels `src/cpu.c` OUT/SBI/CBI and
+`gbuc_mem_write`; the models keep `gbuc_io_write()` (their own, verbatim store). Rule
+(DS40011): TIFR0/1/2, PCIFR, EIFR and ADCSRA.ADIF are **write-1-to-clear** (a guest write
+can only clear them); SPSR.SPIF/WCOL are **hardware-only**; every other bit of the register
+takes the byte written, and SBI/CBI inherit that — they write back the byte they read, so
+every flag bit that byte carries as 1 is cleared. `tests/cpu_test` **stage 10** pins it bit
+by bit (20 checks: TIFR0/1/2 incl. ICF1 = bit 5, PCIFR = data 0x3B, EIFR, ADCSRA.ADIF with
+ADSC/ADEN as the guest's bits, SPSR, TIMSK2/DDRB verbatim, the model-store exemption, and
+the TOV2 + TOIE2 + SREG.I → `__vector_9` (word 0x12) firing **once** and never re-armed by
+the guest's ack write).
+
+**What it changed, measured (and it is not 101STARS — that is F14).** It was opened as the
+empty-screen cause on the strength of a same-day measurement (a `TIFR2 = 0x01` write at
+PC=0x511C arming `__vector_9`, whose slot in that title is avr-libc's `__bad_interrupt =
+jmp 0`, giving PC 0x06F4 → 0x0000). **That chain does not reproduce on this build**, and
+the rule changes no observable on it:
+
+```
+$ tests/probe_irq tests/games/101STARS.HEX 300 2=1 8=256 20=0 30=16 40=0 60=1 70=0 --writes=100000
+  the only TIFR2 write in 300 frames:  W f2  pc=0x288F  TIFR2  00 -> 00   (no 0x01 write at all)
+$ tests/probe_restart tests/games/101STARS.HEX 120 8=256 20=0
+  reset-area landings=0   sent=504   panel mode=blank lit=0      # identical before and after
+$ tests/run-tests.sh   # before and after, byte-identical:
+  stage 5  159999934 / 159999854 / 159999842 / 159999869 / 159999833 AVR cycles, halts=0
+  stage 8  the same two PC=0x3FFE halt lines (blocks stalls=503, a2k stalls=501)
+  board_test: 481 checks, 2 failures          cpu_test: 278 checks, 0 failures
+```
+
+So the row records a datasheet rule the core did not honour (it is what makes our 26-row
+vector table safe: with the verbatim store a `std`/`out`/`sbi` can arm a vector on a flag no
+hardware raised), the measurement that it is **not** the 101STARS cause, and the commands
+that show that. Ratification: queue entry for the W1C rule (§12).
+
+## F14. OPEN (device 2026-11-24 + host 2026-11-27): 101STARS.HEX — golden draws the title, we never do
+
+Device: `doc/device-logs/GBUC-2026-11-24-101stars-notitle.txt` (owner): empty screen, no
+sound; panel RST pulses, VOP written twice, then vop=0. Real hardware and the golden engine
+**show the title**: `node tests/golden/golden_trace.js tests/games/101STARS.HEX 30 42 60`
+decodes the app (`ok=true 0x0000..0x6B53 (13738 flash words)`) and prints `lit=1032` from
+frame 1 on. Our core, `tests/probe_restart tests/games/101STARS.HEX 120 8=256 20=0`:
+`sent=504` (one frame's worth, in frame 0-1), then nothing for 118 frames, `lit=0`, and the
+CPU spins (`CALL=279343`).
+
+**1. The picture stream stops arriving as picture.** `tests/probe_lcdpins tests/games/101STARS.HEX 6 -c`:
+from frame 2 every `SPDR` write arrives with `PORTC=03` = RST=1, **CE=1**, **DC=0**, so the CE
+gate drops it (`ce_high=88924` of 88942 commands accepted, `data` stays 504) and DC=0 decodes
+the picture bytes as commands (`cmd C0`, `cmd 3C`, `cmd 78`, `cmd 1C`, `cmd 7F`, `PD FF [=7]`,
+`VP 42 [=2]` …). The panel census ends `mode=blank` — the display-control byte 0x08
+(="all segments displayed" on the PCD8544, the library's display-off) is in that stream, and
+a blank panel **is** the owner's "empty screen". Golden has no blank mode, so its `lit=1032`
+cannot settle this axis; the ledger's panel-rule parity (`tests/lcd_test` stage 6) says our
+decode is not the residual.
+
+**2. The guest turns its own tick off, in a path that writes registers through pointers.**
+`tests/probe_irq tests/games/101STARS.HEX 120 8=256 20=0 --writes=100000`, every frame from 1:
+`pc=0x233B TCCR1A 00->00`, `pc=0x233C TCCR1B 09->00` (Timer1 CTC/prescale-1 → **off**),
+`pc=0x233D TCCR1C 00->00`, `pc=0x2349 TIMSK2 01->02->03->04…` (a counter, +1 per call, into
+data 0x70 = TIMSK2 and its 3 reserved bytes). Those PCs are `st Z,r22 / std Z+1..3` with
+`Z = r14:r15` and `Z = Y-0x190` (byte 0x4674-0x4692) — 4-byte little-endian stores whose
+pointer lands in the **extended-I/O window**, i.e. the title's own variables sit at data
+0x70/0x80. Effect on us: the title's only installed handler is `__vector_10` (word 0x16 =
+Timer1 COMPA); it runs 261 and 755 times in frames 0-1 (`w22`) and **0 times from frame 2**.
+Per frame after that: `IRQ=16`, all of it Timer0 OVF (the Arduino millis tick).
+
+**3. The rest of the wake/interrupt story is measured empty.** `EIMSK=00 EICRA=00 PCICR=00
+PCMSK0/1/2=00` for the whole run — the title arms **no** INT0 and **no** pin-change
+interrupt, so the missing "wake on key" model is not what this title waits for; the image
+contains **no `SLEEP` opcode** (0 words 0x9788 in 13738 words), so power management is not
+the loop either. Timer2 is armed (`TIMSK2`), and its control bytes are `TCCR2A/B = 21/01`
+(fast PWM, prescale 1 → an overflow every 256 cycles) with `TCNT2 = 00` frozen and `TIFR2 =
+00` forever: `src/timer.c` has **no Timer2 counter** — only the write hook plan.md §6.5 needs
+for OCR2B audio — so no TOV2/OCF2A/OCF2B exists to take the Timer2 vectors (F9's list).
+
+**Ruled out, with the command that shows it:** not a reboot/`__bad_interrupt` chain
+(`probe_restart … 300` → `reset-area landings=0`); not F13 (identical numbers on both sides
+of that change, F13's block); not `SLEEP`/power management (no `SLEEP` word in the image);
+not the key encodings (presses B@2, A@8, UP@30, START@60 change nothing, `PINx` reads FF/FF/FF,
+`PIND=F7`); not the panel decode (lcd_test stage 6 byte-for-byte parity); not the golden
+harness trap (the decode census line above says the app *is* in flash).
+
+**Candidates, in the order the evidence puts them:** **C-A** the CE/DC state of the picture
+transfer (why does the update loop run with CE high and DC low from frame 2 — the CE/DC/RST
+write PCs in frame 0 are `pc=0x5716`/`0x5786` (byte) via `pc=0x2B8C`/`0x2BC4`, and the frame-2
+stream is the same code with the pins in the other state); **C-B** the register-restore path
+at `pc=0x233B..0x2349` (what function is it — `System::sleep`/`display(false)`? — and why does
+its pointer arithmetic reach the I/O window: is the title's data structure address computed
+from something we compute differently?); **C-C** Timer2 unmodelled (F9) as the source the
+title is polling. Next step is the F12 recipe: read the guest's own frame/pointer variables
+across frames 1→2 (`probe_restart --watchpc=0x233C,0x233B,0x2349 --deep=…`) and compare
+**per frame** with golden, which is the side that draws the title.
+
 ## Rules for whoever picks these up
 
 - Measure before designing: name the exact instruction (PC + opcode + register state). Start from

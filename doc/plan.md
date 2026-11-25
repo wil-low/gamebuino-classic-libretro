@@ -1855,6 +1855,35 @@ Local material
   image itself fits: 26 398 B, reset `jmp 0x5EA`). Gates: untouched (docs-only) — `make -j8` warning-free,
   `tests/run-tests.sh` rc=1 = the same two by-design `PC=0x3FFE` stalls (blocks 503, a2k 501).
 
+- **2026-11-27 — flag registers as the GUEST writes them: implemented (sim-flaws F13), and the
+  101STARS.HEX empty screen measured into a new open row F14.** The rule: TIFR0/1/2, PCIFR, EIFR
+  and ADCSRA.ADIF are write-1-to-clear, SPSR.SPIF/WCOL are hardware-only, every other bit takes
+  the byte written — so a guest `out`/`sts`/`sbi`/`cbi` can never arm a vector on a flag no
+  hardware raised (this core has the full 26-row vector table, so the rule is load-bearing here
+  in a way golden's 4-source dispatcher never needed: it knows only TOV0/TOV1, AtmelProcessor.js:
+  204-248). Shape: `src/ctx.c` keeps the table + `gbuc_io_write_guest()`, the guest funnels are
+  `src/cpu.c` OUT/SBI/CBI and `gbuc_mem_write`'s I/O branch, and the models keep `gbuc_io_write()`
+  as their verbatim store (`src/spi.c`, `src/usart.c` raise flags through it; `src/usart.c`'s own
+  UCSR0A bit rules are untouched). UCSR0A stays out of the table for that reason.
+  Gate: `tests/cpu_test` **stage 10** (278 checks, 0 failures), `make -j8` warning-free,
+  `tests/run-tests.sh` rc=1 = the same two by-design `PC=0x3FFE` stalls. Measured with the change
+  stashed and restored: stage-5 cycles 159999934/159999854/159999842/159999869/159999833, the two
+  halt lines (blocks 503, a2k 501) and `board_test: 481 checks, 2 failures` are **identical** — the
+  rule changes nothing observable on the §10.4 corpus, and nothing on 101STARS either: the
+  `__bad_interrupt` reboot chain it was opened with is recorded as NOT reproducible (F13 carries the
+  commands: `probe_irq … 300 --writes=100000` shows the only TIFR2 write as `pc=0x288F TIFR2 00 -> 00`;
+  `probe_restart … 120 8=256 20=0` gives `reset-area landings=0` on both sides).
+  F14 is the open row: golden draws that title (`node tests/golden/golden_trace.js tests/games/
+  101STARS.HEX 30 42 60` → `lit=1032` from frame 1, app decoded `ok=true`), our core stops at one
+  frame's picture (`sent=504`, `lit=0`, panel `mode=blank`, `ce_high=88924`), the title turns Timer1
+  off itself (`TCCR1B 09 -> 00` at PC=0x233C, in a path that stores 4-byte values through pointers
+  landing on data 0x70/0x80 = TIMSK2/TCCR1A-C), arms no INT0/PCINT (EIMSK/EICRA/PCICR/PCMSK = 00),
+  has no `SLEEP` opcode, and waits on a Timer2 that this core does not count (`TCCR2A/B=21/01`,
+  `TCNT2=00`, `TIFR2=00` — `src/timer.c` forwards the Timer2 group to the audio model only).
+  `tests/probe_irq` grew the census that found this: it now watches EICRA, PCICR, PCMSK0..2 and
+  PIND/PORTD/DDRD alongside EIMSK/EIFR/PCIFR. Ratification queue: the W1C rule as a §12 decision
+  (datasheet-rule class, with F9's Timer2 gap as the neighbouring open item).
+
 - `/home/willow/Arduino/Simbuino4Web-patched/` — JS engine + 6 test `.hex` games.
 - `/home/willow/Downloads/simavr/simavr-master` + gbsim clone
   `/tmp/pi-github-repos/.../240f0644...` (gbsim README, `main.c:40-46` keydefs,

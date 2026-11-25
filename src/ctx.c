@@ -151,6 +151,99 @@ void gbuc_io_write(struct gbuc_ctx *ctx, uint8_t addr, uint8_t value)
 	}
 }
 
+/* ===================================================================== */
+/* plan.md §6.2 — the guest-write rules of the flag registers            */
+/* ===================================================================== */
+
+/* On the ATmega328P every interrupt-flag bit is written by HARDWARE, and a guest
+ * write can only CLEAR it: "cleared by writing a logic 1" (DS40011 §12.6.2 for
+ * TIFR0/1/2, §12.6.4 for PCIFR/EIFR, §21.5.4 for ADCSRA.ADIF). SPSR's SPIF and
+ * WCOL are hardware-only (§19.4.2 "Bits 7,6 – SPIF, WCOL … these bits are copied
+ * zero/on write" — writing them has no effect); SPSR.SPI2X stays the guest's.
+ * So for the flagged bits: new = (written AND ~flags) | (old AND ~written AND flags);
+ * every other bit takes the written byte (a register write writes the whole byte).
+ * A guest can never SET a flag bit - and SBI/CBI inherit that, because they write
+ * the byte they read back with their bit applied.
+ *
+ * Why we ship it, and what it measured (2026-11-27, doc/simulation-flaws.md F13).
+ * The rule is a datasheet fact, and a core with the full 26-row vector table
+ * (src/cpu.c) needs it: with a verbatim store a guest byte can arm a vector on a
+ * flag no hardware ever raised.
+ *
+ * It was opened as the cause of the 101STARS.HEX empty screen (device log
+ * doc/device-logs/GBUC-2026-11-24-101stars-notitle.txt), on the strength of a
+ * 2026-11-27 session measurement (a TIFR2 = 0x01 write at PC=0x511C arming
+ * __vector_9, whose slot in that title is avr-libc's __bad_interrupt = jmp 0, so
+ * PC 0x06F4 -> 0x0000). That chain does NOT reproduce on today's build, and this
+ * rule is NOT what fixes the title. Same commands, both sides of the change:
+ *   tests/probe_irq tests/games/101STARS.HEX 300 2=1 8=256 20=0 30=16 40=0 60=1 70=0
+ *     --writes=100000 -> the only TIFR2 write in 300 frames is `pc=0x288F TIFR2 00 -> 00`;
+ *   tests/probe_restart tests/games/101STARS.HEX 120 8=256 20=0
+ *     -> reset-area landings=0, sent=504, panel mode=blank, lit=0.
+ * The §10.4 corpus is unaffected too: stage 5 cycles 159999934/159999854/159999842/
+ * 159999869/159999833, the two PC=0x3FFE halt lines and board_test's 481 checks /
+ * 2 failures are identical before and after. 101STARS' stall is F14.
+ * The rule stays because it is what the chip does (AGENTS.md fidelity order:
+ * hardware first) and tests/cpu_test stage 10 pins it bit by bit.
+ */
+struct gbuc_io_flag_row {
+	uint8_t addr;    /* ctx->io[] index = DATA address (handoff §6 alias rule) */
+	uint8_t w1c;     /* bits a guest write of 1 clears */
+	uint8_t ro;      /* hardware-only bits: the guest write leaves them */
+};
+
+static const struct gbuc_io_flag_row gbuc_io_flag_rows[] = {
+	{ GBUC_IO_TIFR0,   0x07u, 0u    },   /* TOV0, OCF0A, OCF0B (iom328p TIFR0 0x15) */
+	{ GBUC_IO_TIFR1,   0x2Bu, 0u    },   /* TOV1, OCF1A, OCF1B, ICF1 (0x16) */
+	{ GBUC_IO_TIFR2,   0x07u, 0u    },   /* TOV2, OCF2A, OCF2B (0x17) */
+	{ 0x3Bu,           0x07u, 0u    },   /* PCIFR PCIF0..2 (iom328p PCIFR _SFR_IO8(0x1B)) */
+	{ GBUC_IO_EIFR,    0x1Fu, 0u    },   /* INTF0, INTF1, PCIF0..2 (0x1C) */
+	{ GBUC_IO_ADCSRA,  0x10u, 0u    },   /* ADIF only; ADEN/ADSC/ADCSx are the guest's */
+	{ GBUC_IO_SPSR,    0u,    0xC0u },   /* SPIF, WCOL: hardware-only, SPI2X is the guest's */
+};
+#define GBUC_IO_FLAG_ROWS ((int)(sizeof(gbuc_io_flag_rows) / sizeof(gbuc_io_flag_rows[0])))
+
+#if GBUC_EXEC_CENSUS
+static uint64_t gbuc_io_flag_writes;   /* guest writes the rule changed */
+#endif
+
+/* The byte a guest write to addr really leaves in the register. */
+static uint8_t gbuc_io_guest_byte(const struct gbuc_ctx *ctx, uint8_t addr, uint8_t value)
+{
+	int i;
+
+	for (i = 0; i < GBUC_IO_FLAG_ROWS; i++) {
+		const struct gbuc_io_flag_row *r = &gbuc_io_flag_rows[i];
+		uint8_t oldv, mask, eff;
+
+		if (r->addr != addr)
+			continue;
+		oldv = ctx->io[addr];
+		mask = (uint8_t)(r->w1c | r->ro);
+		eff = (uint8_t)((value & ~mask) | ((oldv & ~value) & r->w1c) | (oldv & r->ro));
+#if GBUC_EXEC_CENSUS
+		if (eff != value)
+			gbuc_io_flag_writes++;
+#endif
+		return eff;
+	}
+	return value;
+}
+
+void gbuc_io_write_guest(struct gbuc_ctx *ctx, uint8_t addr, uint8_t value)
+{
+	gbuc_io_write(ctx, addr, gbuc_io_guest_byte(ctx, addr, value));
+}
+
+uint64_t gbuc_io_guest_flag_writes(void)
+{
+#if GBUC_EXEC_CENSUS
+	return gbuc_io_flag_writes;
+#else
+	return 0u;
+#endif
+}
+
 /* Data space (plan.md §2, handoff §6 alias rule): <0x20 is the register file,
  * 0x20..0xFF is I/O + extended I/O and goes through gbuc_io_read/write so every
  * IN/OUT, LDS/STS and LDD/STD touch reaches the attached models, 0x100..0x8FF is
@@ -196,7 +289,7 @@ void gbuc_mem_write(struct gbuc_ctx *ctx, uint16_t addr, uint8_t value)
 		return;
 	}
 	if (addr < GBUC_SRAM_BASE) {
-		gbuc_io_write(ctx, (uint8_t)addr, value);
+		gbuc_io_write_guest(ctx, (uint8_t)addr, value);
 		return;
 	}
 #if GBUC_SRAM_WRAP

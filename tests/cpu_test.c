@@ -43,6 +43,11 @@
  *          plan2 §3 P0.7 sets — "SPIF + SPIE + SREG.I -> vector at the next step,
  *          SPIE off -> no vector" — is asserted on BOTH knob values, and the cases
  *          where the two sides differ are asserted knob-aware.
+ * stage 10 the flag registers as the GUEST writes them (flaws F13): write-1-to-
+ *          clear on TIFR0/1/2, PCIFR, EIFR, ADCSRA.ADIF; hardware-only SPSR.SPIF/
+ *          WCOL; every other bit takes the written byte — measured through OUT, SBI,
+ *          CBI and STS, and on the interrupt the rule protects (TOV2 + TOIE2 ->
+ *          __vector_9, once, never armed by a guest write).
  *
  * NOT in this test: frame hashes / smoke (plan.md §10.1) — that is M1-c and
  * tests/run-tests.sh stage 4 stays SKIP until then.
@@ -1078,6 +1083,169 @@ static void test_irq_rearm(void)
 	}
 }
 
+/* ---- stage 10: the flag registers as the guest writes them (flaws F13) ----
+ * An interrupt flag is written by hardware; a guest write can only CLEAR it
+ * (DS40011 §12.6.2 TIFR0/1/2, §12.6.4 PCIFR/EIFR, §21.5.4 ADCSRA.ADIF), SPSR's
+ * SPIF/WCOL are hardware-only (§19.4.2), and every other bit of the register
+ * takes the byte written. SBI/CBI inherit the rule: they write the byte they read
+ * back, so every flag bit that byte carries as a 1 is cleared.
+ * The rule's history (the 101STARS.HEX empty screen, the reboot chain it was
+ * opened with, and the commands that show that chain does NOT reproduce) is in
+ * src/ctx.c's table comment and doc/simulation-flaws.md F13/F14 — this stage is
+ * the rule itself. Words are avr-as -mmcu=atmega328p output. */
+static void test_flag_writes(void)
+{
+	static struct gbuc_ctx ctx;
+	static const uint16_t words[] = {
+		0xE111, /* ldi  r17, 0x11 */
+		0xBB17, /* out  0x17, r17 */
+		0x9AB8, /* sbi  0x17, 0   : a guest write of 1 to TOV2 */
+		0xE084, /* ldi  r24, 0x04 */
+		0xBB87, /* out  0x17, r24 */
+		0x9AB9, /* sbi  0x17, 1   : OCF2A (TOV2 is written as 1 by the same byte) */
+		0x98B8, /* cbi  0x17, 0   : TOV2, already 0 */
+		0x9380, 0x0037, /* sts 0x0037, r24 : the LowPower restore shape */
+		0xBB87, /* out  0x17, r24 */
+		0x9A22, /* sbi  0x04, 2   : DDRB bit2, a plain bit */
+		0xC000  /* rjmp .+0 */
+	};
+	unsigned i;
+
+	printf("stage 10: flag-register guest writes (W1C, flaws F13)\n");
+
+	gbuc_ctx_init(&ctx);
+	ctx.io[GBUC_IO_TIFR2] = 0x05u;                     /* TOV2 + OCF2B */
+	gbuc_io_write_guest(&ctx, GBUC_IO_TIFR2, 0x01u);   /* the 101STARS restore byte */
+	CHECK(gbuc_io_read(&ctx, GBUC_IO_TIFR2) == 0x04u,
+	      "TIFR2: a guest write of 1 to TOV2 clears it, OCF2B stays");
+	gbuc_io_write_guest(&ctx, GBUC_IO_TIFR2, 0x02u);
+	CHECK(gbuc_io_read(&ctx, GBUC_IO_TIFR2) == 0x04u,
+	      "TIFR2: a guest write of 1 to OCF2A sets nothing");
+	gbuc_io_write_guest(&ctx, GBUC_IO_TIFR2, 0x00u);
+	CHECK(gbuc_io_read(&ctx, GBUC_IO_TIFR2) == 0x04u,
+	      "TIFR2: a guest write of 0 changes no flag bit");
+
+	ctx.io[GBUC_IO_TIFR0] = 0x07u;
+	gbuc_io_write_guest(&ctx, GBUC_IO_TIFR0, 0x07u);
+	CHECK(gbuc_io_read(&ctx, GBUC_IO_TIFR0) == 0x00u,
+	      "TIFR0: TOV0/OCF0A/OCF0B are write-1-to-clear");
+	ctx.io[GBUC_IO_TIFR1] = 0x2Bu;
+	gbuc_io_write_guest(&ctx, GBUC_IO_TIFR1, 0x2Bu);
+	CHECK(gbuc_io_read(&ctx, GBUC_IO_TIFR1) == 0x00u,
+	      "TIFR1: TOV1/OCF1A/OCF1B/ICF1 are write-1-to-clear (ICF1 is bit 5)");
+	ctx.io[0x3Bu] = 0x07u;                             /* PCIFR = _SFR_IO8(0x1B) */
+	gbuc_io_write_guest(&ctx, 0x3Bu, 0x03u);
+	CHECK(gbuc_io_read(&ctx, 0x3Bu) == 0x04u,
+	      "PCIFR (data 0x3B): PCIF0/PCIF1 cleared, PCIF2 stays");
+	ctx.io[GBUC_IO_EIFR] = 0x15u;
+	gbuc_io_write_guest(&ctx, GBUC_IO_EIFR, 0x15u);
+	CHECK(gbuc_io_read(&ctx, GBUC_IO_EIFR) == 0x00u,
+	      "EIFR: INTF0/INTF1/PCIF0..2 are write-1-to-clear");
+
+	ctx.io[GBUC_IO_ADCSRA] = 0x70u;                    /* ADSC + ADATE + ADIF */
+	gbuc_io_write_guest(&ctx, GBUC_IO_ADCSRA, 0x10u);
+	CHECK(gbuc_io_read(&ctx, GBUC_IO_ADCSRA) == 0x00u,
+	      "ADCSRA: ADIF is write-1-to-clear, and ADSC/ADATE take the byte written");
+	gbuc_io_write_guest(&ctx, GBUC_IO_ADCSRA, 0x91u);
+	CHECK(gbuc_io_read(&ctx, GBUC_IO_ADCSRA) == 0x81u,
+	      "ADCSRA: ADEN/ADPSx are the guest's bits (ADIF was 0, writing 1 to it clears 0)");
+
+	ctx.io[GBUC_IO_SPSR] = 0x80u;                      /* SPIF raised by the model */
+	gbuc_io_write_guest(&ctx, GBUC_IO_SPSR, 0xC0u);
+	CHECK(gbuc_io_read(&ctx, GBUC_IO_SPSR) == 0x80u,
+	      "SPSR: a guest write neither sets nor clears SPIF/WCOL");
+	gbuc_io_write_guest(&ctx, GBUC_IO_SPSR, 0x01u);
+	CHECK(gbuc_io_read(&ctx, GBUC_IO_SPSR) == 0x81u,
+	      "SPSR: SPI2X is the guest's, SPIF survives the write");
+
+	gbuc_io_write_guest(&ctx, GBUC_IO_TIMSK2, 0x07u);
+	CHECK(gbuc_io_read(&ctx, GBUC_IO_TIMSK2) == 0x07u,
+	      "TIMSK2 is not a flag register: stored verbatim");
+	gbuc_io_write_guest(&ctx, GBUC_IO_DDRB, 0xFFu);
+	CHECK(gbuc_io_read(&ctx, GBUC_IO_DDRB) == 0xFFu,
+	      "DDRB is not a flag register: stored verbatim");
+
+	/* The model's own store is untouched by the rule: src/spi.c and src/usart.c raise
+	 * their flags with gbuc_io_write(), and that path must stay verbatim. */
+	gbuc_io_write(&ctx, GBUC_IO_TIFR2, 0x01u);
+	CHECK(gbuc_io_read(&ctx, GBUC_IO_TIFR2) == 0x01u,
+	      "gbuc_io_write() stays the model's verbatim store (it may raise TOV2)");
+	gbuc_io_write(&ctx, GBUC_IO_SPSR, 0xC0u);
+	CHECK(gbuc_io_read(&ctx, GBUC_IO_SPSR) == 0xC0u,
+	      "gbuc_io_write() lets the model set SPIF/WCOL");
+
+	/* The funnels carry the rule, not the guest byte: OUT, SBI, CBI, STS. TIMSK2 is
+	 * zero here, so no vector is taken and every step below is the guest's own. */
+	gbuc_ctx_init(&ctx);
+	gbuc_ctx_reset(&ctx);
+	for (i = 0u; i < sizeof(words) / sizeof(words[0]); i++)
+		ctx.flash[i] = words[i];
+	ctx.pc = 0u;
+	ctx.sreg = 0u;
+	ctx.io[GBUC_IO_TIFR2] = 0x05u;   /* TOV2 + OCF2B, as a Timer2 overflow leaves them */
+	ctx.io[GBUC_IO_TIMSK2] = 0u;     /* no mask armed: every step below is the guest's own */
+	ctx.io[GBUC_IO_DDRB] = 0u;
+
+	gbuc_cpu_step(&ctx);              /* ldi r17, 0x11 */
+	gbuc_cpu_step(&ctx);              /* out 0x17, r17 = 0x11 */
+	CHECK(gbuc_io_read(&ctx, GBUC_IO_TIFR2) == 0x14u,
+	      "OUT 0x11 to TIFR2: TOV2 (written 1) cleared, hardware-set OCF2B (written 0) kept, spare bit 4 stored");
+	gbuc_cpu_step(&ctx);              /* sbi 0x17, 0 : the guest's write of 1 to TOV2 */
+	CHECK(gbuc_io_read(&ctx, GBUC_IO_TIFR2) == 0x10u,
+	      "SBI reads, sets bit 0, writes the byte back: that byte carries 1 to TOV2 AND to OCF2B, so both clear");
+	gbuc_cpu_step(&ctx);              /* ldi r24, 0x04 */
+	gbuc_cpu_step(&ctx);              /* out 0x17, r24 = 0x04 */
+	CHECK(gbuc_io_read(&ctx, GBUC_IO_TIFR2) == 0x00u,
+	      "OUT 0x04 to TIFR2 clears the hardware-set OCF2B (written 1) and sets nothing");
+	gbuc_cpu_step(&ctx);              /* sbi 0x17, 1 : OCF2A */
+	CHECK(gbuc_io_read(&ctx, GBUC_IO_TIFR2) == 0x00u,
+	      "SBI on OCF2A sets nothing either");
+	gbuc_cpu_step(&ctx);              /* cbi 0x17, 0 : TOV2 is already 0 */
+	CHECK(gbuc_io_read(&ctx, GBUC_IO_TIFR2) == 0x00u,
+	      "CBI on a flag bit that is already 0 changes nothing else");
+	gbuc_cpu_step(&ctx);              /* sts 0x0037, r24 = 0x04 : the LowPower restore shape */
+	CHECK(gbuc_io_read(&ctx, GBUC_IO_TIFR2) == 0x00u,
+	      "STS to data 0x37 (TIFR2) applies the same rule as OUT: no flag bit is set");
+	gbuc_cpu_step(&ctx);              /* out 0x17, r24 = 0x04 */
+	CHECK(gbuc_io_read(&ctx, GBUC_IO_TIFR2) == 0x00u,
+	      "one more OUT of 0x04 arms no flag");
+	gbuc_cpu_step(&ctx);              /* sbi 0x04, 2 : DDRB, a plain bit */
+	CHECK(gbuc_io_read(&ctx, GBUC_IO_DDRB) == 0x04u,
+	      "SBI on a plain register (DDRB) sets its bit: the rule is flag bits only");
+	gbuc_cpu_step(&ctx);              /* rjmp .+0 : the next word (the k field is relative to PC+1) */
+	CHECK(ctx.pc == 0x000cu,
+	      "no vector was taken all through: the flags the guest wrote never armed one");
+
+	/* And the interrupt the rule protects: a flag the HARDWARE raised, with its mask
+	 * armed, takes its vector; the guest's ack write clears it, and the same write
+	 * can never arm it again. This is 101STARS' shape minus the register restore. */
+	gbuc_ctx_init(&ctx);
+	gbuc_ctx_reset(&ctx);
+	ctx.flash[0x0100u] = 0xCFFFu;   /* rjmp .+0 : where the guest runs */
+	ctx.flash[0x0101u] = 0xB127u;   /* out 0x17, r1 : r1 is avr-libc's zero register */
+	ctx.flash[0x0012u] = 0x0000u;   /* __vector_9 = TIMER2_OVF: nop, we watch the landing */
+	ctx.flash[0x0102u] = 0xCFFFu;   /* rjmp .+0 : the guest sits here */
+	ctx.pc = 0x0100u;
+	ctx.sreg = GBUC_FLAG_I;
+	ctx.io[GBUC_IO_TIFR2] = 0x01u;   /* TOV2 raised by the model, not by the guest */
+	ctx.io[GBUC_IO_TIMSK2] = 0x01u;  /* TOIE2 armed, as 101STARS leaves it */
+	gbuc_cpu_step(&ctx);
+	CHECK(ctx.pc == 0x0012u, "TOV2 + TOIE2 + SREG.I takes __vector_9 (word 0x12)");
+	CHECK((ctx.io[GBUC_IO_TIFR2] & 0x01u) == 0u, "servicing the vector clears TOV2");
+	ctx.pc = 0x0101u;
+	gbuc_cpu_step(&ctx);             /* out 0x17, r1 = 0 : the guest's flag ack */
+	CHECK(gbuc_io_read(&ctx, GBUC_IO_TIFR2) == 0x00u,
+	      "the guest's ack write leaves no flag bit that could fire again");
+	gbuc_cpu_step(&ctx);             /* rjmp .+0 : the guest keeps running */
+	CHECK(ctx.pc == 0x0102u, "and no second Timer2 vector is armed by that write");
+
+	gbuc_ctx_init(&ctx);
+	ctx.io[GBUC_IO_EIFR] = 0x01u;
+	gbuc_mem_write(&ctx, GBUC_IO_EIFR, 0x01u);
+	CHECK(gbuc_io_read(&ctx, GBUC_IO_EIFR) == 0x00u,
+	      "gbuc_mem_write(0x3C, 1) clears INTF0 (the guest's EIFR ack)");
+}
+
 int main(int argc, char **argv)
 {
 	printf("GBUC cpu_test\n");
@@ -1090,6 +1258,7 @@ int main(int argc, char **argv)
 	test_illegal();
 	test_legality(argc > 1 ? argv[1] : "tests/games");
 	test_irq_rearm();
+	test_flag_writes();
 
 	printf("cpu_test: %d checks, %d failures\n", g_checks, g_fails);
 	return g_fails ? 1 : 0;

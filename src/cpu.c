@@ -1273,7 +1273,7 @@ mul_done:
 		{
 			uint8_t a = (uint8_t)(GBUC_IO_BASE + A5_P(w));
 
-			gbuc_io_write(ctx, a, (uint8_t)(gbuc_io_read(ctx, a) |
+			gbuc_io_write_guest(ctx, a, (uint8_t)(gbuc_io_read(ctx, a) |
 				(1u << (w & 7u))));
 		}
 		return 1;
@@ -1281,7 +1281,7 @@ mul_done:
 		{
 			uint8_t a = (uint8_t)(GBUC_IO_BASE + A5_P(w));
 
-			gbuc_io_write(ctx, a, (uint8_t)(gbuc_io_read(ctx, a) &
+			gbuc_io_write_guest(ctx, a, (uint8_t)(gbuc_io_read(ctx, a) &
 				~(uint8_t)(1u << (w & 7u))));
 		}
 		return 1;
@@ -1312,8 +1312,10 @@ mul_done:
 		GBUC_R(ctx, R_D(w)) = gbuc_io_read(ctx, (uint8_t)(GBUC_IO_BASE + A6(w)));
 		return 1;
 	case GBUC_OP_OUT:
-		/* OUT's Rr lives in bits 8..4, the same field position as IN's Rd. */
-		gbuc_io_write(ctx, (uint8_t)(GBUC_IO_BASE + A6(w)), GBUC_R(ctx, R_D(w)));
+		/* OUT's Rr lives in bits 8..4, the same field position as IN's Rd. The
+		 * guest-write half of the store: TIFR/EIFR/PCIFR/ADIF are write-1-to-clear
+		 * and SPSR.SPIF/WCOL are hardware-only (src/ctx.c's flag table, F13). */
+		gbuc_io_write_guest(ctx, (uint8_t)(GBUC_IO_BASE + A6(w)), GBUC_R(ctx, R_D(w)));
 		return 1;
 
 	/* --- direct data-space access: 2 words, 2 cycles (plan.md §6.2 probe

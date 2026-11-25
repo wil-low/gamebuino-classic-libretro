@@ -414,6 +414,18 @@ void gbuc_mem_write(struct gbuc_ctx *ctx, uint16_t addr, uint8_t value);
 uint8_t gbuc_io_read(struct gbuc_ctx *ctx, uint8_t addr);
 void gbuc_io_write(struct gbuc_ctx *ctx, uint8_t addr, uint8_t value);
 
+/* The GUEST half of the I/O window: OUT/STS/SBI/CBI as the chip writes them.
+ * Flag-register bits (TIFR0/1/2, PCIFR, EIFR, ADCSRA.ADIF) are write-1-to-clear
+ * and SPSR.SPIF/WCOL are hardware-only, so a guest byte can never set them;
+ * every other bit is stored as written. gbuc_io_write() stays the model's own
+ * store (it is what src/spi.c and src/usart.c raise their flags with). The rule,
+ * the measurement and the repro are in src/ctx.c's flag table comment. */
+void gbuc_io_write_guest(struct gbuc_ctx *ctx, uint8_t addr, uint8_t value);
+
+/* Census (GBUC_EXEC_CENSUS = 1, probes + tests only): how many guest writes the
+ * rule above changed. 0 means the title never fights the flag bits. */
+uint64_t gbuc_io_guest_flag_writes(void);
+
 void gbuc_ctx_init(struct gbuc_ctx *ctx);
 void gbuc_ctx_reset(struct gbuc_ctx *ctx);
 
