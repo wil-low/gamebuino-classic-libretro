@@ -1326,6 +1326,62 @@ a probe binary that still held the pre-change objects; the gate numbers (12 fail
 because `tests/run-tests.sh` rebuilds. Re-measured with clean rebuilds, the numbers above are the
 true ones.
 
+**The base-0 chain is traced to a named site; both stack-width candidates are measured out (host,
+2026-11-28 — C-B progress, no engine behaviour change: the two knobs below are default-off).**
+
+*Tools earned* (`tests/probe_restart`): `ret2=`/`ret3=` on every `--watchpc` line name the caller under
+this core's 2-byte PC push and under the 328P's 3-byte push; `prev=` prints the 10 PCs that lead to the
+watched PC (slot 1 is the instruction that landed there, so a call site is named by its fall-through);
+`--watchy=<val>` logs every step that SETS Y to that value, with its prev chain; the `stack ledger` line
+counts PUSH (0x9200..0x921F) and POP (0x9000..0x901F) against the call/return net.
+
+*The entry to the base-0 routine, named.* The routine at word **0x22BC** (byte 0x4578: push r8..r17,
+r28, r29, then `movw r28,r24` = the object base) has **exactly two** call sites and no indirect entry
+(`0e 94 bc 22` at bytes **0x327E** and **0x4838**; zero `jmp` sites): 0x327A is
+`ldi r24,0x8A; ldi r25,0x04; call 0x4578` = a **constant &gb** (the frame-0 entry), and 0x4834 is
+`ldd r24,Y+8; ldd r25,Y+9; call 0x4578` = the base **read from the caller's frame slot**. `prev=` shows
+frames 1+ arriving through 0x4838 with **Y = 0x00DB**, so the base is read from data 0x00E3/0x00E4 = the
+register file → 0. The caller is the title-screen-shaped function at byte **0x4766** (18-register
+prologue; it calls the `buttons.pressed()` helper at 0x37C2, calls **0x46E4 = the changeGame delay(50)
+tail** at its only call site 0x49B2, and jumps back to its 0x4820 loop).
+
+*Where Y = 0x00DB comes from.* `--watchy=0xdb` catches `pop r29` (0x91DF) in epilogues at words
+**0x1F35, 0x2BC6, 0x2C61, 0x2CA0** setting Y to 0x00xx with the **low byte correct**
+(`Y = 0x00C2 (was 0x08C2) after PC=0x1F35 91DF pop: SP=0x08C8`, frame 1; the same shape at 0x2BC6 in
+frame 2; frame 0 has no such event). `--watchaddr=0x8c8` names the writers of the slot those pops read
+in frame 1: pushes from words 0x2131-0x2134 (byte 0x4262) with Y = 0x04D8, and from words **0x21D7 /
+0x21D8** (byte **0x43AE**) with **Y = 0x0000/0x0001/0x0002**, entered by the `icall` at word **0x2C5A**
+(byte **0x58B4**) with `Z = 0x21D7`, `r24:r25 = 0x04D8` (a **valid** `this` = gb+0x4E) and `X = 0x04D9`.
+Byte 0x43AE is an object method (`push r28/r29; movw r28,r24`, fields at Y+5/+8/+9/+10, `cpi r22,0x0A`
+and `0x0D`, `mul` = the note→timer arithmetic), and 0x2C5A sits in the **vtable dispatch loop at byte
+0x5884** (4 call sites) whose loop counter lives in **r28:r29 (Y)**. A legitimate counter is therefore
+what the epilogue pops into a caller's frame pointer; from then on that frame's `Y+8` is a register-file
+address → base 0 → the I/O-window writes (TCCR1B = 0 → no sound) and the panel pin fields = 0 (CE high,
+DC low, `lit=0`, `mode=blank`).
+
+**C-D is closed on both variants (measured; knobs default-off; gate back at 2 board_test failures).**
+`GBUC_PC_PUSH3=1` (3-byte PC frame for every CALL/RCALL/ICALL/interrupt, via `gbuc_push_pc`/
+`gbuc_pop_pc` in `src/cpu.c`) moves the stack by 4 bytes and Y from 0x00DB to 0x00D8 and changes nothing
+else: `r24:r25 = 00:00`, `lit=0`, `mode=blank`, `ce_high=88924`. `GBUC_IRQ_PC3=1` (3-byte frame for the
+**interrupt entry alone**, RETI popping 3) gives byte-identical observables:
+```
+$ for k in "" -DGBUC_PC_PUSH3=1 -DGBUC_IRQ_PC3=1; do make clean; make EXTRA_CFLAGS="$k"; \
+    make tests/probe_restart; tests/probe_restart tests/games/101STARS.HEX 120 100=256; done
+  frames=120 lit=0 panel_bytes=504  CALL=279343 RET=281420 RETI=2969 ICALL=2076   (all three runs)
+  stack ledger: PUSH=101209 POP=17389  register net = 83820                      (all three runs)
+```
+That ledger line is a fact worth keeping on its own: 83 820 more register pushes than pops in 120
+frames while SP stays inside 0x8A5..0x8FF means the app's big save-sets are restored by **writing
+SPL/SPH**, not by popping — the ISR wrapper at byte **0x530A** (`push r1; push r0; in r0,0x3f; push r0;
+eor r1,r1; push r18..r31; call 0x52B6`) and the shared epilogue with **five `pop r0`** padding at byte
+**0x3E60** are avr-libc's `__pro_saves__/__epilogue_restores__` shape. Slots in the 0x8C0 range
+therefore legitimately hold counters, not saved frame pointers — which is what the measurement above
+relies on.
+
+**Next step, named:** golden draws the title, so run the *same* census in golden (the Y transitions, and
+the value of the caller's frame slot at the call to word 0x22BC) and find the first step where our Y and
+base diverge from golden's: one named address compared between engines, not a new hypothesis list.
+
 ## Rules for whoever picks these up
 
 - Measure before designing: name the exact instruction (PC + opcode + register state). Start from

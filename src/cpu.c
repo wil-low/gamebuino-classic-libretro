@@ -972,6 +972,56 @@ static uint8_t gbuc_pop8(struct gbuc_ctx *ctx)
 	return v;
 }
 
+/* The PC frame (F14 candidate C-D).
+ *
+ * Default (GBUC_PC_PUSH3 unset): 2 bytes, high pushed first, so the return word
+ * sits AT SP. This is the layout the port has always used and the corpus gates
+ * are measured on it.
+ *
+ * GBUC_PC_PUSH3=1: the ATmega328P CALL/RCALL/ICALL/INT frame is THREE bytes --
+ * PCL, then PCH, then a filler, so the return word ends up at SP+1..SP+2 and
+ * the filler at SP (Instruction Set Reference, CALL/RCALL/ICALL "devices with a
+ * 12-bit Stack Pointer"). Push depth is then 3 per live call frame: every
+ * pointer the app saves above/below a return address lands 1 byte lower per
+ * frame than in the 2-byte layout, which is exactly the depth-dependent drift
+ * F14 measures (a saved frame pointer's high byte reads 0x00 where a shallow
+ * frame read 0x04).
+ *
+ * The knob exists to MEASURE that axis (see doc/simulation-flaws.md F14), not to
+ * select a product behaviour: with it on, blocks.hex and moumou.ino.hex HALT at
+ * new addresses, so the corpus is not neutral about it.
+ */
+#if defined(GBUC_PC_PUSH3) && GBUC_PC_PUSH3
+static void gbuc_push_pc(struct gbuc_ctx *ctx, uint16_t pcw)
+{
+	gbuc_push8(ctx, (uint8_t)(pcw & 0xFFu));   /* PCL first = highest address */
+	gbuc_push8(ctx, (uint8_t)(pcw >> 8));
+	gbuc_push8(ctx, 0u);                       /* filler ends at SP */
+}
+static uint16_t gbuc_pop_pc(struct gbuc_ctx *ctx)
+{
+	uint16_t lo = (uint16_t)gbuc_mem_read(ctx, (uint16_t)((ctx->sp + 2u) & GBUC_SP_MASK));
+	uint16_t hi = (uint16_t)gbuc_mem_read(ctx, (uint16_t)((ctx->sp + 1u) & GBUC_SP_MASK));
+	uint16_t pcw = (uint16_t)(lo | (hi << 8));
+
+	gbuc_sp_set(ctx, (ctx->sp + 3u) & GBUC_SP_MASK);
+	return pcw;
+}
+#else
+static void gbuc_push_pc(struct gbuc_ctx *ctx, uint16_t pcw)
+{
+	gbuc_push8(ctx, (uint8_t)(pcw >> 8));
+	gbuc_push8(ctx, (uint8_t)(pcw & 0xFFu));
+}
+static uint16_t gbuc_pop_pc(struct gbuc_ctx *ctx)
+{
+	uint8_t lo = gbuc_pop8(ctx);
+	uint8_t hi = gbuc_pop8(ctx);
+
+	return (uint16_t)((unsigned)lo | ((unsigned)hi << 8));
+}
+#endif
+
 static int gbuc_peek_word(struct gbuc_ctx *ctx)
 {
 	return (int)ctx->flash[(ctx->pc + 1u) % GBUC_FLASH_WORDS];
@@ -1440,8 +1490,7 @@ mul_done:
 			uint16_t target = (uint16_t)((unsigned)gbuc_peek_word(ctx) %
 			                             GBUC_FLASH_WORDS);
 
-			gbuc_push8(ctx, (uint8_t)(next >> 8));
-			gbuc_push8(ctx, (uint8_t)(next & 0xFFu));
+			gbuc_push_pc(ctx, next);
 			ctx->pc = target;
 		}
 		*mod_pc = 1;
@@ -1454,8 +1503,7 @@ mul_done:
 		{
 			uint16_t next = (uint16_t)((ctx->pc + 1u) % GBUC_FLASH_WORDS);
 
-			gbuc_push8(ctx, (uint8_t)(next >> 8));
-			gbuc_push8(ctx, (uint8_t)(next & 0xFFu));
+			gbuc_push_pc(ctx, next);
 			ctx->pc = PTR_GET(ctx, GBUC_PTR_Z) % GBUC_FLASH_WORDS;
 		}
 		*mod_pc = 1;
@@ -1493,14 +1541,22 @@ mul_done:
 	 * CALL/RCALL/ICALL/interrupt/RET/RETI - a documented deliberate divergence,
 	 * recorded in THIRD-PARTY.md and progress.txt. RETI additionally sets SREG.I. */
 	case GBUC_OP_RET:
+		{
+			ctx->pc = gbuc_pop_pc(ctx) % GBUC_FLASH_WORDS;
+		}
+		*mod_pc = 1;
+		return 4;
 	case GBUC_OP_RETI:
 		{
-			uint8_t lo = gbuc_mem_read(ctx, (uint16_t)(ctx->sp & GBUC_SP_MASK));
-			uint8_t hi = gbuc_mem_read(ctx, (uint16_t)((ctx->sp + 1u) & GBUC_SP_MASK));
+#if defined(GBUC_IRQ_PC3) && GBUC_IRQ_PC3
+			uint16_t lo = (uint16_t)gbuc_mem_read(ctx, (uint16_t)((ctx->sp + 2u) & GBUC_SP_MASK));
+			uint16_t hi = (uint16_t)gbuc_mem_read(ctx, (uint16_t)((ctx->sp + 1u) & GBUC_SP_MASK));
 
-			gbuc_sp_set(ctx, (ctx->sp + 2u) & GBUC_SP_MASK);
-			ctx->pc = (uint32_t)(((unsigned)lo | ((unsigned)hi << 8)) %
-			                     GBUC_FLASH_WORDS);
+			gbuc_sp_set(ctx, (ctx->sp + 3u) & GBUC_SP_MASK);
+			ctx->pc = (uint32_t)(lo | (hi << 8)) % GBUC_FLASH_WORDS;
+#else
+			ctx->pc = gbuc_pop_pc(ctx) % GBUC_FLASH_WORDS;
+#endif
 		}
 		*mod_pc = 1;
 		if (id == GBUC_OP_RETI)
@@ -2010,19 +2066,21 @@ int gbuc_cpu_check_interrupts(struct gbuc_ctx *ctx)
 
 	{
 		const struct gbuc_irq_ent *e = &gbuc_irq_table[best];
-		uint32_t sp;
 		uint16_t pcw = (uint16_t)(ctx->pc % GBUC_FLASH_WORDS);
 
 		/* push PC high then low (at SP+1, then at SP): the layout the
 		 * CALL/RCALL/ICALL pushes and the RET/RETI reads above agree with, see the
 		 * stack-layout note. 12-bit SP wrap, SP decrements before each write
 		 * (upstream's SP.Value-- array wrap). */
-		sp = (ctx->sp - 1u) & GBUC_SP_MASK;
-		gbuc_mem_write(ctx, (uint16_t)sp, (uint8_t)(pcw >> 8));
-		gbuc_sp_set(ctx, sp);
-		sp = (sp - 1u) & GBUC_SP_MASK;
-		gbuc_mem_write(ctx, (uint16_t)sp, (uint8_t)(pcw & 0xFFu));
-		gbuc_sp_set(ctx, sp);
+#if defined(GBUC_IRQ_PC3) && GBUC_IRQ_PC3
+		/* The interrupt frame alone, three bytes (F14 probe: is the ISR frame the
+		 * width that matters? See the note on gbuc_push_pc). */
+		gbuc_push8(ctx, (uint8_t)(pcw & 0xFFu));
+		gbuc_push8(ctx, (uint8_t)(pcw >> 8));
+		gbuc_push8(ctx, 0u);
+#else
+		gbuc_push_pc(ctx, pcw);
+#endif
 
 		ctx->pc = e->vector;
 		gbuc_sreg_flags(ctx, GBUC_FLAG_I, 0);   /* SREG.I = 0, upstream's exit */

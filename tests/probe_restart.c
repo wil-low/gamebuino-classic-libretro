@@ -110,6 +110,13 @@ static unsigned n_addr_watch, addr_watch_prints;
 /* --findptr=VALUE: probe-only pointer locator (see the leg in the frame loop). */
 static unsigned findptr, have_findptr;
 
+/* One stack byte, clamped: outside SRAM reads 0xFF, like the stack census below. */
+static unsigned spbyte(const struct gbuc_ctx *ctx, unsigned a)
+{
+	return a < GBUC_SRAM_BASE + GBUC_SRAM_SIZE ?
+	       gbuc_mem_read((struct gbuc_ctx *)ctx, a) : 0xFFu;
+}
+
 static int pc_watched(uint16_t word)
 {
 	unsigned i;
@@ -230,6 +237,17 @@ static void dump_stack(const struct gbuc_ctx *ctx, const char *why)
 	printf("\n");
 }
 
+/* The last 10 executed PCs, oldest first, space separated (slot 0 = the step just
+ * taken, so slot 1 is the instruction that landed on the one being reported). */
+static void print_prev(void)
+{
+	for (int k = 9; k >= 0; k--) {
+		unsigned idx = (ring_i - (unsigned)k + RING * 2u) % RING;
+
+		printf("%04X ", ring[idx].pc);
+	}
+}
+
 static void dump_tail(unsigned from, unsigned to)
 {
 	unsigned i;
@@ -270,9 +288,12 @@ int main(int argc, char **argv)
 	unsigned events = 0u, event_frame = 0u;
 	uint16_t event_pc = 0u;
 	unsigned n_jmp = 0u, n_call = 0u, n_ret = 0u, n_reti = 0u, n_ijmp = 0u, n_icall = 0u;
+	unsigned n_push = 0u, n_pop = 0u;   /* PUSH 0x9200..0x921F / POP 0x9000..0x901F */
 	unsigned sp_out_events = 0u, sp_out_frame = 0u;
 	unsigned y_bad_events = 0u, y_bad_total = 0u, y_low_events = 0u;
 	int y_watch = 0;
+	unsigned y_exact = 0u;
+	unsigned watch_y = 0u;   /* --watchy=<hex>: log every step that SETS Y to this value */
 	const char *save_dir = NULL;   /* --savedir=: the plan.md §6.6 EEPROM file A/B */
 	/* plan2-port §4 P5: the save-state A/B. `--state=FILE` writes the §6.11 blob at
 	 * frame `--stateframe=N`, `--restore=FILE` reads it back at the same frame, and
@@ -316,6 +337,7 @@ int main(int argc, char **argv)
 			continue;
 		}
 		if (!strncmp(argv[i], "--ywatch", 8)) { y_watch = 1; continue; }
+		if (!strncmp(argv[i], "--watchy=", 9)) { watch_y = (unsigned)strtoul(argv[i] + 9, NULL, 0); continue; }
 	if (!strncmp(argv[i], "--savedir=", 10)) { save_dir = argv[i] + 10; continue; }
 		if (!strncmp(argv[i], "--state=", 8)) { state_file = argv[i] + 8; continue; }
 		if (!strncmp(argv[i], "--restore=", 10)) { restore_file = argv[i] + 10; continue; }
@@ -446,6 +468,8 @@ int main(int argc, char **argv)
 			}
 			if (n_pc_watch && pc_watched(before) && pc_watch_prints < 300u) {
 				char stack[40];
+				char prev[70];
+				unsigned ret2 = 0u, ret3 = 0u;
 
 				/* 8 bytes from SP, space-separated. sprintf with a leading space at
 				 * k==0 terminated the string after the first byte, so the caller's
@@ -461,13 +485,41 @@ int main(int argc, char **argv)
 					stack[k * 3 + 2] = ' ';
 				}
 				stack[8 * 3 - 1] = 0;
-				printf("   watch PC=0x%04X %04X %-8s SP=%04X X=%04X Y=%04X Z=%04X "
-				       "r14:r17=%02X:%02X:%02X:%02X r24:r25=%02X:%02X stack=%s\n",
+				/* The caller, named: a callee's first instruction sees its own return
+				 * address on the stack. This core pushes 2 bytes (high then low), real
+				 * 12-bit-SP hardware pushes 3 (PCL, PCH, filler at the top), so both
+				 * decodings are printed and labelled — read ret2= here, ret3= on a
+				 * device log (F14's C-B: which site enters the base-0 callee). */
+				/* The 10 PCs that lead to this entry, oldest first: slot 0 is this
+				 * instruction, so slot 1 is the instruction that landed here — for a
+				 * CALL that is the call site itself, which is what names a caller. */
+				for (int k = 9; k >= 1; k--) {
+					unsigned idx = (ring_i - (unsigned)k + RING * 2u) % RING;
+					unsigned o = (unsigned)(9 - k) * 5u;
+
+					/* sprintf's own NUL would end the string after the first PC,
+					 * so write the separator by hand. */
+					sprintf(&prev[o], "%04X", ring[idx].pc);
+					prev[o + 4u] = ' ';
+				}
+				prev[9 * 5u - 1u] = 0;
+				{
+					unsigned s = (unsigned)b.ctx.sp;
+
+					/* This core pushes high first, so the low byte ends at SP:
+					 * the return word is (byte[SP+1] << 8) | byte[SP]. */
+					ret2 = (spbyte(&b.ctx, s + 1u) << 8) | spbyte(&b.ctx, s);
+					ret3 = (spbyte(&b.ctx, s + 1u) << 8) | spbyte(&b.ctx, s + 2u);
+				}
+				printf("   watch PC=0x%04X %04X %-8s SP=%04X ret2=%04X ret3=%04X "
+				       "X=%04X Y=%04X Z=%04X "
+				       "r14:r17=%02X:%02X:%02X:%02X r24:r25=%02X:%02X prev=%s\n",
 				       before, op, gbuc_cpu_table_mnemonic(op),
-				       (unsigned)b.ctx.sp, GBUC_X(&b.ctx), GBUC_Y(&b.ctx), GBUC_Z(&b.ctx),
+				       (unsigned)b.ctx.sp, ret2, ret3,
+				       GBUC_X(&b.ctx), GBUC_Y(&b.ctx), GBUC_Z(&b.ctx),
 				       GBUC_R(&b.ctx, 14), GBUC_R(&b.ctx, 15),
 				       GBUC_R(&b.ctx, 16), GBUC_R(&b.ctx, 17),
-				       GBUC_R(&b.ctx, 24), GBUC_R(&b.ctx, 25), stack);
+				       GBUC_R(&b.ctx, 24), GBUC_R(&b.ctx, 25), prev);
 				pc_watch_prints++;
 			}
 			used = gbuc_cpu_step(&b.ctx);
@@ -544,6 +596,15 @@ int main(int argc, char **argv)
 			else if (op == 0x9518u) n_reti++;
 			else if (op == 0x9401u) n_ijmp++;
 			else if (op == 0x9509u) n_icall++;
+			/* Register pushes/pops: PUSH = 0x9200..0x921F, POP = 0x9000..0x901F.
+			 * With the call/return counts this closes the stack ledger of a run:
+			 * net = PUSH - POP - 2*(CALL + ICALL + IRQ) + 2*(RET + RETI), and a
+			 * run where the app's register saves are balanced has net = the
+			 * interrupt entries alone (each ISR entry pushes, no CALL matches).
+			 * F14 needs this number: the pops that restore a frame pointer as
+			 * 0x00xx read slots that hold a *counter*, not a saved Y. */
+			else if (op >= 0x9200u && op <= 0x921Fu) n_push++;
+			else if (op >= 0x9000u && op <= 0x901Fu) n_pop++;
 			budget = (used >= budget) ? 0u : (budget - used);
 
 			{
@@ -572,6 +633,16 @@ int main(int argc, char **argv)
 			 * the register file + I/O window, RAMSTART is 0x100). A frame pointer
 			 * there means the app's object pointer lost its high byte, and every
 			 * std around it lands on a register. F14: Y = 0x00DB in 101STARS. */
+			if (watch_y && GBUC_Y(&b.ctx) == watch_y && y_before != watch_y && y_exact < 40u) {
+				y_exact++;
+				printf("!! frame %u: Y SET to 0x%04X (was 0x%04X) by PC=0x%04X %04X %s: "
+				       "SP=0x%04X X=%04X Z=%04X r24:r25=%02X:%02X prev=",
+				       f, GBUC_Y(&b.ctx), y_before, before, op, gbuc_cpu_table_mnemonic(op),
+				       (unsigned)b.ctx.sp, GBUC_X(&b.ctx), GBUC_Z(&b.ctx),
+				       GBUC_R(&b.ctx, 24), GBUC_R(&b.ctx, 25));
+				print_prev();
+				printf("\n");
+			}
 			if (y_watch && GBUC_Y(&b.ctx) < GBUC_SRAM_BASE && y_before >= GBUC_SRAM_BASE) {
 				y_bad_total++;
 				if (y_low_events < 300u) {
@@ -707,6 +778,10 @@ int main(int argc, char **argv)
 		printf("   SP left SRAM %u time(s), first in frame %u\n", sp_out_events, sp_out_frame);
 	printf("computed transfers: JMP=%u CALL=%u RET=%u RETI=%u IJMP=%u ICALL=%u\n",
 	       n_jmp, n_call, n_ret, n_reti, n_ijmp, n_icall);
+	printf("stack ledger: PUSH=%u POP=%u  register net (PUSH-POP) = %d  "
+	       "call net (2*(CALL+ICALL+RETI) - 2*(RET+RETI)) = %d\n",
+	       n_push, n_pop, (int)n_push - (int)n_pop,
+	       2 * ((int)n_call + (int)n_icall + (int)n_reti) - 2 * (int)n_ret);
 	printf("Y-out-of-SRAM transitions: %u\n", y_bad_total);
 	/* plan2-port §4 P2 unit 2: the EEPROM file of this run. The save at the end is the
 	 * retro_unload_game flush; re-running the same command with the same --savedir is
