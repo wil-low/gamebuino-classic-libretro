@@ -1487,6 +1487,24 @@ register; golden's `--watchaddr=` twin prints the same line for the same address
 window. Compare the stored word (0x048A expected) between engines in the first frame where it is
 written. That is the last site before the base-0 path, and it is a value, not a layout.
 
+**First run of that leg (slot 0x8E3, both engines, frame 0).**
+```
+$ tests/probe_restart tests/games/101STARS.HEX 3 100=256 --watchaddr=0x8e3
+  A f=0 0x8E3 012BE000->D82BE000 @pc=0x2B97 push SP=08E6 Y=01D8 Z=0C06
+  A f=0 0x8E3 D801002B->D8012A7B @pc=0x2A79 call SP=08E3 Y=01D8 Z=0C06
+  A f=0 0x8E3 D8012A83->D8012A85 @pc=0x2A83 call SP=08E3 Y=008C Z=0C06
+$ node tests/golden/golden_trace.js tests/games/101STARS.HEX 2 42 60 0 1 "" --watchaddr=0x8e3
+  A f=0 0x8e3 00000000->2BE00000 @pc=0x2B77 SP=08EA Y=0495 Z=0495
+  A f=0 0x8e3 04012BB1->042A7BB1 @pc=0x2BA2 SP=08E3 Y=04D8 Z=0C06
+  A f=0 0x8e3 042A85B1->042A83B1 @pc=0x2A6F SP=08E3 Y=0288 Z=0C06
+```
+Both engines are in the same code here (words 0x2A65..0x2BDE = bytes 0x54CA..0x57BC, SP 0x8E1..0x8EA) and
+the slot content differs (golden's bytes 04 2A 85 B1, ours D8 01 2A 83). The **frame depths** differ too:
+our Y in frame 0 is 0x01D8/0x0194/0x008C (a stack ~900 bytes deep, near SRAM's bottom), golden's is
+0x04D8/0x0495/0x0288. Slot 0x8E3 is stack traffic, so the comparison must pin the caller's own frame slot
+from the moment its prologue reserves it (the frame whose epilogue leaves Y = 0x08DB) — not a raw stack
+address.
+
 ## Rules for whoever picks these up
 
 - Measure before designing: name the exact instruction (PC + opcode + register state). Start from
