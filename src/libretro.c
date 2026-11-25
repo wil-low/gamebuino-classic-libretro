@@ -43,6 +43,7 @@
 #include "input.h"
 #include "lcd.h"
 #include "log.h"
+#include "state.h"
 #include "options.h"
 #include "pattern.h"
 
@@ -94,11 +95,12 @@ static int g_trace = 1;
 			gbuc_log(RETRO_LOG_INFO, "trace: " __VA_ARGS__); \
 	} while (0)
 
-/* Save-state header, plan.md §6.11. The body (CPU/SRAM/flash/EEPROM/IO/LCD/audio)
- * lands with state.c; M0 reports the header alone so the size we advertise is a
- * size we can actually fill. */
-#define GBUC_STATE_VERSION     1u
-#define GBUC_STATE_HEADER_SIZE 16u
+/* Save state: plan.md §6.11, plan2-port §4 P5. The payload is src/state.c's business
+ * (magic, version, the ROM identity fields, the 11 model blocks, the layout selftest);
+ * the glue supplies what only the glue knows — the loaded ROM's identity for the §6.11
+ * gate (risk R10: a state of another ROM is refused, with a message) and the §6.6
+ * EEPROM flush that a save point means. M0 reported a 16-byte header only; v1 was
+ * plan2-port §4 P5's first step (header alone) and v2 is the full layout. */
 
 /* ------------------------------------------------------------------ globals */
 
@@ -656,74 +658,80 @@ void *retro_get_memory_data(unsigned id)
 
 /* -------------------------------------------------------------- save state */
 
-static void put32(uint8_t *p, uint32_t v)
-{
-	p[0] = (uint8_t)(v);
-	p[1] = (uint8_t)(v >> 8);
-	p[2] = (uint8_t)(v >> 16);
-	p[3] = (uint8_t)(v >> 24);
-}
-
-static uint32_t get32(const uint8_t *p)
-{
-	return (uint32_t)p[0] | ((uint32_t)p[1] << 8)
-		| ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
-}
-
+/* plan.md §6.11 / plan2-port §4 P5. The payload layout is src/state.c's;
+ * GBUC_STATE_FLASH is the layout line measured on both sides: at 1 the 32 KB flash array
+ * is emitted (40 658 B), at 0 it is not (7890 B, the SHIPPED default, which is what
+ * plan.md §6.11 asks for — its own line says the flash "does not need to be included:
+ * the front end reloads the ROM path on demand"). Sizes and the round-trip proof:
+ * tests/board_test stage 19 and tests/probe_restart --state/--restore.
+ *
+ * A restore rebuilds the two things a payload of bytes cannot carry:
+ *   - the bus hook chains (POINTERS: ctx.h's save-state note) → gbuc_board_hooks_attach;
+ *   - the §6.6 file's relation to the restored 1 KB array → gbuc_eeprom_file_sync, which
+ *     marks the array dirty so the NEXT flush saves it. The file is never read over a
+ *     state — gbuc_eeprom_file_open() is the reboot path (plan.md §9 M2), not this one.
+ * The PIN bytes are re-published from the LIVE pad: the payload carries no keys (§6.11
+ * "input: none (transient)"), and a stale PIN byte answers a button nobody presses.
+ */
 size_t retro_serialize_size(void)
 {
-	TRACE("retro_serialize_size -> %u", (unsigned)GBUC_STATE_HEADER_SIZE);
-	return GBUC_STATE_HEADER_SIZE;
+	size_t n = gbuc_state_size();
+
+	TRACE("retro_serialize_size -> %u (version %u, GBUC_STATE_FLASH=%d)",
+		(unsigned)n, GBUC_STATE_VERSION, GBUC_STATE_FLASH);
+	return n;
 }
 
 bool retro_serialize(void *data, size_t size)
 {
-	uint8_t *p = data;
+	const struct gbuc_state_census *c;
 
-	TRACE("retro_serialize: enter (size=%u)", (unsigned)size);
-	if (!p || size < GBUC_STATE_HEADER_SIZE)
+	TRACE("retro_serialize: enter (size=%u, need %u)",
+		(unsigned)size, (unsigned)gbuc_state_size());
+	if (size < gbuc_state_size()) {
+		LOGE("savestate: the front end offered %zu B, the payload needs %zu B",
+			size, gbuc_state_size());
 		return false;
+	}
 	eeprom_file_flush("serialize");   /* plan.md §6.6: the state and the file agree */
-	memcpy(p, "GBUC", 4);
-	put32(p + 4, GBUC_STATE_VERSION);
-	put32(p + 8, g_rom_crc32);
-	put32(p + 12, g_rom_size);
+	if (!gbuc_state_serialize(&g_board, data, size, g_rom_crc32, g_rom_size))
+		return false;
+	c = gbuc_state_census();
+	TRACE("retro_serialize: %u B (version %u, fnv1a 0x%08X, flash %s, saves=%llu, "
+		"frames=%llu)",
+		(unsigned)size, GBUC_STATE_VERSION, (unsigned)c->last_fnv,
+		GBUC_STATE_FLASH ? "in payload" : "NOT in payload",
+		(unsigned long long)c->saves, (unsigned long long)g_frame);
 	return true;
 }
 
 bool retro_unserialize(const void *data, size_t size)
 {
-	const uint8_t *p = data;
+	struct gbuc_state_refusal why;
+	const struct gbuc_state_census *c;
+	char msg[256];
 
 	TRACE("retro_unserialize: enter (size=%u)", (unsigned)size);
-	if (!p || size < GBUC_STATE_HEADER_SIZE)
-		return false;
-	if (memcmp(p, "GBUC", 4) != 0) {
-		LOGE("savestate is not a GBUC state");
-		gbuc_message("Savestate is not a GBUC state");
-		return false;
-	}
-	if (get32(p + 4) != GBUC_STATE_VERSION) {
-		LOGE("savestate version %u unsupported (core is v%u)",
-			get32(p + 4), GBUC_STATE_VERSION);
-		gbuc_message("Savestate version unsupported");
+	if (!gbuc_state_deserialize(&g_board, data, size, g_rom_crc32, g_rom_size, &why)) {
+		/* plan.md §6.11: "refused with a message". state.c logs the full text with the
+		 * numbers; risk R10 is a SILENT cross-game save, so the front end sees it too —
+		 * tg5040 has a toast, not a terminal. */
+		gbuc_state_refusal_message(&why, msg, sizeof(msg));
+		gbuc_message(msg);
 		return false;
 	}
-	if (g_rom_size && get32(p + 12) != g_rom_size) {
-		LOGE("savestate belongs to another game (size %u vs %u)",
-			get32(p + 12), g_rom_size);
-		gbuc_message("Savestate belongs to a different game");
-		return false;
-	}
-	if (g_rom_crc32 && get32(p + 8) != g_rom_crc32) {
-		LOGE("savestate belongs to another game (crc32 %08X vs %08X)",
-			get32(p + 8), g_rom_crc32);
-		gbuc_message("Savestate belongs to a different game");
-		return false;
-	}
-	g_rom_crc32 = get32(p + 8);
-	/* M0 ships the header only; the state body lands with state.c (plan.md §6.11). */
-	TRACE("retro_unserialize: accepted (header only)");
+
+	gbuc_board_hooks_attach(&g_board);
+	gbuc_eeprom_file_sync(gbuc_board_eeprom(&g_board), &g_board.ctx, eeprom_dir(),
+						   g_have_rom ? g_rom_path : NULL);
+	gbuc_board_set_keys(&g_board, &g_keys);
+	c = gbuc_state_census();
+	TRACE("retro_unserialize: restored %u B (fnv1a 0x%08X, loads=%llu, refused=%llu, "
+		"pc=0x%X cycles=%llu ee_writes=%llu)",
+		(unsigned)size, (unsigned)c->last_fnv, (unsigned long long)c->loads,
+		(unsigned long long)c->refused, (unsigned)g_board.ctx.pc,
+		(unsigned long long)g_board.ctx.cycles,
+		(unsigned long long)gbuc_board_eeprom(&g_board)->write_ok);
 	return true;
 }
 

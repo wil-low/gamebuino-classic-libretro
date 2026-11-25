@@ -43,6 +43,7 @@
 #include "../src/ihex.h"
 #include "../src/input.h"
 #include "../src/lcd.h"
+#include "../src/state.h"
 #include "../src/timer.h"
 
 #define RING 8000
@@ -226,6 +227,19 @@ static void dump_tail(unsigned from, unsigned to)
 	}
 }
 
+static uint32_t panel_hash(const struct gbuc_board *b)
+{
+	static uint16_t fb[GBUC_LCD_W * GBUC_LCD_H];
+	uint32_t h = 2166136261u;
+	unsigned z;
+
+	gbuc_lcd_compose(&b->lcd, fb, 31);
+	for (z = 0u; z < GBUC_LCD_W * GBUC_LCD_H; z++) {
+		h = (h ^ (uint32_t)(fb[z] == 0u)) * 16777619u;
+	}
+	return h;
+}
+
 int main(int argc, char **argv)
 {
 	static struct gbuc_board b;
@@ -243,6 +257,20 @@ int main(int argc, char **argv)
 	unsigned y_bad_events = 0u, y_bad_total = 0u;
 	int y_watch = 0;
 	const char *save_dir = NULL;   /* --savedir=: the plan.md §6.6 EEPROM file A/B */
+	/* plan2-port §4 P5: the save-state A/B. `--state=FILE` writes the §6.11 blob at
+	 * frame `--stateframe=N`, `--restore=FILE` reads it back at the same frame, and
+	 * `--panelhash` prints the per-frame panel fingerprint so the two streams are
+	 * comparable line by line:
+	 *   ./tests/probe_restart tests/games/blocks.hex 120 8=256 20=0 \
+	 *        --panelhash --stateframe=60 --state=/tmp/st.bin      (the reference run)
+	 *   ./tests/probe_restart tests/games/blocks.hex 120 8=256 20=0 \
+	 *        --panelhash --stateframe=60 --restore=/tmp/st.bin   (the replay from frame 60)
+	 */
+	const char *state_file = NULL, *restore_file = NULL;
+	unsigned stateframe = 60u, panelhash = 0u;
+	int no_hooks_attach = 0;   /* --nohooksattach: the A/B that separates the hook
+	                          * re-attach from the payload restore (progress.txt,
+	                          * the blocks.hex frame-106 divergence) */
 
 	if (argc < 2) { fprintf(stderr, "usage: probe_restart game.hex [frames] [frame=bits...]\n"); return 2; }
 	text = read_file(argv[1], &len);
@@ -272,6 +300,11 @@ int main(int argc, char **argv)
 		}
 		if (!strncmp(argv[i], "--ywatch", 8)) { y_watch = 1; continue; }
 	if (!strncmp(argv[i], "--savedir=", 10)) { save_dir = argv[i] + 10; continue; }
+		if (!strncmp(argv[i], "--state=", 8)) { state_file = argv[i] + 8; continue; }
+		if (!strncmp(argv[i], "--restore=", 10)) { restore_file = argv[i] + 10; continue; }
+		if (!strncmp(argv[i], "--stateframe=", 13)) { stateframe = (unsigned)atoi(argv[i] + 13); continue; }
+		if (!strcmp(argv[i], "--panelhash")) { panelhash = 1u; continue; }
+		if (!strcmp(argv[i], "--nohooksattach")) { no_hooks_attach = 1; continue; }
 		if (!strncmp(argv[i], "--dumpwild", 10)) { dump_wild = 1; continue; }
 		if (!strncmp(argv[i], "--stream=", 9)) {
 			if (sscanf(argv[i] + 9, "%u,%u", &stream_from, &stream_to) != 2) {
@@ -321,6 +354,38 @@ int main(int argc, char **argv)
 
 		frame_now = f;
 		memset(vec, 0, sizeof(vec));
+
+		/* The save point is the state AFTER frame `stateframe` ran, so the replay
+		 * resumes AFTER that frame too: restoring at the top of frame stateframe
+		 * would run that frame twice and shift the streams by one frame. */
+		if (restore_file != NULL && f == stateframe + 1u) {
+			static uint8_t inbuf[65536];
+			struct gbuc_state_refusal why;
+			FILE *rf = fopen(restore_file, "rb");
+			size_t got = 0u;
+
+			if (rf == NULL) {
+				printf("!! cannot read the state %s\n", restore_file);
+				return 2;
+			}
+			got = fread(inbuf, 1u, sizeof(inbuf), rf);
+			fclose(rf);
+			if (!gbuc_state_deserialize(&b, inbuf, got, st.crc32, st.size, &why)) {
+				char msg[256];
+
+				gbuc_state_refusal_message(&why, msg, sizeof(msg));
+				printf("!! restore at frame %u refused: %s\n", f, msg);
+				return 2;
+			}
+			if (!no_hooks_attach) {
+				gbuc_board_hooks_attach(&b);   /* the payload carries no pointers */
+			}
+			gbuc_eeprom_file_sync(gbuc_board_eeprom(&b), &b.ctx, save_dir, argv[1]);
+			printf("state: restored %zu B at frame %u (fnv1a 0x%08X, PC=0x%04X, "
+			       "cycles=%llu, hooks re-attached)\n", got, f,
+			       (unsigned)gbuc_state_fnv1a(inbuf, got), (unsigned)b.ctx.pc,
+			       (unsigned long long)b.ctx.cycles);
+		}
 		gbuc_keys_update(&keys, pad_at(f), 0, 0);
 		gbuc_board_set_keys(&b, &keys);
 
@@ -460,12 +525,38 @@ int main(int argc, char **argv)
 		b.frames_ran++;
 		(void)gbuc_eeprom_maybe_flush(gbuc_board_eeprom(&b), &b.ctx);   /* the ~10 s tick */
 
-		if (f < 40u || (f % 30u) == 0u) {
+		if (state_file != NULL && f == stateframe) {
+			static uint8_t outbuf[65536];
+			size_t n = gbuc_state_serialize(&b, outbuf, sizeof(outbuf), st.crc32, st.size);
+			FILE *wf = fopen(state_file, "wb");
+
+			if (n == 0u || wf == NULL) {
+				printf("!! cannot write the state %s (bytes=%zu)\n", state_file, n);
+				return 2;
+			}
+			if (fwrite(outbuf, 1u, n, wf) != n) {
+				fclose(wf);
+				printf("!! short write of %s\n", state_file);
+				return 2;
+			}
+			fclose(wf);
+			printf("state: wrote %zu B at frame %u (GBUC_STATE_FLASH=%d, version %u, "
+			       "fnv1a 0x%08X, PC=0x%04X, cycles=%llu, lit=%u)\n", n, f,
+			       GBUC_STATE_FLASH, GBUC_STATE_VERSION,
+			       (unsigned)gbuc_state_fnv1a(outbuf, n), (unsigned)b.ctx.pc,
+			       (unsigned long long)b.ctx.cycles,
+			       (unsigned)gbuc_lcd_lit_pixels(&b.lcd));
+		}
+
+		if (f < 40u || (f % 30u) == 0u || panelhash) {
 			printf("   frame %3u: IRQ=%3u", f, irq_frame);
 			for (i = 0u; i < 40u; i++)
 				if (vec[i]) printf(" w%u=%u", i, vec[i]);
-			printf("  SP=%04X..%03X  sent=%llu\n", fsp_min, fsp_max,
-			       (unsigned long long)b.lcd.bytes_data);
+			printf("  SP=%04X..%03X  sent=%llu%s", fsp_min, fsp_max,
+			       (unsigned long long)b.lcd.bytes_data,
+			       panelhash ? "  fbhash=0x" : "\n");
+			if (panelhash)
+				printf("%08X\n", (unsigned)panel_hash(&b));
 		}
 	}
 

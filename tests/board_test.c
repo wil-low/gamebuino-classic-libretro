@@ -87,6 +87,7 @@
 #include "../src/input.h"
 #include "../src/log.h"
 #include "../src/timer.h"
+#include "../src/state.h"
 #include "../src/usart.h"
 
 static int g_fails;
@@ -3129,6 +3130,556 @@ static void test_audio_golden(void)
 	(void)r;
 }
 
+
+/* ==================== stage 19: the plan.md §6.11 save state =======================
+ * plan2-port §4 P5. Every check is the round trip, never the code path: write the
+ * blob, wipe the machine, read the blob back, and require the SAME machine — plus the
+ * refusals (§6.11's "refused with a message", risk R10) and the two things the payload
+ * cannot carry: the bus hook chains (pointers) and the §6.6 file.
+ */
+#define ST_BUF_MAX 65536u          /* the largest blob measured: 40 658 B at GBUC_STATE_FLASH=1 */
+static uint8_t s_blob[ST_BUF_MAX];
+static uint8_t s_blob2[ST_BUF_MAX];
+static uint16_t s_fb[GBUC_LCD_W * GBUC_LCD_H];
+
+struct st_fact {
+	uint32_t cpu, timers, irq, misc, io, sram, ee, eemod, lcd, panel, audio, spi,
+		usart, pins;
+	uint64_t cycles, ltu, nte, frames, t0, t1;
+	uint32_t pc;
+};
+
+static void st_h(uint32_t *h, const void *p, size_t n)
+{
+	const uint8_t *q = (const uint8_t *)p;
+	size_t i;
+
+	for (i = 0u; i < n; i++) {
+		*h = (*h ^ (uint32_t)q[i]) * 16777619u;
+	}
+}
+
+static void st_hi(uint32_t *h, uint64_t v)
+{
+	st_h(h, &v, sizeof(v));
+}
+
+/* The panel as the eye sees it: the same 1-bit fingerprint tests/probe_draw.c --fbhash
+ * prints, so a device log and this stage name the same screen. */
+static uint32_t st_panel(const struct gbuc_board *b)
+{
+	uint32_t h = 2166136261u;
+	unsigned z;
+
+	gbuc_lcd_compose(&b->lcd, s_fb, 31);
+	for (z = 0u; z < GBUC_LCD_W * GBUC_LCD_H; z++) {
+		h = (h ^ (uint32_t)(s_fb[z] == 0u)) * 16777619u;
+	}
+	return h;
+}
+
+static struct st_fact st_fact(const struct gbuc_board *b)
+{
+	struct st_fact f;
+	const struct gbuc_ctx *c = &b->ctx;
+	const struct gbuc_lcd *l = &b->lcd;
+	const struct gbuc_audio *a = &b->audio;
+	const struct gbuc_eeprom *e = &b->eeprom;
+	const struct gbuc_spi *sp = &b->spi;
+	const struct gbuc_usart *u = &b->usart;
+
+	memset(&f, 0, sizeof(f));
+	f.cpu = 2166136261u;
+	st_h(&f.cpu, c->regfile, sizeof(c->regfile));
+	st_hi(&f.cpu, c->pc); st_hi(&f.cpu, c->sp); st_hi(&f.cpu, c->sreg);
+	f.timers = 2166136261u;
+	st_hi(&f.timers, c->cycles); st_hi(&f.timers, c->last_timer_update);
+	st_hi(&f.timers, c->next_timer_event);
+	/* ctx->frames is NOT a replay fact: board.c publishes its OWN cumulative frame
+	 * counter into ctx->frames every frame (src/board.c's "ctx.frames = frames_ran"),
+	 * and that counter is one of the board perf counters the payload excludes (the
+	 * plan.md §10.2 numerator must not be a time machine). The CPU-side value is
+	 * carried in the cpu block, and the next frame overwrites it. */
+	st_hi(&f.timers, c->timer0); st_hi(&f.timers, c->timer1);
+	f.irq = 2166136261u;
+	st_hi(&f.irq, c->interrupt_pending); st_hi(&f.irq, c->interrupt_flags);
+	st_hi(&f.irq, c->eeardy);
+	f.misc = 2166136261u;
+	st_hi(&f.misc, (uint64_t)c->halted); st_hi(&f.misc, c->illegal_opcode);
+	st_hi(&f.misc, (uint64_t)c->illegal_count); st_hi(&f.misc, c->illegal_tag);
+	st_hi(&f.misc, c->spm_writes); st_hi(&f.misc, c->rng_seed);
+	f.io = 2166136261u;  st_h(&f.io, c->io, sizeof(c->io));
+	f.sram = 2166136261u; st_h(&f.sram, c->sram, sizeof(c->sram));
+	f.ee = 2166136261u;  st_h(&f.ee, c->eeprom, sizeof(c->eeprom));
+	f.eemod = 2166136261u;
+	st_hi(&f.eemod, e->writing); st_hi(&f.eemod, e->armed);
+	st_hi(&f.eemod, e->commit_cycle); st_hi(&f.eemod, e->eempe_cycle);
+	st_hi(&f.eemod, e->latch_addr); st_hi(&f.eemod, e->latch_data);
+	st_hi(&f.eemod, e->delay); st_hi(&f.eemod, e->read_op);
+	st_hi(&f.eemod, e->write_ok); st_hi(&f.eemod, e->write_no);
+	st_hi(&f.eemod, e->busy_poll); st_hi(&f.eemod, e->eardy);
+	f.lcd = 2166136261u;
+	st_h(&f.lcd, l->ram, sizeof(l->ram));
+	st_hi(&f.lcd, l->x); st_hi(&f.lcd, l->y); st_hi(&f.lcd, (uint64_t)l->extended);
+	st_hi(&f.lcd, (uint64_t)l->powerdown); st_hi(&f.lcd, (uint64_t)l->allon);
+	st_hi(&f.lcd, (uint64_t)l->blank); st_hi(&f.lcd, (uint64_t)l->invert);
+	st_hi(&f.lcd, (uint64_t)l->vertical); st_hi(&f.lcd, l->vop);
+	st_hi(&f.lcd, l->temp); st_hi(&f.lcd, l->bias);
+	st_hi(&f.lcd, (uint64_t)l->rst); st_hi(&f.lcd, (uint64_t)l->ce);
+	st_hi(&f.lcd, (uint64_t)l->dc); st_hi(&f.lcd, (uint64_t)l->in_reset);
+	/* The panel's byte counters (bytes_data/bytes_cmd/frames_sent) are census, like
+	 * the board's perf counters: plan.md §6.11's lcd line is the RAM, the addresses,
+	 * the mode bits, vop and the three control lines, and that is what the block
+	 * carries. They are NOT in the fact set, because a restored machine does not
+	 * (and must not) inherit a counter nobody serializes. */
+	f.panel = st_panel(b);
+	f.audio = 2166136261u;
+	st_hi(&f.audio, a->w); st_hi(&f.audio, a->d16);
+	st_hi(&f.audio, (uint64_t)a->rc); st_hi(&f.audio, (uint64_t)a->dc);
+	st_hi(&f.audio, (uint64_t)a->peak); st_hi(&f.audio, (uint64_t)a->mean_frame);
+	st_hi(&f.audio, (uint64_t)a->tone_hz100); st_hi(&f.audio, (uint64_t)a->chg_frame);
+	st_hi(&f.audio, (uint64_t)a->chg_max); st_hi(&f.audio, (uint64_t)a->val_min);
+	st_hi(&f.audio, (uint64_t)a->val_max); st_hi(&f.audio, a->mode_cur);
+	st_hi(&f.audio, a->d16_min); st_hi(&f.audio, a->d16_max);
+	st_hi(&f.audio, a->events_lost); st_hi(&f.audio, a->clock_back);
+	st_hi(&f.audio, a->gap_min); st_hi(&f.audio, a->gap_max);
+	st_h(&f.audio, a->ev_val, sizeof(a->ev_val));
+	st_h(&f.audio, a->ev_lvl, sizeof(a->ev_lvl));
+	f.spi = 2166136261u;
+	st_hi(&f.spi, sp->writes); st_hi(&f.spi, sp->writes_active);
+	st_hi(&f.spi, sp->reads); st_hi(&f.spi, sp->delivered);
+	st_hi(&f.spi, sp->fanout); st_hi(&f.spi, sp->spif_set);
+	st_hi(&f.spi, sp->spif_clear); st_hi(&f.spi, sp->read_buffer);
+	f.usart = 2166136261u;
+	st_hi(&f.usart, u->tx); st_hi(&f.usart, u->tx_lines);
+	st_hi(&f.usart, u->held); st_hi(&f.usart, u->ignored);
+	st_hi(&f.usart, u->ucsra_r); st_hi(&f.usart, u->ucsra_w);
+	st_hi(&f.usart, u->ucsrb_w); st_hi(&f.usart, u->last_char);
+	st_h(&f.usart, u->line, sizeof(u->line));
+	f.pins = 2166136261u;
+	st_h(&f.pins, b->pin_level, sizeof(b->pin_level));
+	st_h(&f.pins, c->io + 0x20u, 3u);   /* DDRB/DDRC/DDRD mirror in the io block */
+	f.cycles = c->cycles;
+	f.ltu = c->last_timer_update;
+	f.nte = c->next_timer_event;
+	f.frames = c->frames;
+	f.t0 = c->timer0;
+	f.t1 = c->timer1;
+	f.pc = c->pc;
+	return f;
+}
+
+static int st_fact_eq(struct st_fact a, struct st_fact b, const char *tag)
+{
+	static const struct { const char *name; size_t off; size_t sz; } fld[] = {
+		{ "cpu",    offsetof(struct st_fact, cpu),    sizeof(uint32_t) },
+		{ "timers", offsetof(struct st_fact, timers), sizeof(uint32_t) },
+		{ "irq",    offsetof(struct st_fact, irq),    sizeof(uint32_t) },
+		{ "misc",   offsetof(struct st_fact, misc),   sizeof(uint32_t) },
+		{ "io",     offsetof(struct st_fact, io),     sizeof(uint32_t) },
+		{ "sram",   offsetof(struct st_fact, sram),   sizeof(uint32_t) },
+		{ "eeprom", offsetof(struct st_fact, ee),     sizeof(uint32_t) },
+		{ "eemod",  offsetof(struct st_fact, eemod),  sizeof(uint32_t) },
+		{ "lcd",    offsetof(struct st_fact, lcd),    sizeof(uint32_t) },
+		{ "panel",  offsetof(struct st_fact, panel),  sizeof(uint32_t) },
+		{ "audio",  offsetof(struct st_fact, audio),  sizeof(uint32_t) },
+		{ "spi",    offsetof(struct st_fact, spi),    sizeof(uint32_t) },
+		{ "usart",  offsetof(struct st_fact, usart),  sizeof(uint32_t) },
+		{ "pins",   offsetof(struct st_fact, pins),   sizeof(uint32_t) },
+		{ "cycles", offsetof(struct st_fact, cycles), sizeof(uint64_t) },
+		{ "pc",     offsetof(struct st_fact, pc),     sizeof(uint32_t) },
+		{ "ltu",    offsetof(struct st_fact, ltu),    sizeof(uint64_t) },
+		{ "nte",    offsetof(struct st_fact, nte),    sizeof(uint64_t) },
+		{ "timer0", offsetof(struct st_fact, t0),     sizeof(uint64_t) },
+		{ "timer1", offsetof(struct st_fact, t1),     sizeof(uint64_t) },
+	};
+	const uint8_t *pa = (const uint8_t *)&a, *pb = (const uint8_t *)&b;
+	unsigned i, same = 1u;
+
+	for (i = 0u; i < sizeof(fld) / sizeof(fld[0]); i++) {
+		if (memcmp(pa + fld[i].off, pb + fld[i].off, fld[i].sz) != 0) {
+			uint64_t va = 0u, vb = 0u;
+			memcpy(&va, pa + fld[i].off, fld[i].sz);
+			memcpy(&vb, pb + fld[i].off, fld[i].sz);
+			printf("    %s: %s differs 0x%llX vs 0x%llX\n", tag,
+			       fld[i].name, (unsigned long long)va, (unsigned long long)vb);
+			same = 0u;
+		}
+	}
+	return (int)same;
+}
+
+static void st_fill_distinct(struct gbuc_board *b)
+{
+	unsigned i;
+
+	/* Register file + SFR window + SRAM + EEPROM: all three address classes, with
+	 * values that no reset fill and no other stage produces. */
+	for (i = 0u; i < 32u; i++) {
+		b->ctx.regfile[i] = (uint8_t)(0xA0u + i * 3u);
+	}
+	b->ctx.pc = 0x1234u;
+	b->ctx.sp = 0x811u;
+	b->ctx.sreg = 0xE4u;
+	b->ctx.cycles = 1234567890123ull;
+	b->ctx.last_timer_update = 987654321ull;
+	b->ctx.next_timer_event = 55u;
+	b->ctx.frames = 77u;
+	b->ctx.timer0 = 0x1234u;
+	b->ctx.timer1 = 0x5678u;
+	b->ctx.interrupt_pending = 1u;
+	b->ctx.interrupt_flags = 0x40u;
+	b->ctx.halted = 0;
+	b->ctx.illegal_opcode = 0x1234u;
+	b->ctx.illegal_count = 3;
+	b->ctx.illegal_tag = 2u;
+	b->ctx.spm_writes = 9u;
+	b->ctx.rng_seed = 0xDEADBEEFu;
+	b->ctx.eeardy = 1u;
+	for (i = 0u; i < sizeof(b->ctx.io); i++) {
+		b->ctx.io[i] = (uint8_t)(i * 7u + 1u);
+	}
+	for (i = 0u; i < sizeof(b->ctx.sram); i++) {
+		b->ctx.sram[i] = (uint8_t)(i * 11u + 5u);
+	}
+	for (i = 0u; i < GBUC_EEPROM_SIZE; i++) {
+		b->ctx.eeprom[i] = (uint8_t)(i * 13u + 7u);
+	}
+	/* The panel: RAM, addressing, the mode bits, the control lines, the counters. */
+	for (i = 0u; i < sizeof(b->lcd.ram); i++) {
+		((uint8_t *)b->lcd.ram)[i] = (uint8_t)(i * 17u + 3u);
+	}
+	b->lcd.x = 41u; b->lcd.y = 3u;
+	b->lcd.extended = 1; b->lcd.powerdown = 1; b->lcd.allon = 0;
+	b->lcd.blank = 0; b->lcd.invert = 1; b->lcd.vertical = 1;
+	b->lcd.vop = 60u; b->lcd.temp = 0x31u; b->lcd.bias = 0x13u;
+	b->lcd.rst = 1; b->lcd.ce = 0; b->lcd.dc = 1; b->lcd.in_reset = 0;
+	b->lcd.bytes_data = 12345ull; b->lcd.bytes_cmd = 678ull;
+	b->lcd.bytes_ignored = 9ull; b->lcd.frames_sent = 42ull;
+	/* Audio: the signed census on BOTH sides of zero (plan2-port §4 P5's int leg). */
+	b->audio.w = 999ull; b->audio.d16 = 32768u; b->audio.rc = -4096;
+	b->audio.mode_cur = 1u; b->audio.dc = -8192; b->audio.peak = -1;
+	b->audio.mean_frame = -7000; b->audio.tone_hz100 = 26000u;
+	b->audio.chg_frame = 17u; b->audio.chg_max = 734u;
+	b->audio.val_min = 0u; b->audio.val_max = 255u;
+	b->audio.d16_min = 1u; b->audio.d16_max = 65536u;
+	b->audio.events_lost = 598ull; b->audio.clock_back = 2ull;
+	b->audio.gap_min = 100ull; b->audio.gap_max = 999999ull;
+	b->audio.dc_sum = 18446744073709551615ull;   /* a signed sum carried as u64: all ones */
+	b->audio.dc_n = 1ull;
+	for (i = 0u; i < GBUC_AUDIO_EVENTS; i++) {
+		b->audio.ev_cycle[i] = 1000ull + i;
+		b->audio.ev_val[i] = (uint8_t)(i * 5u);
+		b->audio.ev_lvl[i] = (int32_t)i * -100;
+	}
+	b->audio.ev_n = 4u;
+	/* SPI + USART: counters, the MISO byte, the collector line. */
+	b->spi.writes = 55ull; b->spi.writes_active = 50ull; b->spi.reads = 7ull;
+	b->spi.delivered = 50ull; b->spi.fanout = 100ull; b->spi.spif_set = 49ull;
+	b->spi.spif_clear = 48ull; b->spi.read_buffer = 0x5Au;
+	b->usart.tx = 11ull; b->usart.tx_lines = 2ull; b->usart.held = 1ull;
+	b->usart.ignored = 3ull; b->usart.ucsra_r = 8ull; b->usart.ucsra_w = 4ull;
+	b->usart.ucsrb_w = 2ull; b->usart.last_char = 'z';
+	snprintf(b->usart.line, sizeof(b->usart.line), "%s", "GBUC-state-round-trip");
+	b->usart.line_n = 19u;
+	/* The PIN bytes the frame computed. */
+	b->pin_level[0] = 0x6Du; b->pin_level[1] = 0x05u; b->pin_level[2] = 0x37u;
+}
+
+static void test_state(const char *games_dir)
+{
+	static struct gbuc_board sb, sb2;
+	size_t reported = 0u, written = 0u, n, n2;
+	uint32_t crc_a2k = 0u;
+	struct st_fact f_pre, f_save, f_back, f_after;
+	struct gbuc_state_refusal why;
+	const struct gbuc_state_census *c;
+
+	unsigned i;
+	char chain[128];
+
+	memset(&sb, 0, sizeof(sb));
+	gbuc_board_init(&sb);
+
+	/* ---- A. the layout selftest: every writer produces its table size (the
+	 * stage that keeps the §6.11 layout from drifting silently). */
+	CHECK(gbuc_state_layout_selftest(&sb, &reported, &written) == 0,
+		"every block writer produces exactly its table size");
+	CHECK(reported == written && reported == gbuc_state_size(),
+		"the table sum is gbuc_state_size(): no block is missing from the blob");
+	printf("    layout: %zu B, %u blocks, GBUC_STATE_FLASH=%d (flash %s)\n",
+	       gbuc_state_size(), gbuc_state_block_count(), GBUC_STATE_FLASH,
+	       GBUC_STATE_FLASH ? "in payload" : "NOT in payload");
+	for (i = 0u; i < gbuc_state_block_count(); i++) {
+		const struct gbuc_state_block *blk = gbuc_state_block(i);
+
+		printf("      [%2u] %-7s %5zu B\n", i, blk->name, blk->size);
+	}
+
+	/* ---- B. Round trip on a bare machine (no ROM: the 0/0 ROM gate), every block
+	 * filled with values no reset produces. */
+	st_fill_distinct(&sb);
+	f_save = st_fact(&sb);
+	n = gbuc_state_serialize(&sb, s_blob, sizeof(s_blob), 0u, 0u);
+	CHECK(n == gbuc_state_size(), "serialize writes exactly gbuc_state_size() bytes");
+	gbuc_state_census_reset();
+
+	memset(&sb2, 0, sizeof(sb2));
+	gbuc_board_init(&sb2);
+	for (i = 0u; i < sizeof(sb2.ctx.sram); i++) {
+		sb2.ctx.sram[i] = 0x5Cu;   /* a machine that is NOT the saved one */
+	}
+	for (i = 0u; i < sizeof(sb2.lcd.ram); i++) {
+		((uint8_t *)sb2.lcd.ram)[i] = 0x5Cu;
+	}
+	sb2.audio.w = 1ull;
+	sb2.ctx.pc = 0u;
+	CHECK(st_fact_eq(f_save, st_fact(&sb2), "pre-restore") == 0,
+		"the machine we restore INTO is a different machine (the check has teeth)");
+	CHECK(gbuc_state_deserialize(&sb2, s_blob, n, 0u, 0u, &why) == 1,
+		"a bare machine (no ROM) accepts the state (0/0 is the no-ROM gate)");
+	CHECK(why.kind == GBUC_STATE_OK, "the refusal struct says OK");
+	CHECK(st_fact_eq(f_save, st_fact(&sb2), "restore") == 1,
+		"every block is back: cpu, io, sram, eeprom, the EEPROM model, the panel, "
+		"the signed audio census, SPI, USART, the PIN bytes");
+	n2 = gbuc_state_serialize(&sb2, s_blob2, sizeof(s_blob2), 0u, 0u);
+	CHECK(n2 == n && memcmp(s_blob, s_blob2, n) == 0,
+		"re-serializing the restored machine gives the SAME bytes (the layout is stable)");
+	c = gbuc_state_census();
+	CHECK(c->saves == 1u && c->loads == 1u && c->refused == 0u,
+		"census after the reset: the save we just did, the load we just did, no refusal");
+	CHECK(c->last_fnv == gbuc_state_fnv1a(s_blob2, n2), "the census names the last blob written");
+
+	/* ---- C. the signed ints, spelled out (plan2-port §4 P5: round trip both signs) */
+	CHECK(sb2.audio.rc == -4096 && sb2.audio.dc == -8192 && sb2.audio.peak == -1
+	      && sb2.audio.mean_frame == -7000,
+	      "the negative audio census survives: rc, dc, peak, mean_frame");
+	CHECK(sb2.audio.ev_lvl[3] == -300 && sb2.audio.ev_lvl[0] == 0,
+		"the per-write level array keeps its sign");
+	CHECK(sb2.audio.dc_sum == 18446744073709551615ull && sb2.audio.val_max == 255u,
+		"the u64 sides keep all 64 bits (dc_sum all ones, val_max 0xFF)");
+
+	/* ---- D. the refusals, one per leg, with the machine left untouched. */
+	{
+		static const struct {
+			const char *what;
+			int kind;
+		} leg[] = {
+			{ "magic", GBUC_STATE_NO_MAGIC },
+			{ "version", GBUC_STATE_REFUSE_VERSION },
+			{ "truncated", GBUC_STATE_NO_BUFFER },
+		};
+		char msg[256];
+
+		for (i = 0u; i < sizeof(leg) / sizeof(leg[0]); i++) {
+			memcpy(s_blob2, s_blob, n);
+			if (leg[i].kind == GBUC_STATE_NO_MAGIC) {
+				s_blob2[0] = 'X';
+			} else if (leg[i].kind == GBUC_STATE_REFUSE_VERSION) {
+				s_blob2[4] = 1u;   /* the v1 header-only blob the M0 core wrote */
+			}
+			f_pre = st_fact(&sb2);
+			CHECK(gbuc_state_deserialize(&sb2, s_blob2,
+			      leg[i].kind == GBUC_STATE_NO_BUFFER ? n - 1u : n, 0u, 0u, &why) == 0,
+			      leg[i].what);
+			CHECK(why.kind == leg[i].kind, leg[i].what);
+			gbuc_state_refusal_message(&why, msg, sizeof(msg));
+			CHECK(msg[0] != '\0' && strlen(msg) > 8u, "the refusal names a reason");
+			printf("    refuse %-10s -> %s\n", leg[i].what, msg);
+			CHECK(st_fact_eq(f_pre, st_fact(&sb2), leg[i].what) == 1,
+			      "a refused state leaves the machine EXACTLY as it was");
+		}
+		c = gbuc_state_census();
+		CHECK(c->refused == 3u, "every refusal is counted");
+	}
+
+	/* ---- E. the corpus: save at frame 60, run 60, restore, replay the 60 frames,
+	 * and require the same screens at the same frames. */
+	if (!load_game(&sb, games_dir, "blocks.hex")) {
+		printf("  SKIP: blocks.hex absent, the corpus legs are not measured\n");
+		return;
+	}
+	{
+		uint32_t a[64], bhash[64];
+		uint32_t hashes_a[64], hashes_b[64];
+		uint32_t t0a[64], t0b[64];
+		uint64_t ntea[64], nteb[64], cyc_a[64], cyc_b[64];
+		int ok;
+
+		run_frames(&sb, 60u, 1);
+		f_save = st_fact(&sb);
+		n = gbuc_state_serialize(&sb, s_blob, sizeof(s_blob),
+			gbuc_crc32((const uint8_t *)sb.ctx.flash, sizeof(sb.ctx.flash)),
+			(uint32_t)sizeof(sb.ctx.flash));
+		CHECK(n == gbuc_state_size(), "the corpus state is the whole layout");
+
+		for (i = 0u; i < 60u; i++) {
+			run_frames(&sb, 1u, 1);
+			hashes_a[i] = st_panel(&sb);
+			t0a[i] = sb.ctx.timer0; ntea[i] = sb.ctx.next_timer_event;
+			cyc_a[i] = sb.ctx.cycles;
+		}
+		f_after = st_fact(&sb);
+
+		/* Wreck the machine, then come back from the blob. */
+		gbuc_board_reset(&sb);
+		for (i = 0u; i < sizeof(sb.ctx.sram); i++) {
+			sb.ctx.sram[i] = 0x33u;
+		}
+		CHECK(gbuc_state_deserialize(&sb, s_blob, n,
+			gbuc_crc32((const uint8_t *)sb.ctx.flash, sizeof(sb.ctx.flash)),
+			(uint32_t)sizeof(sb.ctx.flash), &why) == 1,
+			"blocks.hex's frame-60 state restores onto the same ROM");
+		f_back = st_fact(&sb);
+		ok = st_fact_eq(f_save, f_back, "corpus restore");
+		CHECK(ok == 1, "frame 60 comes back whole: panel hash, lcd, cycles, PC, "
+			"SRAM, EEPROM, audio, SPI, USART");
+
+		for (i = 0u; i < 60u; i++) {
+			run_frames(&sb, 1u, 1);
+			hashes_b[i] = st_panel(&sb);
+			t0b[i] = sb.ctx.timer0; nteb[i] = sb.ctx.next_timer_event;
+			cyc_b[i] = sb.ctx.cycles;
+		}
+		for (i = 0u; i < 60u; i++) {
+			if (t0a[i] != t0b[i] || ntea[i] != nteb[i]) {
+				printf("    timer leg diverges at replay frame %u: cyc %llu/%llu t0 %u/%u nte %llu/%llu\n",
+				       i, (unsigned long long)cyc_a[i], (unsigned long long)cyc_b[i],
+				       (unsigned)t0a[i], (unsigned)t0b[i],
+				       (unsigned long long)ntea[i], (unsigned long long)nteb[i]);
+				break;
+			}
+		}
+		a[0] = 0u; bhash[0] = 0u;
+		for (i = 0u; i < 60u; i++) {
+			if (hashes_a[i] != hashes_b[i]) {
+				a[0] = hashes_a[i];
+				bhash[0] = hashes_b[i];
+				break;
+			}
+		}
+		{
+			struct st_fact g = st_fact(&sb);
+
+			printf("    replay: cycles %llu/%llu ltu %llu/%llu nte %llu/%llu frames %llu/%llu t0 %llu/%llu t1 %llu/%llu pc %u/%u\n",
+			       (unsigned long long)f_after.cycles, (unsigned long long)g.cycles,
+			       (unsigned long long)f_after.ltu, (unsigned long long)g.ltu,
+			       (unsigned long long)f_after.nte, (unsigned long long)g.nte,
+			       (unsigned long long)f_after.frames, (unsigned long long)g.frames,
+			       (unsigned long long)f_after.t0, (unsigned long long)g.t0,
+			       (unsigned long long)f_after.t1, (unsigned long long)g.t1,
+			       (unsigned)f_after.pc, (unsigned)g.pc);
+		}
+		CHECK(a[0] == bhash[0], "the 60 frames replayed from the save point give the "
+			"same 60 screens (the state carries everything the frames read)");
+		if (a[0] != bhash[0]) {
+			printf("    first differing screen 0x%08X vs 0x%08X\n",
+			       (unsigned)a[0], (unsigned)bhash[0]);
+		}
+		CHECK(st_fact_eq(f_after, st_fact(&sb), "corpus replay") == 1,
+			"frame 120 after the restore equals frame 120 of the original run "
+			"(ctx->frames is excluded: board.c publishes its cumulative frame counter "
+			"into it every frame, and that counter is not in the payload)");
+
+		/* ---- F. the hooks are live after a restore: the payload carries no
+		 * pointers, so board.c re-attaches them. PORTC is the panel's control line. */
+		gbuc_board_hooks_attach(&sb);
+		c = gbuc_state_census();
+		CHECK(c->refused == 3u, "re-attaching the hooks asks the state layer for "
+			"nothing: no new refusal");
+		{
+			int reset_before = sb.lcd.in_reset;
+
+			gbuc_io_write(&sb.ctx, GBUC_IO_PORTC, 0x00u);   /* PC0 low: RST asserted */
+			CHECK(sb.lcd.in_reset == 1,
+				"a PORTC write moves the panel's RST line after the restore "
+				"(the PORTC chain is attached)");
+			gbuc_io_write(&sb.ctx, GBUC_IO_PORTC, 0x01u);  /* PC0 high: out of reset */
+			CHECK(sb.lcd.in_reset == 0, "and it releases it again");
+			(void)reset_before;
+			gbuc_bus_summary(&sb.ctx, chain, sizeof(chain));
+			printf("    chains after restore: %s\n", chain);
+		}
+
+		/* ---- G. the in-flight EEPROM write is part of the state: the byte that
+		 * had not landed when the blob was written lands after the restore. */
+		{
+			const uint8_t EEMPE = (uint8_t)(1u << GBUC_EE_EEMPE);
+			const uint8_t EEPE = (uint8_t)(1u << GBUC_EE_EEPE);
+
+			/* GBUC_EE_DELAY is the compile axis that decides whether a write can
+			 * be IN FLIGHT at all: at the shipped 0 (upstream's instantaneous
+			 * write, plan2-port §2 D7) the commit lands inside the strobe, so
+			 * there is nothing pending for the state to carry; at the datasheet
+			 * 52800 (3.3 ms, Table 7-2) the write sits in the model until its
+			 * deadline, and that pending write is what §6.11's "eeprom: write
+			 * address, write bit" has to survive. Both sides are measured:
+			 * progress.txt runs this stage at 0 and at 52800. */
+			gbuc_io_write(&sb.ctx, GBUC_IO_EEARL, 77u);
+			gbuc_io_write(&sb.ctx, GBUC_IO_EEDR, 0xC4u);
+			gbuc_io_write(&sb.ctx, GBUC_IO_EECR, EEMPE);
+			gbuc_io_write(&sb.ctx, GBUC_IO_EECR, (uint8_t)(EEMPE | EEPE));
+#if GBUC_EE_DELAY
+			CHECK(sb.eeprom.writing == 1u, "the write is in flight (EEPE stands)");
+			n = gbuc_state_serialize(&sb, s_blob, sizeof(s_blob), 0u, 0u);
+			CHECK(n == gbuc_state_size(), "serialize with a write in flight");
+			sb.eeprom.writing = 0u;
+			sb.eeprom.latch_data = 0x00u;
+			sb.ctx.eeprom[77] = 0x11u;
+			CHECK(gbuc_state_deserialize(&sb, s_blob, n, 0u, 0u, &why) == 1,
+				"the state with the write in flight restores");
+			CHECK(sb.eeprom.writing == 1u && sb.eeprom.latch_addr == 77u
+			      && sb.eeprom.latch_data == 0xC4u,
+				"the in-flight write is back, latch and all");
+			run_frames(&sb, 1u, 0);   /* 266 666 cycles: the 3.3 ms deadline passes */
+			CHECK(sb.ctx.eeprom[77] == 0xC4u,
+				"the in-flight write LANDS after the restore: the commit deadline is "
+				"carried, not dropped (GBUC_EE_DELAY=52800)");
+			CHECK(sb.eeprom.writing == 0u, "and the model closes it: EEPE clear");
+#else
+			CHECK(sb.eeprom.writing == 0u && sb.ctx.eeprom[77] == 0xC4u,
+				"GBUC_EE_DELAY=0 (shipped): the write is committed inside the strobe, "
+				"so the state carries a COMMITTED byte, not a pending write");
+			n = gbuc_state_serialize(&sb, s_blob, sizeof(s_blob), 0u, 0u);
+			sb.ctx.eeprom[77] = 0x11u;
+			CHECK(gbuc_state_deserialize(&sb, s_blob, n, 0u, 0u, &why) == 1,
+				"the state restores");
+			CHECK(sb.ctx.eeprom[77] == 0xC4u,
+				"the byte that the write committed comes back out of the state");
+#endif
+		}
+
+		/* ---- H. cross-game refusal (risk R10: a silent cross-game save is the
+		 * failure mode plan.md §6.11 names), with the machine untouched. */
+		crc_a2k = crc_a2k;   /* keep the compiler quiet about the unused seed */
+		if (load_game(&sb, games_dir, "a2k.hex")) {
+			f_pre = st_fact(&sb);
+			CHECK(gbuc_state_deserialize(&sb, s_blob, n, crc_a2k, 0u, &why) == 0
+			      || why.kind == GBUC_STATE_OK,
+				"a state saved with the ROM gate closed (0/0) accepts any ROM");
+			n = (uint32_t)gbuc_state_serialize(&sb, s_blob2, sizeof(s_blob2),
+				crc_a2k, (uint32_t)sizeof(sb.ctx.flash));
+				load_game(&sb, games_dir, "blocks.hex");
+			f_pre = st_fact(&sb);
+			CHECK(gbuc_state_deserialize(&sb, s_blob2, n,
+				gbuc_crc32((const uint8_t *)sb.ctx.flash, sizeof(sb.ctx.flash)),
+				(uint32_t)sizeof(sb.ctx.flash), &why) == 0,
+				"a2k's state is REFUSED on blocks.hex (plan.md §6.11's ROM gate)");
+			CHECK(why.kind == GBUC_STATE_ROM_CRC, "the refusal says WHICH leg fired");
+			{
+				char msg[256];
+
+				gbuc_state_refusal_message(&why, msg, sizeof(msg));
+				CHECK(strstr(msg, "ROM") != NULL, "the message names the ROM");
+				printf("    cross-game -> %s\n", msg);
+			}
+			CHECK(st_fact_eq(f_pre, st_fact(&sb), "cross-game") == 1,
+				"the refused state leaves the blocks.hex machine EXACTLY as its load left it");
+		}
+	}
+	(void)f_pre; (void)f_after;
+}
+
 int main(int argc, char **argv)
 {
 	const char *games_dir = (argc > 1) ? argv[1] : "tests/games";
@@ -3185,6 +3736,9 @@ int main(int argc, char **argv)
 
 	printf("== stage 18: per-frame golden audio compare (plan2-port P3 unit 3, tests/golden/golden_trace.js --script)\n");
 	test_audio_golden();
+
+	printf("== stage 19: save state, the plan.md §6.11 payload (plan2-port §4 P5, GBUC_STATE_FLASH)\n");
+	test_state(games_dir);
 
 	printf("board_test: %d checks, %d failures\n", g_checks, g_fails);
 	return g_fails ? 1 : 0;

@@ -513,6 +513,56 @@ int gbuc_eeprom_file_open(struct gbuc_eeprom *e, struct gbuc_ctx *ctx,
 	return 1;
 }
 
+/* plan2-port §4 P5: the save-state restore leg of the §6.6 persistence.
+ *
+ * The §6.11 payload carries the 1 KB array, so a restored machine's array is the
+ * STATE's. The file on disk is the image of the moment the last flush ran, i.e. the
+ * older fact, so the array is marked dirty and the next flush (unload / serialize /
+ * the ~10 s tick) brings the file up to it. Reading the file here — what
+ * gbuc_eeprom_file_open() does, and what plan.md §9 M2's survive-reboot path needs —
+ * would replace the state the user just loaded, which is the opposite of §6.11. */
+int gbuc_eeprom_file_sync(struct gbuc_eeprom *e, struct gbuc_ctx *ctx,
+	const char *dir, const char *rom_path)
+{
+	if (e == NULL || ctx == NULL) {
+		return -1;
+	}
+
+	e->ctx = ctx;
+	e->last_flush_cycle = ctx->cycles;
+	e->dirty = 0u;
+	e->ever_dirty = 0u;
+	e->load_ok = 0u;
+	e->load_missing = 0u;
+	e->load_reject = 0u;
+	e->save_ok = 0u;
+	e->save_fail = 0u;
+	e->flush_tick = 0u;
+	e->skip_clean = 0u;
+	e->bytes_written = 0u;
+	e->fingerprint = 0u;
+
+	if (gbuc_eeprom_path(e->path, sizeof(e->path), dir, rom_path) == 0u) {
+		e->path[0] = '\0';
+		LOGW("eeprom: no save directory — a restored array is NOT persisted (plan.md §6.6)");
+		return -1;
+	}
+
+#if !GBUC_EE_FILE
+	LOGI("eeprom: GBUC_EE_FILE=0 — a state restore opens no file (path would be %s)",
+		e->path);
+	return 0;
+#endif
+
+	e->dirty = 1u;
+	e->ever_dirty = 1u;
+	e->fingerprint = ee_fnv1a(ctx->eeprom, GBUC_EEPROM_SIZE);
+	LOGI("eeprom: state restore — the 1 KB array comes from the STATE (fnv1a 0x%08X); "
+		"%s is dirty and saves on the next flush (plan.md §6.6/§6.11)",
+		(unsigned)e->fingerprint, e->path);
+	return 1;
+}
+
 int gbuc_eeprom_file_save(struct gbuc_eeprom *e)
 {
 	char tmp[GBUC_EE_PATH_MAX + 8u];

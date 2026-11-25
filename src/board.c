@@ -179,18 +179,29 @@ static void board_spi_lcd_sink(void *user, uint8_t byte)
  * put the audio model's static-level hook next to the ioport mirror + diag's counter).
  * plan2-port §4 P1 adds the USART model
  * at UCSR0A (model read+write, diag counter: 2 per direction), UCSR0B (model write,
- * diag counter: 2) and UDR0 (the model alone — diag is fed by it, diag.h). */
-static void models_attach(struct gbuc_board *b)
+ * diag counter: 2) and UDR0 (the model alone — diag is fed by it, diag.h).
+ *
+ * plan2-port §4 P5 made this list PUBLIC (gbuc_board_hooks_attach): the hook chains are
+ * pointers and pointers are never serialized (ctx.h's save-state note), so a state
+ * restore must rebuild them WITHOUT resetting any model. Attaching a (hook, user) pair
+ * already in the chain is a NO-OP (plan2-port P0.2, measured on every reset), so
+ * calling it on a live machine is safe and is what retro_unserialize does.
+ * models_attach() below is the from-scratch call: the panel + the sound stream get
+ * their reset, then the same hook list runs. */
+void gbuc_board_hooks_attach(struct gbuc_board *b)
 {
 	int p;
 
+	if (b == NULL) {
+		return;
+	}
+	gbuc_timer_init(&b->ctx);            /* CLKPR + the TCCR/TCNT1 invalidators */
 	for (p = 0; p < 3; p++) {
 		gbuc_bus_attach_write(&b->ctx, addr_pin[p], iop_write, b);
 		gbuc_bus_attach_write(&b->ctx, addr_ddr[p], iop_write, b);
 		gbuc_bus_attach_write(&b->ctx, addr_port[p], iop_write, b);
 		gbuc_bus_attach_read(&b->ctx, addr_pin[p], pin_read, b);
 	}
-	gbuc_lcd_init(&b->lcd);
 	gbuc_lcd_attach(&b->lcd, &b->ctx);   /* PC0/PC1/PC2 (plan.md §2, §6.4) */
 	gbuc_spi_attach(&b->spi, &b->ctx, &b->diag);
 	if (gbuc_spi_subscribe(&b->spi, board_spi_lcd_sink, &b->lcd) != 0) {
@@ -202,7 +213,6 @@ static void models_attach(struct gbuc_board *b)
 	gbuc_eeprom_attach(&b->eeprom, &b->ctx, &b->diag); /* §6.6 + plan2-port P2:
 	                                     * EECR read+write (+ EEDR read at
 	                                     * GBUC_EE_GOLDEN); diag is fed by it */
-	gbuc_audio_reset(&b->audio);
 	gbuc_audio_attach(&b->audio, &b->ctx, &b->diag);  /* §6.5 + plan2-port §4 P3 units 1-2:
 	                                     * the Timer2 group via gbuc_timer_attach_ocr2
 	                                     * (TCCR2A/B, TCNT2, OCR2A/B — OCR2B is the one
@@ -212,6 +222,15 @@ static void models_attach(struct gbuc_board *b)
 	for (p = 0; p < 3; p++) {
 		pin_publish(b, p);
 	}
+}
+
+/* From scratch: reset the panel and the sound stream, then the hook list. Called by
+ * gbuc_board_init()/gbuc_board_load_flash()/gbuc_board_reset(). */
+static void models_attach(struct gbuc_board *b)
+{
+	gbuc_lcd_init(&b->lcd);
+	gbuc_audio_reset(&b->audio);
+	gbuc_board_hooks_attach(b);
 }
 
 void gbuc_board_init(struct gbuc_board *b)

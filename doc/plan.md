@@ -563,6 +563,18 @@ input: none (transient)
 - Size estimate: ~35 KB uncompressed; `retro_serialize_size` reports that.
 - Reject states from future versions with a clear message (no forward compat promise).
 
+**Status (2026-11-25, plan2-port §4 P5): implemented, measured, shipped.** The sketch above is not the
+layout — it names `clkpr`/`mcucr`/`ocr0a/b`/`ocr1a/b`/`ocr2b` (none exists in `struct gbuc_ctx`) and omits
+SP/SPS, the timer0/1 cycle accumulators, `next_timer_event`, the EEPROM *model* (in-flight write +
+`eecr/eear/eeddr`), the pins/DDR, the LCD census counters, the audio queue/DC/RC, SPI's
+`SPSR`/`SPDR`/`read_buffer`/subscribers, USART and `randn/rndh/eardy/sleeping/active`. `src/state.c` ships
+12 blocks — header, cpu, io, sram, **flash only on the `GBUC_STATE_FLASH` axis**, eeprom (array + model),
+eemod (the §6.6 flush tick), lcd, audio, spi, usart, board — measured **7 890 B** at `GBUC_STATE_FLASH = 0`
+(the shipped value, so the §6.11 flash bullet wins over the block list: the header's `rom_crc32` +
+`rom_size` is the identity gate, risk R10) and **40 658 B** at `= 1`; `GBUC_STATE_VERSION = 2` (version 1 is
+the header-only state that was in the tree, refused with a message naming it). A restore re-attaches the
+hooks and re-syncs the EEPROM file. Numbers, gates and the five-title corpus A/B: §13 2026-11-25.
+
 ### 6.12 `libretro.c` — API surface
 - `retro_get_system_info`: `"gbuc"` / `"Gamebuino Classic"`, `need_no_game = false`,
   `valid_extensions = "hex"`.
@@ -1760,6 +1772,31 @@ Local material
   735-stereo-frame stream — sounds MORE accurate than `on`,** which is the expected direction (pacing duplicates
   samples to keep the ring fed). The shipped default stays `off`; §F11 is closed on device evidence, and the
   remaining symptom is game speed = the R1 speed axis, not audio.
+
+- **2026-11-25 — plan2-port §4 P5: `src/state.c` exists; the §6.11 save state is 12 blocks of model
+  state, 7 890 B shipped, flash EXCLUDED (D29, risk R10).** The §6.11 sketch is not a layout: it names
+  `clkpr`/`mcucr`/`ocr0a/b`/`ocr1a/b`/`ocr2b` (none exists in `struct gbuc_ctx`) and omits SP/SPS, the
+  timer0/1 cycle accumulators, `next_timer_event`, the EEPROM **model** (in-flight write + `eecr/eear/eeddr`),
+  the pins and DDR (the panel's CE/RST live there), the LCD census counters, the audio queue/DC/RC state,
+  SPI's `SPSR`/`SPDR`/`read_buffer`/subscribers, USART, `randn/rndh/eardy/sleeping/active`; and it
+  contradicts itself on flash (its block list has 32 768 B, its bullet says flash is not included). Shipped:
+  header (magic/version/rom_crc32/rom_size) + cpu, io (every register the models own), sram, **flash on the
+  `GBUC_STATE_FLASH` axis only**, eeprom (array + model), eemod (the §6.6 flush tick), lcd, audio, spi, usart,
+  board — measured **7 890 B** at `= 0` (shipped) and **40 658 B** at `= 1`; version **2**, because version 1
+  is the header-only state that was in the tree and is refused with a message naming it. Hooks are
+  re-attached after a restore (`gbuc_board_hooks_attach()`, new in `src/board.c`): the payload carries no
+  pointers, and the `--nohooksattach` leg proves re-attaching changes **no** frame. A restore also re-opens
+  and re-syncs the EEPROM file, because the state is the newer fact (D19). Acceptance, met and exceeded:
+  `tests/board_test` **stage 19** = 481 checks / 2 failures (the baseline stalls 503/501) on **both** knob
+  builds, with the five refusal legs (magic, version, truncated, no-buffer, ROM-crc), the refusal census, and
+  the field-by-field proof that a refused restore changes NOTHING; corpus A/B on all five titles
+  (`tests/probe_restart tests/games/<t>.hex 120 8=256 20=0 --panelhash --stateframe=60 --state=…`, then the
+  same with `--restore=…`) gives **0 differing frames of 59 on every title, at 7 890 B and at 40 658 B**.
+  Two rules this phase pinned for every future state work: the save point is the state **after** frame N, so a
+  replay must resume at N+1 — restoring at N re-runs frame N and shifts the streams by one frame, which is
+  all a "frame-106 divergence" was; and `ctx->frames` is not a replay fact, because `src/board.c` publishes
+  its cumulative `frames_ran` into it every frame and board counters are deliberately not in the payload.
+  **Gate tally moved:** `tests/board_test` 439 → **481 checks**, 2 failures unchanged.
 
 - `/home/willow/Arduino/Simbuino4Web-patched/` — JS engine + 6 test `.hex` games.
 - `/home/willow/Downloads/simavr/simavr-master` + gbsim clone

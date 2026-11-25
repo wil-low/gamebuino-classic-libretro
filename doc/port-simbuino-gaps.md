@@ -60,7 +60,7 @@ should be re-dated with the rows below.
 | `ParameterHandler.cs` | 474 | not ported (GUI disassembly text) | n/a | optional: it is a readable operand formatter for `diag`'s disassembler; `cpu.c` already carries mnemonics |
 | `HiPerfTimer.cs`, `HelperExtensions.cs` | 60 | not ported (host/GUI helpers) | n/a | our opcode profile counters live in `diag.c`-style counters |
 | *(JS)* `AudioPlayer.js` | 72 | `src/audio.c` + `src/audio.h` (the OCR2B write stream → 735 samples/frame at 44 100 Hz, `GBUC_AUDIO_GOLDEN`/`GBUC_AUDIO_DCBLOCK`; unit 2: `gbuc_audio_wave()` decodes `WGM22..0`+`COM2B1:0`+`CS22..0`+`OCR2A` into the duty and the **derived** carrier, and subscribes to the whole Timer2 group + `DDRD`/`PORTD`; `GBUC_AUDIO_MODE`/`GBUC_AUDIO_RC`) | **closed (P3 units 1-2, 2026-11-25)** | the golden mapping `(OCR2B-128)/512` is contained in the mode decode (asserted for all 256 bytes); the corpus decodes to mode 1 / TOP 0xFF / P = 1 = **31 250 Hz**; `k` of §6.5's RC ships inert (0) with 14 490 measured — calibrating it on the unit is §10.5, and P3's acceptance (sndfx recognisable on tg5040) is a device run; **unit 3 (same day)** compares our stream with the engine's own `AudioPlayer` **per frame** — sample-for-sample parity on a scripted stream (`tests/board_test` stage 18), and on the corpus 87 of 120 frames identical on a2k/braverats/moumou, the residue being F1 (blocks restarts on our core, not on golden's) and golden's 4-cycle instruction costs, not the audio model; the golden harness's own decode bug is flaws **§F10**; **unit 4 (2026-11-24)** lands the §10.1 harness `tests/smoke.c` + `tools/freeze-golden.sh` and the frozen 600-frame snapshot (operator-approved, `# APPROVAL:` in `tests/golden/hashes.txt`), which moves **no** emulated cycle — the five `cycles`/`halts` numbers are the stage-5 baseline — and whose per-frame golden compare puts the first panel divergence at **frame 34** of blocks (golden draws the game screen, our title restarts to the splash = flaws §F1) |
-| *(UI)* `ContextSerializer.cs` | — | header-only in `libretro.c` | **missing** | plan.md §6.11 body: CPU/SRAM/flash/EEPROM/io/timer/lcd/audio blocks |
+| *(UI)* `ContextSerializer.cs` | — | `state.c` 1023 + `state.h` 186 (plan2-port §4 P5, 2026-11-25) | **closed (P5)** | Upstream serializes a header (version/CRC/sizes) and hands the body to `AtmelContext`/`AtmelIO`; its `Main` exposes no save. Our payload is the models' own state, 12 blocks: header, cpu, io, sram, **flash on the `GBUC_STATE_FLASH` axis only**, eeprom (array + model), eemod (the §6.6 flush tick), lcd, audio, spi, usart, board — **7 890 B** at `GBUC_STATE_FLASH = 0` (shipped: the header's `rom_crc32`+`rom_size` is the identity gate, risk R10) and **40 658 B** at `= 1`, `GBUC_STATE_VERSION = 2` (v1 = the header-only state that was in the tree, refused with a message naming it); five refusal paths + census; hooks re-attached after a restore (`gbuc_board_hooks_attach()`); EEPROM file re-synced on restore (the state is the newer fact). Measured: `tests/board_test` **stage 19** 481 checks / 2 failures (the baseline stalls) at **both** knob values, five-title corpus A/B `tests/probe_restart tests/games/<t>.hex 120 8=256 20=0 --panelhash --stateframe=60 --state=/tmp/st.bin` then `--restore=/tmp/st.bin` = **0 differing frames of 59 on every title, at both sizes**; plan.md §13 2026-11-25, `THIRD-PARTY.md` §6 **D29** |
 
 Summary: **the CPU, bus, timer, loader, panel, ADC, keypad, USART (`src/usart.c`, P1) and EEPROM
 model + its file (`src/eeprom.c`, P2 units 1-2) and the audio model (`src/audio.c`, P3 units 1-2) are ported; SD and state are not. The SPI model was split across `lcd.c`/`board.c` with two upstream
@@ -188,10 +188,14 @@ The read-only card (CMD0/8/16/17/23/55/58 over the `SPI` module) is the M6 follo
 names; it needs a card-image path from argv on the device (no stdin). Decision for the user
 (§6 below).
 
-**Step 6 — `src/state.c` (plan.md §6.11).** Only after EEPROM + audio exist, because the payload
-is ctx + lcd + audio + eeprom. Acceptance: save/load across a frame boundary reproduces the same
-LCD hash; the header's `rom_crc32`/`size` mismatch is refused with a message; no cross-game state
-accepted (risk R10).
+**Step 6 — `src/state.c` (plan.md §6.11).** **DONE 2026-11-25 (plan2-port §4 P5).** The payload is
+ctx + io + sram + eeprom (array + model) + eemod + lcd + audio + spi + usart + board, flash only on
+the `GBUC_STATE_FLASH` axis (7 890 B shipped / 40 658 B with flash). Acceptance met: save → 60 frames
+→ restore reproduces the LCD hash **frame by frame for 60 frames** on blocks.hex in `tests/board_test`
+stage 19, and 0 differing frames of 59 on all five titles in the `tests/probe_restart` A/B; the
+`rom_crc32`/`size` mismatch is refused with a message (magic, version, truncation, missing buffer and
+ROM-crc are all classified and counted); a refused restore is proven to change NOTHING. Numbers in
+plan.md §13 2026-11-25.
 
 **Step 7 — gray temporal blend (plan.md §6.4/§6.10).** Not Simbuino-derived (the golden fills a
 canvas per byte, it has no 4-level model): calibrate on the real unit per §10.5.

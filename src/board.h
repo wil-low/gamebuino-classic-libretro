@@ -157,6 +157,13 @@ struct gbuc_usart *gbuc_board_usart(struct gbuc_board *b);
  * that landed, the EEMPE-guard rejections, the busy polls and the EERDY raises. */
 struct gbuc_eeprom *gbuc_board_eeprom(struct gbuc_board *b);
 
+/* plan2-port §4 P5 (plan.md §6.11): re-attach every model's bus hooks WITHOUT resetting
+ * a model. A save-state restore needs exactly this: the payload carries no pointers
+ * (ctx.h's save-state note), so the chains are rebuilt the way board.c builds them at
+ * init/reset. Idempotent on a live machine (plan2-port P0.2: a (hook, user) pair
+ * already in the chain is a no-op, only a FULL chain refuses). */
+void gbuc_board_hooks_attach(struct gbuc_board *b);
+
 /* The audio model (plan.md §6.5, plan2-port §4 P3): the OCR2B write stream, the
  * per-frame sample fill and its census. The host calls gbuc_audio_frame() with it
  * after gbuc_board_run_frame(), on the frame's own cycle window. */

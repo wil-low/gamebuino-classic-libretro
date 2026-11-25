@@ -283,4 +283,15 @@ int gbuc_eeprom_file_save(struct gbuc_eeprom *e);
  * Returns what gbuc_eeprom_file_save() returned, or 0 when no interval elapsed. */
 int gbuc_eeprom_maybe_flush(struct gbuc_eeprom *e, struct gbuc_ctx *ctx);
 
+/* plan2-port §4 P5 (the save-state restore path of §6.11): re-open the persistence
+ * block WITHOUT reading the file. A restored 1 KB array came from the STATE, which is
+ * the newer fact; the file is the image of the moment the last flush ran, so the
+ * array is marked dirty and the next flush (unload / serialize / the ~10 s tick)
+ * brings the file up to it. gbuc_eeprom_file_open() must NOT be used here: it reads
+ * the file INTO the array, which would replace the state the user just loaded.
+ * Returns 1 when a file target exists, 0 when persistence is off (GBUC_EE_FILE=0),
+ * -1 when there is no target at all. */
+int gbuc_eeprom_file_sync(struct gbuc_eeprom *e, struct gbuc_ctx *ctx,
+	const char *dir, const char *rom_path);
+
 #endif /* GBUC_EEPROM_H */
