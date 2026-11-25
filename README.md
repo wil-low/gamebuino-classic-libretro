@@ -63,8 +63,12 @@ NextUI — no reboot round-trip.
 
 ### v1 caveats (verbatim, plan.md §1/§7)
 
-- **No SD card emulation (read *and* write).** A game that drives the card-select
-  pin (PB2) freezes with an on-screen notice; press Menu to return.
+- **No SD card emulation (read *and* write).** Deferred by decision (plan.md §12 **OD-8**, 2026-11-26):
+  no shipped title drives the card-select pin (PB2) active, and the `.SAV` files a card would hold are the
+  LOADER's EEPROM dumps — the app that writes them is not part of this pak. Game saves are covered by the
+  per-ROM `.eeprom` file and by savestates. What the core does today with PB2 is **count** it (the
+  `sd cs=… active=…` column of its log line); §6.7's freeze notice is specified but not built. Design and
+  the reopen triggers: `doc/sdcard.md`.
 - No battery/ADC telemetry, no I2C/TWI, no USART, no backlight control
   (brightness is NextUI's).
 - tg5040 only: no tg5050 / h700 builds.

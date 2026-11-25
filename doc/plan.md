@@ -460,6 +460,16 @@ permitted (§4); the C is ours, the behaviour and opcode semantics are Simbuino'
   (e.g. Fat16 `SDInit` retry loops) terminate predictably before the freeze notice.
 - Early M1 task: audit which of the 6 corpus games touch PB2 (§10.4) so the
   acceptance bar can substitute SD-dependent titles (turn #31).
+- **Status (2026-11-26, plan.md §12 OD-8): the card model is DEFERRED; this section's freeze stays the
+  planned answer to a title that enables the card.** The design study — what a `.SAV` really is, the
+  Simbuino C#/JS comparison, the shared-image `Saves/GBUC/sdcard.img` shape vs a folder, the P4a/P4b/P4c
+  split, and what the guest's own card driver demands (CMD9/CMD24/ACMD23) — is written in
+  **`doc/sdcard.md`**. Its measurements: no shipped title drives CS active (`sd cs=170..183 active=no`,
+  five titles, 120 frames), the OS apps are `active=no` too (`LOADER.HEX` 62, `SETTINGS.HEX` 316,
+  `PHYSICS.HEX` 36), a `.SAV` is the **LOADER's** 1024-byte EEPROM dump of *another* game (the §6.6 file
+  in a second representation), and `LOADER.HEX` does not run on this core (`DDRC=00`, panel held in reset,
+  `lit=0`). Nothing here is built; §6.7's text is unchanged, and the persistence need a card would serve is
+  served by §6.6's file + §6.11's state. Reopen triggers: §12 OD-8.
 
 ### 6.8 ADC / backlight / I2C / USART stubs
 - ADC (**implemented 2026-11-22, `src/adc.c` + `tests/board_test.c` stage 10**): answer channel 6
@@ -803,7 +813,7 @@ photographed/recorded on the real Gamebuino and matched via the core options
 | **R5** | Pull-up/input semantics mismatch (gbsim's documented "pull-up hack") | Games read stuck buttons | Explicit PIN computation rule (§6.3); verify with `blocks.hex` dpad on device |
 | **R6** | Gray appearance mismatch (temporal blend vs real panel) | Visibly wrong art | Calibrate on the real unit (§10.5); keep `gbuc_lcd_gray_blend` option incl. off = pure 1-bit |
 | **R7** | Audio timbre/level off (RC filter + piezo unknown) | Quiet/harsh sound | Calibrate against real hardware; use Simbuino's mapping as the reference curve |
-| **R8** | Games that need SD become unplayable (no SD in v1) | Compatibility loss | Freeze + notice (§6.7), README table, corpus substitution (turn #31); SD read-only as the natural M6 follow-up |
+| **R8** | Games that need SD become unplayable (no SD in v1) | Compatibility loss | Freeze + notice (§6.7), README table, corpus substitution (turn #31); SD read-only as the natural M6 follow-up. **Re-dated 2026-11-26 (OD-8):** the card model is deferred and the corpus audit is done — no shipped title drives CS active (`sd cs=170..183 active=no` ×5, 120 frames), so the loss is confined to titles outside the corpus that save to the card themselves |
 | **R9** | `.hex` files that embed the Arduino/Gamebuino bootloader confuse the loader | Blank screen / bad vectors | Loader rules §6.1 + explicit error messages |
 | **R10** | State files exchanged across games silently corrupting a save | Data loss | CRC + size gate in header (§6.11) |
 | **R11** | **CLOSED on device (2026-11-21).** `GBUC-gbuc` option dir works; the real frontend failure was `categories == NULL` in `SET_CORE_OPTIONS_V2`, root-caused and fixed (log `doc/device-logs/GBUC-2026-11-21-crash.txt`), reproduced in `tests/hostview.c` stage 2b | Options not applied | Device-verified: "core options registered: SET_CORE_OPTIONS_V2 (version 2), 6 options" |
@@ -834,7 +844,8 @@ shipped as `GBUC_IRQ_QUEUE`, default 0 = the chip's flag + enable rule, measured
 §13 — resolved below as **OD-7**). Ratify each here as OD-n; until then they are
 proposals and the phases do not start on them. D11 is exercised by shipped code (P0.2 ran with
 both knob values measured); it stays open only for ratification. (D5, the LCD CE gate, is
-**resolved below as OD-6**, and D6, the interrupt enable gate, **as OD-7**, both 2026-11-24.)
+**resolved below as OD-6**, and D6, the interrupt enable gate, **as OD-7**, both 2026-11-24, and D8, the SD
+card scope, **as OD-8** — deferred, 2026-11-26.)
 
 **OD-6 — RESOLVED (2026-11-24, plan2-port P0.6; was D5 of plan2-port §2): the LCD CE gate is a
 record, not a gate.** The panel takes every MOSI byte whatever `PC1` says and counts the CE-high
@@ -921,6 +932,24 @@ bootloader runs; with the app in flash golden's blocks `lit` is **986 = ours** a
 fires (`v16=1`, PC=0x16). No gate, no corpus number and no ratified decision of ours depends on those
 claims — the evidence is removed, not contradicted — and re-opening F1/F2/F8 on the fixed harness is
 open work, listed in flaws §F10.
+
+**OD-8 — RESOLVED (2026-11-26; was D8 of plan2-port §2): SD emulation is deferred; §6.7's freeze stays the
+planned v1 answer to a title that enables the card, and no card model is built.** The measurement that
+decides it (`tests/probe_restart <hex> 120 8=256 20=0`, the diag `sd:` column): the five corpus titles write
+PB2 170–183 times in 120 frames and **none drives CS active**; the three OS apps are `active=no` too
+(`LOADER.HEX` 62, `SETTINGS.HEX` 316, `PHYSICS.HEX` 36). What a card would hold is already explained and
+already covered: a `.SAV` is the **LOADER's** 1024-byte EEPROM dump of *another* game
+(`examples/4.Utilities/Loader/saveeeprom.ino:15,46-56` + `list.ino:61-63`), i.e. §6.6's `.eeprom` file in a
+second representation, while the games' own "Save for later" goes to EEPROM (moumou `ui.cpp:925-949`,
+braverats `ui.cpp:731`). The app that owns the card is not shipped and does not run on this core today
+(`DDRC=00`, panel held in reset, `lit=0` — `tests/probe_lcdpins /tmp/LOADER.hex 20`). Both Simbuino engines
+are **read-only** (no CMD24/25, no ACMD23, no CMD12/13, no CSD), so a write path is our own invention.
+**Ratified shape, recorded for the day it reopens (all of it in `doc/sdcard.md`):** a shared
+`Saves/GBUC/sdcard.img` — one card per machine, block-addressed, the guest keeps owning FAT16 — **not** a
+folder, not a per-ROM file. Reopen triggers: a corpus title that drives CS **active** and saves by itself
+(the owner's note: some old games save to SD without the loader); a decision to ship `LOADER.HEX`/
+`SETTINGS.HEX`; the LOADER `DDRC`/reset finding fixed. Design, comparison and repro commands:
+`doc/sdcard.md`; the dated record is §13.
 
 Immediate next actions, in order (`doc/plan2-port.md` §5):
 
@@ -1805,6 +1834,26 @@ Local material
   all a "frame-106 divergence" was; and `ctx->frames` is not a replay fact, because `src/board.c` publishes
   its cumulative `frames_ran` into it every frame and board counters are deliberately not in the payload.
   **Gate tally moved:** `tests/board_test` 439 → **481 checks**, 2 failures unchanged.
+
+- **2026-11-26 — plan2-port §2 D8 → plan.md §12 OD-8: SD emulation DEFERRED; the design study is written in
+  `doc/sdcard.md`, no `src/` file built.** Measured (`tests/probe_restart <hex> 120 8=256 20=0`, the diag
+  `sd:` column): five corpus titles 170–183 PB2 writes in 120 frames, **all `active=no`**; the OS apps are
+  `active=no` as well (`LOADER.HEX` 62, `SETTINGS.HEX` 316, `PHYSICS.HEX` 36). What the `.SAV` files the
+  owner asked about actually are: the **LOADER's** dump of the game's 1 KB EEPROM to `<8.3 game name>.SAV`
+  in the card root (`saveeeprom.ino:15,46-56`), read back into EEPROM by `loadeeprom.ino:13-15,20-40`, with
+  `list.ino:61-63` marking a tile that has one — i.e. **the §6.6 file's 1024 bytes in a second
+  representation**, written by an app we do not ship, about *another* game. Games write EEPROM
+  (moumou `ui.cpp:925-949`, braverats `ui.cpp:731`), not the card. Golden side: `SdDevice.cs`/`SdDevice.js`
+  are byte-identical in shape and both **read-only** (`ImgFile` + `File.Open`/`Seek` per CMD17 in C#, a
+  whole-image `Uint8Array` in JS), with the two JS-vs-C# answer axes (CMD8, CMD58 length) recorded; the
+  guest's own driver demands more than golden answers (`SdSpiCard.cpp`: CMD0/CMD8/ACMD41/CMD58 init,
+  `readCSD()` = CMD9 in every erase/write path, CMD24, ACMD23, CMD12). Accepted shape for the day it
+  reopens: **shared `Saves/GBUC/sdcard.img`, one card per machine, not a folder, not per-ROM** — a
+  folder-as-card would mean implementing FAT16 in the core while the guest already ships three FAT drivers.
+  Also measured, and the reason no SD acceptance run exists: `LOADER.HEX` is blind on this core
+  (`tests/probe_lcdpins /tmp/LOADER.hex 20` → `DDRC=00 PORTC=08`, `in_reset=1`, `ignored=4141`, `lit=0`; the
+  image itself fits: 26 398 B, reset `jmp 0x5EA`). Gates: untouched (docs-only) — `make -j8` warning-free,
+  `tests/run-tests.sh` rc=1 = the same two by-design `PC=0x3FFE` stalls (blocks 503, a2k 501).
 
 - `/home/willow/Arduino/Simbuino4Web-patched/` — JS engine + 6 test `.hex` games.
 - `/home/willow/Downloads/simavr/simavr-master` + gbsim clone

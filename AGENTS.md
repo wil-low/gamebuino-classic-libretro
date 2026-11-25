@@ -21,6 +21,10 @@ state.c` do not exist). The licence baseline is OD-1 Option A: MIT→MIT transla
   (at 35–37 % of real time a 60 s wall run is ~22 s of gameplay): **`doc/device_runs.md`**. For the
   braverats freeze read **`doc/braverats_freeze_handoff.md`** first (§F12's handoff: repros, ruled-out
   list, candidates C-A/C-B, patch plan).
+- **`doc/sdcard.md`** — the SD-card design study and the **deferral** (plan.md §12 **OD-8**): what a `.SAV`
+  really is (the LOADER's EEPROM dump of *another* game), the Simbuino C#/JS comparison (both read-only),
+  the accepted shape **shared `Saves/GBUC/sdcard.img`, not a folder, not per-ROM**, the P4a/b/c split, the
+  CS census that decided it and the reopen triggers. Read it before any `sd` work.
 - **`doc/HANDOFF-M1b.md`** — CPU/ctx/bus/timer port ground truth; the `handoff §N` comments in
   `src/cpu.c`, `src/ctx.*`, `src/bus.*`, `src/timer.h`, `tests/cpu_test.c` point here.
 - **`doc/source_comparison.md`** — which host Gamebuino tree is which version, the binary

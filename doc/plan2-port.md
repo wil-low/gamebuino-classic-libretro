@@ -46,7 +46,7 @@ frameskip (plan.md §6.10).
 | D5 | **LCD CE gate** (D8, `src/lcd.h` header): keep "CE is a record, not a gate" | ratify as a divergence (the panel's SCE is tied low), no code | P0.6 **RATIFIED 2026-11-24 as plan.md OD-6**: measured census `bytes_ce_high = 0` on all five titles (120 frames + keys), so upstream's gate (`LcdDevice.cs:238`) drops nothing on this corpus; pinned by `tests/lcd_test` 1/3/6(iii) |
 | D6 | **Interrupt enable gating**: we gate on TIMSK/EIMSK/SPCR/UCSR0B, upstream gates only on `SREG.I` + its 5 sources | ratify as a divergence (hardware-first), no code | P0.7 **RATIFIED 2026-11-24 as plan.md OD-7** (the re-arm shipped + measured, the gate shipped as a knob): `gbuc_irq_rearm()` = `AtmelContext.cs:118-141` verbatim, called from upstream's sites (`SPI.cs:58`, `:73`, `AtmelProcessor.cs:132`); upstream's `InterruptPending &&` test is the knob `GBUC_IRQ_QUEUE`, default 0. Census 600 frames + keys: the corpus takes only `oca1` + `ovf0`; `gated = 1` on blocks and moumou (the EEPROM-ready vector, the one source upstream has no entry for), 0 on a2k/braverats/sndfx; at queue=1 moumou moves (159 999 807 vs 159 999 808) and escapes the `PC=0x3FFE` tail, the other four are byte-identical; at 120 frames the axis is inert (`gated = 0` ×5). Numbers + commands: plan.md §13, `THIRD-PARTY.md` §6 D14/D15 |
 | D7 | EEPROM write timing: golden-instant (upstream's own TODO "need a delay", `EEPROM.cs:9`) vs datasheet 3.3 ms (DS40011 Table 7-2: 26 368 calibrated RC cycles) | instant default + `GBUC_EE_DELAY` knob, both measured | P2 unit 1 **shipped 2026-11-24, awaiting ratification (plan.md §12)**: `GBUC_EE_DELAY = 0` (default) and `52800` measured on the same binary tree (`BUILDDIR=build/<knob>`). Default: `tests/board_test` 287 checks 2 failures, moumou 159 999 869 cycles / PC 0x0016 / halts 0. At 52 800: 290 checks **3** failures — moumou is back in the `PC=0x3FFE` tail with `stalls = 383`, the pre-P2 number. The gate bar (three by-design halts, §0) is now met by two: moumou left the tail with the model. Numbers + commands: plan.md §13 |
-| D8 | SD: plan.md §6.7 freeze only, or also the read-only card port? | freeze first; card only if a title needs it (`braverats cs=506`, `moumou cs=910`, none active today) | P4 |
+| D8 | SD: plan.md §6.7 freeze only, or also the read-only card port? | freeze first; card only if a title needs it (`braverats cs=506`, `moumou cs=910`, none active today) | P4 **DEFERRED 2026-11-26 → plan.md §12 OD-8**: the audit is done and the condition is not met — five titles `sd cs=170..183 active=no` at 120 frames, and the OS apps are `active=no` too (LOADER 62, SETTINGS 316, PHYSICS 36); a `.SAV` is the LOADER's 1 KB EEPROM dump of *another* game = the §6.6 file in another representation, the games write EEPROM, LOADER is not shipped and does not run on this core (`DDRC=00`, `in_reset=1`, `lit=0`). Accepted shape kept for reopening: shared `Saves/GBUC/sdcard.img`, not a folder — **`doc/sdcard.md`** |
 | D9 | START/SELECT (flaws F6) | document "unsupported" + `default.cfg` binds A/B/C/X (plan.md §6.9) | P6 |
 | D11 | **Bus chain bound + `Active` scope** (found by P0.2's measurement): upstream's event lists are unbounded and `+=` on the same handler fires twice; upstream gates one site with `Active` (`SPI.cs:45`) | chain bound 4 (`GBUC_BUS_HOOKS`), re-attaching a (hook, user) pair already in the chain is a **no-op** (measured: every reset re-issues the timer's 8 addresses + ~30 model subscriptions), only a full chain refuses and that is counted+logged; `Active` ported verbatim at `SPI.cs:45` and widened to the ADC conversion start (EEPROM at P2) | P0.2 (shipped 2026-11-24, awaiting ratification) |
 | D10 | **What clears `SPSR.SPIF`** (found by P0.1's measurement): upstream's read-clears-SPIF (`SPI.cs:45-49`) vs the datasheet's vector / read-SPDR-then-write-SPSR (DS40011 §17.4) | ship upstream as default (`GBUC_SPIF_CLEAR_ON_READ = 1`, P0.1's bar) with the datasheet side as the measured knob; `braverats` differs by one poll iteration (159 999 866/PC 0A5A vs 159 999 867/PC 0B15) | P0.1 (shipped, awaiting ratification); **P0.2 (shipped 2026-11-24, awaiting ratification)** |
@@ -505,6 +505,14 @@ Same per-phase ship list as P0. Upstream source named per phase; MIT headers + p
   one log line, silent audio, MISO stays 0xFF so Fat16 probe loops terminate; optional P4b =
   `SdDevice.cs` read-only CMD0/8/16/17/23/55/58 over the P0.1 SPI module (needs an image path on
   argv — no stdin on device).
+  **DEFERRED 2026-11-26 (plan.md §12 OD-8): P4 does not run in this plan's sequence.** Measured reason: no
+  shipped title drives CS active (`sd cs=170..183 active=no` ×5, 120 frames, `tests/probe_restart`); the
+  `.SAV` is written by `LOADER.HEX` (not shipped, and blind on this core: `DDRC=00`, `in_reset=1`,
+  `ignored=4141`, `lit=0` at 20 frames — `tests/probe_lcdpins /tmp/LOADER.hex 20`); persistence is already
+  shipped twice over (§6.6 `.eeprom` file + §6.11 state v2, which carries the array and re-syncs the file).
+  Accepted shape for reopening: shared `Saves/GBUC/sdcard.img`, the guest keeps owning FAT16; unit split
+  P4a freeze → P4b read-only golden port (`GBUC_SD_GOLDEN` maps the CMD8/CMD58 axes) → P4c writes + CSD,
+  beyond upstream. Design, comparison and repro commands: **`doc/sdcard.md`**.
 * **P5 `src/state.c`** (plan.md §6.11, after P2+P3): **EXECUTED 2026-11-25** — `src/state.c` +
   `src/state.h` (1023 + 186 lines, 12 blocks, `GBUC_STATE_MAGIC` "GBUC", `GBUC_STATE_VERSION = 2`,
   `GBUC_STATE_FLASH` axis), `src/libretro.c` wired to it (`retro_serialize_size` / `_serialize` /
@@ -535,12 +543,12 @@ P-doc (any time, no gate impact; ships with P0's doc rows)
 P1 USART ─┐
 P2 EEPROM ─┼─ P5 state (needs EEPROM + audio)
 P3 audio ─┘
-P4 SD (needs P0.1's SPI fan-out)
+P4 SD (needs P0.1's SPI fan-out)   ← DEFERRED 2026-11-26 (plan.md §12 OD-8); design in doc/sdcard.md
 P6 gray (needs a device run that does not self-reset → after the P0.3/F1 hunt lands)
 ```
 
 Recommended sequence: **P0.1 → P0.2 → P0.3 (with the F1 hunt) → P0.4 → P0.5 → P0.6 → P0.7 →
-P1 → P2 → P3 → P5 → P4 → P6**, P-doc interleaved.
+P1 → P2 → P3 → P5 → P6**, P-doc interleaved. (**P4 = SD is DEFERRED, plan.md §12 OD-8, 2026-11-26**.)
 
 ## 6. Rules that bind every phase
 
@@ -554,8 +562,10 @@ its skipped semantics are implemented or ratified — a green gate alone is not 
 ## 7. Open items this plan does not resolve
 
 Flaws F2's gate acceptance (user's call); the F9 stub list beyond P1-P4 (backlight, I2C,
-watchdog, real `spm`); the corpus SD audit outcome (P4b is conditional); the F3 hardware test at
-level 9 (owner's DIY board, visual only).
+watchdog, real `spm`); **the SD card model — deferred 2026-11-26 as plan.md §12 OD-8: no shipped title drives
+CS active, the `.SAV` is the LOADER's EEPROM dump of another game, and persistence is covered by §6.6 +
+§6.11; the accepted shape (shared `Saves/GBUC/sdcard.img`, not a folder) and the reopen triggers are in
+`doc/sdcard.md`**; the F3 hardware test at level 9 (owner's DIY board, visual only).
 
 ## 8. P-doc — docs hygiene, executed 2026-11-23
 
