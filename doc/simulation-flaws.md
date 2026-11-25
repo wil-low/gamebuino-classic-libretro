@@ -1505,6 +1505,46 @@ our Y in frame 0 is 0x01D8/0x0194/0x008C (a stack ~900 bytes deep, near SRAM's b
 from the moment its prologue reserves it (the frame whose epilogue leaves Y = 0x08DB) — not a raw stack
 address.
 
+**Frame 0 is where the engines part (host, 2026-11-28).** Watch the call site itself, word **0x241C**
+(byte 0x4838 = `ldd r24,Y+8; ldd r25,Y+9; call 0x4578`):
+```
+$ tests/probe_restart tests/games/101STARS.HEX 4 100=256 --watchpc=0x241c
+  hit1 (frame 0):  SP=08DB Y=08DB r24:r25=8A:04 X=002A Z=0AFA prev=2414..241B 241C   <- golden's values
+  hit2+ (frame 1): SP=08DB Y=00DB r24:r25=00:00 X=0000 Z=049A prev=29A2..29A8 241B 241C
+  hit3+ (frame 1): ... prev=1BE7 1BE8 1BE9 24D4 24D5 24D6 241A 241B 241C
+$ node tests/golden/golden_trace.js tests/games/101STARS.HEX 52 42 60 50 51 241a,241c
+  watch PC=0x241A SP=08DB Y=08DB X=000C Z=0504 r24:r29=0:245:12:0:219:8 stack=24 DC 04 DD 04 FA 04 06
+  watch PC=0x241C SP=08DB Y=08DB X=000C Z=0504 r24:r29=138:4:12:0:219:8   (r24:r25 = 0x048A)
+```
+**Our first pass through that site is byte-for-byte golden's state** (Y = 0x08DB, base = 0x048A). From
+the second pass on we arrive with Y = 0x00DB and the slot reads 0. The `prev=` chains name the arrivals:
+frame 0 falls through from 0x2414..0x241B; frames 1+ arrive through the loop back-edge at word **0x24D6**
+(byte 0x49AC) and through 0x29A8 / 0x1BE7 / 0x236E.
+
+**Two candidates closed by measurement the same day.**
+1. *LPM semantics — correct.* Words 0x2B74/0x2B75 are the 16-bit LPM idiom (avr-objdump at byte 0x56E8:
+   `c5 91 lpm r28, Z+` then `d4 91 lpm r29, Z`). Measured with Z = 0x0C03: r28 = 0x25 = image byte
+   0x0C03 ✓, Z then 0x0C04, r29 = 0x00 = image byte 0x0C04 ✓ (the image has `25 00` at 0x0C03; the pair
+   `25 01` occurs **nowhere** in the 27476 bytes). Our `src/cpu.c` byte phase
+   (`word = flash[z>>1]; byte = (z&1) ? word>>8 : word`), the `nib==5` Z+ increment and the table row
+   labels all match objdump, including 0x91C0..0x91DF (LPM, not LDS16 — LDS16 starts at 0x9200).
+2. *SPM self-programming — not exercised.* 101STARS contains **zero** SPM words (0x95C8, 0x95E8, 0x95F8
+   all 0 occurrences), so our "flash is never touched by SPM" model (plan.md §6.2) cannot be F14's cause.
+
+**The measured frame-0 split** (both harnesses, frame-boundary PC): ours **PC=0x073C** (byte 0xE78) with
+frame pointers 0x01D8/0x0194/0x008C (≈900 bytes of stack) and 276 interrupts; golden's **PC=0x1F13**
+(byte 0x3E26) with frame pointers 0x04D8/0x0495/0x0288. Golden never executes words **0x2AD8, 0x2B74,
+0x2B75** in its traced windows (frames 0-1 and 50-51) — our core runs all three repeatedly, and two of
+them are exactly where our Y first drops below SRAM (`--ywatch`:
+`Y = 0x00FF (< 0x100, was 0x048A) after PC=0x2AD8 01EB movw` = `movw r28,r22` at byte 0x55B0, inside the
+function at byte 0x55A8 = `push r17,r28,r29; mov r17,r24; movw r28,r22; ldi r22,1; call 0x56B8;
+sbiw r28,0`).
+
+**Next step, named:** diff the **frame-0 event streams** (`--stream=0,0` in the probe; golden's traced
+`E …` lines with the window 0..0, same normalized format) and name the first transfer where the two
+engines diverge. Frame 0 is the only frame that matters now: every later state in both engines is
+downstream of it.
+
 ## Rules for whoever picks these up
 
 - Measure before designing: name the exact instruction (PC + opcode + register state). Start from
