@@ -84,6 +84,7 @@ static int switch_frame = -1;
 static int stage;
 static unsigned dwell_us;          /* --dwell MS: wall time to spend per frame */
 static int core_opts_version = 2;   /* --core-options N: 2, 1 or 0 */
+static int shutdown_seen;          /* RETRO_ENVIRONMENT_SHUTDOWN requests from the core */
 
 static enum retro_pixel_format fmt = RETRO_PIXEL_FORMAT_0RGB1555;
 static uint8_t *rgb;          /* w*h*3, RGB8 mirror of what the core drew */
@@ -308,6 +309,10 @@ static bool env_cb(unsigned cmd, void *data)
 		printf("  core message: %s\n", m->msg);
 		return true;
 	}
+	case RETRO_ENVIRONMENT_SHUTDOWN:
+		printf("  core requested RETRO_ENVIRONMENT_SHUTDOWN\n");
+		shutdown_seen++;
+		return true;
 	case RETRO_ENVIRONMENT_SET_SUPPORT_NO_GAME:
 		return true;
 	case RETRO_ENVIRONMENT_GET_PERF_INTERFACE:

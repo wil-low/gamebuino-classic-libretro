@@ -171,6 +171,13 @@ int ihex_load(const char *text, size_t len, uint8_t *flash, size_t flash_size,
 #define IH_FAIL() do { if (out) *out = st; return -1; } while (0)
 
 	memset(&st, 0, sizeof(st));
+	/* keep_boot is an INPUT flag (plan.md §12 OD-10): the caller sets it in *out BEFORE
+	 * the call and ihex_load seeds its local census with it. Measured 2026-11-28, the
+	 * first version set it on the caller's struct only, so the boot section was silently
+	 * dropped and a loaded gamebuino_boot.hex left word 0x3FFE erased (18496 of the
+	 * file's 20472 non-0xFF bytes overlaid). tests/ihex_test stage: keep_boot 0 vs 1. */
+	if (out)
+		st.keep_boot = out->keep_boot;
 	if (!text || !flash || !flash_size || len == 0) {
 		snprintf(st.error, sizeof(st.error), "no .hex data to load");
 		if (out)
@@ -225,8 +232,23 @@ int ihex_load(const char *text, size_t len, uint8_t *flash, size_t flash_size,
 					continue;
 				}
 				if (addr >= GBUC_BOOT_REGION) {
-					/* Arduino export appends the Gamebuino/Uno bootloader here:
-					 * v1 boots at the reset vector, no bootloader (§2, §6.1). */
+					/* The ATmega328P boot section: an Arduino export appends the
+					 * Gamebuino/Uno bootloader here. Default keeps the §2 v1 contract
+					 * (skip it); ihex_stats.keep_boot = 1 (plan.md §12 OD-10) loads those
+					 * bytes, because the library's load_game() icalls flash word 0x3FFE
+					 * (byte 0x7FFC) inside this section. The identity census
+					 * (min/max/size/crc32) deliberately stays app-only, so a
+					 * with-bootloader export keeps the same ROM identity as the plain
+					 * .hex (§6.11 header, the .eeprom/.SAV names). */
+					if (st.keep_boot) {
+						flash[addr] = data[i];
+						if (!st.have_boot)
+							st.boot_min_addr = addr;
+						st.boot_max_addr = addr;
+						st.have_boot = 1;
+						st.bytes_kept_boot++;
+						continue;
+					}
 					st.bytes_dropped_boot++;
 					if (st.bytes_dropped_boot == 1)
 						ih_warn(&st, "dropped the bootloader image at 0x%04X "

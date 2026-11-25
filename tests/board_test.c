@@ -3680,6 +3680,56 @@ static void test_state(const char *games_dir)
 	(void)f_pre; (void)f_after;
 }
 
+/* plan.md §12 OD-10: the loader-call idiom census. Measured addresses are byte addresses
+ * in the app image (avr-objdump -b binary -m avr5 on the corpus, words EFEE E3FF 9509 =
+ * `ldi r30,0xFE / ldi r31,0x3F / icall`). The two negatives matter as much as the
+ * positives: braverats/sndfx run app-only on a real console, so a scan that matched
+ * everything would be as wrong as one that matched nothing. */
+static void test_loader_idiom(const char *games_dir)
+{
+	static const struct { const char *game; int want; } rows[] = {
+		{ "blocks.hex",        0x1CD0 },
+		{ "a2k.hex",           0x1774 },
+		{ "101STARS.HEX",      0x471A },
+		{ "braverats.ino.hex", -1      },
+		{ "sndfx.ino.hex",     -1      },
+	};
+	struct gbuc_board b;
+	size_t r;
+
+	gbuc_board_init(&b);
+	for (r = 0; r < sizeof(rows) / sizeof(rows[0]); r++) {
+		uint16_t at = 0xFFFFu;
+		int found;
+
+		if (!load_game(&b, games_dir, rows[r].game))
+			continue;
+		found = gbuc_board_find_loader_call(&b, &at);
+		if (rows[r].want < 0) {
+			CHECK(found == 0, "ROM carries no loader call (braverats/sndfx run app-only)");
+		} else {
+			CHECK(found == 1 && (int)at == rows[r].want,
+				"loader call found at the measured byte address (blocks 0x1CD0, "
+				"a2k 0x1774, 101STARS 0x471A)");
+			if (found != 1 || (int)at != rows[r].want)
+				printf("    %s: found=%d at=0x%04X want=0x%04X\n",
+					rows[r].game, found, (unsigned)at, (unsigned)rows[r].want);
+		}
+	}
+	/* The vector itself: an app-only image leaves it erased, and the shim is what
+	 * gbuc_board_load_flash() writes there (GBUC_LOADER_SHIM, default on). */
+	if (load_game(&b, games_dir, "blocks.hex")) {
+		CHECK(b.ctx.flash[GBUC_LOADER_VECTOR] == 0x9508u,
+			"loaded app leaves the shim's ret at word 0x3FFE");
+		gbuc_board_set_loader_shim(&b, 0);
+		CHECK(b.ctx.flash[GBUC_LOADER_VECTOR] == 0xFFFFu,
+			"gbuc_board_set_loader_shim(0) restores the erased vector");
+		gbuc_board_set_loader_shim(&b, 1);
+		CHECK(b.ctx.flash[GBUC_LOADER_VECTOR] == 0x9508u,
+			"gbuc_board_set_loader_shim(1) re-applies the ret");
+	}
+}
+
 int main(int argc, char **argv)
 {
 	const char *games_dir = (argc > 1) ? argv[1] : "tests/games";
@@ -3739,6 +3789,10 @@ int main(int argc, char **argv)
 
 	printf("== stage 19: save state, the plan.md §6.11 payload (plan2-port §4 P5, GBUC_STATE_FLASH)\n");
 	test_state(games_dir);
+
+
+	printf("== stage 20: the loader-call idiom census + the shim at word 0x3FFE (plan.md §12 OD-10)\n");
+	test_loader_idiom(games_dir);
 
 	printf("board_test: %d checks, %d failures\n", g_checks, g_fails);
 	return g_fails ? 1 : 0;

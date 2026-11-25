@@ -128,14 +128,15 @@ if [ -f "$HERE/tests/hostview.c" ] && [ -f "$CORE" ]; then
 			fail "SET_CORE_OPTIONS_V2 sent categories == NULL: minarch dereferences it and SEGFAULTS"
 		fi
 		N="$(echo "$OUT" | sed -n 's/^core options seen: //p' | head -1)"
-		# 8 = the §6.10 table + gbuc_audio_dcblock (the F11/D27 device-visible switch)
-		# + gbuc_audio_pace (the D28 delivery switch), both added 2026-11-26. This constant
-		# is the option COUNT, not a behaviour: adding an option to the menu moves it, and
-		# the check's point is that all three wire formats register the SAME count the core
-		# table holds.
-		if [ "$N" != "8" ]; then
+		# 9 = the §6.10 table + gbuc_audio_dcblock (the F11/D27 device-visible switch)
+		# + gbuc_audio_pace (the D28 delivery switch), both added 2026-11-26, + gbuc_loader
+		# (the OD-10 LOADER-vector switch, added 2026-11-28, 4 values shim/bios/require/off).
+		# This constant is the option COUNT, not a behaviour: adding an option to the menu
+		# moves it, and the check's point is that all three wire formats register the SAME
+		# count the core table holds.
+		if [ "$N" != "9" ]; then
 			rm -rf "$OPT_TMP"
-			fail "frontend core options version $v registered ${N:-0} options (want 8)"
+			fail "frontend core options version $v registered ${N:-0} options (want 9)"
 		fi
 		if ! echo "$OUT" | grep -q "core options registered: "; then
 			rm -rf "$OPT_TMP"

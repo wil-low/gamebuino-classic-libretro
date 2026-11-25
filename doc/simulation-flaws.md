@@ -1707,6 +1707,41 @@ JS harness's frame-0 first step shows Y = 0x08FF, Z = 0x6A3A). So golden's "flaw
 state**, not the reset the chip performs, and copying it would mean inventing the presets. The knob is removed;
 PC = 0 stays the model.
 
+**Addendum 2026-11-28 (plan.md §12 OD-10 implemented): the mechanism of the `PC=0x3FFE` landings is measured, and the
+`shim` removes the stalls this row repros.** What the library does is fixed by its own code
+(`Gamebuino.cpp`'s `load_game()` is `void (*func_ptr)(const char*) = (void*)0x3FFE;` + call): the compiled shape is
+the word triple `EFEE E3FF 9509` = `ldi r30,0xFE / ldi r31,0x3F / icall`. `gbuc_board_find_loader_call()` finds it
+per ROM at byte **0x1CD0 (blocks)**, **0x1774 (a2k)**, **0x471A (101STARS)**; **braverats and sndfx contain no
+idiom** and moumou reaches 0x3FFE another way — so this row's stall is a per-ROM property, not a pak property.
+With `bootlen=2048` word 0x3FFE **is the ATmega328P reset vector**: in golden's `Bootloader.js` (byte-identical to
+the board package's `gamebuino_boot.hex` over 0x7800..0x7FFF, 2048/2048) it is `1A CD` =
+`avr-objdump -b binary -m avr5`: `rjmp .-1484` → **byte 0x7A0A**, i.e. the call lands in the loader code; a plain
+app `.hex` leaves it `0xFFFF`, and our legality gate halts on that word — the stall this row and §F2 carry.
+`gbuc_loader=shim` (default) writes **our own** `ret` (word `0x9508`) into the erased vector at every
+`gbuc_board_load_flash()`, meaning "no LOADER present" (the case the library's own "No SD card or no LOADER.HEX"
+path handles). Measured, 600 frames: `tests/hostview build/gbuc_libretro.so tests/games/blocks.hex 600 /tmp/hvout 8
+--opts gbuc_loader=off` → **halt, lit=223**; same command with `shim` → **no halt, lit=439**; a2k identical
+(223→439). Gate effect: `board_test 481 checks, 2 failures` → **489/0** (stage 20 = the idiom census + the shim
+policy trio), `tests/run-tests.sh` **rc=0** with all golden frame hashes matching.
+**Two things this row must not over-claim** (measured the same day): the idiom is *in the image*, it is not the
+proven path of these halts — moumou has no idiom and lands at `PC=0x3FFE`, and in 600 frames no mode ends a frame
+with `PC` in `0x7800..0x7FFF`; and with the user's file fully overlaid (`bios`, 20472 bytes, vector `0xCD1A`)
+`blocks` does **not** halt and ends at `lit=223`, i.e. the loader hands control to code that needs the SD model
+(OD-8 P4) and the panel stream stops there — `shim` (lit=439) is the better default for this corpus. What this does **not** close: F12's freeze mechanism (the picture-stale window at
+frame 668 with the card moving) is a *frame-clock* question, untouched by the vector; and `shim` is not the
+loader — the loader's own path needs SD/self-programming (plan.md §12 OD-8, P4, deferred).
+
+**Addendum 2026-11-28 (plan.md §12 OD-10): the loader vector is now answered, and 101STARS is still `lit=0` — measured
+in all three shapes.** `tests/hostview build/gbuc_libretro.so tests/games/101STARS.HEX 600 /tmp/hvout 8
+--opts gbuc_loader=<mode>`: `shim` → `lit=0`, no halt; `bios` (the user's
+`gamebuino_boot.hex` overlaid under the app, `<sysdir>/gamebuino_boot.hex`) → `lit=0`, no halt, the loader code
+really runs (word 0x3FFE = `1A CD` = `rjmp` → byte 0x7A0A); `off` → `lit=0`, no halt. The idiom scan locates this
+ROM's loader call at byte **0x471A**. So the erased-vector halt is **not** 101STARS' cause (it never reaches the
+vector in 600 frames, halt-free in every mode), which keeps this row open on the SPI/CE+DC axis (§1-§2 of this
+section) and on the 1000-iteration count loop (§F9 note above); and `bios` equality with `shim` is a measurement
+of "the loader runs and gets nowhere without the SD model", not a claim that the LOADER worked. Licence line: the
+loader file is GPL-2.0+ and GBUC ships **none** of it — input only (`THIRD-PARTY.md` §6 D31).
+
 ## Rules for whoever picks these up
 
 - Measure before designing: name the exact instruction (PC + opcode + register state). Start from

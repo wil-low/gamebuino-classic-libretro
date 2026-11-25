@@ -239,6 +239,7 @@ void gbuc_board_init(struct gbuc_board *b)
 		return;
 	}
 	memset(b, 0, sizeof(*b));
+	b->loader_shim = GBUC_LOADER_SHIM;   /* plan.md §12 OD-10 (memset zeroes it) */
 
 	/* Startup breadcrumbs: src/log.c mirrors these to stderr flushed, so a device
 	 * crash inside engine init names the stage that was running (see the TRACE
@@ -265,12 +266,62 @@ void gbuc_board_load_flash(struct gbuc_board *b, const uint8_t *image,
 	}
 	LOGI("trace: gbuc_board_load_flash: enter (%u bytes)", (unsigned)count);
 	gbuc_ctx_load_flash(&b->ctx, image, count);   /* ends in gbuc_ctx_reset */
+	if (b->loader_shim)
+		(void)gbuc_board_loader_shim(b);     /* plan.md §12 OD-10, per image */
 	gbuc_timer_init(&b->ctx);                     /* hooks survive resets anyway */
 	gbuc_keys_zero(&b->keys);
 	models_attach(b);
 	b->stall_logged = 0;
 	LOGI("trace: gbuc_board_load_flash: done (pc=0x%X sp=0x%X)",
 		(unsigned)b->ctx.pc, (unsigned)b->ctx.sp);
+}
+
+int gbuc_board_find_loader_call(const struct gbuc_board *b, uint16_t *at_byte)
+{
+	const uint16_t *f;
+	uint32_t i;
+
+	if (b == NULL)
+		return 0;
+	f = b->ctx.flash;
+	for (i = 0; i + 2 < GBUC_FLASH_WORDS; i++) {
+		/* ldi r30,0xFE = 0xEFEE, ldi r31,0x3F = 0xE3FF, icall = 0x9509:
+		 * the library's `void (*func_ptr)(const char*) = (void*)0x3FFE;` shape.
+		 * icall is 0x9509, NOT 0x9500 - measured 2026-11-28: the corpus bytes at the call
+		 * site are `09 95` and avr-objdump -b binary -m avr5 decodes them as `icall`.
+		 * The first version of this scan asked for 0x9500 and matched NOTHING, which is
+		 * why no "this ROM calls the LOADER vector" line appeared in
+		 * doc/device-logs/GBUC-2026-11-25-101stars-notitle-new-emu.txt; stage 20 below is
+		 * the gate that catches a constant like that. */
+		if (f[i] == 0xEFEEu && f[i + 1] == 0xE3FFu && f[i + 2] == 0x9509u) {
+			if (at_byte)
+				*at_byte = (uint16_t)(2u * i);
+			return 1;
+		}
+	}
+	return 0;
+}
+
+void gbuc_board_set_loader_shim(struct gbuc_board *b, int enable)
+{
+	if (b == NULL)
+		return;
+	b->loader_shim = enable ? 1 : 0;
+	if (!enable) {
+		if (b->ctx.flash[GBUC_LOADER_VECTOR] == 0x9508u)
+			b->ctx.flash[GBUC_LOADER_VECTOR] = 0xFFFFu;   /* back to erased */
+	} else
+		(void)gbuc_board_loader_shim(b);
+}
+
+int gbuc_board_loader_shim(struct gbuc_board *b)
+{
+	if (b == NULL)
+		return 0;
+	if (b->ctx.flash[GBUC_LOADER_VECTOR] != 0xFFFFu)
+		return 0;                      /* a loader image owns the vector: leave it be */
+	b->ctx.flash[GBUC_LOADER_VECTOR] = 0x9508u;   /* ret = "no LOADER present" */
+	return 1;
 }
 
 void gbuc_board_reset(struct gbuc_board *b)

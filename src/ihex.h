@@ -16,9 +16,15 @@
  *   - the caller owns the flash array; ihex.c only fills it (ctx.c takes
  *     ownership of flash[] at plan.md §6.2; until then libretro.c owns it)
  *   - gaps are filled with 0xFF (plan.md §6.1)
- *   - bytes in the ATmega328P boot section (>= 0x7800) are NOT loaded: an Arduino
- *     export appends the Gamebuino/Uno bootloader there, and we start at the
- *     reset vector with no bootloader emulation (plan.md §2, turn #2/#3)
+ *   - bytes in the ATmega328P boot section (>= 0x7800) are loaded only when the
+ *     caller asks for it (ihex_stats.keep_boot, plan.md §12 OD-10). keep_boot is an INPUT:
+ *     set it in the stats struct BEFORE the call - ihex_load seeds its local census from
+ *     out->keep_boot and then fills the rest of the struct. An Arduino
+ *     export appends the Gamebuino/Uno bootloader there, and a plain game .hex
+ *     leaves it erased. Default (keep_boot = 0) keeps the §2 v1 contract: skip it.
+ *     The identity census (min/max/size/crc32) ALWAYS covers the app region only,
+ *     so a with-bootloader export and a plain .hex of the same game keep the same
+ *     ROM identity (the save-state header §6.11 and the .SAV/.eeprom names).
  *   - CRC32 of the loaded image + its size feed the save-state header (§6.11)
  */
 #ifndef GBUC_IHEX_H
@@ -57,6 +63,10 @@ struct ihex_stats {
 	/* flash image result */
 	uint32_t bytes_written;
 	uint32_t bytes_dropped_boot;       /* >= 0x7800: bootloader region      */
+	uint32_t bytes_kept_boot;          /* keep_boot: bytes written >= 0x7800 */
+	uint32_t boot_min_addr;            /* boot-region extent (census only)   */
+	uint32_t boot_max_addr;
+	int      have_boot;
 	uint32_t bytes_dropped_far;        /* >= flash_size: out of image       */
 	uint32_t min_addr;                 /* first/last loaded byte, inclusive */
 	uint32_t max_addr;
@@ -68,6 +78,10 @@ struct ihex_stats {
 	/* diagnostics; error[0] == '\0' on success */
 	char error[192];
 	char warning[192];
+
+	/* INPUT, set by the caller before ihex_load(): load the >= 0x7800 bytes into
+	 * flash instead of dropping them (plan.md §12 OD-10, the loader vector). */
+	int      keep_boot;
 };
 
 /* CRC32 (IEEE 802.3 / zlib convention: reflected, polynomial 0xEDB88320,

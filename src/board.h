@@ -100,6 +100,7 @@ struct gbuc_board {
 
 	uint8_t pin_level[3];     /* last computed PINB/PINC/PIND (§6.3) */
 	int stall_logged;         /* log the halt once, not every frame */
+	int loader_shim;          /* plan.md §12 OD-10: answer the LOADER vector with our ret */
 };
 
 /* Build one Gamebuino Classic board: ctx_init -> timer hooks -> ioport hooks
@@ -116,6 +117,50 @@ void gbuc_board_load_flash(struct gbuc_board *b, const uint8_t *image,
 
 /* PC = 0, SP = RAMEND, keys released, counters and pin levels re-seeded. */
 void gbuc_board_reset(struct gbuc_board *b);
+
+/* plan.md §12 OD-10 — the Gamebuino LOADER vector (flaws §F12/§F14).
+ *
+ * The Gamebuino library reaches the loader through a function pointer FIXED at flash
+ * WORD 0x3FFE (byte 0x7FFC, in the ATmega328P boot section): the code shape is
+ * `ldi r30,0xFE / ldi r31,0x3F / icall` = words EFEE E3FF 9509 (icall is 0x9509, the
+ * corpus bytes are 09 95; avr-objdump decodes them as icall). With bootlen=2048
+ * that word IS the chip's reset vector, and on a real console it is `1A CD` =
+ * `rjmp .-1484` -> byte 0x7A0A, i.e. the loader code (measured 2026-11-28 in
+ * ~/Arduino/hardware/gamebuino/bootloaders/gamebuino_boot/gamebuino_boot.hex, byte-
+ * identical over 0x7800..0x7FFF - 2048/2048 - to the golden reference's Bootloader.js).
+ * A plain game .hex leaves the vector erased (0xFFFF), so the icall lands on an
+ * illegal word and the app dies inside Gamebuino::changeGame() - measured: the idiom
+ * is in blocks at byte 0x1CD0, in a2k at 0x1774 and in 101STARS at 0x471A; braverats
+ * and sndfx have none and run app-only, so this is decided PER ROM, never per pak.
+ *
+ * gbuc_board_loader_shim() writes OUR OWN `ret` (word 0x9508) into the vector when it
+ * is erased: "no LOADER present", the case the library itself handles (its own string
+ * "No SD card or no LOADER.HEX"). Measured 2026-11-28 at 600 frames
+ * (tests/hostview build/gbuc_libretro.so tests/games/<rom> 600 /tmp/hvout 8
+ * --opts gbuc_loader=shim|bios|off): shim lifts blocks and a2k from a halt (lit 223)
+ * to 600 live frames (lit 439), moumou/braverats/sndfx run in every mode, 101STARS
+ * stays lit=0 in all three (its path never reaches the vector in 600 frames).
+ * The real bootloader image is GPL-2.0+ (Optiboot derived): GBUC embeds and ships none
+ * of its bytes - the user's file in Bios/GBUC/ (plan.md §7) is the only loader path. */
+#define GBUC_LOADER_VECTOR 0x3FFEu     /* word address; byte address 0x7FFC */
+
+/* The shim default (plan.md §12 OD-10): 1 = a board answers the vector with our own ret
+ * whenever a loaded image leaves it erased; 0 = the pre-OD-10 behaviour (erased vector,
+ * the app that calls it lands on 0xFFFF). gbuc_loader (the core option, §6.10) is the
+ * device-visible side of the same switch. */
+#ifndef GBUC_LOADER_SHIM
+#define GBUC_LOADER_SHIM 1
+#endif
+
+/* 1 = this image contains the loader-call idiom; *at_byte = its byte address. */
+int gbuc_board_find_loader_call(const struct gbuc_board *b, uint16_t *at_byte);
+
+/* 1 = the vector was erased and now holds our `ret`; 0 = a loader image owns it. */
+int gbuc_board_loader_shim(struct gbuc_board *b);
+
+/* The board's policy (GBUC_LOADER_SHIM, default on): applied by gbuc_board_load_flash()
+ * on every image. Turning it off restores an erased vector if our `ret` owns it. */
+void gbuc_board_set_loader_shim(struct gbuc_board *b, int enable);
 
 /* Publish this frame's key state (plan.md §6.9, one poll per frame) and
  * recompute every PIN byte. */

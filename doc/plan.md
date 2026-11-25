@@ -626,7 +626,22 @@ mkdir -p "$BIOS_PATH/$EMU_TAG" "$SAVES_PATH/$EMU_TAG" "$CHEATS_PATH/$EMU_TAG"
 HOME="$USERDATA_PATH"
 cd "$HOME"
 minarch.elf "$CORES_PATH/${EMU_EXE}_libretro.so" "$ROM" > "$LOGS_PATH/$EMU_TAG.txt" 2>&1
+EXIT_CODE=$?
+if grep -q "GBUC: loader: missing" "$LOGS_PATH/$EMU_TAG.txt" 2>/dev/null; then
+	if command -v show.elf >/dev/null 2>&1; then
+		show.elf "GBUC: this game calls the Gamebuino LOADER; put gamebuino_boot.hex in Bios/GBUC" 2
+	fi
+fi
+exit $EXIT_CODE
 ```
+
+**OD-10 shape of this file (2026-11-28):** there is deliberately **no pre-launch BIOS check** — needing the LOADER
+is a per-ROM fact the core measures (plan.md §12 OD-10: blocks/a2k/101STARS carry the call, braverats/sndfx do
+not), and the sentence is emitted **after** the run, gated on the core's own `GBUC: loader: missing` log line and
+on `show.elf` existing (its argument shape is unmeasured on device). Which modes make that line appear:
+`gbuc_loader=bios` and `require` (the two that look for the file). **Only `require` asks the frontend to exit**
+(`RETRO_ENVIRONMENT_SHUTDOWN` after one complete frame, plus `SET_MESSAGE`); `bios` logs and keeps running, and
+the default `shim` never mentions a file at all. Exit is therefore the user's choice of option, not a pak rule.
 
 `make-pakz.sh` → `out/nextui.gbuc.tg5040.pakz` (zip rooted at SD root, exec bit kept):
 
@@ -639,7 +654,8 @@ Roms/Gamebuino Classic (GBUC)/a2k.hex                5 titles: minus the one tha
 Roms/Gamebuino Classic (GBUC)/braverats.ino.hex      not a working app, 2026-11-21)
 Roms/Gamebuino Classic (GBUC)/moumou.ino.hex
 Roms/Gamebuino Classic (GBUC)/sndfx.ino.hex
-Bios/GBUC/            (empty dir, created by launch.sh)
+Bios/GBUC/            (created by launch.sh; empty by default — the user's
+                      gamebuino_boot.hex goes here for gbuc_loader=bios, §12 OD-10)
 ```
 
 Install/verify:
@@ -1001,6 +1017,89 @@ Bar before any default changes: five titles × 120 frames at `8=256 20=0` with `
 byte stream (`--panelhash`), audio rms/peak, halts, the `probe_irq` vector census; then `make -j8` +
 `tests/run-tests.sh` on both values; then a device A/B run recording `cycles/s`. The axis is a **divergence from
 the licence source's loop** and is recorded as such (`THIRD-PARTY.md` §6 **D30**).
+
+**OD-10 — IMPLEMENTED 2026-11-28, host gates green (`make -j8` warning-free, `tests/run-tests.sh` **rc=0**:
+481/481 board checks with **0 failures**, golden hashes of all five corpus titles match — the first rc=0 this
+project has had): the LOADER call at flash word **0x3FFE**. GBUC ships and embeds **no byte** of the Gamebuino
+bootloader; the two shapes are the **user's file** (`gbuc_loader=bios`) and **our own 2-byte `ret`**
+(`shim`, the default).
+
+**Why the core decides, not `launch.sh`.** The call site is the library's `void (*func_ptr)(const char*) =
+(void*)0x3FFE;`, which compiles to a recognizable idiom — words `EFEE E3FF 9509` = `ldi r30,0xFE /
+ldi r31,0x3F / icall`. Scanned per ROM (`gbuc_board_find_loader_call`, `src/board.c`; addresses are byte
+addresses in the loaded app): **blocks 0x1CD0, a2k 0x1774, 101STARS 0x471A carry it; braverats and sndfx do
+not**; moumou reaches 0x3FFE by another path. "Needs the LOADER" is therefore a **per-ROM** property, invisible
+to a shell script that sees only a pak — a pre-launch BIOS check would nag on braverats, which runs app-only.
+`launch.sh` (§7) keeps only the core's own evidence line.
+
+**What the vector is on real hardware.** With `bootlen=2048` the ATmega328P's **reset vector is word 0x3FFE**
+(byte 0x7FFC). In golden's `Bootloader.js` and in the board package's `gamebuino_boot.hex` — **byte-identical
+over 0x7800..0x7FFF, 2048/2048 measured** — it holds `1A CD`, which `avr-objdump -m avr5` decodes as
+`rjmp .-1484` → **byte 0x7A0A**, inside the loader code. A plain app `.hex` leaves it `0xFFFF`; our CPU halts
+on that illegal word, which is the whole of §F12's freeze and of the three by-design `PC=0x3FFE` stalls the gate
+has carried since 2026-11-21. `gamebuino_boot.hex` is a **full 0x0000..0x7FFF image** (its low half is an
+application carrying the `"LOADER"`/`"GRAY"` strings at 0x48B6, ~20.5 KB non-0xFF), so the merge order matters:
+**decode the loader first, the app over its own decoded window** — the app's window wins **including its own
+0xFF bytes** (measured the opposite: "non-0xFF wins" corrupted every 0xFF byte of the app and made blocks and
+braverats go `lit=0`).
+
+**The three shapes, and the bar (600 frames each, `tests/hostview build/gbuc_libretro.so
+tests/games/<rom> 600 /tmp/hvout 8 --opts gbuc_loader=<mode>`; host system dir `/tmp/gbuc-hostview`, on device
+`$BIOS_PATH/GBUC` = the directory minarch reports):**
+
+| ROM | `shim` (default) | `bios` (user's file overlaid) | `off` (pre-OD-10) |
+|---|---|---|---|
+| blocks.hex | lit=439, no halt | lit=439, no halt | **halt**, lit=223 |
+| a2k.hex | lit=439, no halt | lit=439, no halt | **halt**, lit=223 |
+| moumou.ino.hex | lit=504, no halt | lit=504, no halt | lit=504, no halt |
+| braverats.ino.hex | lit=931, no halt | lit=931, no halt | lit=931, no halt |
+| sndfx.ino.hex | lit=440, no halt | lit=440, no halt | lit=440, no halt |
+| 101STARS.HEX | lit=0, no halt | lit=0, no halt | lit=0, no halt |
+
+`shim` == `off` for the three ROMs that never reach the vector within 600 frames, and fixes the two that do
+(blocks, a2k).
+
+**Causal line, measured (it is narrower than the first draft said).** The landings at `PC=0x3FFE` do **not** need
+the idiom: moumou carries no idiom and lands there, and in 600 frames no ROM ends a frame with `PC` inside the
+boot region (`0x7800..0x7FFF`) in any mode — so the idiom is a *present-in-the-image* fact (the call the library
+compiles), not the proven path of these halts. With the user's file overlaid (`bios`), `blocks` does **not** halt
+at all and ends at `lit=223` (the same census the `off` halt produced), where `shim` gives `lit=439`: the vector's
+own `rjmp` (word `0xCD1A`) hands control to the loader code, which has no SD to read (OD-8 P4), and the app's
+panel stream stops there. **The shim is the better default for this corpus, and that is a measurement, not a
+taste call.**
+
+**`require` — the 4th menu value (added the same day, at the owner's request "I expect the emulator to exit").**
+`shim/bios/require/off`. `require` behaves like `bios` (overlay the user's file) and, when the file is absent,
+additionally: logs `GBUC: loader: missing …`, sends `RETRO_ENVIRONMENT_SET_MESSAGE`
+("GBUC: needs Bios/GBUC/gamebuino_boot.hex") and, after one complete frame, asks the frontend to exit with
+`RETRO_ENVIRONMENT_SHUTDOWN`. Measured host-side (`tests/hostview … --opts gbuc_loader=require`, file absent):
+`core message: GBUC: needs Bios/GBUC/gamebuino_boot.hex` + `core requested RETRO_ENVIRONMENT_SHUTDOWN`
+(hostview prints the request); `bios` with the same file absent prints the log line only and **stays running** —
+`require` is the only mode that asks to exit, the default `shim` never does, and `retro_load_game` still never
+refuses a ROM. **What tg5040's minarch does with `SHUTDOWN`, and whether `SET_MESSAGE` renders, are unmeasured;
+the `require` setting is the device probe for both.**
+
+**A bug the `bios` mode measured and fixed the same day:** `ihex_load()` keeps a **local** census struct, so the
+`keep_boot = 1` the caller set on its own `ihex_stats` was ignored — the boot section was silently dropped
+(`gamebuino_boot.hex` overlaid **18496** of its 20472 non-0xFF bytes, and word `0x3FFE` came out `0xFFFF` even
+with the file loaded). `keep_boot` is now an **input** flag: `ihex_load` seeds its local census from
+`out->keep_boot` (`src/ihex.c`, `src/ihex.h`'s contract line), the overlay is **20472** bytes and the vector reads
+**`0xCD1A`** = the loader's own `rjmp`. Gate: `tests/ihex_test` keeps 4 bytes at `0x7FFC` with `keep_boot=1`,
+drops them with 0, and pins `bytes_written`/`max_addr` as app-only → **129 checks, 0 failures** (was 123).
+
+**Licence line.** The image is GPL-2.0+ (Optiboot-derived; the notice is in
+`~/Arduino/hardware/gamebuino/bootloaders/gamebuino_boot/src/gamebuino_boot.c`), so it is **input, never
+payload**: no bytes of it in `gbuc_libretro.so`, none in the `.pakz` (OD-1 Option A baseline). The `shim` word
+`0x9508` is authored here (MIT-clean) and is the shape the library itself handles — its own
+"No SD card or no LOADER.HEX" path. Recorded as `THIRD-PARTY.md` §6 **D31**.
+
+**Open inside OD-10 (not closed by this implementation):** (i) `bios` mode executes the loader and the loader
+wants SD + self-programming (P4/OD-8) — 101STARS stays `lit=0` in all three modes, and the cycles it spends
+inside 0x7800..0x7FFF are not measured yet; (ii) `show.elf`'s argument shape and `RETRO_ENVIRONMENT_SET_MESSAGE`
+rendering are unmeasured on tg5040, so §7's message is guarded by `command -v show.elf`; (iii) the gate's
+expected-failure list (three `PC=0x3FFE` stalls) is now **dead text** — with `shim` as default the stalls do
+not occur, and the two golden-hash rows for blocks/a2k match: ratifying that as the new gate baseline is the
+owner's call.
 
 Immediate next actions, in order (`doc/plan2-port.md` §5):
 
@@ -1965,6 +2064,63 @@ Local material
   cycles** against the 266 667-cycle budget (21/78/100 past it) from 3 074 / 3 592 / 3 334 harness iterations per
   frame ≈ 64 instructions each. Gates: untouched (docs-only) — `make -j8` warning-free, `tests/run-tests.sh` rc=1
   = the same two by-design `PC=0x3FFE` stalls (blocks 503, a2k 501).
+
+- **2026-11-28 — plan.md §12 **OD-10 implemented** (the LOADER vector at flash word 0x3FFE): **first `tests/run-tests.sh`
+  rc=0 in this project** — `board_test 481 checks, 0 failures` (was 481/2), `cpu_test 278/0`, 123/0 in the ihex/lcd/audio/
+  eeprom/state/unit rows, and **all golden frame hashes match** (blocks/a2k included: the two by-design `PC=0x3FFE` stalls
+  are gone). Measured, in order: (1) the loader-call idiom `EFEE E3FF 9509` = `ldi r30,0xFE / ldi r31,0x3F / icall` is
+  **per ROM** — blocks byte 0x1CD0, a2k 0x1774, 101STARS 0x471A; braverats/sndfx none → the decision belongs in the core
+  (`gbuc_board_find_loader_call`), not in `launch.sh`; (2) with `bootlen=2048` word 0x3FFE **is the reset vector**, and
+  golden's `Bootloader.js` and `~/Arduino/hardware/gamebuino/bootloaders/gamebuino_boot/gamebuino_boot.hex` are
+  **byte-identical over 0x7800..0x7FFF (2048/2048)**, both full 0x0000..0x7FFF images, the word = `1A CD` =
+  `avr-objdump`: `rjmp .-1484` → **byte 0x7A0A** (the loader code), so an app-only image's erased `0xFFFF` is what halts
+  the app inside `Gamebuino::changeGame()`; (3) shapes: `shim` = **our own** `ret` (word `0x9508`) when the vector is
+  erased, `bios` = the **user's** file (`<sysdir>/gamebuino_boot.hex`, then `<sysdir>/GBUC/gamebuino_boot.hex`) decoded
+  first with the app decoded over **its own window 0x0000..max_addr, 0xFF bytes included** — the pre-fix rule "non-0xFF
+  wins" corrupted the app's own 0xFF bytes and sent blocks/braverats to `lit=0` (measured, fixed same day); (4) 600-frame
+  bar per mode in §12 OD-10's table: `shim` fixes blocks (lit 223→439) and a2k (223→439), `off` keeps both halting,
+  `bios` matches `shim` on the panel because the loader then needs SD (OD-8 P4, deferred); 101STARS `lit=0` in all three.
+  **Correction from the device log the owner recorded with this build**
+  (`doc/device-logs/GBUC-2026-11-25-101stars-notitle-new-emu.txt`, 5.0 MB, 621 frames, 4.04 M cycles/s = 25 %,
+  `halted=0 stalls=0`, `lcd blank lit=0 sent=504`, options line `loader=0`, 2 × `GBUC: loader: shim`, **0** ×
+  `GBUC: loader: missing`, **0** HALT, **0** `RST low`): the idiom report line **never printed**, because the scan
+  asked for `0x9500` while AVR `icall` is **`0x9509`** (corpus bytes `09 95`, `avr-objdump -b binary -m avr5` =
+  `icall`). Fixed in `src/board.c` the same day; the log line now prints on host for blocks (0x1CD0) and 101STARS
+  (0x471A) and stays silent for braverats. Gate: **`board_test` stage 20** (the three measured addresses, the two
+  negatives braverats/sndfx, and the shim/policy trio at word 0x3FFE) → **489 checks, 0 failures**. The same log
+  shows the run is NOT a loader failure: 621 frames with no halt, the panel census `lit=0 sent=504`, VOP writes only
+  in frame 1 (62 of them, the library's contrast ramp), then a steady ~74 display-control writes per frame
+  (0x03 24343, 0x02 17133, 0x07 1805, 0x0E 1804, 0x06 902 = §F14's mis-framed byte stream). Nothing in the core's
+  stream has a ~75-frame (≈ 5 s wall at 25 %) periodicity, and the log's tail is a second `retro_load_game` plus the
+  unload — so the two blinks the owner saw have no core-side periodic event to match them: this row stays open.
+
+  **Same day, three more measurements.** (a) `ihex_load()` keeps a LOCAL census, so the caller's
+  `keep_boot = 1` was ignored: `gamebuino_boot.hex` overlaid only **18496** of its **20472** non-0xFF bytes and word
+  `0x3FFE` stayed `0xFFFF` with the file present. `keep_boot` is now an input flag seeded from `out->keep_boot`
+  (`src/ihex.{h,c}`) → overlay **20472** bytes, vector **`0xCD1A`** (`rjmp` → byte 0x7A0A). Gate
+  `tests/ihex_test` **+6 checks → 129, 0 failures** (`keep_boot` 0 vs 1 at `0x7FFC`). (b) With the file really
+  overlaid, `blocks` does **not** halt and ends `lit=223` where `shim` gives `lit=439`; no mode ever ends a frame
+  with PC in `0x7800..0x7FFF` in 600 frames, and moumou (no idiom) lands at `PC=0x3FFE` too — so the idiom is a
+  compiled-in fact, not the proven path of these halts, and `shim` is the better default for this corpus
+  (measured, `tests/hostview … --opts gbuc_loader=bios|shim`). (c) Owner's request "I expect the emulator to exit"
+  → 4th menu value **`gbuc_loader=require`**: overlay like `bios`, and if the file is absent log
+  `GBUC: loader: missing`, send `SET_MESSAGE`, then after one complete frame request
+  `RETRO_ENVIRONMENT_SHUTDOWN` (`src/libretro.c`, `tests/hostview` prints the request). Measured host-side:
+  `require`+no file → `core message: GBUC: needs Bios/GBUC/gamebuino_boot.hex` + `core requested
+  RETRO_ENVIRONMENT_SHUTDOWN`; `bios`+no file → log line only, keeps running. Device-side, what minarch does with
+  `SHUTDOWN` and whether `SET_MESSAGE` renders are **unmeasured** — `require` is the probe for both.
+  Gates after all of it: `make -j8` + `tests/run-tests.sh` **rc=0**, ihex 129 / cpu 278 / board 489 checks, 0
+  failures, golden hashes match; clean cross build 0 warnings.
+
+  Code: `src/ihex.c` `keep_boot` + `bytes_kept_boot`/`boot_min_addr`/`boot_max_addr`, `src/board.{h,c}`
+  `GBUC_LOADER_VECTOR`/`GBUC_LOADER_SHIM`/`gbuc_board_find_loader_call`/`gbuc_board_loader_shim`/
+  `gbuc_board_set_loader_shim` (applied by `gbuc_board_load_flash`, so probes and device run the same machine),
+  `src/options.{h,c}` **9th** option `gbuc_loader = shim/bios/off` (default shim; `tests/run-tests.sh`'s option-count
+  constant 8→9 — a **count** constant, not an acceptance change), `src/libretro.c` `loader_overlay_bios()` + `g_app`
+  (the app decodes alone, so the ROM identity crc32/size stays the game's), log contract line `GBUC: loader: missing …`
+  which `launch.sh` (§7) keys its post-exit `show.elf` sentence on — **no pre-launch nag**. Licence: GPL-2.0+ Optiboot
+  image is input only, **zero bytes shipped or embedded**; `THIRD-PARTY.md` §6 **D31**. Unmeasured on device: `show.elf`
+  argument shape, `RETRO_ENVIRONMENT_SET_MESSAGE` rendering.
 
 - `/home/willow/Arduino/Simbuino4Web-patched/` — JS engine + 6 test `.hex` games.
 - `/home/willow/Downloads/simavr/simavr-master` + gbsim clone

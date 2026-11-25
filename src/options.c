@@ -19,7 +19,7 @@ static struct retro_core_option_value vol_values[VOL_STEPS + 1];
 /* GBUC_NOPTS = the option count; every table below is sized GBUC_NOPTS + 1 so the
  * last entry is the terminator each wire format needs (v2/v1: a zeroed definition,
  * v0: a zeroed retro_variable). Adding an option = GBUC_NOPTS + 1 + one set_opt(). */
-#define GBUC_NOPTS 8
+#define GBUC_NOPTS 10
 #define GBUC_NSTR(x) #x
 #define GBUC_N(x) GBUC_NSTR(x)
 
@@ -137,6 +137,17 @@ static void build_defs(void)
 		"frame, the plan.md §5 contract (plan2-port §2 D28, flaws ledger F11).",
 		"off", "on", NULL, NULL, NULL, "off");
 
+	set_opt(8, "gbuc_loader", "LOADER image",
+		"The Gamebuino library calls the console's LOADER at flash word 0x3FFE. shim = "
+		"answer it with our own ret (no LOADER present, what the library's own \"No SD "
+		"card or no LOADER.HEX\" path expects). bios = also load the user's "
+		"Bios/GBUC/gamebuino_boot.hex (GPL-2.0+, shipped by nobody here) under the app, and "
+		"run the app alone if the file is not there. require = bios, and when the file is "
+		"absent additionally log GBUC: loader: missing, send a core message and ask the "
+		"frontend to exit the game (RETRO_ENVIRONMENT_SHUTDOWN). off = leave the vector "
+		"erased, the pre-OD-10 behaviour (plan.md §12 OD-10).",
+		"shim", "bios", "require", "off", NULL, "shim");
+
 	build_legacy_tables();
 }
 
@@ -188,6 +199,7 @@ void gbuc_options_set_defaults(void)
 	gbuc_opt.contrast_ramp = 1; /* normal */
 	gbuc_opt.rng_mode      = 0; /* fixed   */
 	gbuc_opt.logging       = 0;
+	gbuc_opt.loader_mode   = 0; /* gbuc_loader: shim (plan.md §12 OD-10) */
 	gbuc_log_set_verbose(0);
 }
 
@@ -276,6 +288,7 @@ bool gbuc_options_read(retro_environment_t env)
 	static const char *const ramp[3]       = { "low", "normal", "high" };
 	static const char *const seed[3]       = { "fixed", "random", "per-game" };
 	static const char *const pace[2]       = { "off", "on" };
+	static const char *const loader[4]     = { "shim", "bios", "require", "off" };
 	gbuc_options prev = gbuc_opt;
 	struct retro_variable v;
 	int n;
@@ -292,6 +305,7 @@ bool gbuc_options_read(retro_environment_t env)
 	n = read_str(env, "gbuc_audio_dcblock", on_off, 2, 0);
 	gbuc_opt.audio_dcblock = (n == 0) ? 1 : 0;
 	gbuc_opt.audio_pace    = read_str(env, "gbuc_audio_pace", pace, 2, 0);
+	gbuc_opt.loader_mode   = read_str(env, "gbuc_loader", loader, 4, 0);
 
 	/* blend: off -> 1 frame (raw 1-bit), 2/3/4 frames */
 	n = read_str(env, "gbuc_lcd_gray_blend", blend, 4, 3);

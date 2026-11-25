@@ -317,6 +317,37 @@ static void stage_records(void)
 		CHECK(L.flash[GBUC_BOOT_REGION + i] == 0xFFu, "boot region left 0xFF");
 	printf("    warning: %s\n", L.st.warning);
 
+	/* keep_boot is an INPUT flag: the boot section loads only when the caller set it in
+	 * the stats struct BEFORE the call (plan.md §12 OD-10 - the user's LOADER file is
+	 * why the flag exists). ihex_load keeps its own census, so a version that read the
+	 * flag only from its zeroed local struct silently dropped the boot section and left
+	 * word 0x3FFE erased even with the file loaded: these lines are that measurement. */
+	{
+		static const uint8_t vec[4] = { 0x1A, 0xCD, 0x08, 0x95 };
+		uint8_t f[GBUC_FLASH_SIZE];
+		struct ihex_stats st;
+		int rc;
+
+		memset(f, 0xFF, sizeof(f));
+		memset(&st, 0, sizeof(st));
+		st.keep_boot = 1;
+		mk_record(l1, sizeof(l1), GBUC_IHEX_DATA, 0x7FFC, vec, 4);
+		lines[0] = l0; lines[1] = l1; lines[2] = l2;
+		n = join(text, sizeof(text), lines, 3);
+		rc = ihex_load(text, n, f, sizeof(f), &st);
+		CHECK(rc == 0, "keep_boot: a boot-region record loads without failing");
+		CHECK(st.keep_boot == 1, "keep_boot survives ihex_load's own census reset");
+		CHECK(st.bytes_kept_boot == 4, "keep_boot: the 4 boot-section bytes are kept");
+		CHECK(st.bytes_dropped_boot == 0, "keep_boot: nothing is dropped");
+		CHECK(f[0x7FFC] == 0x1Au && f[0x7FFD] == 0xCDu,
+			"keep_boot: the LOADER vector bytes (word 0x3FFE) are in the image");
+		CHECK(st.bytes_written == 4 && st.max_addr == 3,
+			"the identity census (bytes_written/max_addr) stays app-only");
+		printf("    keep_boot: kept=%u dropped=%u vec=%02X %02X\n",
+			(unsigned)st.bytes_kept_boot, (unsigned)st.bytes_dropped_boot,
+			f[0x7FFC], f[0x7FFD]);
+	}
+
 	/* data above the flash window (an .eeprom-style export) */
 	mk_record(l0, sizeof(l0), GBUC_IHEX_EXT_LIN_ADDR, 0, far, 2);
 	mk_record(l1, sizeof(l1), GBUC_IHEX_DATA, 0x0000, junk, 4);
