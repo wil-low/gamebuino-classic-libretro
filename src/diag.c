@@ -245,7 +245,9 @@ static void port_write(void *user, struct gbuc_ctx *ctx, unsigned addr,
  * (src/ctx.c's gbuc_io_read pipeline), so the census cannot change what a game sees.
  * It answers the P0.4 question: does any title read PINx at all, which bits does it
  * ever observe, and what does it read on the FIRST read after reset (the level the
- * GBUC_PIN_IDLE_LOW axis moves). */
+ * GBUC_PIN_IDLE_LOW axis moves). The census prints both accumulators: obs= is the OR
+ * (which bits the guest ever saw high) and low= is the AND (which bits it ever saw
+ * LOW) — a key press is only visible in the second one. */
 static int pin_index(unsigned addr)
 {
 	if (addr == GBUC_IO_PINB) {
@@ -266,6 +268,10 @@ static uint8_t pin_read(struct gbuc_diag *d, struct gbuc_ctx *ctx, int p, uint8_
 
 	d->pin_r[p]++;
 	d->pin_obs[p] = (uint8_t)(d->pin_obs[p] | cur);
+	/* The OR alone cannot show a press: a bit that goes 1 -> 0 leaves the OR at 1.
+	 * Accumulate the AND too, so "the guest read this bit low at least once" is a
+	 * number, not a guess (AGENTS.md: silent input is not proof). */
+	d->pin_low[p] = d->pin_r[p] == 1u ? cur : (uint8_t)(d->pin_low[p] & cur);
 	if (!d->pin_first_seen) {
 		d->pin_first_seen = 1;
 		d->pin_first_port = (uint8_t)p;
@@ -521,7 +527,7 @@ void gbuc_diag_summary(const struct gbuc_diag *d, char *buf, size_t len)
 		" | usart tx=%llu rd=%llu w=%llu/%llu ubrr=%llu held=%llu last=0x%02X f%u@0x%X"
 		" | spi w=%llu active=%llu r=%llu bytes=%llu rx=%llu held=%llu bitbang=%llu sub=%u"
 		" | ports c=%llu d=%llu"
-		" | pin r=%llu/%llu/%llu obs=%02X/%02X/%02X first=%c@f%u %02X ddr=%02X pc=%X"
+		" | pin r=%llu/%llu/%llu obs=%02X/%02X/%02X low=%02X/%02X/%02X first=%c@f%u %02X ddr=%02X pc=%X"
 		" | audio w=%llu range=%u..%u <128=%llu ==128=%llu s=%llu muted=%llu lost=%llu "
 		"rms=%d peak=%d mode=%u d=%u f=%u.%02u dw=%llu frz=%llu",
 		(unsigned long long)d->eeprom_w, (unsigned long long)d->eeprom_r,
@@ -550,6 +556,8 @@ void gbuc_diag_summary(const struct gbuc_diag *d, char *buf, size_t len)
 		(unsigned long long)d->pin_r[GBUC_PORT_D],
 		(unsigned)d->pin_obs[GBUC_PORT_B], (unsigned)d->pin_obs[GBUC_PORT_C],
 		(unsigned)d->pin_obs[GBUC_PORT_D],
+		(unsigned)d->pin_low[GBUC_PORT_B], (unsigned)d->pin_low[GBUC_PORT_C],
+		(unsigned)d->pin_low[GBUC_PORT_D],
 		d->pin_first_seen ? "BCD"[d->pin_first_port] : '-',
 		(unsigned)d->pin_first_frame, (unsigned)d->pin_first_val,
 		(unsigned)d->pin_first_ddr, (unsigned)d->pin_first_pc,

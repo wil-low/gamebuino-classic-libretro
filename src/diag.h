@@ -78,6 +78,7 @@ struct gbuc_diag {
 	 * GBUC_PIN_IDLE_LOW difference at all. Indexed by GBUC_PORT_B/C/D. */
 	uint64_t pin_r[3];
 	uint8_t  pin_obs[3];        /* OR of every value the guest read from PINx */
+	uint8_t  pin_low[3];      /* AND of the same: a bit the guest ever read LOW shows as 0 */
 	uint8_t  pin_first_port;    /* the earliest PINx read after reset */
 	uint8_t  pin_first_val;
 	uint8_t  pin_first_ddr;

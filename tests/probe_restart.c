@@ -26,6 +26,9 @@
  *   default script presses A at frame 30 (the reported case).
  * Flags: --watchpc=<word list> --watchframe=<n> --deep=<addr> --stream=from,to
  *   --watchaddr=<addr list> (per-instruction change census of SRAM words)
+ *   --findptr=<16-bit value> (per frame, list the SRAM addresses that hold this
+ *   value little-endian — locate a pointer variable you do not know the address of,
+ *   then hand the reported address to --watchaddr= to name the write that moves it)
  *   --ywatch --dumpwild (print the execution tail when a watched PC runs with
  *   Y outside SRAM) --savedir=<dir> (plan.md §6.6 EEPROM file: open
  *   <dir>/<rom basename>.eeprom at start, tick the ~10 s flush per frame, save at
@@ -103,6 +106,9 @@ static unsigned wild_dumps;
 static uint16_t addr_watch[ADDR_WATCH_MAX];
 static uint32_t addr_prev[ADDR_WATCH_MAX];
 static unsigned n_addr_watch, addr_watch_prints;
+
+/* --findptr=VALUE: probe-only pointer locator (see the leg in the frame loop). */
+static unsigned findptr, have_findptr;
 
 static int pc_watched(uint16_t word)
 {
@@ -344,6 +350,12 @@ int main(int argc, char **argv)
 			}
 			printf("(watching %u SRAM words for changes, per instruction)\n",
 			       n_addr_watch);
+			continue;
+		}
+		if (!strncmp(argv[i], "--findptr=", 10)) {
+			findptr = (unsigned)strtoul(argv[i] + 10, NULL, 0);
+			have_findptr = 1;
+			printf("(scanning SRAM each frame for the 16-bit value 0x%04X)\n", findptr);
 			continue;
 		}
 		if (!strncmp(argv[i], "--watchframe=", 13)) {
@@ -614,6 +626,38 @@ int main(int argc, char **argv)
 		}
 		b.frames_ran++;
 		(void)gbuc_eeprom_maybe_flush(gbuc_board_eeprom(&b), &b.ctx);   /* the ~10 s tick */
+
+		/* --findptr=: where does this 16-bit value live in SRAM right now?
+		 * Locate a pointer variable without knowing its address: scan the whole
+		 * SRAM for the little-endian pair and print the set when it changes.
+		 * Then feed the reported address to --watchaddr= to name the write. */
+		if (have_findptr) {
+			static unsigned last[24];
+			static unsigned nlast, printed;
+			unsigned now[24], n = 0u, same = nlast, a;
+
+			for (a = GBUC_SRAM_BASE; a + 1u < GBUC_SRAM_BASE + GBUC_SRAM_SIZE && n < 24u; a++) {
+				const uint8_t *s = &b.ctx.sram[a - GBUC_SRAM_BASE];
+
+				if (((unsigned)s[1] << 8 | s[0]) == findptr)
+					now[n++] = a;
+			}
+			for (i = 0u; i < n && i < nlast; i++)
+				if (now[i] != last[i])
+					same = 0u;
+			if (n != nlast)
+				same = 0u;
+			if (!same && printed < 40u) {
+				printed++;
+				printf("   P f=%3u 0x%04X at", f, findptr);
+				for (i = 0u; i < n; i++)
+					printf(" 0x%03X", now[i]);
+				printf("  (%u site%s)\n", n, n == 1u ? "" : "s");
+			}
+			for (i = 0u; i < n; i++)
+				last[i] = now[i];
+			nlast = n;
+		}
 
 		if (state_file != NULL && f == stateframe) {
 			static uint8_t outbuf[65536];

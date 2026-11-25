@@ -1247,6 +1247,77 @@ TCCR1B/TIMSK2 **on real hardware too**: the app writes to data 0x81 and the chip
 moves C-B (why is the pointer 0) to the front, and takes the "our alias kills the tick" story off the
 ledger.
 
+**The press masks were never A (host, 2026-11-28). The whole "presses change nothing" ruling is
+void.** `tests/probe_restart` takes `frame=bits` as a joypad **mask**, not a bit id: `pad_at()`'s value
+feeds `gbuc_keys_update()`'s bitmask. So every mask in this ledger pressed a different key — `8` =
+bit 3 = **START**, which `input.c:57` maps to no Gamebuino key at all; `2` = bit 1 = Y (no key);
+`30` = bits 1..4 = Y+SELECT+START+UP; `256` = bit 8 = **BTN_A = PD4**, and the default script (no
+mask args) is the only one that presses A (`add_press(30, 1 << GBUC_PAD_A)`). Proof, with the PINx
+census now carrying both accumulators (`obs=` is the OR, useless for a press: a bit that goes 1→0
+leaves an OR at 1; **`low=` is the AND, and a bit the guest ever read LOW shows as 0**):
+```
+$ tests/probe_restart tests/games/101STARS.HEX 400 8=100      # the ledger's "A"
+  pin r=1164/1161/1755 obs=FF/FF/FF low=DE/FB/B7   # PIND bit 4 never LOW -> A never seen
+$ tests/probe_restart tests/games/101STARS.HEX 300 100=256    # A, correctly
+  pin r=872/869/1317  obs=FF/FF/FF low=DF/FB/E7    # PIND bit 4 LOW: the app DID read A
+  frames=300 lit=0 panel data=504 mode=blank ce_high=224378  # and the panel is still blank
+```
+So the input axis is measured **not** to be F14's gate on host: with A held from frame 100 the app
+reads it (`low=` bit 4 = 0) and the picture is still 504 bytes in one frame, `lit=0`, `mode=blank`.
+
+**The routine map, named (host, 2026-11-28).** Two naming methods were tried; the mechanical one
+fails and is recorded so nobody repeats it: rebuild the app with `arduino-cli compile --library
+~/Arduino/libraries/Gamebuino` (it needs `libraries/` as the package root; a copy of tree A + its
+`Arduino.h` in `~/.arduino15/packages/builtin/hardware/avr/1.0.0/` works, version dir must not
+contain `-`) and match names to the corpus by *byte-identical function bodies* — 46 of the image's 116
+functions matched, **all of them avr-libc** (`_udivmodsi4`, `_divmodsi4`, `__pro_saves/__pro_ret`,
+`_udivqsi4`, `pow10`); not one Gamebuino/Arduino/Print function did, because the rebuild is a
+different build. What works is **call-census + corpus source shape**, and that is how the image is now
+named (all byte addresses; `avr-objcopy -I ihex -O binary` then `avr-objdump -b binary -m avr5 -D`;
+call sites = regex over `0e 94 <word & ff> <word >> 8>`):
+
+| byte | named | how |
+|---|---|---|
+| `0x549C` | `micros()` | reads `TCNT2` twice (`in r18,0x36; in r19,0x37`) + prescaler maths + `mulw` |
+| `0x54E2` | `delay()` | `delay.h:50` inlined: `__udivmodqi4(16000000, ms)`, MSB≥2 → loop over the 4-byte form |
+| `0x572A` | `digitalWrite()` | Arduino: reads the PROGMEM pin tables, `sbi/cbi` on the computed port bit |
+| `0x3800` | `Display::spi_transfer()` | `out 0x2e,r24` = **SPDR**, then `in r0,0x2d; sbrs r0,7; rjmp` = the **SPSR.SPIF** poll — this is the frame-end PC 0x1C02/0x1C04 the ledger watched |
+| `0x380E` | `Display::write/command` shape | `ldd r24,Y+14`/`+15` = the Display field offsets in the corpus-era library |
+| `0x5884` | `Print::write(flash string)` | per char: `lpm`, `Z-0xFFFF` = the PROGMEM length, `ld Z,[this]` = the **vtable** (the image has `_ZTV7Display` in .data, confirmed in the rebuild's `nm`), `icall`, sum of bytes written in r28:r29 |
+| `0x46E4` | **`Gamebuino::changeGame()` tail** | `while(1){ buttons.update(); if (buttons.pressed(BTN_A)) break; delay(50); }` (`Gamebuino.cpp:516-524`): `ldi r22,0x04` = `BTN_A` = `D4`, `rcall 0x54e2` with `r24=0x32` = `delay(50)`; **1 call site: byte `0x49B2`** |
+| `0x384A` | `Display::clear()` | clears 504 bytes at `_displayBuffer` 0x0511 (= 84×48/8); 2 call sites |
+| `0x4588` (word **0x22C4**) | a `Gamebuino::update()`-shaped routine: calls `Display::clear`, `micros()` ×2, `__udivmodsi4`, the flash-string writer, and reads 32-bit fields at base+0x4E/0x53/0x70..0x7F | 346-byte frame, the ledger's base-0 callee |
+
+The image also contains the loader strings `"No SD card"` @0xA7E, `"LOADER"` @0xA8F, `"Flashing"`
+@0xAA4, `"DON'T"` @0xAB4 → the SD/changeGame path **is linked in**, so the device log's blank panel
+after `gb.begin()` ran twice is the loader path, not the title path (see below, host ≠ device).
+
+**Object map, from the rebuild's own `.bss` (`avr-nm -n`):** `_displayBuffer` and `gb` are adjacent, the
+buffer before the object; in the corpus the clear loop's buffer starts at 0x0511 and the frame-0 base
+is 0x048A → **0x048A is `&gb`** (135 B), and the 32-bit fields the routine at 0x22C4 reads at
+base+0x70..0x7F are inside `gb`'s later members (`gb.sound`; the frame-0 peek at 0x4A4/0x4A8/0x4AC is
+4-byte values, and golden fills 0x4B0..0x500). `Display`'s own field offsets are the rebuild's DWARF
+(`avr-readelf --debug-dump=info`): Print base 0, `fontWidth` +4, `persistence` +6, `fontSize` +8,
+`cursorX` +9, `contrast` +11, `frameCount` +12, `sclk` +13, `din` +14, then `dc, cs, rst`, the four
+port pointers and masks — i.e. the panel's `dcport/dcpinmask` live at gb+0x28..0x31, and `--peek=48a`
+reports **0x00000000 at 0x48A, 0x496, 0x498, 0x49A, 0x4A2 in every frame 0-3**: the object's fields
+are zero at the end of frame 0, which is why `digitalWrite` is called with pin **0** (PD0 → the
+PORTD writes at the same PCs that write PORTC, 31/37 in 4 frames) and why PORTC's DC bit (0x04) is
+**never** set in 16 082 PORTD writes and 86 PORTC writes.
+
+**Where the frame-0 base comes from (new probe leg `--findptr=`).** `probe_restart
+--findptr=0x48a,0x04,0x8a04,0x048a` over 6 frames finds **one** SRAM copy: a single stack slot at
+**0x8E3**, frame 0, written at frame 0 by PC 0x34A2 (word). Nothing in .data/.bss holds 0x048A, so
+the base is passed **by value** — which is consistent with the ledger's `pop r29` reading 0x00 where
+frame 0 read 0x04, and leaves C-B as "the callee is entered with 0 by a caller whose saved pointer is
+gone", not "a global pointer got zeroed".
+
+**Host ≠ device, measured:** the changeGame tail (byte 0x473C = word **0x239E**) **never executes**
+here: `tests/probe_restart tests/games/101STARS.HEX 40 100=256 --watchpc=0x239e` prints 0 entries in
+40 frames, while the device log has RST pulsed twice (twice `gb.begin()`, i.e. the tail's
+`settings=0; begin()` after the break) and transfers stopping after frame 5. So the device run is in
+the loader tail and the host run is in the title/frame loop — the two are **not** in the same place.
+
 **Build rule earned the hard way (it invalidated one measurement, and it is in AGENTS' spirit):**
 `make EXTRA_CFLAGS=-D<knob>=1` does **not** recompile anything — the objects are current against the
 sources, so a knob flip needs `make clean` first, and the dev probes link the library objects, so they
