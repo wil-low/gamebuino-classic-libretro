@@ -1378,9 +1378,34 @@ eor r1,r1; push r18..r31; call 0x52B6`) and the shared epilogue with **five `pop
 therefore legitimately hold counters, not saved frame pointers — which is what the measurement above
 relies on.
 
-**Next step, named:** golden draws the title, so run the *same* census in golden (the Y transitions, and
-the value of the caller's frame slot at the call to word 0x22BC) and find the first step where our Y and
-base diverge from golden's: one named address compared between engines, not a new hypothesis list.
+**Golden-vs-us on that exact site (2026-11-28): the divergence is a VALUE, not a layout.** The golden
+twin harness takes the same watch list, and its per-instruction hooks run only in the traced frame range
+(`traceFrom traceTo` args), so the comparison frames are chosen from golden's own frame-end PCs
+(0x22C3/0x22D2/0x22D5/0x22DD — inside the same routine):
+```
+$ node tests/golden/golden_trace.js tests/games/101STARS.HEX 52 42 60 50 51 22bc,22c4
+  watch PC=0x22BC SP=08D9 X=000C Y=08DB Z=0504 r24:r29=138:4:12:0:219:8 stack=94 1E 24 DC 04 DD 04 FA
+  watch PC=0x22C4 SP=08D1 X=000C Y=08DB Z=0504 r24:r29=138:4:12:0:219:8 stack=DB 04 D8 04 E2 04 AF 04
+$ node tests/golden/golden_trace.js tests/games/101STARS.HEX 52 42 60 50 51 21d7
+  watch PC=0x21D7 SP=08CD X=04D9 Y=04D8 Z=21D7 r24:r29=216:4:217:4:216:4 stack=03 8B 2C 04 D8 00 03 9D
+```
+Golden, frames 50-51 (lit=167..177, the title is drawn): enters word **0x22BC** with
+**r24:r25 = 0x048A** (the base = &gb) and **Y = 0x08DB**, SP = 0x8D9; at the icall callee word
+**0x21D7** it has **Y = 0x04D8** (a valid `this`). Our core in frames 1+ has **r24:r25 = 0x0000**,
+**Y = 0x00DB** at 0x22BC/0x22C4 (SP 0x8D1, the same depth) and **Y = 0x0000/0x0001/0x0002** at 0x21D7.
+Golden's stack word at its SP 0x8D1 is 0x04DB (a saved Y), ours is 0x04D8.
+
+*Decode suspicion closed by measurement:* our MOVW is objdump-identical over the whole 0x0100..0x01FF
+space — `d = 2*((w>>4)&0xF)`, `s = 2*(w&0xF)` in `src/cpu.c` — checked against
+`avr-objdump -b binary -m avr5 -D` on `eb 01`=movw r28,r22, `c0 01`=movw r24,r0, `40 01`=movw r8,r0,
+`77 01`=movw r14,r14, `f7 01`=movw r30,r14, `fe 01`=movw r30,r28 (the classic "movw r24.." mnemonics are
+the same encoding, so the 0xff00/0x0100 table row is complete). The Y = counter at the icall is therefore
+a value our core computed, not a mis-decoded pair move.
+
+**Next step, named:** the first value divergence is now the target — at the icall at byte 0x58B4 the
+caller's Y must be 0x04D8 (golden) and ours is a counter; trace the writer of that Y backwards in our
+core (the loop body at 0x5884..0x58B4 is 20 instructions; `--watchy=0x0002` plus `prev=` names it) and
+compare that writer's inputs with golden's (`E ICALL`/`watch` lines in the same frame window).
 
 ## Rules for whoever picks these up
 
