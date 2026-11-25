@@ -1438,10 +1438,54 @@ Both engines idle in the same app region (word 0x1C00..0x2420 = byte 0x3800..0x4
 grows and ours stays 0, and golden's IRQ/frame and SP band differ from ours
 (ours 16 IRQ/frame, SP 0x8B5..0x8DB; golden's SP band 0x8C5..0x8EB).
 
-**Next step, named:** compare the per-frame PC trajectories from frame 0 in both harnesses (both print
-PC/SP/lit at the boundary now) and name the **first frame** where the two trajectories leave the same
-routine; then trace only that frame window in golden (`traceFrom traceTo`) against our `--watchpc` on the
-same words. A per-frame comparison is the rule here — the engines are not instruction-exact.
+**Per-frame trajectories and the same PC in both engines (host, 2026-11-28).** Frames 0-15, both
+harnesses printing PC/SP at the frame boundary:
+```
+   frame  ours PC   golden PC  golden lit
+     0    073C      1F13        0
+     1    1F14      1C01     1032  (golden draws the title here; ours: sent=504, lit=0)
+     2    1F0F      2A44     1032
+     3    1EE7      1F18     1032
+     4    1F18       701     1032
+     5    1C5E      22F9     1032
+     6    1F08       700     1032
+     7    21EA      21AC     1032
+   8..15  1F08 1F22 1F1B 1F10 1F12 1F08 1F1B 1F26   (ours: every frame ends inside words
+        0x1F08..0x1F26 = byte 0x3E10..0x3E4C; golden: 1F1E 1F1A 22E2 1F24 1F1D 22C3 22C2 1F0B)
+```
+Ours is inside one routine at every frame boundary from frame 2 on, with SP pinned to 0x8B5..0x8DB and
+16 IRQ/frame; golden walks the app. That routine (objdump 0x3E0C..0x3E5A) is a **drawing loop**: `ldd
+r22,Y+4 / ldd r23,Y+5`, a 16-bit address build (`mul r24,r22`, `mul r24,r23`, `mul r25,r22`, adds from
+r4..r7), `lpm r30,Z`, `ldi r31,0x00`, `and r30,r8 / and r31,r9 / or r30,r31 / breq` (skip if the masked
+glyph byte is 0), `std Y+1/Y+2/Y+3`, `call 0xDEC`, then `inc r3 / rjmp 0x3e0c`.
+
+The same PC in both engines, watched (`--watchpc=0x1f1a` = the `lpm r30,Z` at byte 0x3E34; golden's twin
+watch list):
+```
+ ours   SP=08C2 Y=08C2 Z=0AE0 0AEF->0AF6 0B01 0B0C ...  r24:r25=0,1,2,3,4,5   X=0029
+ golden SP=08C2 Y=08C2 Z=0AF7 0B01 0B0C 0B18 0B23 ...    r24:r29=2:0:38:0:194:8  X=0026
+ golden stack at SP = 14 00 C4 1E 0B 00 08 DB   (return word 0x1EC4 at SP+1..SP+2 -> golden
+ pushes 3 bytes for a call, ours 2: our ret3= decodes to the same 0x1EC4, our ret2= to 0x00C4)
+```
+Same SP, same Y, same table stride (11), same counter sequence; X differs by 3 (41 vs 38) and golden's
+stack bytes are shifted by one (its 3-byte return frame). **Both engines run this loop; only golden
+leaves it and lights pixels** (golden's LCD reaches column 82 / row 5 with lit=1032 in frame 1; ours
+has x=0 y=0 lit=0 in every frame).
+
+**Direction of causality, settled.** The print loop at byte 0x5898 (`Print::write(flash)`) *inherits*
+Y from its caller and accumulates into it (`add r28,r24 / adc r29,r25`, returned by `movw r24,r28` at
+0x58BE). Golden's Y in that loop = 0x04D8 = the **object pointer `this`**, ours = 0x0000/0x0001/... =
+`this` = 0 plus the count. So every measurement in this row that looked like "the frame pointer became a
+counter" (Y = 0x00DB, the pops restoring 0x00xx, the base read from a register-file address) is
+**downstream of base = 0**, not an independent stack corruption: with `this` = 0 the mask fields the
+drawing loop reads (`and r30,r8 / and r31,r9`) are 0, so the 504 panel data bytes our core does send
+carry no lit bits (`lit=0`, x=0, y=0), and TCCR1B stays 0 (no sound) — the two F14 symptoms.
+
+**Next step, named:** find where the frame slot that holds the object pointer (the `Y+8/Y+9` pair the
+call at byte 0x4834 reads) is **stored**: our `--watchaddr=` names the storing `std` and its source
+register; golden's `--watchaddr=` twin prints the same line for the same address in a traced frame
+window. Compare the stored word (0x048A expected) between engines in the first frame where it is
+written. That is the last site before the base-0 path, and it is a value, not a layout.
 
 ## Rules for whoever picks these up
 
