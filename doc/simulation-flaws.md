@@ -1030,6 +1030,27 @@ six frames: the split happens *before* frame 0 ends, and the census is the tool 
 trusting the diff, normalize the convention (print targets as bytes on both sides and re-diff) — a
 disjoint pair of sets is exactly what a convention bug looks like, so check that first.
 
+*The census is explained by the reset decode, and that is the finding to carry forward.* Both engines
+print word addresses, so the sets are comparable; what is not comparable is the **first instruction**.
+The image's reset word is `0C 94 CC 06` = `jmp 0x06CC` (the avr-libc `__start`: copy .data 0x0100..0x0224
+from flash 0x6A30, clear .bss 0x0224..0x071C, call the ctors at byte 0x63F2, then `main`). Golden's
+`jmp` decode lands at **0x06DB** = byte 0xDB6 = *inside the .data copy loop* (`cpi r26,0x24` at 0xDB4,
+`cpc r27,r17` at 0xDB6, `brne -10` at 0xDB8 → back to the `lpm r0,Z+ / st X+,r0` pair at 0xDB0), so
+golden enters the startup mid-loop with registers it did not set (its frame-0 first step shows Y=0x08FF,
+Z=0x6A3A) and skips the loop's setup. Every downstream path — which constructor runs with which
+registers, which routine the title reaches in frame 1 — follows from that. The disjoint call sets are
+therefore **expected**, not a tool bug: golden's app is a different app from frame 0.
+
+That demotes golden on this axis (plan.md's order: hardware > golden > invent) and leaves the hardware
+question as the one that decides F14: **on a real Gamebuino, does 101STARS draw its title, and after how
+much real time?** The ledger's own timing measurement says the guest spends ~1000 Timer0 ticks per
+EEPROM byte in the startup delay loop (our counter: 16 ticks/frame → ~62 frames = ~1 s of emulated time
+per byte), and the 3000-frame host run (50 s of gameplay) shows `lit=0`, `mode=blank` and a landing at
+PC 0 at frame 1966. So the device observation to ask for is a *long* run of this title — well past the
+60 s log budget (doc/device_runs.md), ideally with the key pressed at the start — and the answer decides
+whether our core is faithfully slow (and F14 is "the title takes minutes, the log window is too short")
+or faithfully stuck (and F14 is a real state bug to keep hunting in C-B).
+
 *Frame 0 is where the app state splits.* `tests/probe_draw tests/games/101STARS.HEX 2 8=256 20=0
 --peek=…` vs `node tests/golden/golden_trace.js tests/games/101STARS.HEX 30 42 2 --peek=…` (frame 0
 end, 32-bit LE words): equal at 0x4A4 `0DAC0000`, 0x4A8 `0E740DDE`, 0x4AC `00000F3C`, 0x4D8
