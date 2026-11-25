@@ -1142,18 +1142,37 @@ words 0x1BD3, 0x206A, 0x20BD, 0x2100, **0x1C22** (its object base there is **Y=0
 .data/.bss region), 0x27B9, 0x23D5, 0x2339, 0x2879, 0x28C0 — a family of routines our core never
 reaches. Golden's 0x500 = 0x00003118 (written at 0x2339), ours 0x00002D14.
 
-**Candidates, updated:** **C-D (new, engine, testable now)** the PC stack width: our core pushes 2
+**Candidates, updated:** **C-D (engine, TESTED 2026-11-28, measured out — see the C-D block at the
+end of this entry)** the PC stack width: our core pushes 2
 bytes for the return address (`src/cpu.c:1443` CALL, `:1457` ICALL, `:2020` interrupt entry) and
 pops 2 (`src/cpu.c:1498-1501`); the ATmega328P with a 12-bit SP pushes/pops **3** (PC pair +
 filler byte, filler at the top). Push/pop are self-consistent for the guest, so it bites only code
 that reaches the stack through a *computed* pointer — which is exactly the shape item 6 shows
-(`pop r29` of a saved frame pointer reading 0x00 where frame 0 read 0x04). Test = make the PC
-push/pop 3 bytes, then reread the same watch lines (`--watchpc=0x22C4`, `--ywatch`,
-`--watchaddr=0x4b0,0x4bc,…`) and the 15-game gate. **C-E (new, engine)** the data 0x20..0xFF →
-I/O alias: on real hardware `ld/st` reach the I/O registers at **0x100..0x2FF**, so a `st` at data
-0x81 writes reserved SRAM and cannot touch TCCR1B; our alias (and golden's flat RAM, which has
-the same alias) lets the base-0 stores kill the tick. **C-A, C-B, C-C unchanged.** Next step:
-measure C-D, since it is the only candidate that explains item 6 directly.
+(`pop r29` of a saved frame pointer reading 0x00 where frame 0 read 0x04). **C-E (new, engine)** the
+data 0x20..0xFF → I/O alias: on real hardware `ld/st` reach the I/O registers at **0x100..0x2FF**, so
+a `st` at data 0x81 writes reserved SRAM and cannot touch TCCR1B; our alias (and golden's flat RAM,
+which has the same alias) lets the base-0 stores kill the tick. **C-A, C-B, C-C unchanged.** Next
+step: **C-E** — gate the data 0x20..0xFF → I/O alias behind a fidelity switch, then reread
+`--watchpc=0x22C4`, `--ywatch`, `--watchaddr=0x4b0,…` and the 15-game gate: it is the only remaining
+candidate that explains both the 0x00-popped frame-pointer byte (reserved SRAM on real hardware, not a
+saved register byte) and the frame-0-only write burst in block 0x000.
+
+**C-D measured out (host, 2026-11-28, engine change implemented, measured, reverted).** The 3-byte
+PC frame is datasheet-true, so I implemented it in `src/cpu.c` (a `gbuc_push_pc`/`gbuc_pop_pc` pair
+behind `GBUC_PC_PUSH3`, used by CALL/RCALL/ICALL/interrupt entry/RET/RETI: push high, low, then the
+filler, pop the word at SP+1/SP+2 with SP += 3) and measured it against the gate. Result: 101STARS
+is **unchanged** (`lit=0`, `mode=blank`, `SP 0x8A5..0x8FF`, no reset-area landing in 120 frames), and
+the corpus gets **worse**: blocks.hex takes a reset-area landing at frame 12 with `SP range
+0x494..0x8FF` (it was clean, `lit=986`, no landing), moumou.ino.hex halts at `PC=0x0094 (word)
+opcode=0x0004 illegal=1`, a2k stays at 0x3FFE — `board_test: 481 checks, 12 failures` vs the baseline
+2. The width is self-consistent for the guest (push and pop match), so all it does is shift every
+stack address by the number of live call frames — which reshuffles where these titles' wild pointers
+land. Reverted (engine back at the 2-byte layout, gate back to 2 failures: `git checkout src/cpu.c`).
+What that buys: C-D is not F14's cause, and it is not free to adopt — it is a corpus-visible change
+that needs the wild-pointer behaviour explained first (C-B/C-E), not the other way round.
+Repro (apply the helper patch, then): `make -j8 && tests/run-tests.sh | grep -E "checks,|FAIL"`;
+`tests/probe_restart tests/games/blocks.hex 120 8=256 20=0` → `reset-area landings=1 (first at frame
+12, PC=0x0000)`, `SP range 0x494..0x8FF`.
 
 ## Rules for whoever picks these up
 
