@@ -408,14 +408,20 @@ int main(int argc, char **argv)
 			if (n_pc_watch && pc_watched(before) && pc_watch_prints < 300u) {
 				char stack[40];
 
+				/* 8 bytes from SP, space-separated. sprintf with a leading space at
+				 * k==0 terminated the string after the first byte, so the caller's
+				 * return address (the word at SP+1..SP+2 on a callee's first
+				 * instruction) never showed up. Write the pairs and the separators
+				 * explicitly. */
 				for (int k = 0; k < 8; k++) {
 					uint16_t a = (uint16_t)(b.ctx.sp + k);
 
-					sprintf(&stack[k * 3], k ? " %02X" : "%02X",
+					sprintf(&stack[k * 3], "%02X",
 					        a < GBUC_SRAM_BASE + GBUC_SRAM_SIZE ?
 					        gbuc_mem_read(&b.ctx, a) : 0xFFu);
+					stack[k * 3 + 2] = ' ';
 				}
-				stack[sizeof(stack) - 1] = 0;
+				stack[8 * 3 - 1] = 0;
 				printf("   watch PC=0x%04X %04X %-8s SP=%04X X=%04X Y=%04X Z=%04X "
 				       "r14:r17=%02X:%02X:%02X:%02X stack=%s\n",
 				       before, op, gbuc_cpu_table_mnemonic(op),

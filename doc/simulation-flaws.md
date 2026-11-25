@@ -956,7 +956,107 @@ for OCR2B audio — so no TOV2/OCF2A/OCF2B exists to take the Timer2 vectors (F9
 of that change, F13's block); not `SLEEP`/power management (no `SLEEP` word in the image);
 not the key encodings (presses B@2, A@8, UP@30, START@60 change nothing, `PINx` reads FF/FF/FF,
 `PIND=F7`); not the panel decode (lcd_test stage 6 byte-for-byte parity); not the golden
-harness trap (the decode census line above says the app *is* in flash).
+harness trap (the decode census line above says the app *is* in flash); not the SP width (F4:
+the default 12-bit mask keeps SPH = 0x08 for SP = 0x8DB, and `in r29,SPH` reads it correctly —
+`src/ctx.c:96`); not a stack overflow (`SP range 0x8A5..0x8FF`, so `base-0x190` = 0x715 is SRAM);
+not the SPIF poll (frame-end PCs 0x1C02/0x1C04 are the library's `while(!(SPSR&SPIF))` and our SPI
+model sets/clears SPIF per byte, so the loop exits);
+not a narrow SPH/SPL read (probe_irq `--reads=400`: SPH 0x08, SPL 0xEC with sp=0x8EC at the guest's
+`in r22,0x3E` sites); not a function pointer stored in the image (no word, no byte pair and no
+`ldi r30/r31` pair in 101STARS.HEX builds 0x22C4, and none builds 0x21D7 except the pair at byte
+0x6B49 = the tail of the `.data` load image), so both callee addresses are **computed** at runtime;
+not the host rebuild (rebuilding `~/Arduino/gb/_101starships` with `arduino-cli --fqbn
+arduino:avr:uno` gives 23766 B, md5 `b08e7684…`, not the corpus 27476 B `326a8f39…`, and it does
+not show the symptom, so it cannot name corpus symbols); not the golden engine as reference on the
+interrupt axis (golden takes **no** interrupts: `v16=0 v20=0` every frame, we take 276/772 in frames
+0-1); not LPM (the 2026-11-27 block above: our flash reads equal the loaded image on every form the
+corpus uses); not the `.data` copy (verified byte-for-byte against flash 0x6A30 on both sides);
+not trampolines/nested functions (Harvard: code fetch is flash-only); not a missing settings page
+(both engines take the same `readSettings` else branch).
+
+**Measured 2026-11-27 (host, synthetic LPM program + per-frame `--peek`/`--sramdiff` on both
+engines): the LPM path is not it, and frame 0 is the frame that diverges.**
+
+*LPM is faithful.* Three hand-written guest programs (`/tmp/gb101/{lpmsum,pgmsample,lpmforms}.s`,
+assembly at flash 0, no startup: read flash bytes with LPM, store them at SRAM 0x200,
+`--peek=0x200,…`): our core returns the loaded image byte-for-byte at 0x0000/0x0020 (the
+program's own `11 F0 …`) and 0xFF at every gap (`memset(flash, 0xFF, …)`, `src/ihex.c:181`,
+plan.md §6.1), golden returns its own decoded image at the same addresses. The sum program
+(`lpmsum.s`, 32768 `lpm r0, Z+` reads) is **not** a usable test and that is the finding: the plain
+form never advances Z in either engine, so its total (ours `0x3FC0`, expected `0x7F65FB`) is
+meaningless — which is what led to the per-address forms test. So on the forms the
+corpus uses — 81 `lpm Rd,Z` (0x9004) + 31 `lpm Rd,Z+` (0x9005), **zero** plain `lpm` 0x95C8 —
+our flash reads match the image exactly. Deviation recorded while measuring: the plain `lpm`
+(0x95C8 = `lpm r0, Z+`) does **not** post-increment Z in our core (`src/cpu.c:1523` increments
+only nibble 5), the datasheet's LPM row says `Z+`; golden is identical (measured: Z stays
+0x0090 after a plain `lpm` at Z=0x90 in both engines), and the corpus contains no 0x95C8 word,
+so it is not F14's cause. Do not re-derive it as one.
+
+*The guest's own init is right.* `.data` verified byte-for-byte against its flash image (36 bytes
+at `0x6A30` → SRAM `0x100..0x123`, the `lpm r0,Z+ / st X+,r0` loop at byte 0xDB0): `101STARS`
+`--peek=0x100..0x11C` = `071C0000 00010080 01650000 49480030 43534847 3A45524F 4D414700 564F2045`
+on **both** sides, equal to the file's bytes.
+
+*Frame 0 is where the app state splits.* `tests/probe_draw tests/games/101STARS.HEX 2 8=256 20=0
+--peek=…` vs `node tests/golden/golden_trace.js tests/games/101STARS.HEX 30 42 2 --peek=…` (frame 0
+end, 32-bit LE words): equal at 0x4A4 `0DAC0000`, 0x4A8 `0E740DDE`, 0x4AC `00000F3C`, 0x4D8
+`00000219`, 0x4F8 `0001FF01`; **ours zero where golden is filled**: 0x4B0 `01000001`/0,
+0x4BC `0BAD0B4E`/0, 0x4C4 `00000900`/0, 0x4CC `0BB50000`/0, 0x4D4 `04000000`/0, 0x4DC
+`00000604`/0, 0x4E4 `0f100b0d`/0, 0x4E8 `0x2500250e`/0, 0x4EC `28002800`/0, 0x4F0 `02200800`/0,
+0x4F4 `010c1504`/`01000000`, 0x500 `00003118`/`00002D14`. Golden's values are 16-bit *flash*
+pointers (0x0B4E, 0x0BAD, 0x0BB5) plus small ints = the Sound-class pattern/instrument state the
+app fills in `setup()`; ours never fills them. Frame 0 ends at PC `0x731` (our core, still in the
+app's early code) vs `0x1F13` (golden, in the loop), and golden's `lit` goes 0 → 1032 at frame 1
+while ours stays 0 through frame 3.
+
+*The I/O-window writes are ours alone.* `--sramdiff` per frame, counted by 256-byte block: we write
+in block 0x000 (data 0x00..0xFF = register file + I/O + extended I/O) **255 bytes in frame 0**,
+147, 251, 205 in frames 1-3; golden writes **0** bytes below 0x100 in any frame. That is C-B's
+pointer (base 0) landing in the I/O window, and it is measurable from frame 0.
+
+*C-B, named.* The register path is the routine entered at **word 0x22C4** (byte 0x4588): prologue
+pushes r8-r17/r28-r29, `movw r28, r24` (Y = arg), then 32-bit stores at base+0x7E/0x7F/0x80 and
+reads at base+0x4E/0x53/0x86/0xAA with `Z/Y = base-0x1AC`, `-0x18C`, `-0x190` (byte 0x4628-0x4692:
+`movw r30,r28; subi r30,0xAC; sbci r31,0xFF`; `subi r28,0x8A`) — a ~428-byte frame reached through a
+pointer argument, 32-bit division helpers (`call 0x5484/0x549C`). Watched on both engines
+(`--watchpc=0x22C4,0x2339` vs golden's 7th positional `22c4,2339`): **frame 0 is identical**
+(Y=0x048A, Z=0x0508 = Y+0x7E, X=0, SP=0x08CF, r24:r29 = 0,0,0,0,0x8A,4); from frame 1 we enter it
+with **Y=0x0000, Z=0x007E** (base 0 → the stores land at data 0x70/0x7F/0x80/0x86) and we enter it
+many times per frame while golden enters it **once in six frames** with the frame-0 registers. The
+caller's Y at the entry is 0x08DB in frame 0 and **0x00DB** in frames 1+ — the 0x800 bit of a stack
+address is gone (0x8DB−0x800), so a pointer of the app's loses its high byte in frames 1+.
+No `call`/`rjmp`/`jmp` in the image targets 0x22C4; the only indirect sites are icall words
+0x238F (never executed in frames 0-10; it is `ldi r24,0x1D; ldi r25,0x02; ldi r30,0xFE;
+ldi r31,0x3F; icall` = a call to **word 0x3FFE**, the erased tail = F2's shape), 0x2C1E (not
+executed) and 0x2C5A (executes with Z=0x21D7 constant, Y = 0,1,2 counter, X=0x04D9), ijmp words
+0x2C3E/0x2C74/0x2C7D (Z=0x21D7, Y=0x04D8, r14:r17 = 0x04E2…) and 0x2D07/0x31FC/0x34FA (one wild
+entry: Y=0x0D96, Z=0x1B88). So the callee is reached through a **function pointer**, not a call, and
+the callee-entry stack bytes are saved registers, not a return address. Trampolines/nested functions
+are out: the AVR is Harvard (code fetch is flash-only), so no self-modifying stack code is possible.
+
+*The settings-page axis, from the library source.* `~/Arduino/libraries/Gamebuino/settings.c:45-60`:
+`START_MENU_TIMER 255`, `SETTINGS_PAGE = (const char *)(0x7800-128)` = 0x7780, `SETTINGS_TOKEN
+0xC001`, `OFFSET_CONTRAST`, `OFFSET_START_MENU_TIMER 31`. `Gamebuino.cpp:526-561` (`readSettings`)
+reads the whole block when `pgm_read_word(SETTINGS_PAGE) == SETTINGS_TOKEN` and takes the defaults
+(`SCR_CONTRAST`, `START_MENU_TIMER`) in the else branch; **`Gamebuino::titleScreen` (line 90-91)
+draws nothing at all unless `startMenuTimer` is non-zero**. The corpus image ends at 0x6B53, so the
+page is erased flash (0xFF, token mismatch) for us and 0x00-padded for golden — both take the else
+branch, so this axis does not separate us from golden; the device's `Set VOP = 116` (contrast 52)
+matches neither default (60 → 124; `constrain(255,30,80)` = 80 → 144), so the device app read a
+settings page our image does not contain. Kept as a device-side difference, not as the host repro.
+
+Tool fixed while measuring: `tests/probe_restart --watchpc` printed only **one** stack byte (the
+first `sprintf(&stack[0], "%02X")` terminated the string at index 2), so the callee-entry stack was
+unreadable; now 8 bytes.
+
+*The truncated pointer is not an SPH read.* `tests/probe_irq` grew a `--reads=<n>` census
+(`tests/probe_irq.c:note_read` — a read hook at SPL/SPH/SREG that mirrors ctx.c's special case and
+logs the value the guest gets). On 101STARS: `R pc=0x2B9A read SPL -> EC`, `R pc=0x2B9B read SPH ->
+08`, `sp=0x8EC` — the guest reads the **full 12-bit SP** at the `in r22,0x3E` sites, so the
+`0x08DB → 0x00DB` frame pointer in frames 1+ is produced by the app's own arithmetic/memory, not by
+a narrow SPH read. (Attaching a read hook bypasses ctx.c's SPL/SPH/SREG special case —
+`src/ctx.c:89-101` serves it only when no listener claims the address — which is why the hook
+recomputes the same value.)
 
 **Candidates, in the order the evidence puts them:** **C-A** the CE/DC state of the picture
 transfer (why does the update loop run with CE high and DC low from frame 2 — the CE/DC/RST
@@ -965,9 +1065,13 @@ stream is the same code with the pins in the other state); **C-B** the register-
 at `pc=0x233B..0x2349` (what function is it — `System::sleep`/`display(false)`? — and why does
 its pointer arithmetic reach the I/O window: is the title's data structure address computed
 from something we compute differently?); **C-C** Timer2 unmodelled (F9) as the source the
-title is polling. Next step is the F12 recipe: read the guest's own frame/pointer variables
-across frames 1→2 (`probe_restart --watchpc=0x233C,0x233B,0x2349 --deep=…`) and compare
-**per frame** with golden, which is the side that draws the title.
+title is polling. Next step (narrowed by the 2026-11-27 block above): **name the callee at word
+0x22C4 and the site that enters it with base 0** — its base is identical to golden's in frame 0
+(Y=0x048A, Z=0x0508, SP=0x08CF) and 0 from frame 1 on ours, the caller's frame pointer loses its
+0x800 bit (0x08DB → 0x00DB), and we enter the routine many times per frame where golden enters it
+once in six. Read the app's own frame-pointer words across the frame-1 boundary on both sides
+(`probe_draw … --peek=<caller frame words>` vs `golden_trace.js … --peek=<same>`, and
+`--watchpc=0x22C4` for the entry registers), which is the F12 recipe applied one frame earlier.
 
 ## Rules for whoever picks these up
 

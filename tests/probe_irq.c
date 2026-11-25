@@ -25,7 +25,17 @@
  *   3. one line per write to any of those registers: PC, old -> new
  *
  * Usage: tests/probe_irq <game.hex> [frames] [--vectors=<n>] [--take=<n>]
- *                        [--writes=<n>] [--from=<frame>]
+ *                        [--writes=<n>] [--from=<frame>] [--reads=<n>]
+ *
+ * --reads=<n> also attaches a READ census at SPL/SPH/SREG (data 0x5D/0x5E/0x5F):
+ * one line per guest read of the stack pointer, with the value the guest gets and
+ * ctx->sp next to it. Measured 2026-11-27 on 101STARS.HEX (flaws F14): the guest's
+ * own frame-pointer setup reads SPH (`in r22,0x3E`, 18 sites in the image), and a
+ * truncated SPH read is exactly the 0x08DB -> 0x00DB (missing 0x800) pointers we
+ * measured in its frame path, so the read value is the quantity to see. Attaching a
+ * read hook bypasses ctx.c's SPL/SPH/SREG special case (src/ctx.c:89-101: the
+ * special case runs only when no listener claims the address), so the hook below
+ * mirrors that rule verbatim - the probe must serve the same value it observes.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -83,7 +93,34 @@ static struct reg regs[] = {
 static struct gbuc_board *pb;
 static unsigned frame_now;
 static unsigned max_writes = 400u, max_take = 200u, n_writes, n_take;
+static unsigned max_reads = 0u, n_reads;
 static unsigned from_frame;
+
+/* Read census at the stack registers. The chain's return value IS the value the
+ * guest reads, so this hook reproduces gbuc_io_read()'s special case (sp/sreg
+ * mirrors) and adds the log line. */
+static uint8_t note_read(void *user, struct gbuc_ctx *ctx, unsigned addr, uint8_t cur)
+{
+	const char *name = "SREG";
+	uint8_t val = cur;
+
+	(void)user;
+	if (addr == GBUC_SPL) {
+		name = "SPL";
+		val = (uint8_t)(ctx->sp & 0xFFu);
+	} else if (addr == GBUC_SPH) {
+		name = "SPH";
+		val = (uint8_t)((ctx->sp >> 8) & GBUC_SPH_MASK);
+	} else if (addr == GBUC_SREG_ADDR) {
+		/* SREG reads come from ctx->sreg, not from the io[] mirror. */
+		val = ctx->sreg;
+	}
+	if (frame_now >= from_frame && n_reads++ < max_reads)
+		printf("  R f%-4u pc=0x%04X read %-4s -> %02X  sp=%03X sreg=%02X\n",
+		       frame_now, (unsigned)(ctx->pc & 0xFFFFu), name, val,
+		       (unsigned)(ctx->sp & 0xFFFu), ctx->sreg);
+	return val;
+}
 
 static void note_write(void *user, struct gbuc_ctx *ctx, unsigned addr,
 	uint8_t oldv, uint8_t newv)
@@ -138,7 +175,7 @@ int main(int argc, char **argv)
 
 	if (argc < 2) {
 		fprintf(stderr, "usage: probe_irq game.hex [frames] [--writes=N] "
-			"[--take=N] [--from=F]\n");
+			"[--take=N] [--from=F] [--reads=N]\n");
 		return 2;
 	}
 	if (argc > 2)
@@ -150,6 +187,8 @@ int main(int argc, char **argv)
 			max_take = (unsigned)atoi(argv[i] + 7);
 		else if (!strncmp(argv[i], "--from=", 7))
 			from_frame = (unsigned)atoi(argv[i] + 7);
+		else if (!strncmp(argv[i], "--reads=", 8))
+			max_reads = (unsigned)atoi(argv[i] + 8);
 	}
 
 	text = read_file(argv[1], &len);
@@ -166,6 +205,9 @@ int main(int argc, char **argv)
 	pb = &b;
 	for (i = 0u; i < (unsigned)NREG; i++)
 		gbuc_bus_attach_write(&b.ctx, regs[i].addr, note_write, NULL);
+	if (max_reads)
+		for (i = 0u; i < 3u; i++)
+			gbuc_bus_attach_read(&b.ctx, 0x5Du + i, note_read, NULL);
 	gbuc_board_load_flash(&b, image, GBUC_FLASH_SIZE);
 	gbuc_keys_update(&keys, 0u, 0, 0);
 	gbuc_board_set_keys(&b, &keys);
