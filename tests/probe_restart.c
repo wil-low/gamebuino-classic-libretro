@@ -25,6 +25,7 @@
  *   "30=8" presses A from frame 30, "42=0" releases it. With no masks, the
  *   default script presses A at frame 30 (the reported case).
  * Flags: --watchpc=<word list> --watchframe=<n> --deep=<addr> --stream=from,to
+ *   --watchaddr=<addr list> (per-instruction change census of SRAM words)
  *   --ywatch --dumpwild (print the execution tail when a watched PC runs with
  *   Y outside SRAM) --savedir=<dir> (plan.md §6.6 EEPROM file: open
  *   <dir>/<rom basename>.eeprom at start, tick the ~10 s flush per frame, save at
@@ -92,6 +93,16 @@ static unsigned n_pc_watch, pc_watch_prints;
 static int dump_wild;
 static unsigned wild_dumps;
 #define WILD_DUMP_MAX 4u
+
+/* --watchaddr=ADDR[,ADDR...]: the 32-bit little-endian SRAM words whose content the
+ * F-rows say diverges (the 101STARS frame-0 split at 0x4B0..0x500). Checked after every
+ * step, so each line names the instruction that moved the word: `A f=0 0x4b0
+ * 00000000->0bad0b4e @pc=0x2a42 SP=0x8cf`. The golden twin is golden_trace.js
+ * --watchaddr=, which prints the same line from the same protocol. */
+#define ADDR_WATCH_MAX 16u
+static uint16_t addr_watch[ADDR_WATCH_MAX];
+static uint32_t addr_prev[ADDR_WATCH_MAX];
+static unsigned n_addr_watch, addr_watch_prints;
 
 static int pc_watched(uint16_t word)
 {
@@ -254,7 +265,7 @@ int main(int argc, char **argv)
 	uint16_t event_pc = 0u;
 	unsigned n_jmp = 0u, n_call = 0u, n_ret = 0u, n_reti = 0u, n_ijmp = 0u, n_icall = 0u;
 	unsigned sp_out_events = 0u, sp_out_frame = 0u;
-	unsigned y_bad_events = 0u, y_bad_total = 0u;
+	unsigned y_bad_events = 0u, y_bad_total = 0u, y_low_events = 0u;
 	int y_watch = 0;
 	const char *save_dir = NULL;   /* --savedir=: the plan.md §6.6 EEPROM file A/B */
 	/* plan2-port §4 P5: the save-state A/B. `--state=FILE` writes the §6.11 blob at
@@ -317,6 +328,22 @@ int main(int argc, char **argv)
 		if (!strncmp(argv[i], "--deep=", 7)) {
 			deep_watch = (unsigned)strtoul(argv[i] + 7, NULL, 0);
 			printf("(deep-stack watch below 0x%X)\n", deep_watch);
+			continue;
+		}
+		if (!strncmp(argv[i], "--watchaddr=", 12)) {
+			const char *p = argv[i] + 12;
+
+			while (*p && n_addr_watch < ADDR_WATCH_MAX) {
+				char *end;
+				unsigned long v = strtoul(p, &end, 0);
+
+				addr_watch[n_addr_watch++] = (uint16_t)v;
+				addr_prev[n_addr_watch - 1u] = 0xFFFFFFFFu;   /* force a first line */
+				if (*end != ',') break;
+				p = end + 1;
+			}
+			printf("(watching %u SRAM words for changes, per instruction)\n",
+			       n_addr_watch);
 			continue;
 		}
 		if (!strncmp(argv[i], "--watchframe=", 13)) {
@@ -423,15 +450,39 @@ int main(int argc, char **argv)
 				}
 				stack[8 * 3 - 1] = 0;
 				printf("   watch PC=0x%04X %04X %-8s SP=%04X X=%04X Y=%04X Z=%04X "
-				       "r14:r17=%02X:%02X:%02X:%02X stack=%s\n",
+				       "r14:r17=%02X:%02X:%02X:%02X r24:r25=%02X:%02X stack=%s\n",
 				       before, op, gbuc_cpu_table_mnemonic(op),
 				       (unsigned)b.ctx.sp, GBUC_X(&b.ctx), GBUC_Y(&b.ctx), GBUC_Z(&b.ctx),
 				       GBUC_R(&b.ctx, 14), GBUC_R(&b.ctx, 15),
-				       GBUC_R(&b.ctx, 16), GBUC_R(&b.ctx, 17), stack);
+				       GBUC_R(&b.ctx, 16), GBUC_R(&b.ctx, 17),
+				       GBUC_R(&b.ctx, 24), GBUC_R(&b.ctx, 25), stack);
 				pc_watch_prints++;
 			}
 			used = gbuc_cpu_step(&b.ctx);
 			irq = (used == 0u) && !b.ctx.halted;
+
+			/* --watchaddr=: name the instruction that moved a watched SRAM word. */
+			if (n_addr_watch && addr_watch_prints < 400u) {
+				unsigned k;
+
+				for (k = 0u; k < n_addr_watch; k++) {
+					uint16_t a = addr_watch[k];
+					uint32_t v = 0u;
+					int sh;
+
+					for (sh = 0; sh < 4; sh++)
+						v |= (uint32_t)gbuc_mem_read(&b.ctx, (uint16_t)(a + (uint16_t)sh))
+						     << (8 * sh);
+					if (v == addr_prev[k])
+						continue;
+					addr_watch_prints++;
+					printf("   A f=%u 0x%03X %08X->%08X @pc=0x%04X %s SP=%04X"
+					       " Y=%04X Z=%04X\n", f, a, addr_prev[k], v, before,
+					       gbuc_cpu_table_mnemonic(op), (unsigned)b.ctx.sp,
+					       GBUC_Y(&b.ctx), GBUC_Z(&b.ctx));
+					addr_prev[k] = v;
+				}
+			}
 			if (irq) {
 				irq_frame++;
 				if (b.ctx.pc < 40u) vec[b.ctx.pc]++;
@@ -453,19 +504,34 @@ int main(int argc, char **argv)
 					printf("E JMP %04X @%04X SP=%04X\n", ev, before, (unsigned)b.ctx.sp);
 				else if (op == 0x940Eu)
 					printf("E CALL %04X @%04X SP=%04X\n", ev, before, (unsigned)b.ctx.sp);
-				else if (op == 0x9508u || op == 0x9501u)
+				else if (op == 0x9508u || op == 0x9518u)
 					printf("E %s @%04X SP=%04X\n", op == 0x9508u ? "RET" : "RETI",
 					       before, (unsigned)b.ctx.sp);
 				else if (op == 0x9401u)
 					printf("E IJMP @%04X SP=%04X target=%04X\n", before,
 					       (unsigned)b.ctx.sp, ev);
+				/* icall is the indirect call: counted but never printed, so the site that
+				 * enters a function POINTER was invisible in the stream (F14: the routine
+				 * at word 0x22C4 is reached that way). Its ATmega328P encoding is 0x9509
+				 * (families.txt/golden); 0x9405, which the old test used, is not a 328P
+				 * opcode at all, so the test never fired. */
+				else if (op == 0x9509u)
+					printf("E ICALL @%04X SP=%04X target=%04X r24:r25=%02X:%02X Y=%04X\n",
+					       before, (unsigned)b.ctx.sp, ev,
+					       GBUC_R(&b.ctx, 24), GBUC_R(&b.ctx, 25), GBUC_Y(&b.ctx));
 			}
 			if (op == 0x940Cu) n_jmp++;
 			else if (op == 0x940Eu) n_call++;
-			else if (op == 0x9500u) n_ret++;
-			else if (op == 0x9501u) n_reti++;
+			/* ret = 0x9508, reti = 0x9518: measured, not remembered. A plain
+			 * `avr-gcc -O1` ISR ends in bytes `18 95` (objdump: "reti"), and the
+			 * 101STARS image contains 0x9518 twice, 0x95F8 zero times. The old
+			 * 0x9500/0x9501 tests matched nothing (the summary said RET=0 in runs
+			 * with millions of returns); 0x95F8, which I first "fixed" it to, is the
+			 * legacy SPM Z+ word, reserved on the 328P. */
+			else if (op == 0x9508u) n_ret++;
+			else if (op == 0x9518u) n_reti++;
 			else if (op == 0x9401u) n_ijmp++;
-			else if (op == 0x9405u) n_icall++;
+			else if (op == 0x9509u) n_icall++;
 			budget = (used >= budget) ? 0u : (budget - used);
 
 			{
@@ -490,6 +556,24 @@ int main(int argc, char **argv)
 			 * ldd/std/push-pair around it then reads/writes the wrong bytes.
 			 * One line per frame (the first transition into the wild), capped, so a
 			 * long run shows when the wild Y starts instead of the 12 first ones. */
+			/* The other half of the same question: Y below SRAM (data 0x00..0xFF is
+			 * the register file + I/O window, RAMSTART is 0x100). A frame pointer
+			 * there means the app's object pointer lost its high byte, and every
+			 * std around it lands on a register. F14: Y = 0x00DB in 101STARS. */
+			if (y_watch && GBUC_Y(&b.ctx) < GBUC_SRAM_BASE && y_before >= GBUC_SRAM_BASE) {
+				y_bad_total++;
+				if (y_low_events < 300u) {
+					y_low_events++;
+					printf("!! frame %u: Y (frame pointer) = 0x%04X (< 0x100, was 0x%04X) after "
+					       "PC=0x%04X %04X %s: SP=0x%04X X=%04X Z=%04X r24:r25=%02X:%02X\n",
+					       f, GBUC_Y(&b.ctx), y_before, before, op,
+					       gbuc_cpu_table_mnemonic(op), (unsigned)b.ctx.sp,
+					       GBUC_X(&b.ctx), GBUC_Z(&b.ctx),
+					       GBUC_R(&b.ctx, 24), GBUC_R(&b.ctx, 25));
+					if (y_low_events == 300u)
+						printf("   (Y-below-SRAM log capped at 300 entries)\n");
+				}
+			}
 			if (y_watch && GBUC_Y(&b.ctx) > 0x8FFu && y_before <= 0x8FFu) {
 				y_bad_total++;
 				if (y_bad_events < 40u) {

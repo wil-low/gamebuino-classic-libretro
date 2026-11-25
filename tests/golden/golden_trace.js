@@ -291,7 +291,14 @@ let lastSP = AtmelContext.SP.get(), nSpLog = 0;
  * drive the stack plus the top-of-stack bytes, at every execution of a word. */
 const watchPc = (ARG[6] || '').split(',').map(s => parseInt(s, 16)).filter(n => !isNaN(n));
 let nPcLog = 0;
-const sram = (a) => (a >= 0x100 && a < 0x100 + AtmelContext.RAMSize) ? AtmelContext.RAM[a - 0x100].get() : -1;
+/* RAM is indexed by ADDRESS in the engine (AtmelContext.js:113 builds
+ * R = range(0, NumRegs + NumIO + RAMSize); AtmelProcessor.js:174 reads
+ * RAM[Z.get()], the harness's --peek uses RAM[a] and the .data copy at 0x100
+ * peeks byte-for-byte against the flash image). So RAM[0x00..0x1F] are the
+ * registers, RAM[0x20..0xFF] the I/O window, RAM[0x100..0x8FF] the 2 KB SRAM.
+ * The old -0x100 offset read the byte 256 addresses BELOW the one asked for,
+ * which silently shifted every stack dump this harness printed. */
+const sram = (a) => (a >= 0x100 && a < 0x100 + AtmelContext.RAMSize) ? AtmelContext.RAM[a].get() : -1;
 const reg = (r) => AtmelContext.RAM[r].get();   /* RAM[0..31] = the mapped R registers */
 /* ---- scripted audio mode: no CPU, the engine's own fill on our write sequence.
  * This is the golden side of tests/board_test stage 18: the SAME (cycle, value)
@@ -351,6 +358,31 @@ const watchAt = (pc) => {
 		`stack=${stack.join(' ')}`);
 };
 
+/* --watchaddr=0x4b0,0x4bc...: the probe_restart twin (see tests/probe_restart.c).
+ * Same protocol: the 32-bit little-endian word is read after every step in the
+ * traced frame range, so each line names the instruction that moved it. */
+const addrWatch = (FLAGS.watchaddr === undefined ? '' : String(FLAGS.watchaddr))
+	.split(',').filter((s) => s.length).map((s) => parseInt(s, 16)).filter((n) => !isNaN(n));
+const addrPrev = addrWatch.map(() => -1);
+let nAddrLog = 0;
+const wordAt = (a) => (sram(a) < 0 || sram(a + 1) < 0 || sram(a + 2) < 0 || sram(a + 3) < 0)
+	? -1
+	: (sram(a) | (sram(a + 1) << 8) | (sram(a + 2) << 16) | (sram(a + 3) << 24)) >>> 0;
+function addrWatchAt(f, pcBefore, sp) {
+	if (nAddrLog >= 400) return;
+	for (let i = 0; i < addrWatch.length; i++) {
+		const v = wordAt(addrWatch[i]);
+		if (v === addrPrev[i]) continue;
+		nAddrLog++;
+		console.log(`   A f=${f} 0x${addrWatch[i].toString(16).padStart(3, '0')} ` +
+			`${addrPrev[i] < 0 ? '????????' : hexOf(addrPrev[i]).padStart(8, '0')}->` +
+			`${hexOf(v).padStart(8, '0')} @pc=0x${hexOf(pcBefore).padStart(4, '0')} SP=${hexOf(sp).padStart(4, '0')}` +
+			` Y=${hexOf(reg(0x1C) | (reg(0x1D) << 8)).padStart(4, '0')}` +
+			` Z=${hexOf(reg(0x1E) | (reg(0x1F) << 8)).padStart(4, '0')}`);
+		addrPrev[i] = v;
+	}
+}
+
 for (let f = 0; f < frames; f++) {
 	applyKeys(f);
 	if (f === pressAt) Buttons.A().set(true);
@@ -372,11 +404,16 @@ for (let f = 0; f < frames; f++) {
 				if (AtmelContext.PC < 0x40) console.log(`E VT ${H(AtmelContext.PC)} @${H(pcBefore)} SP=${sp}`);
 				else if (op === 0x940E) console.log(`E CALL ${H(AtmelContext.PC)} @${H(pcBefore)} SP=${sp}`);
 				else if (op === 0x940C) console.log(`E JMP ${H(AtmelContext.PC)} @${H(pcBefore)} SP=${sp}`);
-				else if (op === 0x9508 || op === 0x9509) console.log(`E ${op === 0x9508 ? 'RET' : 'RETI'} @${H(pcBefore)} SP=${sp}`);
+				/* encodings measured from an avr-gcc ISR, not from memory: ret = 0x9508,
+				 * reti = 0x9518 (the engine's own table row is 0x9518 too), icall = 0x9509
+				 * (0x9405, which this line used first, is not an ATmega328P opcode). */
+				else if (op === 0x9508 || op === 0x9518) console.log(`E ${op === 0x9508 ? 'RET' : 'RETI'} @${H(pcBefore)} SP=${sp}`);
+				else if (op === 0x9509) console.log(`E ICALL @${H(pcBefore)} SP=${sp} target=${H(AtmelContext.PC)}`);
 				else if (op === 0x9401) console.log(`E IJMP @${H(pcBefore)} SP=${sp} target=${H(AtmelContext.PC)}`);
 				prevPc = AtmelContext.PC;
 			}
 			const sp = AtmelContext.SP.get();
+			addrWatchAt(f, pcBefore, sp);
 			if (sp !== lastSP && nSpLog < 4000) {
 				nSpLog++;
 				const w = AtmelContext.Flash[AtmelContext.PC];

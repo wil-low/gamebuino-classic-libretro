@@ -1073,6 +1073,88 @@ once in six. Read the app's own frame-pointer words across the frame-1 boundary 
 (`probe_draw … --peek=<caller frame words>` vs `golden_trace.js … --peek=<same>`, and
 `--watchpc=0x22C4` for the entry registers), which is the F12 recipe applied one frame earlier.
 
+*Measured 2026-11-28 (host): the golden harness was reading SRAM 256 bytes low, the transfer
+encodings in both probes were dead, and the spin has a name.*
+
+**Harness bug, and what it invalidates.** The twin's `sram()` helper indexed
+`AtmelContext.RAM[a - 0x100]`; the engine indexes RAM **by address** (`AtmelContext.js:113` builds
+`R = range(0, NumRegs + NumIO + RAMSize)`, `AtmelProcessor.js:174` reads `RAM[Z.get()]`, the
+harness's own `--peek` uses `RAM[a]`, and the `.data` copy at 0x100 peeks byte-for-byte). Every
+stack byte and SRAM word printed through that helper was read **256 addresses below** the one
+asked for — including the callee-entry stack dumps quoted above. `--peek` and `--sramdiff` were
+already direct-indexed, so the `.data` verification and F12's SRAM diffs stand; the
+`--watchpc`/`--watchaddr` lines on the golden side are only trustworthy from this fix on.
+
+**Encodings measured, not remembered.** A plain `avr-gcc -O1` ISR ends in bytes `18 95` =
+`reti`, so **reti = 0x9518** (the engine's own table row `src/cpu.c:184` agrees); **ret = 0x9508**;
+**icall = 0x9509** (the 0x9405 both probes tested first is not an ATmega328P opcode at all), and
+0x95F8 is the legacy `spm Z+`, reserved here — the image contains 0x9518 ×2, 0x95F8 ×0. The probe
+counters were therefore matching nothing: the same 5-frame run that printed `RET=0 RETI=0 ICALL=0`
+now prints `RET=14656 RETI=1097 ICALL=60`. Vector axis closed the same way: avr-libc `_VECTOR(N)`
+= 2·N words, so word 0x16 = `_VECTOR(11)` = Timer1 COMPA and 0x20 = `_VECTOR(16)` = Timer0 OVF —
+the core's table is right.
+
+**The two engines do not start at the same word.** The image's reset word is `0C 94 CC 06` =
+`jmp 0x06CC`; our core jumps to word **0x06CC**, golden's `jmp` decode lands at **0x06DB** (15
+words into the same startup). So event streams cannot be aligned from event 0, and golden's
+startup executes strictly less code than ours.
+
+**The callee at 0x22C4: the frames under the spin are the startup frames.**
+`tests/probe_restart tests/games/101STARS.HEX 3 8=256 20=0 --watchpc=0x22C4` — frame 0:
+`SP=08D1 X=002A Y=08DB Z=0AFA r24:r25=8A:04 stack=04 D8 04 E2 04 AF 04 94`; frames 1+:
+`X=0000 Y=00DB Z=049A r24:r25=00:00`, **the same 8 stack bytes**. Those bytes are return
+addresses in words 0x04D8/0x04E2/0x04AF/0x0494 (bytes 0x9B0/0x9C4/0x95E/0x928) = the `.init` /
+constructor region below the app start (word 0x6CC): the call chain under the spin never changes
+from frame 0 to frame 3, and it is the app's **startup**, not its loop.
+
+**Where the frame pointer loses its high byte.** `--ywatch` (new probe leg: every transition of Y
+across the 0x100 boundary, with PC + opcode + SP + X/Z + r24:r25). In frames 1-7 the Y<0x100
+transitions are `pop r29` (0x91DF) at words **0x2BC6, 0x220B, 0x2BF1, 0x2B92** — epilogues that
+restore a saved frame pointer, reading **0x00** where frame 0 read 0x04. The app-level one is word
+0x220B (byte 0x4416), the epilogue `pop r29 / pop r28 / pop r16 / ret` of the routine whose body
+is the `ldd r24,Y+10 … std Y+10,r24` struct at bytes 0x43C0-0x441C: `Y (frame pointer) = 0x00D8
+(< 0x100, was 0x04D8) after PC=0x220B 91DF pop: SP=0x08CF X=04D9 Z=FFFF r24:r25=01:00`.
+
+**The spin is a Timer0-timed delay loop, not an EEPROM access.** Frame-0 stream histogram (3
+frames): `CALL 2A4E ×2501`, `CALL 1C00 ×522` (the SPI transfer), `CALL 2996 ×261` (= w22, the
+Timer1 ISR count). Word 0x2A4E = byte 0x549C = `in r19,SREG / cli / lds r24..r27 from SRAM
+0x0714..0x0717 / in r18,0x26 (PINC) / sbis 0x15,0 (TIFR0 · TOV0) / adiw r24,1 / adc r26,r1 / adc
+r27,r1 / out SREG,r19 / ret` — avr-libc's cycle-measured helper: it times itself on the **Timer0
+overflow flag** with a 32-bit counter in SRAM 0x714. Its caller (bytes 0x54E2-0x5522) is
+`call 0x549C; movw r28,r22; if (r12:r15 == 0) → out; call 0x5DC8 (__tablejump); call 0x549C; sub
+r22,r28; cpi r22,0xE8; sbci r23,0x03; brcs back` — it loops **until the measured span reaches
+1000** and only then decrements the 32-bit counter r12:r15. `--watchaddr=0x714` counts the
+increments: ~16/frame on ours (each at pc 0x2A2F), ~7/frame in golden (each at pc 0x0020 = the
+Timer0 vector). The EEPROM module sees none of it: `eeprom w=0 r=0 … EEPE=0 EEMPE=0` across 3000
+frames. So the guest is spending its frames in a software delay calibrated by Timer0 overflows,
+at a rate set by the prescale the app programs.
+
+**Long run, no title.** `tests/probe_restart tests/games/101STARS.HEX 3000 8=256 20=0` (50 s of
+gameplay, 27 s wall): `lit=0`, panel `data=1008 frames=2 mode=blank ce_high=2256398`,
+`CALL=6909521`, and **`reset-area landings=1 (first at frame 1966, PC=0x0000)`** — it does not
+eventually draw; it spins and lands at PC 0 after 1966 frames.
+
+**The frame-0 split, written per instruction** (`--watchaddr=<12 words>`, new flag on both engines,
+same line format `A f=0 0x4BC 00000000->0BAD0000 @pc=0x1C22 SP=08ED Y=0101`): ours writes only
+0x4F4 (a `std` at word 0x1C7C, Y=0x08DB) and 0x500 (`st`/`std` at words 0x2357/0x2358, Y=0x048A,
+Z=0x0500; then `st` at 0x2B8B with Y=0x0503 in frames 1-2). Golden writes the whole set from
+words 0x1BD3, 0x206A, 0x20BD, 0x2100, **0x1C22** (its object base there is **Y=0x0101**, the
+.data/.bss region), 0x27B9, 0x23D5, 0x2339, 0x2879, 0x28C0 — a family of routines our core never
+reaches. Golden's 0x500 = 0x00003118 (written at 0x2339), ours 0x00002D14.
+
+**Candidates, updated:** **C-D (new, engine, testable now)** the PC stack width: our core pushes 2
+bytes for the return address (`src/cpu.c:1443` CALL, `:1457` ICALL, `:2020` interrupt entry) and
+pops 2 (`src/cpu.c:1498-1501`); the ATmega328P with a 12-bit SP pushes/pops **3** (PC pair +
+filler byte, filler at the top). Push/pop are self-consistent for the guest, so it bites only code
+that reaches the stack through a *computed* pointer — which is exactly the shape item 6 shows
+(`pop r29` of a saved frame pointer reading 0x00 where frame 0 read 0x04). Test = make the PC
+push/pop 3 bytes, then reread the same watch lines (`--watchpc=0x22C4`, `--ywatch`,
+`--watchaddr=0x4b0,0x4bc,…`) and the 15-game gate. **C-E (new, engine)** the data 0x20..0xFF →
+I/O alias: on real hardware `ld/st` reach the I/O registers at **0x100..0x2FF**, so a `st` at data
+0x81 writes reserved SRAM and cannot touch TCCR1B; our alias (and golden's flat RAM, which has
+the same alias) lets the base-0 stores kill the tick. **C-A, C-B, C-C unchanged.** Next step:
+measure C-D, since it is the only candidate that explains item 6 directly.
+
 ## Rules for whoever picks these up
 
 - Measure before designing: name the exact instruction (PC + opcode + register state). Start from
