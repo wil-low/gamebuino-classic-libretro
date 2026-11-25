@@ -1566,6 +1566,34 @@ and the constant `ldi r24,0x8A; ldi r25,0x04` at byte 0x327A): both engines show
 the reset and **no further write** in frames 0-1, so 0x048A travels as a code constant and reaches the
 frame slot through the `std Y+8,r24 / std Y+9,r25` pair — which is the write the next leg must name.
 
+**The store site and the caller are now named (host, 2026-11-28).** Assembling the encoding with
+`avr-as -mmcu=atmega328p` (`std Y+8, r24` = `88 87`, `std Y+9, r25` = `99 87`) and scanning the image
+gives only four `std Y+8, r24` sites: words **0x2078, 0x23CE, 0x2525, 0x2556** (bytes 0x40F0, **0x479C**,
+0x4A4A, 0x4AAC). The one inside the routine that owns the call site 0x4838 is **word 0x23CE (byte
+0x479C)**, and the four `movw` right after it (`movw r2,r22 / movw r4,r20 / movw r6,r24` + `ldi r24,0x6F;
+add r6,r24`) show the routine takes **three 16-bit arguments**, the last (r24:r25) being the pointer
+stored at Y+8. Its only call site is **word 0x122D (byte 0x245A)** (`0e 94 b3 23`), and measured there
+our core has **r24:r25 = 0x048A — golden's base, correct**, Y = 0x0D96, SP = 0x08F8 (one execution, in
+frame 0):
+```
+$ tests/probe_restart tests/games/101STARS.HEX 3 100=256 --watchpc=0x122d
+  watch PC=0x122D 940E call SP=08F8 X=002A Y=0D96 Z=01AF r18:r23=B5:0B:00:00:01:00 r24:r25=8A:04
+```
+**The loop that re-enters it mid-function, disassembled (0x49A0..0x49B6):** `ldi r22,0x06; movw r24,r8;
+call 0x37C2` (the buttons test with mask 6), `and r24,r24; breq +2`, then
+`49ac: 43 cf rjmp -378 ; 0x4834` (the back-edge = the draw call) and
+`49ae: ldd r24,Y+8; ldd r25,Y+9; call 0x46E4` (**changeGame**) `; rjmp -408 ; 0x4820`.
+So frames 1+ reach the draw call through the back-edge with Y carried from the loop body, and measured
+Y = 0x00DB there (frame 0: 0x08DB).
+
+**Where our Y first leaves SRAM, in the same leg:** the first `--ywatch` event is
+`Y = 0x00FF (< 0x100, was 0x048A) after PC=0x2AD8 01EB movw` = `movw r28, r22` (byte 0x55B0) in the
+routine at byte **0x55A8** (`push r17,r28,r29; mov r17,r24; movw r28,r22; ldi r22,1; call 0x56B8;
+sbiw r28,0`), i.e. the routine's frame pointer becomes its **second argument** r22:r23; measured at its
+call site word **0x272E** (byte 0x4E5C, the only `call` site; a second entry comes by a tail `jmp` from
+word 0x2EDF): `r22:r23 = 0x0001`, `r24:r25 = 0x0103`, `Y = 0x01AF`, `Z = 0x0001`. Golden has **no hits**
+at 0x272E in its traced windows (0-1, 50-51).
+
 **Function boundaries from a linear disassembly are not trustworthy** (measured twice today): the
 `jmp 0x6a2c` that objdump reads at byte 0xDE4 as `_start`'s tail is never executed by **either** engine
 (watch on word 0x6A2C: zero hits in both), and golden never hits word 0x23B3 (the prologue I attributed to

@@ -513,12 +513,15 @@ int main(int argc, char **argv)
 				}
 				printf("   watch PC=0x%04X %04X %-8s SP=%04X ret2=%04X ret3=%04X "
 				       "X=%04X Y=%04X Z=%04X "
-				       "r14:r17=%02X:%02X:%02X:%02X r24:r25=%02X:%02X prev=%s\n",
+				       "r14:r17=%02X:%02X:%02X:%02X r18:r23=%02X:%02X:%02X:%02X:%02X:%02X "
+				       "r24:r25=%02X:%02X prev=%s\n",
 				       before, op, gbuc_cpu_table_mnemonic(op),
 				       (unsigned)b.ctx.sp, ret2, ret3,
 				       GBUC_X(&b.ctx), GBUC_Y(&b.ctx), GBUC_Z(&b.ctx),
 				       GBUC_R(&b.ctx, 14), GBUC_R(&b.ctx, 15),
 				       GBUC_R(&b.ctx, 16), GBUC_R(&b.ctx, 17),
+				       GBUC_R(&b.ctx, 18), GBUC_R(&b.ctx, 19), GBUC_R(&b.ctx, 20),
+				       GBUC_R(&b.ctx, 21), GBUC_R(&b.ctx, 22), GBUC_R(&b.ctx, 23),
 				       GBUC_R(&b.ctx, 24), GBUC_R(&b.ctx, 25), prev);
 				pc_watch_prints++;
 			}

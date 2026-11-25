@@ -354,6 +354,7 @@ const watchAt = (pc) => {
 		`X=${hexOf(reg(0x1A) | (reg(0x1B) << 8)).padStart(4, '0')} ` +
 		`Y=${hexOf(reg(0x1C) | (reg(0x1D) << 8)).padStart(4, '0')} ` +
 		`Z=${hexOf(reg(0x1E) | (reg(0x1F) << 8)).padStart(4, '0')} ` +
+		`r18:r23=${reg(0x12)}:${reg(0x13)}:${reg(0x14)}:${reg(0x15)}:${reg(0x16)}:${reg(0x17)} ` +
 		`r24:r29=${reg(0x18)}:${reg(0x19)}:${reg(0x1A)}:${reg(0x1B)}:${reg(0x1C)}:${reg(0x1D)} ` +
 		`stack=${stack.join(' ')}`);
 };
