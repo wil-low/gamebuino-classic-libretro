@@ -137,6 +137,16 @@ tests/probe_panelstream: tests/probe_panelstream.c $(filter-out $(OBJDIR)/libret
 	    $(filter-out $(OBJDIR)/libretro.o,$(OBJS)) $(LDLIBS)
 endif
 
+# Dev-only frame-buffer store probe (tests/probe_fbwatch.c): §F14's content axis. The golden
+# twin golden_trace.js --streambytes=1 locates the panel page in SRAM 0x50D and --frange names
+# its writers, so this samples the same range after every step here and prints the store count,
+# the writer PCs and the first (addr,old>new,pc) triples. Outside `all`, never a gate.
+ifneq ($(wildcard tests/probe_fbwatch.c),)
+tests/probe_fbwatch: tests/probe_fbwatch.c $(filter-out $(OBJDIR)/libretro.o,$(OBJS)) | $(BUILDDIR)
+	$(CC) $(CFLAGS) -o $@ tests/probe_fbwatch.c \
+	    $(filter-out $(OBJDIR)/libretro.o,$(OBJS)) $(LDLIBS)
+endif
+
 # Dev-only LCD control-line probe (tests/probe_lcdpins.c): the a2k shape - CPU
 # healthy, MOSI bytes sent, every one of them dropped by src/lcd.c's CE gate.
 # Traces every PORTC/DDRC/PORTB/SPDR/SPSR/SPCR write with its PC plus the panel's

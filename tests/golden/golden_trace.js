@@ -227,6 +227,54 @@ function peekFields() {
 	}
 	return s;
 }
+/* --lcdstream=1 (the golden twin of tests/probe_panelstream.c): count what the engine's
+ * own Lcd really receives per frame. The engine's path is Lcd.js:31 `SPI.OnReceivedByte` →
+ * `spi_OnReceivedByte` (Lcd.js:112), and THAT is the model:
+ *   - SCE high (port C bit 1)  → the byte is DROPPED (Lcd.js:115);
+ *   - DC high  (port C bit 2)  → 8 pixels at (CurrentX, CurrentY*8+i) (Lcd.js:119-123);
+ *   - DC low, data == 0x00     → NOP (Lcd.js:129 — the engine's own NOP, this is the byte
+ *                                our PCD8544 window decodes as display-control 0 = blank);
+ *   - DC low, (data&0xf8)==0x20→ function set, ExtendedMode = data&1 (Lcd.js:132);
+ *   - DC low, H==0: (data&0xf8)==0x40 → CurrentY = data&7; (data&0x80)==0x80 → CurrentX
+ *     = data&0x7f (Lcd.js:140-144);  H==1 → nothing.
+ * So the pins decide, exactly as in our probe. The counters below are the quantities F14
+ * §7-8 needs: bytes per frame split data/command, how many data bytes are non-zero, the
+ * command histogram (the 0x00 share is the candidate) and the panel writes.
+ *
+ * The mode fields are named after the controller (PCD8544 datasheet, plan.md §6.2):
+ * 0x20/0x22 = NORMAL/INVERT (display mode), 0x21/0x23 = ALL-ON/ALL-OFF (all points),
+ * 0x81 = set contrast, 0xA0/0xA1 = Power Save/Normal, 0xE6 = NOP, 0x25/0x26 = bias.
+ * 0x00 in the command window is the display-control byte; in the data window (DC high)
+ * it is the blank glyph column 0. */
+let LS_n = 0, LS_drop = 0, LS_data = 0, LS_dnz = 0, LS_dsum = 0, LS_cmd = 0, LS_px = 0, LS_pxset = 0;
+const LS_cmds = new Map();
+/* --streambytes=N: keep the ordered (sce,dc,byte) triples of frame N (and only that frame)
+ * so the page the app streamed can be located in the guest's SRAM — the byte stream is the
+ * app's framebuffer image, and finding the RAM block it equals names the framebuffer. */
+const LS_FRAME = FLAGS.streambytes !== undefined ? +FLAGS.streambytes : -1;
+const LS_bytes = [];
+if (FLAGS.lcdstream !== undefined) {
+	const pinByte = () => Lcd.SCE_PORT.WriteRegister.get().get();   /* port C, the engine's own handle */
+	SPI.OnReceivedByte.push((val) => {
+		const p = pinByte();
+		LS_n++;
+		if (p & 2) { LS_drop++; return; }                            /* SCE high → dropped */
+		if (p & 4) { LS_data++; LS_dsum = (LS_dsum + val) >>> 0; if (val) LS_dnz++; }
+		else { LS_cmd++; LS_cmds.set(val, (LS_cmds.get(val) || 0) + 1); }
+		if (LS_FRAME >= 0) LS_bytes.push([p & 2, p & 4, val]);
+	});
+	const origSetPixel = Lcd.SetPixel.bind(Lcd);
+	Lcd.SetPixel = function (x, y, c) {
+		LS_px++;
+		if (Lcd.Pixels[y * Lcd.Width + x] !== (c ? 255 : 0)) LS_pxset++;
+		return origSetPixel(x, y, c);
+	};
+}
+const lcdStreamLine = () => `stream: n=${LS_n} dropped_sce=${LS_drop} data=${LS_data} data_nz=${LS_dnz} ` +
+	`data_sum=${LS_dsum} cmd=${LS_cmd} pixels=${LS_px} pixels_changed=${LS_pxset} top: ` +
+	[...LS_cmds].sort((a, b) => b[1] - a[1]).slice(0, 6)
+		.map(([k, v]) => `0x${k.toString(16).padStart(2, '0')}=${v}`).join(' ');
+
 const obuf = new Float32Array(4096);
 const s16 = (x) => Math.round(x * 32768);
 let ap_writes = 0, ap_padsum = 0, ap_filledsum = 0;
@@ -384,6 +432,37 @@ function addrWatchAt(f, pcBefore, sp) {
 	}
 }
 
+/* --pcstats (the golden twin of tests/probe_restart --pcstats=FROM,TO): the histogram
+ * of *executed* flash words in the traced frame range. The census the harness always
+ * printed keeps one PC per frame (the frame-end PC), which is why the 2026-11-26 F14
+ * comparison could only compare frame-end clusters; this is the whole executed set. */
+const PCSTATS = FLAGS.pcstats !== undefined;
+let pcSeen = new Map();
+
+/* --frange=LO,HI (the golden twin of a bus-write hook): every SRAM change in the range,
+ * attributed to the instruction that made it. RAM cells are plain values (AtmelContext.js:113),
+ * they carry no OnRegisterChanged (only the SFR registers do), so the range is *sampled* once
+ * per step inside the traced frame range — a traced frame is ~3 000 steps (see --pcstats), so
+ * 504 cells × 3 000 steps is cheap. Used to name the writer of the Classic library's 504-byte
+ * Display buffer: the frame-1 page stream matches SRAM 0x50D exactly. */
+const FR = FLAGS.frange !== undefined ? String(FLAGS.frange).split(',').map((s) => parseInt(s, 16)) : null;
+let frSnap = FR ? new Array(FR[1] - FR[0] + 1).fill(-2) : null;
+const frW = new Map(); let frWrites = 0; let frFirst = [];
+const frSample = (f, pc) => {
+	if (!FR) return;
+	for (let i = 0; i < frSnap.length; i++) {
+		const v = sram(FR[0] + i);
+		if (v === frSnap[i]) continue;
+		if (frSnap[i] !== -2) {
+			const pcw = pc & 0xFFFF;
+			frW.set(pcw, (frW.get(pcw) || 0) + 1);
+			frWrites++;
+			if (frFirst.length < 30) frFirst.push(`0x${(FR[0] + i).toString(16)}=${frSnap[i].toString(16)}>${v.toString(16)}@pc=0x${hexOf(pcw)}`);
+		}
+		frSnap[i] = v;
+	}
+};
+
 for (let f = 0; f < frames; f++) {
 	applyKeys(f);
 	if (f === pressAt) Buttons.A().set(true);
@@ -394,7 +473,9 @@ for (let f = 0; f < frames; f++) {
 		let prevPc = AtmelContext.PC;
 	while (AtmelContext.Clock < stop) {
 			watchAt(AtmelContext.PC);
+			if (PCSTATS) pcSeen.set(AtmelContext.PC, (pcSeen.get(AtmelContext.PC) || 0) + 1);
 			const pcBefore = AtmelContext.PC;
+			frSample(f, pcBefore);
 			const op = AtmelContext.Flash[pcBefore];
 			AtmelProcessor.RunTo(AtmelContext.Clock + 1);
 			/* Event stream (the golden twin of probe_restart --events): interrupts,
@@ -435,6 +516,45 @@ for (let f = 0; f < frames; f++) {
 	console.log(`frame ${f}: PC=${hexOf(pc)} SP=${hexOf(sp)} ` +
 		`x=${Lcd.CurrentX} y=${Lcd.CurrentY} lit=${litCount()} ` +
 		`v16=${frameVec.get(0x16) || 0} v20=${frameVec.get(0x20) || 0}` + peekFields());
+	if (FR) {
+		console.log(`frange f=${f} 0x${FR[0].toString(16)}..0x${FR[1].toString(16)} writes=${frWrites} pcs=${frW.size} ` +
+			[...frW.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8)
+				.map(([pc, c]) => `0x${hexOf(pc)}=${c}`).join(' '));
+		if (frFirst.length) console.log(`   frange first: ${frFirst.join(' ')}`);
+		frWrites = 0; frW.clear(); frFirst = [];
+	}
+	if (FLAGS.lcdstream !== undefined) {
+		console.log(`frame ${f}: ${lcdStreamLine()}`);
+		if (LS_FRAME === f && LS_bytes.length) {
+			const d = LS_bytes.filter(([sce, dc]) => !sce && dc).map((t) => t[2]);
+			console.log(`   stream f=${f} data bytes (${d.length}): ` +
+				d.map((b) => b.toString(16).padStart(2, '0')).join(' '));
+			/* Locate the streamed image in SRAM: the Classic library's Display streams its
+			 * own 504-byte RAM buffer (DisplayClass::bufr), so a window of the stream that
+			 * equals a contiguous SRAM block IS that buffer. Windows are tried at every
+			 * offset because the app streams more than one page in a frame. */
+			const RAMN = 0x100 + AtmelContext.RAMSize;
+			for (const L of [504, 512, 256, 128]) {
+				for (let off = 0; off + L <= d.length; off++) {
+					for (let a = 0x100; a + L <= RAMN; a++) {
+						let ok = true;
+						for (let i = 0; i < L; i++) if (sram(a + i) !== d[off + i]) { ok = false; break; }
+						if (ok) console.log(`   stream f=${f} window ${off}..${off + L - 1} == SRAM 0x${a.toString(16)} (len ${L})`);
+					}
+				}
+			}
+		}
+		LS_n = LS_drop = LS_data = LS_dnz = LS_dsum = LS_cmd = LS_px = LS_pxset = 0;
+		LS_cmds.clear();
+		if (LS_FRAME === f) LS_bytes.length = 0;
+	}
+	if (PCSTATS) {
+		const nsteps = [...pcSeen.values()].reduce((a, b) => a + b, 0);
+		console.log(`pcstats f=${f} steps=${nsteps} distinct=${pcSeen.size} ` +
+			[...pcSeen.entries()].sort((a, b) => b[1] - a[1]).slice(0, 10)
+				.map(([pc, c]) => `0x${hexOf(pc)}=${c}`).join(' '));
+		pcSeen = new Map();
+	}
 	if (ap && f < AFR) {
 		const r = audioStream(GOLD_N);
 		audioLine(f, r.s, r.filled, r.pad, GOLD_N);

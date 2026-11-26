@@ -1945,6 +1945,98 @@ a panel with nothing on it, not a title. `lit>0` needs §1-§2/§7-§8 (the DC-h
 change what 101STARS shows. Same command on blocks: 0 hits on its idiom word `0x0E68` too, so the watch is not the
 limit — only a C press reaches the vector (the OD-11 addendum above).
 
+**Addendum 2026-11-27 (owner's ask: "I want 101STARS to show the title whatever it takes. Compare with JS engine"): our core DOES draw the title — the page that carries it is never sent.**
+
+Tools added for this comparison (dev only, no engine symbol, no gate touched): `tests/probe_fbwatch.c` (+ its Makefile
+rule) and four flags in `tests/golden/golden_trace.js` — `--lcdstream=1` (per-frame byte census at the engine's own
+`SPI.OnReceivedByte` → `Lcd.spi_OnReceivedByte`, split by the *pins*: SCE = port C bit 1 drops the byte, DC = port C bit 2
+selects data vs command, plus the command histogram and the `SetPixel` count), `--streambytes=N` (dump frame N's ordered
+stream and locate it in the guest's SRAM), `--frange=LO,HI` (per-step sample of a RAM range, naming the store PC),
+`--pcstats` (the histogram of *executed* flash words in traced frames — the frame-end PC line the harness always printed
+keeps one PC per frame, which is why §F14's engine comparison could only compare clusters).
+
+**1. Golden's frame 1 is the title screen.** `node tests/golden/golden_trace.js tests/games/101STARS.HEX -1 -1 6 --fbdump=1`
+prints 84x48 ASCII art: "101 STARS" in the library's large font, the ship, the stars, "Press Start". `lit=1032` from frame 1.
+
+**2. The page is the Classic library's 504-byte RAM frame buffer, and it lives at 0x50D in both engines.**
+`node tests/golden/golden_trace.js tests/games/101STARS.HEX -1 -1 2 0 1 --lcdstream=1 --streambytes=1`:
+frame 1 = **1006 data bytes = a 504-byte all-zero page (the `display.clear()`) + a 504-byte content page**, and the content
+window matches guest SRAM **0x50D..0x700 byte-for-byte** (`stream f=1 window 500..1003 == SRAM 0x50d (len 504)`). Our core
+writes the same range (item 4), so the buffer is not an engine-specific address.
+
+**3. Per-frame stream, engine vs engine (same ROM, `--settings=defaults` / `-1 -1` no keys):**
+
+| frame | golden (`--lcdstream=1`) | ours (`tests/probe_panelstream`) |
+|---|---|---|
+| 0 | data=504 all zero, cmd=18, pixels_changed=0 | data=504 (all zero), cmd=18, lit=0 |
+| 1 | data=502, **329 non-zero**, `data_sum=30295`, pixels_changed=**1032** | data=504 **all zero**, lit=**0** |
+| 2 | n=3 (one `0x40`) | data=0, ~750 command bytes |
+| 3,4,6,7,9 | **n=0** (no byte at all) | data=0, ~750 command bytes |
+| 5, 8 | data=504, same content (`data_sum=30295`) | data=0 |
+
+So golden's app streams the *drawn* page in frame 1 and repeats it every ~3 frames (the `delay(50)` period); our app
+streams one zero page in frame 0-1 and then **only commands** — the content page is never sent. That is the whole visible
+gap: our panel is not empty because the app drew nothing, it is empty because the app's second `update()` never runs.
+
+**4. Our core draws the title into the same buffer, with the same writer ramp.** `tests/probe_fbwatch tests/games/101STARS.HEX
+3 --settings=defaults` (twin: `golden_trace.js … 0 2 --frange=0x50d,0x700`) — stores into 0x50D..0x700:
+
+| frame | ours | golden |
+|---|---|---|
+| 0 | 277 stores, **0 zeros**, valsum 12190 (`0x513=0>10>30>70>f0`, `0x514=0>4>c>1c>3c>7c>fc`, `0x515=0>2>6>e`) | 242 stores, same ramp at `0x513/0x514/0x515`, writer PCs `0x1EFC..0x1F2B`, `0x6F7..0x735` |
+| 1 | 680 stores, **0 zeros**, valsum 42177 | 775 stores, same PCs |
+| 2 | (no stores in the window) | 324 stores at `0x1C2B`/`0x1C2D`, all → 0 (the clear) |
+
+The bit-shifting ramp is `drawPixel` setting one bit at a time. The content is in our machine (`valsum > 0`, `zeros = 0`)
+and `lit` stays 0 because the app never streams that page: our SPI stream carries the *zero* page (item 3). **The title is
+not missing from our RAM; it is missing from the wire.**
+
+**5. The tick: golden is inside the Timer1 COMPA handler ~944 times per frame, we are not there at all from frame 2.**
+The harness's `v16` column (landings at word `0x16` = byte `0x2C` = Timer1 Compare Match A): golden `frame 0: v16=0`,
+`frame 1: v16=944`, `frame 2: v16=952`; ours `v16=0` in every frame (`§F14 §2`: our app's own stores land on `TCCR1B` and
+prescale Timer1 to 0 from frame 2). Frame 0 has no interrupt in either engine, so the split is *frame 1*.
+
+**6. The app's object pointer is the state that parts.** `--watchpc=0x2bc9` (word; byte `0x5792`, the caller of the
+animation/tween routine at byte `0x3734`) — golden: `SP=08E2 X=0028 **Y=04D8**`; ours: `SP=08F0 X=002B **Y=018A**` (and
+`0x1D8` in other passes). Golden's object sits in `.bss` 0x35 below the frame buffer; ours points **inside the `.data`
+copy region 0x100..0x224**. The RAM bytes *at* those addresses are identical in both engines (`--peek=0x1d8,0x4d8`:
+`0x00444553` and `0x00000219` in both, all four frames) and the millis pair `0x0710..0x0713` tracks closely (ours 15, 31,
+49, 65; golden 16, 32, 49, 66), so this is a **register/call-argument** split, not a memory-image split.
+
+**7. Consequence we can see in the app's own strings.** In frame 0 our app writes 8 bytes over its copied strings at
+**0x194..0x19B** (`--watchaddr=0x194,0x198,0x1a0`): `63532065->63532008->63530908->63070908->06070908`, the stores at
+`pc=0x1B9C..0x1BA8` (byte `0x3738..0x3750`, `Z=0x194`, `Y=0x18A`) — i.e. the tween routine called from `0x5792` with the
+bogus base scribbles over "e Screen CONTI…" (the `.data` strings at flash `0x6AC0..`). Golden writes to `0x194` **only from
+the `.data` copy loop** (`pc=0x06D9/0x06DA/0x06DB`). The copy itself is identical: watched at `pc=0x06D9` with
+`Z=0x6AC1..0x6ACC`, our stores land the same bytes golden peeks (`…Titl` at `0x190`).
+
+**8. The knob is inert for this title (re-measured, so the mode axis is excluded).** `GBUC_LCD_NOP00_NOP=1
+tests/probe_panelstream tests/games/101STARS.HEX 24 --settings=defaults` and the same with the knob at 0 give **the same
+census row for row** (`0/1: normal, lit 0, data 504/0; 16+: blank, lit 0, cmd 517–1034, nop00 378–756`). Treating `0x00` as
+the NOP the engine's own `Lcd.js:129` treats it changes the panel *mode*, never the *content*: `lit` stays 0. The
+shipped default (0) is left as the owner ruled.
+
+**9. Reading, with F15's caveat stated.** F15 measured that this golden engine enters the app 15 words *past* the reset
+`jmp` target, so golden's title is drawn by an app that skipped `__start`'s `cli`/SP/`.data`-loop set-up. Golden is
+therefore proof that the app *can* paint this screen (and it names the frame buffer, the writer ramp and the tick regime),
+not a state reference for frame 0. Both engines draw in frame 0; golden additionally runs its Timer1 COMPA handler ~944x
+per frame from frame 1, and only in the frames where it does does it stream the drawn page.
+
+**10. The next measurement (the bisect, §F12 discipline).** Name the instruction where the call argument parts: our
+`Y = 0x18A/0x1D8` vs golden's `Y = 0x4D8` at word `0x2BC9`. Commands: `tests/probe_restart tests/games/101STARS.HEX 2
+--settings=defaults --watchpc=0x2bc9,0x2590 --deep=8` against `node tests/golden/golden_trace.js tests/games/101STARS.HEX
+-1 -1 2 0 1 0x2bc9,0x2590`; then walk up the return chain (`0x2590` = byte `0x4B20`) to the branch that chose the object,
+and check the writer of the pointer variable in both engines. Candidate ordering follows §5's fidelity rule: find the
+state split first, then decide — the interrupt regime (item 5) and the pointer (item 6) are both *consequences* to explain,
+not knobs to turn.
+
+**11. Gate note (a trap worth recording).** `./tests/run-tests.sh` failed in a dirty tree with
+`FAIL: blank: no black pixel on the panel: got 4030 want 0 (tests/lcd_test.c:267)` and
+`board_test: 523 checks` — the build directory held objects from the knob-ON experiment (`BUILDDIR=build-nop` work,
+2026-11-26) and `make` judged `all` up to date. After `make clean && make -j8` (warning-free) the gate is **rc=0, halts=0
+on all five titles, all ten golden frame hashes matching**; `git worktree add /tmp/gbuc-head HEAD` + a clean build in it
+reproduces rc=0, which is how the staleness was proved. Rebuild before believing a red gate.
+
 ## F15. MEASURED 2026-11-30 (host): golden's `jmp` decode lands **past the target on every corpus ROM** — every golden comparison starts from a different app
 
 All six corpus ROMs begin with the same reset word `0C 94 <lo> <hi>` = `0x940C` = `jmp k`

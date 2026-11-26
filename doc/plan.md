@@ -2435,6 +2435,35 @@ Local material
   **never executed** (300 and 1800 frames), so `shim` vs `off` cannot change 101STARS; blocks' idiom word `0x0E68` gets
   0 hits too, so the watch is not the limit — only a C press reaches the vector (OD-11 above).
 
+- **2026-11-30 (e) [host session 2026-11-26] — the owner's ask ("show the title, compare with the JS engine") measured per
+  frame against the JS engine: our core DRAWS the title; the page that carries it is never sent.** New dev tools: the probe
+  `tests/probe_fbwatch.c` (samples a RAM range per step and names the store PC) and four flags in the golden harness
+  `tests/golden/golden_trace.js` — `--lcdstream=1` (byte census at `SPI.OnReceivedByte`, split by the *pins*: SCE = port C1
+  drops the byte, DC = port C2), `--streambytes=N`, `--frange=LO,HI`, `--pcstats`. Measured (sim-flaws §F14 addendum 2026-11-27,
+  repro commands there):
+  1. Golden's frame 1 IS the title (`--fbdump=1`: "101 STARS" + ship + "Press Start", `lit=1032`).
+  2. Its frame-1 stream = 1006 data bytes = a 504-byte zero page + a 504-byte **content page that equals guest SRAM
+     0x50D..0x700 byte-for-byte** — the Classic library's 504-byte Display buffer, at the same address in our machine.
+  3. Streams per frame: frame 1 — golden `data=502, 329 non-zero, pixels_changed=1032`, ours `data=504 all zero, lit=0`;
+     golden then streams the drawn page again in frames 5 and 8 and **sends nothing** in 3/4/6/7/9, ours streams
+     ~750 command bytes every frame. **The gap is the second `update()`, not the drawing.**
+  4. Our core writes that same buffer with the same `drawPixel` bit ramp: frame 0 **277 stores, 0 zeros, valsum 12190**,
+     frame 1 **680 stores, 0 zeros, valsum 42177** (`tests/probe_fbwatch tests/games/101STARS.HEX 3 --settings=defaults`;
+     golden 242 / 775 stores, writer PCs `0x1EFC..0x1F2B`, `0x6F7..0x735`). The title is in our RAM; it is missing from the wire.
+  5. Tick: golden lands at word `0x16` (Timer1 COMPA) **944 in frame 1, 952 in frame 2**, 0 in frame 0; ours 0 from frame 2.
+  6. The state that parts is the app's object pointer at word `0x2BC9` (byte `0x5792`): golden **Y=0x4D8** (in `.bss`, 0x35
+     below the buffer), ours **Y=0x18A/0x1D8** (inside the `.data` copy region). RAM at `0x1D8`/`0x4D8` is identical in both
+     (`--peek`), and the millis pair `0x0710..0x0713` tracks (ours 15/31/49/65, golden 16/32/49/66) — a register/call-argument
+     split, not a memory-image split. In frame 0 our tween routine scribbles 8 bytes over its own strings at `0x194..0x19B`
+     (`pc=0x1B9C..0x1BA8`, `Z=0x194`, `Y=0x18A`); golden touches `0x194` only from the `.data` copy loop.
+  7. `GBUC_LCD_NOP00_NOP` re-measured on 101STARS: knob 1 and knob 0 give **the same row-for-row census** (`lit=0` in both) —
+     the mode axis cannot produce the title; default stays 0 (the owner's ruling stands).
+  Gate: `make clean && make -j8` warning-free + `tests/run-tests.sh` **rc=0, halts=0, all 10 golden hashes match** (a dirty
+  `build/` from the knob-ON experiment had produced a false-red panel stage — rebuild before believing a red gate).
+  F15's caveat applies: this golden engine enters the app 15 words past the reset `jmp`, so it proves the app *can* paint
+  this screen and names the buffer/ramp/tick regime; it is not a frame-0 state reference. Next (§F12 discipline): bisect the
+  call argument — our `Y=0x18A/0x1D8` vs golden's `Y=0x4D8` at word `0x2BC9`, up the return chain through byte `0x4B20`.
+
 - `/home/willow/Arduino/Simbuino4Web-patched/` — JS engine + 6 test `.hex` games.
 - `/home/willow/Downloads/simavr/simavr-master` + gbsim clone
   `/tmp/pi-github-repos/.../240f0644...` (gbsim README, `main.c:40-46` keydefs,
