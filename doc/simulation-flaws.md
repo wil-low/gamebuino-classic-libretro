@@ -2309,6 +2309,28 @@ frame-2+ census, and `sent+` (bytes the panel accepted as a completed frame) is 
 `Display::update()` sequence is never run there: the app draws into its RAM page (measured in §F14) and never streams it.
 That is the shape of the device symptom — content in the buffer, no frame streamed, panel held by the last command.
 
+**The mechanism is now named (2026-11-27): the app feeds `TCCR1B` from the top byte of a 32-bit counter, and its 5th byte is 0**
+
+`--ramwatch` covers the SFR window now (`ctx->io[]`), and `--ctxat/--ctxring/--ctxhits` print the N last executed steps
+before a PC; `--pcstats=FROM,TO` is the twin of golden's `--pcstats` (per-frame landing histogram).
+
+- `tests/probe_restart tests/games/101STARS.HEX 3 --settings=defaults --ramwatch=0x80,0x81` names **every writer of
+  Timer1's control registers**: frame 0 `TCCR1B 00->02->03` (words 0x2AB0/0x2AB3, `st X,r24` with `Z=0x0081`),
+  `TCCR1A 00->01->00` (0x2AB8, 0x2737), `TCCR1B 03->00` (0x273B), `00->08->09` (0x2748/0x274B) — Timer1 ends frame 0 on
+  `CS1 = clk/8`. Golden's `--frange=0x81,0x81` shows the same two legs (`0>3` at word 0x2BF4, `3>9` at 0x1BE9):
+  **the engines agree here**.
+- In frame 1 our core writes `TCCR1B = 00` at **word 0x233C = byte 0x4678 `std Z+2, r24` (Z = 0x0081)**. `--ctxat=0x233C`
+  shows the code: the app loads **four bytes from `Z-0x90` = SRAM 0x08F0..0x08F3**, adds 1 (`subi/sbci ×4`) and writes the
+  four bytes back, so the byte stored into `TCCR1B` is **the counter's most significant byte**. `--sramdump=0`: that
+  counter is `0x00000000` in **both** engines, so its byte3 **is 0** — writing 0 into `TCCR1B` means `CS1 = 0`,
+  **Timer1 stopped**. It is not an invented value and not a control-flow difference: same instruction, same operand.
+- Consequence, measured per frame (`--pcstats` vs golden `--pcstats`, frames 2-5): golden takes **944-953 landings at word
+  0x16 (Timer1 COMPA) every frame** and its hot code is the app loop at words **0x22C2-0x22C6** (30-47 hits/frame); our
+  core takes **0** Timer1 interrupts and its hot spots are the startup busy-wait at words **0x1F06-0x1F0C** with
+  **~4300 hits/frame** (golden: 50-90). Golden's LCD stream (`--lcdstream`) shows the title page streamed in **frames 1
+  and 5**: `data=504, data_nz=329, pixels_changed=1032, lit=1032`; our core streams data in frames 0-1 only and then the
+  command-only loop (§F17's census above).
+
 Open (the axis that remains): name the code that feeds pc 0x1C00's SPDR with `0x00/0x01/0x03` and prove, from the ROM,
 which line that app uses as D/C (the corpus library's `Display::data()` writes `SCR_DC` = A2 = PC2, our model; this app's
 transfers are its own SPI loop, not the library's, and it toggles PORTD bit5). Until that is named, no shipped default

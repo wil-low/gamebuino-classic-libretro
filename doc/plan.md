@@ -2541,3 +2541,10 @@ Terms: *pak* = NextUI folder with `launch.sh`; *.pakz* = SD-root zip installed a
   too**, so §F14's "Y = 0x018A vs 0x04D8" is a timing sample, not an incompatible chain. PORTD census in frames 2+:
   `PIND/PORTD/DDRD = F7/20/28` steady (PD5 backlight, PD0, PD6 toggle), **no PORTC write at all** and `sent+ = 0` from
   frame 1 — the app draws its RAM page and never streams a frame. Gate rc=0, ten golden hashes.
+- 2026-11-27 (host, §F17 mechanism): **the app feeds `TCCR1B` from the top byte of a 32-bit counter** — word 0x233C =
+  byte 0x4678 `std Z+2, r24` (Z = 0x0081) stores byte3 of the value at SRAM 0x08F0..0x08F3, which is `0x00000000` in
+  **both** engines (`--sramdump=0`), so `TCCR1B = 0` = **Timer1 stopped**, same instruction and same operand on golden.
+  Golden then takes 944-953 Timer1 COMPA landings/frame (hot loop words 0x22C2-0x22C6) and streams the title page in
+  frames 1 and 5 (`--lcdstream`: data 504, nz 329, pixels_changed 1032, lit 1032); our core takes 0 Timer1 interrupts
+  and spends ~4300 hits/frame in the startup busy-wait words 0x1F06-0x1F0C. New census: probe `--ramwatch` covers the
+  SFR window (`ctx->io[]`), `--ctxat/--ctxring/--ctxhits` (last N steps before a PC), `--pcstats=FROM,TO`. Gate rc=0.

@@ -94,12 +94,47 @@ static unsigned rw_lo = 0u, rw_hi = 0u, rw_have = 0u, rw_val = 0u, rw_have_val =
 #define RW_MAX 0x900u
 static uint8_t rw_snap[RW_MAX];
 
+/* --ctxring=N: keep the last N executed steps (PC, opcode, SREG, X/Y/Z/SP) and print the
+ * window when PC reaches --ctxat=<word>: "what ran just before this instruction". §F14/§F17:
+ * the writer of TCCR1B = 0 (word 0x233C) must be read in context, on both engines. */
+#define CTX_RING 60000u
+struct ctx_step { uint16_t pc; uint16_t op; uint8_t sreg; uint16_t x, y, z, sp; };
+static struct ctx_step ctx_ring[CTX_RING];
+static unsigned ctx_ring_n, ctx_i, ctx_cap = 120u, ctx_at = 0xFFFFu, ctx_printed = 0u, ctx_hits = 1u;
+
+/* --pcstats=FROM,TO: the golden twin (tests/golden/golden_trace.js --pcstats): the per-frame
+ * landing histogram (top hits) — the shape comparison of the two engines. */
+#define PCS_TAB 4096u
+struct pcs_ent { uint16_t addr; uint32_t n; };
+static struct pcs_ent pcs_tab[PCS_TAB];
+static unsigned pcs_n, pcs_from = 0xFFFFFFFFu, pcs_to = 0xFFFFFFFFu;
+
+static void pcs_add(unsigned pc)
+{
+	unsigned i = (pc * 2654435761u) >> 19 & (PCS_TAB - 1u), k = 0u;
+
+	while (pcs_tab[i].n != 0u && pcs_tab[i].addr != pc) {
+		i = (i + 1u) & (PCS_TAB - 1u);
+		if (++k > PCS_TAB - 2u)
+			return;   /* table full: drop the sample */
+	}
+	if (pcs_tab[i].n == 0u) {
+		pcs_tab[i].addr = (uint16_t)pc;
+		pcs_n++;
+	}
+	pcs_tab[i].n++;
+}
+
+
 static unsigned rw_cell(unsigned a, const struct gbuc_ctx *c)
 {
 	if (a < 0x20u)
 		return GBUC_R((struct gbuc_ctx *)c, (int)a);
-	if (a < 0x100u)
+	if (a < 0x100u) {
+		if (a >= 0x20u)
+			return c->io[a];   /* the SFR window: IN/OUT reach it here (ctx.h's alias rule) */
 		return a == 0x2Du ? (uint8_t)(c->sp & 0xFFu) : 0u;   /* SPS/SPH: not compared */
+	}
 	if (a < RW_MAX)
 		return c->sram[a - GBUC_SRAM_BASE];
 	return 0u;
@@ -440,6 +475,28 @@ int main(int argc, char **argv)
 			stack_shadow = argv[i][13] == '=' ? (unsigned)atoi(argv[i] + 14) : 200u;
 			continue;
 		}
+		if (!strncmp(argv[i], "--pcstats=", 10)) {
+			pcs_from = (unsigned)strtoul(argv[i] + 10, NULL, 0);
+			{
+				const char *c2 = strchr(argv[i] + 10, ',');
+
+				pcs_to = c2 ? (unsigned)strtoul(c2 + 1, NULL, 0) : pcs_from;
+			}
+			continue;
+		}
+		if (!strncmp(argv[i], "--ctxhits=", 9)) {
+			ctx_hits = (unsigned)strtoul(argv[i] + 9, NULL, 0);
+			continue;
+		}
+		if (!strncmp(argv[i], "--ctxat=", 8)) {
+			ctx_at = (unsigned)strtoul(argv[i] + 8, NULL, 0);
+			continue;
+		}
+		if (!strncmp(argv[i], "--ctxring=", 10)) {
+			ctx_cap = (unsigned)strtoul(argv[i] + 10, NULL, 0);
+			if (ctx_cap > CTX_RING) ctx_cap = CTX_RING;
+			continue;
+		}
 		if (!strncmp(argv[i], "--ramwatch=", 11)) {
 			const char *q = argv[i] + 11;
 			char *e2 = NULL;
@@ -741,6 +798,32 @@ int main(int argc, char **argv)
 
 				for (a2 = rw_lo; a2 <= rw_hi; a2++)
 					rw_snap[a2] = (uint8_t)rw_cell(a2, &b.ctx);
+			}
+			if (f >= pcs_from && f <= pcs_to)
+				pcs_add(before);
+			if (ctx_at != 0xFFFFu && ctx_ring_n < CTX_RING) {
+				ctx_ring[ctx_i].pc = before;
+				ctx_ring[ctx_i].op = op;
+				ctx_ring[ctx_i].sreg = b.ctx.sreg;
+				ctx_ring[ctx_i].x = GBUC_X(&b.ctx);
+				ctx_ring[ctx_i].y = GBUC_Y(&b.ctx);
+				ctx_ring[ctx_i].z = GBUC_Z(&b.ctx);
+				ctx_ring[ctx_i].sp = (uint16_t)b.ctx.sp;
+				ctx_i = (ctx_i + 1u) % CTX_RING;
+				ctx_ring_n++;
+			}
+			if (ctx_at != 0xFFFFu && before == (uint16_t)ctx_at && ctx_printed < ctx_hits) {
+				unsigned k, n = ctx_ring_n < ctx_cap ? ctx_ring_n : ctx_cap;
+
+				ctx_printed++;
+				printf("ctx window before PC=0x%04X (%u steps, oldest first)\n", ctx_at, n);
+				for (k = 0u; k < n; k++) {
+					struct ctx_step *cs = &ctx_ring[(ctx_i + CTX_RING - n + k) % CTX_RING];
+
+					printf("  PC=0x%04X %04X %-10s SREG=%02X X=%04X Y=%04X Z=%04X SP=%04X\n",
+					       cs->pc, cs->op, gbuc_cpu_table_mnemonic(cs->op), cs->sreg,
+					       cs->x, cs->y, cs->z, cs->sp);
+				}
 			}
 			used = gbuc_cpu_step(&b.ctx);
 			if (rw_have) {
@@ -1072,6 +1155,35 @@ int main(int argc, char **argv)
 			       (unsigned)gbuc_lcd_lit_pixels(&b.lcd));
 		}
 
+		if (f >= pcs_from && f <= pcs_to) {
+			unsigned pi, top[10];
+			uint32_t topn[10];
+
+			for (pi = 0u; pi < 10u; pi++) { top[pi] = 0u; topn[pi] = 0u; }
+			for (pi = 0u; pi < PCS_TAB; pi++) {
+				uint32_t n;
+				unsigned j, k;
+
+				if (pcs_tab[pi].n == 0u)
+					continue;
+				n = pcs_tab[pi].n;
+				for (j = 0u; j < 10u; j++) {
+					if (n > topn[j]) {
+						for (k = 9u; k > j; k--) { top[k] = top[k - 1u]; topn[k] = topn[k - 1u]; }
+						top[j] = pcs_tab[pi].addr;
+						topn[j] = n;
+						break;
+					}
+				}
+			}
+			printf("pcstats f=%u distinct=%u", f, pcs_n);
+			for (pi = 0u; pi < 10u; pi++)
+				if (topn[pi])
+					printf(" 0x%X=%u", top[pi], topn[pi]);
+			printf("\n");
+			memset(pcs_tab, 0, sizeof(pcs_tab));
+			pcs_n = 0u;
+		}
 		if (f < 40u || (f % 30u) == 0u || panelhash) {
 			/* PC at the frame boundary: the twin of golden_trace.js'
 			 * per-frame line (`frame N: PC=.. SP=.. lit=..`), which is how the
