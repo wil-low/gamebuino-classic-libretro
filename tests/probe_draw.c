@@ -136,6 +136,12 @@ int main(int argc, char **argv)
 				* comparable between the two engines. */
 	unsigned fbdump[6];
 	unsigned nfbdump = 0u;   /* --fbdump=N[,N…]: ASCII-print the panel at those frames. */
+	unsigned fbnz[2] = { 0x50du, 0x700u };
+	int do_fbnz = 0;   /* --fbnz=LO,HI: non-zero census of an SRAM range at every frame END —
+			* §F14's content axis: the app's frame buffer must be WRITTEN (draw),
+			* CONSUMED (update() streams it) and CLEARED. The count at the frame end
+			* says which of the three happened; golden's own number for 101STARS frame 1
+			* is 324 non-zero, frames 2+ 0 (streamed and cleared). */
 	static uint16_t fb_px[GBUC_LCD_W * GBUC_LCD_H];
 	static uint8_t sram_prev[GBUC_SRAM_SIZE];
 	uint32_t masks[64];
@@ -164,6 +170,13 @@ int main(int argc, char **argv)
 		}
 		else if (!strcmp(argv[argi], "--sramdiff")) sramdiff = 1;
 		else if (!strncmp(argv[argi], "--sramdump=", 11)) sramdump = atoi(argv[argi] + 11);
+		else if (!strncmp(argv[argi], "--fbnz=", 7)) {
+			const char *p = argv[argi] + 7;
+
+			fbnz[0] = (unsigned)strtoul(p, (char **)&p, 0);
+			if (*p == ',') fbnz[1] = (unsigned)strtoul(p + 1, NULL, 0);
+			do_fbnz = 1;
+		}
 		else if (!strcmp(argv[argi], "--fbhash")) fbhash = 1;
 		else if (!strncmp(argv[argi], "--fbdump=", 9)) {
 			const char *p = argv[argi] + 9;
@@ -255,6 +268,19 @@ int main(int argc, char **argv)
 				for (s = 0u; s < GBUC_SRAM_SIZE; s++)
 					printf(" %02X", b.ctx.sram[s]);
 				printf("\n");
+			}
+
+			if (do_fbnz) {
+				unsigned nz = 0u, first = 0u, last = 0u, sum = 0u, a;
+
+				for (a = fbnz[0]; a <= fbnz[1]; a++) {
+					const uint8_t v = (a >= GBUC_SRAM_BASE && a < GBUC_SRAM_BASE + GBUC_SRAM_SIZE)
+							? b.ctx.sram[a - GBUC_SRAM_BASE] : 0u;
+
+					if (v) { nz++; sum += v; if (!first) first = a; last = a; }
+				}
+				printf("fbnz f=%u 0x%X..0x%X nz=%u sum=%u first=0x%X last=0x%X\n",
+					   f, fbnz[0], fbnz[1], nz, sum, first, last);
 			}
 
 			if (f >= from) {

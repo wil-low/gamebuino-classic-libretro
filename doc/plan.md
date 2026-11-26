@@ -1370,6 +1370,14 @@ by this ruling). `--nop00=nop` (the §F17 NOP experiment) is inert under rule 2.
 (device builds), `gbuc_lcd_set_dc_rule()` and `--strict=0|1|2` are the runtime levers, `tests/lcd_test` stage 5 witnesses
 all three readings, gate rc=0 with all ten golden frame hashes.
 
+- **2026-11-30 (l) [host] — §F14 addendum 5: the content axis is NOT the drawing.** `tests/probe_draw --fbnz=0x50d,0x700`
+  (new twin census) counts non-zero bytes of an SRAM range at every frame END: ours frame 0/1/2/3 = **94 / 274 / 126 / 10**
+  non-zero (frame 1 sum 33 957, span 0x513..0x6E0) against golden's **324 / 0 / 0** for the same range — i.e. the app's
+  draw loop (`0x1EEB..0x1F2D`) runs on our core and writes the glyph bytes (`92 F2 62` at 0x549 vs golden's `9F 9F 96 10`),
+  and what is missing is the **consume** step (golden streams 502 bytes at frame 1 and clears the buffer; ours keeps the
+  same 126 bytes from frame 2 on, `sent=504` only in frame 0). The `TCCR1B` operand counter `0x08F0..0x08F3` is
+  `00 00 00 00` in **both** engines at frames 1/2/5, so §F17's "golden's TCCR1B=9" is loader state, not that counter.
+
 ## 13. Appendix — evidence and references
 
 Local material

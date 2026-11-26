@@ -2129,6 +2129,32 @@ tiebreaker for 101STARS' boot screen.**
     reads its own code as data. The question to answer is which of the app's own stores wrote `0x018A` into the cell this
     routine dereferences, and why golden's chain never reaches that state (it skips the constructor that writes it).
 
+**Addendum 5 2026-11-30 (host): our core DOES draw the title — the frame buffer is written and never consumed.**
+The content axis was "the title is in the RAM buffer and never streamed"; the second half of that sentence is now
+measured on both engines with one new twin census, `tests/probe_draw --fbnz=LO,HI` (non-zero bytes of an SRAM range at
+every frame END; golden's number for the same range comes from its `--sramdump=N` line):
+```bash
+make -j8 tests/probe_draw
+tests/probe_draw tests/games/101STARS.HEX 12 --fbnz=0x50d,0x700
+#   f=0 nz=94 sum=7138 · f=1 nz=274 sum=33957 · f=2 nz=126 · f=3 nz=10 · f=4..7,9,11 nz=126 (sum=9871, first=0x513 last=0x5B4)
+for f in 1 2 5; do node tests/golden/golden_trace.js tests/games/101STARS.HEX -1 -1 11 $f $f --sramdump=$f \
+  | grep "sramdump" > /tmp/gdump_$f.txt; done   # both dumps start at SRAM 0x100
+#   golden 0x50D..0x700: f=1 nz=324 sum=40843 · f=2 nz=0 · f=5 nz=0
+```
+* So at the frame-1 boundary our buffer holds **274** non-zero bytes (sum 33 957, span 0x513..0x6E0) against golden's
+  **324** (sum 40 843): the app's draw loop (the `0x1EEB..0x1F2D` PC band golden's own writer census shows for the same
+  range, `--frange=0x50d,0x700`: 775 writes from 100 PCs, first at `0x549=0>8@pc=0x1F26`) **runs on our core too**, and it
+  writes the same glyph bytes (`92 F2 62` at 0x549 against golden's `9F 9F 96 10`).
+* The difference is the **third** step: golden's buffer is **empty from frame 2 on** (nz=0 at f=2 and f=5) because
+  `update()` streamed the page (frame 1: 502 bytes, 329 non-zero, `lit=1032`) and cleared it; ours keeps the same 126
+  bytes from frame 2 to frame 11 — written, never consumed, never cleared, `sent=504` in frame 0 only.
+* Not the source of the bytes: the 32-bit counter at `0x08F0..0x08F3` (the operand of the `TCCR1B` store at word `0x233C`,
+  §F17) is `00 00 00 00` in **both** engines at the frame-1, -2 and -5 boundaries, so "TCCR1B=9 on golden" is not that
+  counter's content; it is the value the *loader* left in the register (OD-11 territory), and the seeding experiment of
+  §F14 item 8b plus `GBUC_INHERIT_SEED` (§F17) both measured inert.
+* Consequence for the hunt: **stop bisecting the drawing.** The remaining axis is the consume step — who calls the
+  library's page-stream (`0x1C02/0x1C03` write `SPDR`, golden frame 1) and what gate stops it here (§F17's frozen tick).
+
 ## F15. MEASURED 2026-11-30 (host): golden's `jmp` decode lands **past the target on every corpus ROM** — every golden comparison starts from a different app
 
 All six corpus ROMs begin with the same reset word `0C 94 <lo> <hi>` = `0x940C` = `jmp k`
