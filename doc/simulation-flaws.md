@@ -500,18 +500,24 @@ pad at that instant, so a short press usually misses it. My sentence "an A press
 **withdrawn**: presses are visible on device in both builds, and the reliable press record in a tg5040 log is the `keys:`
 change line, not `pad=`.
 
-**What shipped, and what it is.** `retro_run` now reads the MASK **and** the 14 per-bit ids and passes the union
-(`src/libretro.c`, plan.md §6.9). That is a **defensive superset** for frontends that advertise bitmasks and answer the MASK
-with 0 — proven on the host (`tests/hostview --mask off` on `blocks.hex`: the key-change lines are identical in both modes,
-`B=01 B=02 C=08 D=04 D=10 D=40 D=80 D=00`) — and it is **not proven necessary on tg5040**, where the MASK works. Cost: 14
-extra `input_state` calls per frame. **Open owner call: keep as hardening, or revert to the MASK-only read.** START stays
-unmapped by design (plan.md §2/§6.9).
+**What shipped, and what it is (shape ratified by the owner 2026-11-30: the "middle").** `retro_run` reads the MASK when
+the frontend advertises bitmasks and polls the 14 per-bit ids **only when the MASK reports nothing** (`src/libretro.c`,
+plan.md §6.9). It is a hedge for frontends that advertise bitmasks and answer the MASK with 0 — proven on the host
+(`tests/hostview --mask off`): `blocks.hex`, 120 frames, the scripted key cycle, gives the same eight key states in both
+modes. The new `--bits-stub=VAL` shows the property the union had and this shape does not: with `--mask on --bits-stub=64`
+(a spurious LEFT the MASK never reports) **no key line shows two keys at once** (24× `D=10`, 24× `D=00`, 12× each of
+`B=01 B=02 C=08 D=80`, 12× `D=40` = the fallback firing in the idle frames), while `--mask off --bits-stub=64` lets the
+LEFT land. Cost: 3 `input_state` calls/frame while a key is pressed, 17 only in no-key frames. It is **not** a device fix —
+tg5040's MASK works. START stays unmapped by design (plan.md §2/§6.9).
 
 ```bash
+tests/hostview build/gbuc_libretro.so tests/games/blocks.hex 120 /tmp/hv --mask on --bits-stub=64 \
+  | grep -oE "keys: B=[0-9A-F]+ C=[0-9A-F]+ D=[0-9A-F]+" | sort | uniq -c      # no two keys in one line
+tests/hostview build/gbuc_libretro.so tests/games/blocks.hex 120 /tmp/hv --mask off --bits-stub=64 \
+  | grep -oE "keys: .*D=40" | head -2                                          # the hedge fires
 grep -oE "keys: B=[0-9A-F]+ C=[0-9A-F]+ D=[0-9A-F]+ -> PINB=[0-9A-F]+ PINC=[0-9A-F]+ PIND=[0-9A-F]+" \
   doc/device-logs/GBUC-2026-11-26-101stars-notitle-new-emu2.txt | sort | uniq -c    # 6x D=10 -> PIND=E7
 grep -c "pad=0x0000" doc/device-logs/GBUC-2026-11-26-101stars-notitle-new-emu2.txt  # the 60-frame sample, not a lost press
-tests/hostview tests/games/blocks.hex 200 --mask off | grep "^gbuc: keys:"          # the defensive proof (host)
 ```
 
 ## F7. ADC: modelled with fixed codes, unexercised by the corpus

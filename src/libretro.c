@@ -923,15 +923,15 @@ void retro_run(void)
 		g_pace_have_t = 1;
 	}
 
-	/* One poll per frame (plan.md §6.9): the MASK is read when the frontend offers it AND the 14 ids
-	 * are read, unioned. That is a DEFENSIVE superset, not a measured device fix: tg5040's minarch
-	 * answers GET_INPUT_BITMASKS with 1 and its MASK DOES carry the presses (measured 2026-11-30 on
-	 * both 101STARS logs: `keys: B=00 C=00 D=10 -> PINB=DF PINC=FB PIND=E7`, 6x in the 2026-11-26
-	 * run and 9x in the 2026-11-26 emu3 run, the emu2 log's build included). The `pad=0x0000` that
-	 * every perf line prints is a SAMPLING artifact, not a lost press: the perf line is one line per
-	 * GBUC_PERF_LOG_FRAMES = 60 frames and reports the pad at that instant (flaws §F6). The per-bit
-	 * union is kept for frontends that advertise bitmasks and answer the MASK with 0; cost 14 extra
-	 * input_state calls per frame, no allocation. */
+	/* One poll per frame (plan.md §6.9), MASK-first with a per-bit fallback (ratified by the owner
+	 * 2026-11-30 as the "middle" shape): read the MASK when the frontend advertises bitmasks; only
+	 * when the MASK reports nothing do we poll the 14 ids. Authoritative MASK -> 3 calls/frame and no
+	 * chance of a phantom key from the per-bit path; a frontend that advertises bitmasks and answers
+	 * the MASK with 0 is still served (fallback in every idle frame, 17 calls/frame). Not a device fix:
+	 * tg5040's MASK carries the presses (measured on both 101STARS logs, `keys: B=00 C=00 D=10 ->
+	 * PINB=DF PINC=FB PIND=E7`), and `pad=0x0000` in the perf lines is the once-per-60-frames sample
+	 * (`GBUC_PERF_LOG_FRAMES`, flaws §F6). Proof: `tests/hostview --mask off` (fallback) and
+	 * `--bits-stub=VAL` (a spurious per-bit source, which the MASK path must ignore). */
 	if (g_input_poll)
 		g_input_poll();
 	g_pad = 0;
@@ -940,9 +940,11 @@ void retro_run(void)
 			g_pad = (uint32_t)g_input_state(0, RETRO_DEVICE_JOYPAD, 0,
 				RETRO_DEVICE_ID_JOYPAD_MASK);
 		}
-		for (k = 0; k < 14; k++)
-			if (g_input_state(0, RETRO_DEVICE_JOYPAD, 0, ids[k]))
-				g_pad |= 1u << ids[k];
+		if (!g_pad) {
+			for (k = 0; k < 14; k++)
+				if (g_input_state(0, RETRO_DEVICE_JOYPAD, 0, ids[k]))
+					g_pad |= 1u << ids[k];
+		}
 		/* Left stick, same poll (plan.md §6.9: dpad + left stick, 30%
 		 * deadzone — the deadzone is applied in input.c). A frontend with no
 		 * analog device returns 0. */

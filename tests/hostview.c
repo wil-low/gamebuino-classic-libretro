@@ -91,9 +91,13 @@ static uint8_t *rgb;          /* w*h*3, RGB8 mirror of what the core drew */
 static unsigned vw, vh;
 static uint32_t pad_mask;
 static int g_mask_off;   /* --mask off: answer RETRO_DEVICE_ID_JOYPAD_MASK with 0 while the per-bit
-                          * ids stay correct — the tg5040 minarch shape, measured in the 2026-11-26
-                          * 101STARS log (GET_INPUT_BITMASKS -> 1, `pad=0x0000` for 507 frames with
-                          * two A presses). */
+                          * ids stay correct — the shape of a frontend that advertises bitmasks and answers
+                          * the MASK with 0 (the tg5040 minarch was suspected of this; measured 2026-11-30:
+                          * tg5040's MASK DOES carry the presses, flaws §F6). */
+static uint32_t g_bits_stub;   /* --bits-stub=VAL: per-bit ids answer (VAL >> id) & 1, i.e. a spurious
+                               * key source the MASK never reports. With the MASK-first read the core must
+                               * ignore it whenever the MASK is non-zero (plan.md §6.9, "middle" shape). */
+
 static double audio_rms, audio_frames;
 static size_t audio_min, audio_max, audio_ch_diff, audio_total;
 static double audio_ms;
@@ -435,6 +439,8 @@ static int16_t input_state_cb(unsigned port, unsigned device, unsigned index, un
 	(void)index;
 	if (id == RETRO_DEVICE_ID_JOYPAD_MASK)
 		return g_mask_off ? 0 : (int16_t)pad_mask;
+	if (g_bits_stub)
+		return (g_bits_stub & (1u << id)) ? 1 : 0;
 	return (pad_mask & (1u << id)) ? 1 : 0;
 }
 
@@ -504,7 +510,7 @@ int main(int argc, char **argv)
 		fprintf(stderr,
 			"usage: %s <core.so> <rom.hex> <frames> <out-dir> [scale]"
 			" [--opts k=v;k=v] [--opts2 k=v;k=v] [--switch-frame N]"
-			" [--core-options 2|1|0] [--dwell MS] [--mask on|off]\n", argv[0]);
+			" [--core-options 2|1|0] [--dwell MS] [--mask on|off] [--bits-stub=VAL]\n", argv[0]);
 		return 2;
 	}
 	corepath = argv[1];
@@ -525,6 +531,8 @@ int main(int argc, char **argv)
 			opts_b = argv[i + 1u];
 		else if (strcmp(argv[i], "--mask") == 0 && (size_t)(i + 1) < (size_t)argc)
 			g_mask_off = (strcmp(argv[i + 1u], "off") == 0);
+		else if (strncmp(argv[i], "--bits-stub=", 12) == 0)
+			g_bits_stub = (uint32_t)strtoul(argv[i] + 12, NULL, 0);
 		else if (strcmp(argv[i], "--switch-frame") == 0 && (size_t)(i + 1) < (size_t)argc)
 			switch_frame = atoi(argv[i + 1u]);
 		else if (strcmp(argv[i], "--dwell") == 0 && (size_t)(i + 1) < (size_t)argc)

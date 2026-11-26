@@ -507,16 +507,20 @@ permitted (§4); the C is ours, the behaviour and opcode semantics are Simbuino'
   `RETRO_DEVICE_FRONT_OVERLAY` (NextUI Menu) is not consumed.
 - `default.cfg` in the pak ships the binds explicitly (A/DPAD_UP… + `X` for C) so the
   GB C button is reachable on devices whose default binding differs.
-- `RETRO_DEVICE_ID_JOYPAD_MASK` is read **and** the 14 ids are polled every frame (the union). The union is a
-  **defensive superset, not a measured fix**: tg5040's minarch answers `GET_INPUT_BITMASKS -> 1` and its MASK **does**
-  carry the presses — both 101STARS logs print `keys: B=00 C=00 D=10 -> PINB=DF PINC=FB PIND=E7` (6× in
-  `GBUC-2026-11-26-101stars-notitle-new-emu2.txt`, whose build read the MASK only, and 9× in `…-new-emu3.txt`), so the A
-  press reached the keypad model and the app's `PIND` read in **both** builds (flaws §F6). `pad=0x0000` in the perf lines is
-  a **sampling artifact**: a perf line is printed once per `GBUC_PERF_LOG_FRAMES = 60` frames (`src/libretro.c:64`) and
-  reports the pad at that instant, so a short press usually misses it — read presses from the `keys:` change lines.
-  Host tool for the axis: `tests/hostview --mask off` (the MASK answer stubbed to 0, per-bit ids correct): on `blocks.hex`
-  the key-change lines are identical in both modes (`B=01 B=02 C=08 D=04 D=10 D=40 D=80`), i.e. the union recovers presses
-  on a frontend that advertises bitmasks and answers the MASK with 0. Cost: 14 extra `input_state` calls per frame.
+- The MASK is read when the frontend advertises bitmasks, and the 14 per-bit ids are polled **only when the MASK reports
+  nothing** (the owner ratified this **"middle"** shape 2026-11-30; `src/libretro.c`, `retro_run`). Rationale measured, not
+  assumed: tg5040's minarch answers `GET_INPUT_BITMASKS -> 1` and its MASK **does** carry the presses — both 101STARS logs
+  print `keys: B=00 C=00 D=10 -> PINB=DF PINC=FB PIND=E7` (6× in `GBUC-2026-11-26-101stars-notitle-new-emu2.txt`, whose
+  build read the MASK only, 9× in `…-new-emu3.txt`), so the A press reached the keypad model and the app's `PIND` read in
+  **both** builds (flaws §F6). `pad=0x0000` in the perf lines is a **sampling artifact**: a perf line prints once per
+  `GBUC_PERF_LOG_FRAMES = 60` frames (`src/libretro.c:64`) and reports the pad at that instant, so a short press usually
+  misses it — read presses from the `keys:` change lines. Cost: 3 `input_state` calls/frame while a key is pressed, 17 only
+  in no-key frames, and **no phantom key** while the MASK is authoritative. Host tools (`tests/hostview` gained `--mask
+  on|off` and `--bits-stub=VAL`): `blocks.hex`, 120 frames, scripted key cycle → `--mask on` and `--mask off` give the same
+  eight key states (`B=01 B=02 C=08 D=04 D=10 D=40 D=80`); with `--mask on --bits-stub=64` (a spurious LEFT the MASK never
+  reports) **no line shows two keys at once** (24× `D=10`, 24× `D=00`, 12× each of `B=01/B=02/C=08/D=80`, 12× `D=40` in the
+  idle frames = the fallback working); with `--mask off --bits-stub=64` the LEFT lands, which is the hedge.
+  START (pad bit 13) stays unmapped by design (§2/§6.9) in every shape.
 
 ### 6.10 Core options (turns #28, #38, #51)
 Exposed via `RETRO_ENVIRONMENT_SET_CORE_OPTIONS` (v1 API) so minarch builds the
