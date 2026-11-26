@@ -86,6 +86,16 @@ static unsigned sp_min_seen = 0xFFFu;
 #define DEEP_MAX 64u
 static unsigned deep_watch = 0x700u;
 static int g_settings_page;   /* --settings=defaults: the device machine (plan.md §12 OD-12) */
+
+/* --poke=ADDR=VAL[,...]: probe-only seeding of guest RAM, applied after gbuc_board_load_flash()
+ * and before the first frame. It exists to test a pointer hypothesis (plan2-port §F14 C-B: the app's
+ * base pair 0x0712:0x0713 is 0 in our core AND in golden — seed the frame-0 value 0x048A and see
+ * whether the panel lights). Nothing in src/ reads it. VAL is 8-bit; a 16-bit pointer is two pokes. */
+struct poke_req { uint16_t addr; uint8_t val; };
+#define POKE_MAX 16u
+static struct poke_req pokes[POKE_MAX];
+static unsigned n_pokes;
+
 static unsigned n_deep;
 static unsigned irq_sp_min = 0xFFFu, irq_sp_min_pc;
 static unsigned irq_deep;
@@ -349,9 +359,21 @@ int main(int argc, char **argv)
 
 	for (i = 3u; i < (unsigned)argc; i++) {
 		char *eq = strchr(argv[i], '=');
+		/* --poke=ADDR=VAL: two '=' in one argument, so parse it before the generic eq logic. */
+		if (!strncmp(argv[i], "--poke=", 7)) {
+			char *sep = strchr(argv[i] + 7, '=');
 
-		if (!strncmp(argv[i], "--settings=", 11)) {
-			if (!strcmp(argv[i] + 11, "defaults")) g_settings_page = 1;
+			if (!sep || n_pokes >= POKE_MAX) {
+				fprintf(stderr, "--poke=ADDR=VAL (ADDR hex/dec, VAL byte; max %u)\n", POKE_MAX);
+				return 2;
+			}
+			pokes[n_pokes].addr = (uint16_t)strtoul(argv[i] + 7, NULL, 0);
+			pokes[n_pokes].val = (uint8_t)strtoul(sep + 1, NULL, 0);
+			n_pokes++;
+			continue;
+		}
+
+		if (!strncmp(argv[i], "--settings=", 11)) {			if (!strcmp(argv[i] + 11, "defaults")) g_settings_page = 1;
 			else if (!strcmp(argv[i] + 11, "erased")) g_settings_page = 0;
 			else fprintf(stderr, "--settings= wants defaults or erased\n");
 			continue;
@@ -450,6 +472,12 @@ int main(int argc, char **argv)
 		gbuc_board_set_settings_page(&b, gbuc_settings_defaults);
 	gbuc_board_load_flash(&b, image, GBUC_FLASH_SIZE);
 	(void)gbuc_eeprom_file_open(gbuc_board_eeprom(&b), &b.ctx, save_dir, argv[1]);
+	/* --poke=: seed guest RAM after the flash decode, before frame 0 (probe-only, see the header). */
+	for (i = 0u; i < n_pokes; i++) {
+		gbuc_mem_write(&b.ctx, pokes[i].addr, pokes[i].val);
+		printf("poke: 0x%03X = %02X (now %02X)\n", pokes[i].addr, pokes[i].val,
+		       gbuc_mem_read(&b.ctx, pokes[i].addr));
+	}
 	gbuc_bus_attach_write(&b.ctx, GBUC_SPL, sp_write, NULL);
 	gbuc_bus_attach_write(&b.ctx, GBUC_SPH, sp_write, NULL);
 	gbuc_cpu_census_reset();   /* plan2-port §3 P0.5: the census covers the run below only */

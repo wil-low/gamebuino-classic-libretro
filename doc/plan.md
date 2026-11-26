@@ -2406,6 +2406,17 @@ Local material
   `tests/probe_draw tests/games/101STARS.HEX 12 --sramdiff` and `golden_trace.js … --sramdiff` (sim-flaws §F14 item 8).
   Gate unchanged and green: `make -j8` warning-free, `tests/run-tests.sh` **rc=0**, 10/10 hash rows.
 
+- **2026-11-30 (c) — C-B closed; golden's `lit=1032` is not the title screen.** The "golden has a live cursor at
+  `0x0712`" reading was mine and is withdrawn: `--peek=` prints a 32-bit LE word, so `peek0x712=0x01140000` is
+  `0x0712:0x0713 = 0` plus the `0x0714:0x0715` counter (`0x114→0x125→0x135→0x145`); golden's `--peek=0x710` confirms
+  `0x0712 = 0x0713 = 0`, same as our core, and the `--watchaddr=0x710` twins show that high half change **0** times in 60
+  frames in both engines. The seeding test (`tests/probe_restart --poke=ADDR=VAL`, probe-only): seeding `0x048A` is
+  re-zeroed in frame 0 by the app's own `.bss` clear (`048A0000->04000000 @pc=0x06E1`), and no seed (`0x048A`, `0x0400`,
+  `0x050A`) changes the panel (`lit=0`, 504 bytes, 120 frames). So the null base is faithful to the app and is **not** the
+  mechanism of the blank panel; golden's constant `lit=1032` is its own panel model holding the frame-0 page (golden takes
+  no interrupts, §F8). The frame-1 divergence at `0x194+` (165 bytes) stands as measured (sim-flaws §F14 items 8/8b).
+  Gate unchanged: `make -j8` warning-free, `tests/run-tests.sh` **rc=0**, 10/10 hash rows.
+
 - `/home/willow/Arduino/Simbuino4Web-patched/` — JS engine + 6 test `.hex` games.
 - `/home/willow/Downloads/simavr/simavr-master` + gbsim clone
   `/tmp/pi-github-repos/.../240f0644...` (gbsim README, `main.c:40-46` keydefs,

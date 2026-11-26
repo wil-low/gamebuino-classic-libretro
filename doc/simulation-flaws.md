@@ -1034,6 +1034,31 @@ erased-flash values). Both engines' frame-end PC clusters are the same routines 
 stored**. Next step is the §F12 bisect inside frame 1: watch the writer of `0x194` on our side and match golden's PC at
 that store.
 
+**8b. Item 8's pointer reading is WITHDRAWN, and the seeding experiment closes C-B (host 2026-11-30).**
+`--peek=0x712` prints a **32-bit little-endian** word, so `peek0x712 = 0x01140000` means `0x0712:0x0713 = 0x0000` and the
+moving value is the **`0x0714:0x0715` counter** (`0x0114 → 0x0125 → 0x0135 → 0x0145`, +16/17 per frame — the library's
+delay/millis counter). Confirmed from the other base: `… --peek=0x710` at frames 17..19 gives `0x0000012c,
+0x0000013c, 0x0000014c` → `0x0712 = 0x0713 = 0` in golden, exactly as in our core. So **the base pair is 0 in BOTH
+engines** — C-B is not a decode bug, it is the app's state in both engines, and our core is faithful on it. Per-instruction
+twins confirm it: `--watchaddr=0x710` shows the counter byte moving at our `pc=0x2A1C` (`sts`, Y = 0x0090, 0x0478, 0x0860,
+0x0C48, 0x1030… — the same Y walk golden reports) and the high half (`0x713:0x712`) changes **0 times** in 60 frames in
+either engine.
+
+**The seeding experiment (probe-only switch, closes the pointer hypothesis).** `tests/probe_restart` gained
+`--poke=ADDR=VAL[,...]`, applied after the flash decode and before frame 0. Seeding the frame-0 base
+(`--poke=0x712=0x8A --poke=0x713=0x04`) prints `poke: 0x712 = 8A (now 8A)` and then, in frame 0,
+`A f=0 0x710 048A0000->04000000 @pc=0x06E1 st SP=08FF Y=08FF Z=6B54` — the app's own `.bss` clear zeroes `0x0712`
+again (it is inside the cleared range), and the panel result is unchanged for every seed tried:
+`lit=0, panel_bytes=504, frames=120` for `0x0712:0x0713 = 0x048A`, `0x0400` and `0x050A`. Measured conclusion: **no value
+of that pair makes our panel light** — so "the app draws nothing because its base is 0" is not the mechanism, and C-B is
+closed as a candidate. Commands:
+```bash
+tests/probe_restart tests/games/101STARS.HEX 120 --settings=defaults --poke=0x712=0x8A --poke=0x713=0x04   # lit=0
+tests/probe_restart tests/games/101STARS.HEX 3   --settings=defaults --poke=0x712=0x8A --poke=0x713=0x04 \
+  --watchaddr=0x710 | head -4      # the .bss clear zeroes it again, pc=0x06E1 (word 0x0370)
+node tests/golden/golden_trace.js tests/games/101STARS.HEX -1 -1 20 --peek=0x710 | tail -4   # golden: 0x0712/13 = 0 too
+```
+
 **2. The guest turns its own tick off, in a path that writes registers through pointers.**
 `tests/probe_irq tests/games/101STARS.HEX 120 8=256 20=0 --writes=100000`, every frame from 1:
 `pc=0x233B TCCR1A 00->00`, `pc=0x233C TCCR1B 09->00` (Timer1 CTC/prescale-1 → **off**),
