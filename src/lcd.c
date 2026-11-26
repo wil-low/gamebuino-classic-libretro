@@ -51,6 +51,22 @@
 #include <stdio.h>
 #include <string.h>
 
+/* plan2-port P0.6 divergence knob (measured on 101STARS, 2026-11-30): what the panel
+ * makes of a command byte 0x00.
+ *   0 (shipped default, unchanged): the byte goes through display_control(), so 0x00 =
+ *     display-control mode 0 = blank ("display off").
+ *   1 (upstream + chip): 0x00 is a NOP - upstream LcdDevice.cs:262-264 skips it, and the
+ *     PCD8544 Display Instruction carries its base bit 0x08, so 0x00 is not an instruction
+ *     the chip acts on (Nokia5110.pdf, plan.md §6.4).
+ * The group census (NOP00) counts the byte either way, so the census of a run is unchanged
+ * by the knob; only the mode is. Measured 2026-11-30: 101STARS streams 546 0x00 bytes per
+ * frame with DC low (tests/probe_panelstream), which is what holds its panel blank.
+ * Changing the shipped default is the owner's call (plan.md §10 gates). */
+#ifndef GBUC_LCD_NOP00_NOP
+#define GBUC_LCD_NOP00_NOP 0
+#endif
+
+
 static uint16_t pack5(int v)
 {
 	uint32_t c = (uint32_t)(v & 31);
@@ -91,6 +107,8 @@ void gbuc_lcd_init(struct gbuc_lcd *l)
 	l->rst = 0;
 	l->ce = 0;
 	l->dc = 0;
+	l->mode_byte = 0xFFu;   /* §F17: no display-control byte seen yet */
+	l->nop00_nop = (uint8_t)GBUC_LCD_NOP00_NOP;
 	l->in_reset = 1;          /* the panel is in reset until RST goes high */
 	gbuc_lcd_reset(l);
 	l->bytes_data = 0u;
@@ -205,21 +223,6 @@ void gbuc_lcd_data(struct gbuc_lcd *l, uint8_t b)
 	}
 }
 
-/* plan2-port P0.6 divergence knob (measured on 101STARS, 2026-11-30): what the panel
- * makes of a command byte 0x00.
- *   0 (shipped default, unchanged): the byte goes through display_control(), so 0x00 =
- *     display-control mode 0 = blank ("display off").
- *   1 (upstream + chip): 0x00 is a NOP - upstream LcdDevice.cs:262-264 skips it, and the
- *     PCD8544 Display Instruction carries its base bit 0x08, so 0x00 is not an instruction
- *     the chip acts on (Nokia5110.pdf, plan.md §6.4).
- * The group census (NOP00) counts the byte either way, so the census of a run is unchanged
- * by the knob; only the mode is. Measured 2026-11-30: 101STARS streams 546 0x00 bytes per
- * frame with DC low (tests/probe_panelstream), which is what holds its panel blank.
- * Changing the shipped default is the owner's call (plan.md §10 gates). */
-#ifndef GBUC_LCD_NOP00_NOP
-#define GBUC_LCD_NOP00_NOP 0
-#endif
-
 /* Display control, plan.md §6.4's table == the PCD8544_DISPLAY* constants in
  * the Gamebuino library's Display.h (0x04 normal, 0x05 inverted, 0x01 all on,
  * 0x00 blank; the library sends them OR'd with its 0x08 DISPLAYCONTROL base). */
@@ -227,6 +230,7 @@ static void display_control(struct gbuc_lcd *l, uint8_t b)
 {
 	uint8_t m = (uint8_t)(b & 0x07u);
 
+	l->mode_byte = b;   /* §F17 census: the LAST byte that set the panel's mode */
 	l->blank = 0;
 	l->allon = 0;
 	l->invert = 0;
@@ -308,7 +312,7 @@ void gbuc_lcd_command(struct gbuc_lcd *l, uint8_t b)
 			 * The census row NOP00 + the ending mode name measure how often it is
 			 * sent and whether the blank survives (tests/lcd_test stage 5). */
 			LCD_GRP(b == 0x00u ? GBUC_LCD_GRP_NOP00 : GBUC_LCD_GRP_DISPLAY);
-			if (b == 0x00u && GBUC_LCD_NOP00_NOP) {
+			if (b == 0x00u && (l->nop00_nop || GBUC_LCD_NOP00_NOP)) {
 				return;   /* upstream + chip: 0x00 is a NOP, not display-control 0 */
 			}
 			display_control(l, b);

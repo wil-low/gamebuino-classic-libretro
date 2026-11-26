@@ -1600,6 +1600,14 @@ mul_done:
 			uint8_t byte = gbuc_pm_byte(ctx, z);
 			unsigned nib = w & 0x0Fu;
 
+			if (ctx->pm_census) {   /* §F16 census: the flag is 0 in the shipped machine */
+				ctx->pm_reads++;
+				if (z >= GBUC_FLASH_BYTES)
+					ctx->pm_over++;
+				if (z > ctx->pm_z_max)
+					ctx->pm_z_max = z;
+			}
+
 			if (nib == 0x08u)
 				GBUC_R(ctx, 0) = byte;
 			else

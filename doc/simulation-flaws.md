@@ -2210,13 +2210,54 @@ rjmp +1 / nop / rjmp -6`, so Z = `0x8004` every pass):
 tests/games/101STARS.HEX 40 --settings=defaults --overflash=k` gives `lit sum=3880, data sum=28455,
 sent sum=0` for k = 0, 1 **and** 2. Its `lpm` Z values stay inside the image (measured `Z = 0x0C04/0x0C08`
 at §F14's chain), so §F16 is **not** the 101STARS axis; §F14's C-C bisect stands, and this closes the
-"the app reads flash out of range" branch of it. No corpus ROM is measured to cross FLASHEND at all:
+"the app reads flash out of range" branch of it. Measured with the engine's own census (`ctx.pm_census/pm_reads/pm_over/pm_z_max`, enabled by
+`GBUC_PM_CENSUS=1` in the probe — the flag is 0 in the shipped machine, so the LPM path pays one test):
+60 frames, `--settings=defaults` — 101STARS `reads=256498 over0x8000=0 zmax=0x77A7`; blocks.hex `18545/0/0x77A7`;
+a2k.hex `11644/0/0x77A7`; sndfx.ino.hex `13728/0/0x77A7`. The highest program-memory read in every corpus title is
+**0x77A7 = the settings page's last byte** (plan.md §12 OD-12's window `0x7780..0x77A6`+1), and **no ROM reads at or
+above 0x8000**. No corpus ROM is measured to cross FLASHEND at all:
 `tests/probe_restart tests/games/<each> 60 --settings=defaults --watchpc=0x0016` answers the same reset-vector
 landing count at k = 0, 1 and 2 (blocks/a2k/101STARS/sndfx 300, moumou 0), and the gate's ten golden hashes
 match under the default (k = 0).
 
 **Gate after the change:** `make -j8` warning-free; `tests/run-tests.sh` rc=0 with all ten golden frame
 hashes matching (default `k = 0`, so the shipped machine is unchanged).
+
+## F17. OPEN (host 2026-11-27): 101STARS' panel is blanked by the app's **own command stream**, and the byte that does it is now named (`0x00`); with `0x00` read as a NOP the panel is **all-on** by frame 3, not the title
+
+New census (dev): `struct gbuc_lcd.mode_byte` records the last byte that went through
+`display_control()`, and `tests/probe_panelstream` prints it in its per-frame row (new `byte` column). Runtime twin
+`l->nop00_nop` (default from the `GBUC_LCD_NOP00_NOP` macro, set by `--nop00=nop|blank`) so both readings run in **one**
+binary. **Set both switches AFTER `gbuc_board_load_flash()`** — that call ends in `gbuc_ctx_reset()` + `models_attach()`
+(`gbuc_lcd_init`), which zero a field set earlier (measured: set before, the knob silently did nothing).
+
+`tests/probe_panelstream tests/games/101STARS.HEX 8 --settings=defaults --nop00=…`
+
+| frame | `--nop00=blank` (shipped) | `--nop00=nop` (upstream + chip) |
+|---|---|---|
+| 0-1 | normal, lit 0, data 504, `byte 0x0C` | normal, lit 0, data 504, `byte 0x0C` |
+| 2 | **blank**, cmd 517, nop00 139, **`byte 0x00`** | **normal**, cmd 517, nop00 139, **`byte 0x03`** |
+| 3 | blank, cmd 1034, nop00 756, `byte 0x00` | **all-on**, cmd 1034, nop00 756, **`byte 0x01`** |
+| 4-5 | blank, `byte 0x00` | all-on, `byte 0x01` |
+
+So: the byte holding the shipped panel blank **is `0x00`** (546/756 per frame, D/C low), and the app's stream is a
+*sequence of display-mode bytes* — `0x0C` (normal, from the library's `begin()`), then `0x00`, `0x03` (inverted),
+`0x01` (all-on). `0x00` is not a PCD8544 instruction (§F17's knob reads it as a NOP), and reading it that way does not
+produce the title: the panel goes **all-on** (every pixel lit) at frame 3. lit stays 0 in both readings (all-on is
+"all pixels on", not the frame buffer's content).
+
+Supporting interrupt/register census (`tests/probe_irq tests/games/101STARS.HEX 6 --settings=defaults --vectors=24 --take=14 --from=2`):
+frames 2-5 take **16 interrupts per frame, all Timer0 overflow (vec 0x20)**; **Timer1 is stopped by the app itself**
+(`TCCR1A/B = 00`, `TCNT1` frozen at `0x00D9`, `OCR1A = 0x0118`, `TIMSK1` rising 02→06) — so Timer1 COMPA can never fire
+in this machine, which is the measured reason behind "golden 944 COMPA/frame vs ours 0". The app's SPI loop is visible in
+the same census: `SPSR 01 -> 81` + `SPDR = 40/80/00/F0` at **pc 0x1C00** (the `SPI.transfer` spin), and in frames 2+ the
+app writes **no PORTC at all** — the control lines (RST/CE/**D/C**) are never re-asserted there, while PORTD bit5
+(0x20 ↔ 0x21, pc 0x2BC3) toggles around those transfers.
+
+Open (the axis that remains): name the code that feeds pc 0x1C00's SPDR with `0x00/0x01/0x03` and prove, from the ROM,
+which line that app uses as D/C (the corpus library's `Display::data()` writes `SCR_DC` = A2 = PC2, our model; this app's
+transfers are its own SPI loop, not the library's, and it toggles PORTD bit5). Until that is named, no shipped default
+changes: the `0x00`-as-NOP reading is **not** sufficient for the title (measured above).
 
 - Measure before designing: name the exact instruction (PC + opcode + register state). Start from
   `tests/probe_restart tests/games/blocks.hex 120 8=256 20=0 --dumpwild --deep=0x22EA`.

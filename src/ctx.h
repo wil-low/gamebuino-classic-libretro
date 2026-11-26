@@ -320,6 +320,16 @@ struct gbuc_ctx {
 	 * Default 0 keeps the shipped behaviour byte-identical; set it from the environment in the glue. */
 	uint8_t lpm_overflash;
 
+	/* Program-memory-read census (sim-flaws §F16): GBUC_PM_CENSUS=1 in the probe build counts every
+	 * executed LPM so "does this ROM ever read past FLASHEND?" becomes a measured number instead of a
+	 * reading of the disassembly. pm_reads counts LPM executions, pm_over counts those with Z >= 0x8000,
+	 * pm_z_max is the highest Z this machine read. Counted in gbuc_cpu_step()'s LPM case only when the
+	 * flag is set, so the shipped machine pays a single test against 0. */
+	uint8_t  pm_census;
+	uint32_t pm_reads;
+	uint32_t pm_over;
+	uint16_t pm_z_max;
+
 	uint32_t rng_seed; /* plan.md §6.10 RNG seed core option */
 
 	/* ---- M1-b engine fields (handoff §6 field list). All of them are part of the

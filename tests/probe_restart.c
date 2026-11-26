@@ -501,6 +501,18 @@ int main(int argc, char **argv)
 	if (stack_shadow)
 		shadow = (unsigned)b.ctx.sp, shadow_init = 1u;
 
+	/* §F16 census switches: set LAST, immediately before the measured loop — every reset in this
+	 * probe runs gbuc_ctx_reset(), which zeroes them if they are set earlier. */
+	{
+		const char *ov = getenv("GBUC_LPM_OVERFLASH");
+		const char *pm = getenv("GBUC_PM_CENSUS");
+
+		if (ov != NULL)
+			b.ctx.lpm_overflash = (uint8_t)atoi(ov);
+		if (pm != NULL)
+			b.ctx.pm_census = (uint8_t)atoi(pm);
+	}
+
 	for (f = 0u; f < frames; f++) {
 		uint64_t budget = GBUC_CYCLES_PER_FRAME;
 		unsigned irq_frame = 0u, vec[40];
@@ -998,7 +1010,10 @@ int main(int argc, char **argv)
 		gbuc_diag_summary(&b.diag, sum, sizeof(sum));
 		gbuc_bus_summary(&b.ctx, bus, sizeof(bus));
 		printf("diag: %s\n", sum);
-		printf("bus:  %s\n", bus);
+		printf("census: lpm reads=%u over0x8000=%u zmax=0x%04X (GBUC_PM_CENSUS=%u)\n",
+		(unsigned)b.ctx.pm_reads, (unsigned)b.ctx.pm_over,
+		(unsigned)b.ctx.pm_z_max, (unsigned)b.ctx.pm_census);
+	printf("bus:  %s\n", bus);
 	}
 
 	/* plan2-port §3 P0.5: the opcode-legality census of this run — which side of

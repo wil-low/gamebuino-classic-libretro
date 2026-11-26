@@ -112,6 +112,12 @@ struct gbuc_lcd {
 	uint8_t bias;               /* extended set: bias record */
 
 	int rst, ce, dc;            /* last observed control-line levels */
+	uint8_t nop00_nop;            /* GBUC_LCD_NOP00_NOP's runtime twin (0 = the shipped reading,
+	                               * 1 = treat 0x00 as a NOP); default from the macro, settable by
+	                               * a probe so the two readings run in ONE binary (§F17) */
+	uint8_t mode_byte;          /* §F17: the last byte that went through display_control()
+	                             * (0xFF = none yet) — the census answer to "which byte holds
+	                             * this panel blank", which §F14 needed on 101STARS */
 	int in_reset;               /* RST line is low now: MOSI is ignored
 	                             * (GBUC_LCD_RST_GATE = 1, plan2-port P0.6) */
 

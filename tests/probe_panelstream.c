@@ -34,6 +34,7 @@
 #include "../src/timer.h"
 
 static int g_settings_page;   /* --settings=defaults: the device machine (plan.md §12 OD-12) */
+static int g_nop00 = -1;      /* --nop00=nop|blank: runtime GBUC_LCD_NOP00_NOP (§F17) */
 static int g_overflash = -1;  /* --overflash=0|1|2: what an LPM at Z >= 0x8000 answers (§F16) */
 
 static uint8_t *read_file(const char *path, size_t *len_out)
@@ -89,6 +90,12 @@ int main(int argc, char **argv)
 			else { fprintf(stderr, "bad --settings=%s\n", argv[i] + 11); return 2; }
 			continue;
 		}
+		if (!strncmp(argv[i], "--nop00=", 8)) {
+			if (!strcmp(argv[i] + 8, "nop")) g_nop00 = 1;
+			else if (!strcmp(argv[i] + 8, "blank")) g_nop00 = 0;
+			else { fprintf(stderr, "bad --nop00\n"); return 2; }
+			continue;
+		}
 		if (!strncmp(argv[i], "--overflash=", 12)) {
 			g_overflash = atoi(argv[i] + 12);
 			if (g_overflash < 0 || g_overflash > 2) { fprintf(stderr, "bad --overflash\n"); return 2; }
@@ -112,15 +119,22 @@ int main(int argc, char **argv)
 	gbuc_board_init(&b);
 	if (g_settings_page)   /* --settings=defaults: the device machine (plan.md §12 OD-12) */
 		gbuc_board_set_settings_page(&b, gbuc_settings_defaults);
+	gbuc_board_load_flash(&b, image, GBUC_FLASH_SIZE);
+	/* Set the switches AFTER the load: gbuc_board_load_flash() ends in gbuc_ctx_reset() +
+	 * models_attach() (gbuc_lcd_init), which zero a field set earlier. */
+	if (g_nop00 >= 0)   /* §F17: the 0x00 reading, in one binary */
+		b.lcd.nop00_nop = (uint8_t)g_nop00;
 	if (g_overflash >= 0)   /* §F16: wrap / erased 0xFF / hardware 0x00 above FLASHEND */
 		b.ctx.lpm_overflash = (uint8_t)g_overflash;
-	gbuc_board_load_flash(&b, image, GBUC_FLASH_SIZE);
 	gbuc_keys_update(&keys, 0u, 0, 0);
 	gbuc_board_set_keys(&b, &keys);
 
 	printf("loaded %s: %u records, %u bytes, crc=%08X; frames=%u settings=%d\n",
 	       argv[1], st.data_records, st.bytes_written, (unsigned)st.crc32, frames,
 	       g_settings_page);
+	printf("0x00 as command: %s; ",
+	       g_nop00 < 0 ? "default (display-control 0 = blank)" :
+	       (g_nop00 ? "NOP (upstream + chip)" : "display-control 0 = blank"));
 	printf("lpm over-FLASHEND answer: %s\n",
 	       g_overflash < 0 ? "default (wrap, shipped)" :
 	       (g_overflash == 1 ? "0xFF (erased, golden's answer)" :
@@ -165,13 +179,20 @@ int main(int argc, char **argv)
 		}
 		prev_mode = mode;
 
-		if ((f % every) == 0u)
-			printf("%-5u %-9s %3u %3u %6llu %5llu %6llu %5llu %5llu  %s\n",
+		if ((f % every) == 0u) {
+			char mb[8];
+
+			/* §F17: the byte that last set the panel's mode ("" = never). */
+			mb[0] = '\0';
+			if (l->mode_byte != 0xFFu)
+				snprintf(mb, sizeof(mb), "0x%02X", (unsigned)l->mode_byte);
+			printf("%-5u %-9s %3u %3u %6llu %5llu %6llu %5llu %5llu %5s %s\n",
 			       f, mode_of(l), (unsigned)gbuc_lcd_lit_pixels(l), (unsigned)l->vop,
 			       (unsigned long long)data, (unsigned long long)cmd,
 			       (unsigned long long)nop, (unsigned long long)disp,
-			       (unsigned long long)sent,
+			       (unsigned long long)sent, mb,
 			       l->powerdown ? "PD" : "");
+		}
 	}
 
 	printf("frames=%u blank=%u normal=%u flips=%u  (nop00=%llu display=%llu data=%llu)\n",
