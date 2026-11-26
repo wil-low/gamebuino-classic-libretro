@@ -2037,6 +2037,45 @@ not knobs to turn.
 on all five titles, all ten golden frame hashes matching**; `git worktree add /tmp/gbuc-head HEAD` + a clean build in it
 reproduces rc=0, which is how the staleness was proved. Rebuild before believing a red gate.
 
+**Addendum 2 2026-11-27 (host): a byte-level SRAM diff at every frame boundary, and it starts at 0x194 — the
+"frame 0 SRAM is identical" line in §4/§5 is measured false.**
+
+New twin flags: `--sramdump=N` in **both** `tests/probe_draw.c` (the whole 2 KB SRAM as one hex line at the end of frame N;
+`--peek=` is also uncapped from 8 to 640 words, its print buffer grew to match) and `tests/golden/golden_trace.js`. One
+comparison is then one `diff`:
+`tests/probe_draw tests/games/101STARS.HEX 4 --settings=defaults --sramdump=1` vs
+`node tests/golden/golden_trace.js tests/games/101STARS.HEX -1 -1 4 --sramdump=1`.
+
+| frame end | SRAM bytes differing | first divergence | clusters of >= 4 bytes |
+|---|---|---|---|
+| 0 | **163** | **0x194** | `0x194-0x1A1`:13, `0x1BC-0x1D3`:18, `0x1DC-0x1E0`:4, `0x1E4-0x1F8`:20, `0x494-0x49A`:7, `0x4BC-0x4BF`:4, `0x4CE-0x4D1`:4, `0x4E4-0x4F6`:15, `0x549-0x54D`:5, `0x8AD-0x8DB`:42, `0x8F6-0x8FF`:10 |
+| 1 | 439 | 0x194 | same `.data`/`.bss` clusters + frame buffer `0x565-0x581`:27 |
+| 2 | 311 | 0x194 | + frame buffer `0x513-0x545`:47, `0x549-0x562`:25 |
+| 3 | 235 | 0x194 | + frame buffer `0x519-0x538`:30 |
+
+* The `.data` clusters `0x194-0x1A1`, `0x1BC-0x1D3`, `0x1E4-0x1F8` (the app's copied strings: ours `08 09 07 06 …`, golden
+  `e Screen CONTI…`) are present in **every** frame: the app's own strings stay destroyed in our machine.
+* The `.bss` clusters `0x494-0x49A`, `0x4BC-0x4C9`, `0x4CE-0x4D7`, `0x4E2-0x4F6` bracket **golden's object at 0x4D8**, the
+  pointer §F14 addendum 2 item 6 measured on golden's side; our writes from the same routine land at `0x194`.
+* The frame buffer diverges in *content* from frame 1 (7 → 253 → 126 → 52 bytes): both engines draw, they draw different
+  pictures — consistent with our app drawing through destroyed strings.
+* The stack region (`0x8AD-0x8DB`, 42 bytes at frame 0) diverges from the first frame.
+
+**The settings-page axis is measured out for this symptom.** `tests/probe_panelstream tests/games/101STARS.HEX 12
+--settings=erased` and `--settings=defaults` give the **same rows** (`0/1: normal, lit 0, data 504; 2+: blank,
+nop00 139-756`), i.e. the page content (our OD-12 defaults vs an erased page, which is what golden's flash holds at
+0x7780..) changes nothing in this window.
+
+**And the code the two engines run is largely disjoint, as F15 predicts.** `--watchpc=0x256e` (word; byte `0x4ADC`, the
+virtual-`update()` prologue `push r12,r13,r14,r16,r28,r29 / movw r28,r24`, whose argument is the object pointer): our core
+is there in frame 0 with `SP=08F9 X=071C Y=0D96 Z=007A r24:r25=8A:04` (the chain `0x256E ← 0x12F2 ← 0x2BF9 ← 0x2AD1`,
+bytes `0x25E4 ← 0x57F2 ← 0x55A2`) — note `Y = 0x0D96`, **past the 2 KB SRAM's top at 0x08FF**; the golden engine never
+executes that word in frames 0-2 at all, and its hot PCs in those frames are `0x2A6C..0x2A6E`, `0x22C2..0x22DD`,
+`0x1F07..0x1F2D`, `0x2EE4` plus ~950 landings at the `0x16` vector. Reading the app's own code confirms the mechanism:
+nothing calls `0x4ADC` — it is reached through `icall`/`ijmp` (C++ virtual dispatch), and `0x46E4`'s prologue computes
+`X = arg − 0x1FB2`, i.e. the app's objects are addressed by pointer arithmetic on a base the startup is supposed to set up.
+Golden's app skipped that startup (F15), so its "title" comes from a control flow our machine cannot and should not copy.
+
 ## F15. MEASURED 2026-11-30 (host): golden's `jmp` decode lands **past the target on every corpus ROM** — every golden comparison starts from a different app
 
 All six corpus ROMs begin with the same reset word `0C 94 <lo> <hi>` = `0x940C` = `jmp k`

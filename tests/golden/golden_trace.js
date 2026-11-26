@@ -516,6 +516,12 @@ for (let f = 0; f < frames; f++) {
 	console.log(`frame ${f}: PC=${hexOf(pc)} SP=${hexOf(sp)} ` +
 		`x=${Lcd.CurrentX} y=${Lcd.CurrentY} lit=${litCount()} ` +
 		`v16=${frameVec.get(0x16) || 0} v20=${frameVec.get(0x20) || 0}` + peekFields());
+	if (FLAGS.sramdump !== undefined && f === +FLAGS.sramdump) {
+		let line = `sramdump f=${f}`;
+		for (let a = 0x100; a < 0x100 + AtmelContext.RAMSize; a++)
+			line += ` ${sram(a).toString(16).padStart(2, '0').toUpperCase()}`;
+		console.log(line);
+	}
 	if (FR) {
 		console.log(`frange f=${f} 0x${FR[0].toString(16)}..0x${FR[1].toString(16)} writes=${frWrites} pcs=${frW.size} ` +
 			[...frW.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8)

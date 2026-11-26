@@ -124,9 +124,13 @@ int main(int argc, char **argv)
 	struct ihex_stats st;
 	unsigned frames = 600u, from = 0u;
 	unsigned pixel_w = 0x910u, line_w = 0x9D2u, chk_w = 0x9DEu;
-	unsigned peek[8];
+	unsigned peek[640];
 	unsigned npeek = 0u;
 	int sramdiff = 0;
+	int sramdump = -1;   /* --sramdump=N: the WHOLE 2 KB SRAM as one hex line at the end of
+				* frame N. The twin of golden_trace.js --sramdump=N, so a byte-level engine
+				* comparison is one `diff` of two lines (§F14's pointer bisect needs the whole
+				* image, not the 8 words --peek= can carry). */
 	int fbhash = 0;   /* --fbhash: per-frame fingerprint of the 84x48 panel; the twin of
 				* golden_trace.js --fbhash, so "which screen at which frame" is
 				* comparable between the two engines. */
@@ -153,12 +157,13 @@ int main(int argc, char **argv)
 			 * frame by frame with the golden engine. */
 			const char *p = argv[argi] + 7;
 
-			while (*p && npeek < 8u) {
+			while (*p && npeek < 640u) {
 				peek[npeek++] = (unsigned)strtoul(p, (char **)&p, 0);
 				if (*p == ',') p++;
 			}
 		}
 		else if (!strcmp(argv[argi], "--sramdiff")) sramdiff = 1;
+		else if (!strncmp(argv[argi], "--sramdump=", 11)) sramdump = atoi(argv[argi] + 11);
 		else if (!strcmp(argv[argi], "--fbhash")) fbhash = 1;
 		else if (!strncmp(argv[argi], "--fbdump=", 9)) {
 			const char *p = argv[argi] + 9;
@@ -243,8 +248,17 @@ int main(int argc, char **argv)
 		}
 		b.frames_ran++;
 
+			if (sramdump >= 0 && (unsigned)sramdump == f) {
+				unsigned s;
+
+				printf("sramdump f=%u", f);
+				for (s = 0u; s < GBUC_SRAM_SIZE; s++)
+					printf(" %02X", b.ctx.sram[s]);
+				printf("\n");
+			}
+
 			if (f >= from) {
-				char pk[256];
+				char pk[12 * 640 + 16];
 				unsigned q;
 
 			pk[0] = '\0';

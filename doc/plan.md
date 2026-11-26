@@ -2464,6 +2464,25 @@ Local material
   this screen and names the buffer/ramp/tick regime; it is not a frame-0 state reference. Next (§F12 discipline): bisect the
   call argument — our `Y=0x18A/0x1D8` vs golden's `Y=0x4D8` at word `0x2BC9`, up the return chain through byte `0x4B20`.
 
+- **2026-11-30 (f) [host session 2026-11-26] — byte-level SRAM diff at every frame boundary; §F14's "frame 0 is identical"
+  is measured false, and the settings-page axis is out (sim-flaws §F14 addendum 2).** Twin flags `--sramdump=N` added to
+  `tests/probe_draw.c` (full 2 KB SRAM as one hex line at a frame end; `--peek=` uncapped 8 → 640 words) and
+  `tests/golden/golden_trace.js`, so an engine-vs-engine state comparison is one `diff`. Measured on 101STARS
+  (`--settings=defaults`): frame ends differ by **163 / 439 / 311 / 235** bytes in frames 0/1/2/3, **first divergence 0x194 in
+  every frame**; stable clusters `0x194-0x1A1`, `0x1BC-0x1D3`, `0x1E4-0x1F8` (the app's copied strings — ours destroyed,
+  golden's intact) and `0x494-0x49A`, `0x4BC-0x4C9`, `0x4CE-0x4D7`, `0x4E2-0x4F6` (the `.bss` region bracketing golden's
+  object at **0x4D8**, where the same routine's stores land on golden's side); the stack region `0x8AD-0x8DB` (42 bytes)
+  differs from frame 0; the frame buffer's *content* diverges from frame 1 (7 → 253 → 126 → 52 bytes) — both engines draw,
+  they draw different pictures.
+  Axis ruled out by measurement: the **settings page** — `probe_panelstream … 12 --settings=erased` and `--settings=defaults`
+  print the same rows (golden's flash at 0x7780.. is erased 0xFF, ours is the OD-12 page; nothing in this window moves).
+  Code-shape fact: our core executes the virtual-`update()` prologue at byte `0x4ADC` (word `0x256E`) in frame 0 with
+  `r24:r25=0x048A`, `Y=0x0D96` — **past SRAM's top 0x08FF** — reached only via `icall`/`ijmp` (nothing calls it: C++ virtual
+  dispatch; `0x46E4` computes `X = arg − 0x1FB2`), while golden's engine never executes that word in frames 0-2 (its hot PCs
+  are `0x2A6C..0x2A6E`, `0x22C2..0x22DD`, `0x1F07..0x1F2D`, `0x2EE4` plus ~950 landings at the `0x16` vector) — F15's
+  late-starting app again. Next: bisect the object base (ours 0x018A/0x048A vs golden's 0x4D8) as a register chain from
+  `__start`, in the order hardware > golden > invent.
+
 - `/home/willow/Arduino/Simbuino4Web-patched/` — JS engine + 6 test `.hex` games.
 - `/home/willow/Downloads/simavr/simavr-master` + gbsim clone
   `/tmp/pi-github-repos/.../240f0644...` (gbsim README, `main.c:40-46` keydefs,
