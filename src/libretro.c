@@ -923,7 +923,12 @@ void retro_run(void)
 		g_pace_have_t = 1;
 	}
 
-	/* One poll per frame (plan.md §6.9); MASK when the frontend offers it. */
+	/* One poll per frame (plan.md §6.9). The MASK is read when the frontend offers it AND the
+	 * 14 ids are read as well: tg5040's minarch answers GET_INPUT_BITMASKS with 1 and, on the
+	 * 2026-11-26 101STARS run, the MASK came back 0 in every frame of a 507-frame run in which the
+	 * owner pressed A twice (`pad=0x0000` in every perf line, flaws §F6). The union of the two
+	 * reports is what the console sees, so a frontend that only implements the per-bit path is
+	 * still served. Cost: 14 extra input_state calls per frame, no allocation. */
 	if (g_input_poll)
 		g_input_poll();
 	g_pad = 0;
@@ -931,11 +936,10 @@ void retro_run(void)
 		if (g_have_bitmasks) {
 			g_pad = (uint32_t)g_input_state(0, RETRO_DEVICE_JOYPAD, 0,
 				RETRO_DEVICE_ID_JOYPAD_MASK);
-		} else {
-			for (k = 0; k < 14; k++)
-				if (g_input_state(0, RETRO_DEVICE_JOYPAD, 0, ids[k]))
-					g_pad |= 1u << ids[k];
 		}
+		for (k = 0; k < 14; k++)
+			if (g_input_state(0, RETRO_DEVICE_JOYPAD, 0, ids[k]))
+				g_pad |= 1u << ids[k];
 		/* Left stick, same poll (plan.md §6.9: dpad + left stick, 30%
 		 * deadzone — the deadzone is applied in input.c). A frontend with no
 		 * analog device returns 0. */

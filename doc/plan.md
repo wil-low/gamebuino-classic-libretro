@@ -507,7 +507,14 @@ permitted (§4); the C is ours, the behaviour and opcode semantics are Simbuino'
   `RETRO_DEVICE_FRONT_OVERLAY` (NextUI Menu) is not consumed.
 - `default.cfg` in the pak ships the binds explicitly (A/DPAD_UP… + `X` for C) so the
   GB C button is reachable on devices whose default binding differs.
-- `RETRO_DEVICE_ID_JOYPAD_MASK` supported for cheap multi-button polling.
+- `RETRO_DEVICE_ID_JOYPAD_MASK` is read **and** the 14 ids are polled every frame (the union). Reason, measured
+  2026-11-30 on the device log `GBUC-2026-11-26-101stars-notitle-new-emu2.txt`: tg5040's minarch answers
+  `GET_INPUT_BITMASKS -> 1` (the trace line `retro_set_environment: GET_INPUT_BITMASKS -> 1`) and that run printed
+  `pad=0x0000` in every perf line over frames 60..507 while the owner pressed **A twice** — so the MASK came back 0 and
+  a mask-only read sees no key at all. Host proof: `tests/hostview` gained `--mask off` (the MASK answer stubbed to 0,
+  per-bit ids correct), and on `blocks.hex` with the scripted 10-slot key cycle the core's own change lines are
+  identical in both modes — `B=01`, `B=02`, `C=08`, `D=04`, `D=10`, `D=40`, `D=80`, `D=00` — i.e. all eight keys reach the
+  keypad model through the per-bit path alone. Cost: 14 extra `input_state` calls per frame, no allocation (flaws §F6).
 
 ### 6.10 Core options (turns #28, #38, #51)
 Exposed via `RETRO_ENVIRONMENT_SET_CORE_OPTIONS` (v1 API) so minarch builds the

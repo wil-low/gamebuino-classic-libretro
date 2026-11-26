@@ -17,7 +17,7 @@
  * GET_VARIABLE_UPDATE path end to end.
  *
  * Usage: tests/hostview <core.so> <rom.hex> <frames> <out-dir> [scale] \
- *            [--opts k=v;k=v] [--opts2 k=v;k=v] [--switch-frame N]
+ *            [--opts k=v;k=v] [--opts2 k=v;k=v] [--switch-frame N] [--mask on|off]
  */
 #include <ctype.h>
 #include <dlfcn.h>
@@ -90,6 +90,10 @@ static enum retro_pixel_format fmt = RETRO_PIXEL_FORMAT_0RGB1555;
 static uint8_t *rgb;          /* w*h*3, RGB8 mirror of what the core drew */
 static unsigned vw, vh;
 static uint32_t pad_mask;
+static int g_mask_off;   /* --mask off: answer RETRO_DEVICE_ID_JOYPAD_MASK with 0 while the per-bit
+                          * ids stay correct — the tg5040 minarch shape, measured in the 2026-11-26
+                          * 101STARS log (GET_INPUT_BITMASKS -> 1, `pad=0x0000` for 507 frames with
+                          * two A presses). */
 static double audio_rms, audio_frames;
 static size_t audio_min, audio_max, audio_ch_diff, audio_total;
 static double audio_ms;
@@ -430,7 +434,7 @@ static int16_t input_state_cb(unsigned port, unsigned device, unsigned index, un
 	(void)device;
 	(void)index;
 	if (id == RETRO_DEVICE_ID_JOYPAD_MASK)
-		return (int16_t)pad_mask;
+		return g_mask_off ? 0 : (int16_t)pad_mask;
 	return (pad_mask & (1u << id)) ? 1 : 0;
 }
 
@@ -500,7 +504,7 @@ int main(int argc, char **argv)
 		fprintf(stderr,
 			"usage: %s <core.so> <rom.hex> <frames> <out-dir> [scale]"
 			" [--opts k=v;k=v] [--opts2 k=v;k=v] [--switch-frame N]"
-			" [--core-options 2|1|0] [--dwell MS]\n", argv[0]);
+			" [--core-options 2|1|0] [--dwell MS] [--mask on|off]\n", argv[0]);
 		return 2;
 	}
 	corepath = argv[1];
@@ -519,6 +523,8 @@ int main(int argc, char **argv)
 			opts_a = argv[i + 1u];
 		else if (strcmp(argv[i], "--opts2") == 0 && (size_t)(i + 1) < (size_t)argc)
 			opts_b = argv[i + 1u];
+		else if (strcmp(argv[i], "--mask") == 0 && (size_t)(i + 1) < (size_t)argc)
+			g_mask_off = (strcmp(argv[i + 1u], "off") == 0);
 		else if (strcmp(argv[i], "--switch-frame") == 0 && (size_t)(i + 1) < (size_t)argc)
 			switch_frame = atoi(argv[i + 1u]);
 		else if (strcmp(argv[i], "--dwell") == 0 && (size_t)(i + 1) < (size_t)argc)

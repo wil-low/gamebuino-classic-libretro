@@ -497,6 +497,14 @@ device-visible effect, or document it as unsupported.
 So an A press on tg5040 reached the core **not at all** on that run — the axis is not just START, and it is
 observable in the log (`pad=` + the `keys:` line), which is the check to run on the next device session.
 
+**Fix shipped 2026-11-30 (the read side): the core now takes the union of the MASK and the 14 per-bit ids**
+(`src/libretro.c`, plan.md §6.9). Cause as measured: the log's own trace says `GET_INPUT_BITMASKS -> 1`, so the core
+used the MASK alone, and the MASK came back 0 for the whole 507-frame run. Host proof (`tests/hostview --mask off`,
+which stubs the MASK to 0 and keeps the per-bit ids correct): on `blocks.hex` the core's key-change lines are
+identical in both modes — `B=01 B=02 C=08 D=04 D=10 D=40 D=80 D=00` — all eight scripted keys arrive through the
+per-bit path alone. The device half is still open: the next run must show `pad=` leaving `0x0000` on a press (and
+START stays unmapped by design, plan.md §2/§6.9).
+
 ## F7. ADC: modelled with fixed codes, unexercised by the corpus
 
 `src/adc.c` (plan §6.8, 2026-11-22): a conversion start with `ADEN` on completes immediately
