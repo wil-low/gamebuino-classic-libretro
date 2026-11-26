@@ -85,3 +85,7 @@ state.c` do not exist). The licence baseline is OD-1 Option A: MIT→MIT transla
 - **Host disassembly:** plain `objcopy` has no `-I ihex` here — use `avr-objcopy`, then
   `avr-objdump -b binary -m avr5 -D --start-address=…`; objdump is **word-addressed**; vector words
   0x00–0x32 say which ISR a reset lands in (0x16 = Timer1 COMPA, 0x20 = Timer0 OVF, 0x2A = ADC).
+- **Compile-time knobs need a wiped object tree.** `CFLAGS ?= ... ; CFLAGS += $(EXTRA_CFLAGS)` means
+  `make EXTRA_CFLAGS=-D<KNOB>=1` reuses `build/obj/*.o` (no flag in the `.d` files) and probe rules write to
+  `tests/`, not `BUILDDIR`. `rm -rf build/obj` (plus the probe binaries) **before and after** any flag
+  experiment; a "knobbed" measurement identical to the default means stale objects, not an inert knob.
