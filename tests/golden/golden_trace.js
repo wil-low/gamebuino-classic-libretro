@@ -445,19 +445,35 @@ let pcSeen = new Map();
  * per step inside the traced frame range — a traced frame is ~3 000 steps (see --pcstats), so
  * 504 cells × 3 000 steps is cheap. Used to name the writer of the Classic library's 504-byte
  * Display buffer: the frame-1 page stream matches SRAM 0x50D exactly. */
+/* --frange=LO,HI now covers the WHOLE address space (0..0x8FF), so the register file is
+ * watched too: RAM[0..31] are the mapped R registers (the `reg` helper above reads them with
+ * .get(), RAM[0x100..] are plain numbers). 2026-11-27, §F14: the pair (r29,r28) = Y is not
+ * SRAM, so the SRAM-only version could not name the writer of golden's Y = 0x04D8. */
 const FR = FLAGS.frange !== undefined ? String(FLAGS.frange).split(',').map((s) => parseInt(s, 16)) : null;
+const frRead = (a) => (a < 0x100 ? AtmelContext.RAM[a].get() : sram(a));
 let frSnap = FR ? new Array(FR[1] - FR[0] + 1).fill(-2) : null;
 const frW = new Map(); let frWrites = 0; let frFirst = [];
 const frSample = (f, pc) => {
 	if (!FR) return;
 	for (let i = 0; i < frSnap.length; i++) {
-		const v = sram(FR[0] + i);
+		const v = frRead(FR[0] + i);
 		if (v === frSnap[i]) continue;
 		if (frSnap[i] !== -2) {
 			const pcw = pc & 0xFFFF;
 			frW.set(pcw, (frW.get(pcw) || 0) + 1);
 			frWrites++;
 			if (frFirst.length < 30) frFirst.push(`0x${(FR[0] + i).toString(16)}=${frSnap[i].toString(16)}>${v.toString(16)}@pc=0x${hexOf(pcw)}`);
+			if (frFirst.length > 40) frFirst.length = 40;
+			if (FLAGS.frmatch !== undefined && FR) {
+				const want = String(FLAGS.frmatch).split(',').map((x) => parseInt(x, 16));
+				if (want.length === 2 && v === want[1] && frSnap[i] !== -2)
+					console.log(`FRMATCH cell 0x${(FR[0] + i).toString(16)} ` +
+						`${frSnap[i].toString(16)}>${v.toString(16)} @f=${f} pc=0x${hexOf(pcw)} ` +
+						`flash=${hexOf(AtmelContext.Flash[pcw]).padStart(4,'0')} ` +
+						`next=${hexOf(AtmelContext.Flash[pcw + 1]).padStart(4,'0')} ` +
+						`X=${hexOf(reg(26)|(reg(27)<<8))} Y=${hexOf(reg(28)|(reg(29)<<8))} ` +
+						`Z=${hexOf(reg(30)|(reg(31)<<8))} SP=${hexOf(AtmelContext.SP.get())}`);
+			}
 		}
 		frSnap[i] = v;
 	}

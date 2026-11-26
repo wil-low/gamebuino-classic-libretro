@@ -2279,6 +2279,29 @@ no code region is `lpm`'d. The pointer chain therefore does NOT come from a flas
 times. Both engines' Y is therefore *computed*, not table-loaded, and §F14 addendum 2's "the base is a ROM immediate
 0x048A (call site byte 0x25E4)" is **measured false** — that name must not be reused. The 0x34E deficit stays unnamed.
 
+**Bisect tooling + the pointer-cell answer, 2026-11-27**
+
+New twins on both engines (probe `tests/probe_restart`): `--ytrace[=N]` (log every step that SETS Y, with X/Z/SP),
+`--yset=<hex>` (only the steps that set Y to a given value) and `--ramwatch=LO,HI[,VAL]` — the twin of golden's
+`--frange`/`--frmatch`, over the whole address space (register file 0x00-0x1F = R0..R31, I/O, SRAM), attributed to the
+instruction that made the change. On the golden side `tests/golden/golden_trace.js --frange` now covers 0x000..0x8FF
+(`frRead`: registers via `.get()`, SRAM via the flat array) and `--frmatch=CELL,VAL` prints the writer instruction with
+`flash=`, `next=`, X/Y/Z/SP.
+
+Measured, on the cells §F14 named as the pointer's home:
+- `--frange=0x8cc,0x8cd --frmatch=0x8cc,0xd8` (golden, frames 0-1): golden's `0x04D8` lands in **cell 0x08CC** at
+  frame 1 by `push r29,r28`-shaped prologue writes at words 0x2C79 / 0x21D8 (`SP=0x08CD`) — i.e. **cell 0x08CC/0x08CD is
+  the stack** (our `SP = 0x08CD` at the same moment, `--ramwatch=0x8cc,0x8cd`: `push` at word 0x1BAA writes 0x04 there).
+- The **content** golden's Y points at, `0x04D8`, holds the word `0x0219` in **both** engines (frame-1 SRAM dump), and
+  the first 5 words from `0x048A` are identical (`0x0, 0x0, 0xFF00, 0x320, 0x3D4`); the 6th differs (golden `0x0908`,
+  ours `0x0000`). `0x04D8 - 0x048A = 0x4E` = 78 bytes = 39 words.
+- `--ytrace`: our first Y writes are `0x00FF, 0x08FF, 0x0D96` (startup, words 0x06CE..0x06E9) then **`0x048A` at word
+  0x2574 (`movw r28,r24`, r24:r25 = 8A:04)**; golden's `--frange` reconstruction sets the same `0x048A` (change
+  attributed to the following instruction, words 0x2553 → our 0x2574). So **both engines reach Y = 0x048A at the same
+  app instructions**; the divergence is in what is *pushed* later (golden pushes `0x04D8`, we push `0x048A`), i.e. the
+  0x34E offset enters through a value that a callee leaves in r24:r25, not through the base.
+- Frame-1 SRAM at frame end: **439 cells differ of 2048, first divergence 0x0194** (re-measured, matches §F14).
+
 Open (the axis that remains): name the code that feeds pc 0x1C00's SPDR with `0x00/0x01/0x03` and prove, from the ROM,
 which line that app uses as D/C (the corpus library's `Display::data()` writes `SCR_DC` = A2 = PC2, our model; this app's
 transfers are its own SPI loop, not the library's, and it toggles PORTD bit5). Until that is named, no shipped default

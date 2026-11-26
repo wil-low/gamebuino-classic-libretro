@@ -85,6 +85,28 @@ static unsigned sp_min_seen = 0xFFFu;
  * that take SP below this level, plus how deep the stack is at interrupt entry. */
 #define DEEP_MAX 64u
 static unsigned deep_watch = 0x700u;
+/* --ramwatch=LO,HI[,VAL]: the twin of golden_trace.js --frange/--frmatch over the WHOLE
+ * address space (register file 0x00..0x1F = R0..R31, then I/O mirror and SRAM), attributed to
+ * the instruction that made the change. §F14: golden's object pointer lives in SRAM cell
+ * 0x08CC/0x08CD, so the writer must be named on BOTH engines. */
+static unsigned rw_lo = 0u, rw_hi = 0u, rw_have = 0u, rw_val = 0u, rw_have_val = 0u, rw_n = 0u;
+#define RW_CAP 150u
+#define RW_MAX 0x900u
+static uint8_t rw_snap[RW_MAX];
+
+static unsigned rw_cell(unsigned a, const struct gbuc_ctx *c)
+{
+	if (a < 0x20u)
+		return GBUC_R((struct gbuc_ctx *)c, (int)a);
+	if (a < 0x100u)
+		return a == 0x2Du ? (uint8_t)(c->sp & 0xFFu) : 0u;   /* SPS/SPH: not compared */
+	if (a < RW_MAX)
+		return c->sram[a - GBUC_SRAM_BASE];
+	return 0u;
+}
+
+static unsigned g_ytrace = 0u, g_ytrace_n = 0u;   /* --ytrace[=N]: log every step that SETS Y (default cap 400) (§F14) */
+static unsigned g_yset = 0u, g_yset_n = 0u;   /* --yset=<hex>: log every step that SETS Y to this value (§F14) */
 static uint16_t g_pmwin_lo = 0xFFFFu, g_pmwin_hi = 0u;   /* --pmwin=LO=HI (§F14 LPM window census) */
 static int g_settings_page;   /* --settings=defaults: the device machine (plan.md §12 OD-12) */
 
@@ -418,6 +440,38 @@ int main(int argc, char **argv)
 			stack_shadow = argv[i][13] == '=' ? (unsigned)atoi(argv[i] + 14) : 200u;
 			continue;
 		}
+		if (!strncmp(argv[i], "--ramwatch=", 11)) {
+			const char *q = argv[i] + 11;
+			char *e2 = NULL;
+			unsigned long lo = strtoul(q, &e2, 0);
+			unsigned long hi;
+
+			if (e2 == NULL || *e2 != ',') {
+				fprintf(stderr, "bad --ramwatch= (use --ramwatch=LO,HI[,VAL])\n");
+				return 2;
+			}
+			hi = strtoul(e2 + 1, &e2, 0);
+			if (hi > 0x8FFu || hi < lo) {
+				fprintf(stderr, "bad --ramwatch= range\n");
+				return 2;
+			}
+			rw_lo = (unsigned)lo;
+			rw_hi = (unsigned)hi;
+			rw_have = 1u;
+			if (*e2 == ',') {
+				rw_val = (unsigned)strtoul(e2 + 1, NULL, 0);
+				rw_have_val = 1u;
+			}
+			continue;
+		}
+		if (!strncmp(argv[i], "--ytrace", 8)) {
+			g_ytrace = argv[i][8] == '=' ? (unsigned)strtoul(argv[i] + 9, NULL, 0) : 400u;
+			continue;
+		}
+		if (!strncmp(argv[i], "--yset=", 7)) {
+			g_yset = (unsigned)strtoul(argv[i] + 7, NULL, 0);
+			continue;
+		}
 		if (!strncmp(argv[i], "--watchy=", 9)) { watch_y = (unsigned)strtoul(argv[i] + 9, NULL, 0); continue; }
 		if (!strncmp(argv[i], "--watchyhcap=", 13)) {
 			yh_cap = (unsigned)strtoul(argv[i] + 13, NULL, 0);
@@ -582,6 +636,7 @@ int main(int argc, char **argv)
 			uint16_t before = (uint16_t)(b.ctx.pc % GBUC_FLASH_WORDS);
 			uint16_t op = b.ctx.flash[before];
 			uint16_t y_before = GBUC_Y(&b.ctx);
+			uint16_t x_before = GBUC_X(&b.ctx), z_before = GBUC_Z(&b.ctx);
 			int irq;
 
 			ring_push(&b.ctx, 0);
@@ -681,7 +736,33 @@ int main(int argc, char **argv)
 				       prev);
 				pc_watch_prints++;
 			}
+			if (rw_have) {
+				unsigned a2;
+
+				for (a2 = rw_lo; a2 <= rw_hi; a2++)
+					rw_snap[a2] = (uint8_t)rw_cell(a2, &b.ctx);
+			}
 			used = gbuc_cpu_step(&b.ctx);
+			if (rw_have) {
+				unsigned a2;
+
+				for (a2 = rw_lo; a2 <= rw_hi && rw_n < RW_CAP; a2++) {
+					unsigned v = (unsigned)rw_cell(a2, &b.ctx);
+
+					if (v == rw_snap[a2])
+						continue;
+					if (rw_have_val && v != rw_val)
+						continue;
+					rw_n++;
+					printf("RW f=%u cell=0x%03X %02X->%02X PC=0x%04X %04X %s "
+					       "X=0x%04X Y=0x%04X Z=0x%04X SP=0x%04X\n",
+					       f, a2, rw_snap[a2], v, before, op,
+					       gbuc_cpu_table_mnemonic(op),
+					       (unsigned)GBUC_X(&b.ctx), (unsigned)GBUC_Y(&b.ctx),
+					       (unsigned)GBUC_Z(&b.ctx), (unsigned)b.ctx.sp);
+					rw_snap[a2] = (uint8_t)v;
+				}
+			}
 			irq = (used == 0u) && !b.ctx.halted;
 
 			/* --watchaddr=: name the instruction that moved a watched SRAM word. */
@@ -858,6 +939,28 @@ int main(int argc, char **argv)
 				       GBUC_R(&b.ctx, 24), GBUC_R(&b.ctx, 25));
 				print_prev();
 				printf("\n");
+			}
+			if (g_ytrace != 0u && GBUC_Y(&b.ctx) != y_before && g_ytrace_n < g_ytrace) {
+				g_ytrace_n++;
+				printf("Y f=%u PC=0x%04X %04X %s: 0x%04X -> 0x%04X  X=0x%04X Z=0x%04X SP=0x%04X\n",
+				       f, before, op, gbuc_cpu_table_mnemonic(op), (unsigned)y_before,
+				       (unsigned)GBUC_Y(&b.ctx), (unsigned)GBUC_X(&b.ctx),
+				       (unsigned)GBUC_Z(&b.ctx), (unsigned)b.ctx.sp);
+			}
+			if (g_yset != 0u && GBUC_Y(&b.ctx) == (uint16_t)g_yset && y_before != (uint16_t)g_yset
+			    && g_yset_n < 24u) {
+				g_yset_n++;
+				printf("** Y := 0x%04X (was 0x%04X) at PC=0x%04X %04X %s  f=%u  "
+				       "X 0x%04X->0x%04X  Z 0x%04X->0x%04X  SP=0x%04X  "
+				       "r24:r25=%02X:%02X r26:r27=%02X:%02X r30:r31=%02X:%02X\n",
+				       (unsigned)GBUC_Y(&b.ctx), (unsigned)y_before, before, op,
+				       gbuc_cpu_table_mnemonic(op), f,
+				       (unsigned)x_before, (unsigned)GBUC_X(&b.ctx),
+				       (unsigned)z_before, (unsigned)GBUC_Z(&b.ctx),
+				       (unsigned)b.ctx.sp,
+				       GBUC_R(&b.ctx,24), GBUC_R(&b.ctx,25),
+				       GBUC_R(&b.ctx,26), GBUC_R(&b.ctx,27),
+				       GBUC_R(&b.ctx,30), GBUC_R(&b.ctx,31));
 			}
 			if (y_watch && GBUC_Y(&b.ctx) < GBUC_SRAM_BASE && y_before >= GBUC_SRAM_BASE) {
 				y_bad_total++;
