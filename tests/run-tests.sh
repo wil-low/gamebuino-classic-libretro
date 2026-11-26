@@ -227,23 +227,36 @@ fi
 [ -s "$GOLDEN" ] || fail "golden hashes not frozen: $GOLDEN has no entries while tests/smoke exists"
 
 STATUS=0
+# Two baselines, both compared (owner's ruling 2026-11-26, plan.md §12 OD-12): the ERASED
+# machine (`tests/smoke <rom> 600`, the harness's own shape, the one every plan.md corpus number
+# was measured on and the shape the golden JS engine is in) and the PAGE machine
+# (`--settings=defaults`, what retro_load_game() builds, i.e. the tg5040 machine). The page rows
+# are prefixed `page:` in tests/golden/hashes.txt, so neither set shadows the other.
 for g in $GAMES; do
-	if ! grep -q "^$g " "$GOLDEN"; then
-		echo "  MISSING-GOLDEN: $g"
-		STATUS=1
-		continue
-	fi
-	line="$("$SMOKE" "$HERE/tests/games/$g" "$FRAMES" | tail -1)"
-	want="$(grep "^$g " "$GOLDEN" | cut -d' ' -f2-)"
-	got="$(echo "$line" | cut -d' ' -f2-)"
-	if [ "$want" = "$got" ]; then
-		echo "  ok: $line"
-	else
-		echo "  DIFF: $g"
-		echo "    golden: $want"
-		echo "    got:    $got"
-		STATUS=1
-	fi
+	for m in erased page; do
+		if [ "$m" = erased ]; then
+			row="^$g "
+			got_line="$("$SMOKE" "$HERE/tests/games/$g" "$FRAMES" | tail -1)"
+		else
+			row="^page:$g "
+			got_line="$("$SMOKE" "$HERE/tests/games/$g" "$FRAMES" --settings=defaults | tail -1)"
+		fi
+		if ! grep -q "$row" "$GOLDEN"; then
+			echo "  MISSING-GOLDEN: $m $g"
+			STATUS=1
+			continue
+		fi
+		want="$(grep "$row" "$GOLDEN" | cut -d' ' -f2-)"
+		got="$(echo "$got_line" | cut -d' ' -f2-)"
+		if [ "$want" = "$got" ]; then
+			echo "  ok: $m $got_line"
+		else
+			echo "  DIFF: $m $g"
+			echo "    golden: $want"
+			echo "    got:    $got"
+			STATUS=1
+		fi
+	done
 done
 [ "$STATUS" = 0 ] || fail "frame-hash mismatches (plan.md §10.1)"
-echo "all golden hashes match"
+echo "all golden hashes match (both machines: erased, page)"
