@@ -2182,6 +2182,39 @@ so all ten rows and `tests/run-tests.sh` **rc=0 with all golden hashes matching*
 
 ## Rules for whoever picks these up
 
+## F16. NAMED 2026-11-27 (host), knob implemented, default unchanged: a program-memory read at Z ≥ 0x8000 (past ATmega328P FLASHEND) — we wrap, golden answers 0xFF, hardware reads 0x00
+
+**The gap.** `GBUC_OP_LPM` used `ctx->flash[(z >> 1) % GBUC_FLASH_WORDS]`: a 16-bit Z operand above
+`FLASHEND = 0x7FFF` wraps into the app's own image, i.e. **the app reads its own code as data**. The
+golden engine (after F13's twin fix) indexes a 0x8000-word array and answers `0xFF` (erased); real
+hardware answers `0x00` for a program-memory read above FLASHEND. Nothing in the corpus is measured
+to hit it (below), so this is a **named model gap with a unit witness**, not a title symptom.
+
+**The knob** (`src/ctx.h` field `lpm_overflash`, helper `gbuc_pm_byte()` in `src/cpu.c`; the engine reads
+no environment — the probes set the field): `0` wrap (today's, shipped, gate-green), `1` → `0xFF`
+(golden's answer), `2` → `0x00` (hardware). Dev knob `GBUC_LPM_OVERFLASH=` in `tests/probe_restart.c`
+(read **after** `gbuc_board_load_flash()`, which ends in `gbuc_ctx_reset()` — read earlier and the reset
+wipes it; that is how the first attempt silently failed) and `--overflash=0|1|2` in `tests/probe_panelstream.c`.
+
+**Unit witness** (`/tmp/over.hex`: `nop` at word 0, then `ldi r30,0x04 / ldi r31,0x80 / lpm r8,Z+ /
+rjmp +1 / nop / rjmp -6`, so Z = `0x8004` every pass):
+`GBUC_LPM_OVERFLASH=k tests/probe_restart /tmp/over.hex 1 --watchpc=0x0004` and read r8:
+
+| k | answer | meaning |
+|---|---|---|
+| 0 | `F0` | wraps to byte 0x0004 = the app's own opcode byte (hardware has no such wrap) |
+| 1 | `FF` | erased cell — the golden engine's answer |
+| 2 | `00` | out of range — the hardware answer |
+
+**Corpus census:** 101STARS with each answer is indistinguishable — `tests/probe_panelstream
+tests/games/101STARS.HEX 40 --settings=defaults --overflash=k` gives `lit sum=3880, data sum=28455,
+sent sum=0` for k = 0, 1 **and** 2. Its `lpm` Z values stay inside the image (measured `Z = 0x0C04/0x0C08`
+at §F14's chain), so §F16 is **not** the 101STARS axis; §F14's C-C bisect stands, and this closes the
+"the app reads flash out of range" branch of it.
+
+**Gate after the change:** `make -j8` warning-free; `tests/run-tests.sh` rc=0 with all ten golden frame
+hashes matching (default `k = 0`, so the shipped machine is unchanged).
+
 - Measure before designing: name the exact instruction (PC + opcode + register state). Start from
   `tests/probe_restart tests/games/blocks.hex 120 8=256 20=0 --dumpwild --deep=0x22EA`.
 - Real hardware is the tiebreaker, and we now have real-hardware answers (F1, F2, F3) — record new

@@ -471,6 +471,19 @@ int main(int argc, char **argv)
 	if (g_settings_page)
 		gbuc_board_set_settings_page(&b, gbuc_settings_defaults);
 	gbuc_board_load_flash(&b, image, GBUC_FLASH_SIZE);
+	/* GBUC_LPM_OVERFLASH=0|1|2 (sim-flaws §F16): what a program-memory read at Z >= 0x8000
+	 * answers — 0 wraps mod 32 KB (shipped default), 1 answers 0xFF (erased, golden's answer),
+	 * 2 answers 0x00 (hardware: above FLASHEND reads zero). Env-read here, not in the engine's
+	 * hot path; unset leaves the shipped machine untouched. */
+	{
+		const char *ov = getenv("GBUC_LPM_OVERFLASH");
+		if (ov != NULL)
+			b.ctx.lpm_overflash = (uint8_t)atoi(ov);
+		fprintf(stderr, "census: lpm_overflash=%u (env '%s')\n",
+			(unsigned)b.ctx.lpm_overflash, ov ? ov : "unset");
+	}
+
+
 	(void)gbuc_eeprom_file_open(gbuc_board_eeprom(&b), &b.ctx, save_dir, argv[1]);
 	/* --poke=: seed guest RAM after the flash decode, before frame 0 (probe-only, see the header). */
 	for (i = 0u; i < n_pokes; i++) {

@@ -34,6 +34,7 @@
 #include "../src/timer.h"
 
 static int g_settings_page;   /* --settings=defaults: the device machine (plan.md §12 OD-12) */
+static int g_overflash = -1;  /* --overflash=0|1|2: what an LPM at Z >= 0x8000 answers (§F16) */
 
 static uint8_t *read_file(const char *path, size_t *len_out)
 {
@@ -88,6 +89,11 @@ int main(int argc, char **argv)
 			else { fprintf(stderr, "bad --settings=%s\n", argv[i] + 11); return 2; }
 			continue;
 		}
+		if (!strncmp(argv[i], "--overflash=", 12)) {
+			g_overflash = atoi(argv[i] + 12);
+			if (g_overflash < 0 || g_overflash > 2) { fprintf(stderr, "bad --overflash\n"); return 2; }
+			continue;
+		}
 		if (!strncmp(argv[i], "--every=", 8)) {
 			every = (unsigned)strtoul(argv[i] + 8, NULL, 0);
 			if (every == 0u)
@@ -106,6 +112,8 @@ int main(int argc, char **argv)
 	gbuc_board_init(&b);
 	if (g_settings_page)   /* --settings=defaults: the device machine (plan.md §12 OD-12) */
 		gbuc_board_set_settings_page(&b, gbuc_settings_defaults);
+	if (g_overflash >= 0)   /* §F16: wrap / erased 0xFF / hardware 0x00 above FLASHEND */
+		b.ctx.lpm_overflash = (uint8_t)g_overflash;
 	gbuc_board_load_flash(&b, image, GBUC_FLASH_SIZE);
 	gbuc_keys_update(&keys, 0u, 0, 0);
 	gbuc_board_set_keys(&b, &keys);
@@ -113,6 +121,10 @@ int main(int argc, char **argv)
 	printf("loaded %s: %u records, %u bytes, crc=%08X; frames=%u settings=%d\n",
 	       argv[1], st.data_records, st.bytes_written, (unsigned)st.crc32, frames,
 	       g_settings_page);
+	printf("lpm over-FLASHEND answer: %s\n",
+	       g_overflash < 0 ? "default (wrap, shipped)" :
+	       (g_overflash == 1 ? "0xFF (erased, golden's answer)" :
+	       (g_overflash == 2 ? "0x00 (hardware above FLASHEND)" : "wrap mod 32 KB")));
 	printf("f     mode      lit vop  data+  cmd+  nop00+ disp+ sent+  note\n");
 
 	for (f = 0u; f < frames; f++) {

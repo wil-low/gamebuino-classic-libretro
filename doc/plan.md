@@ -2483,6 +2483,17 @@ Local material
   late-starting app again. Next: bisect the object base (ours 0x018A/0x048A vs golden's 0x4D8) as a register chain from
   `__start`, in the order hardware > golden > invent.
 
+- **2026-11-30 (g) [host session 2026-11-26] — §F16 named and made a knob: a program-memory read at Z ≥ 0x8000
+  (past ATmega328P FLASHEND) used to wrap mod 32 KB, i.e. the app read its own code as data.** `src/ctx.h`
+  `lpm_overflash` + `gbuc_pm_byte()` in `src/cpu.c`: `0` wrap (default, shipped, gate-green), `1` `0xFF`
+  (golden's answer after F13's twin fix), `2` `0x00` (hardware: above FLASHEND reads zero). Probes:
+  `GBUC_LPM_OVERFLASH=` in `tests/probe_restart.c` — **read after `gbuc_board_load_flash()`, which ends in
+  `gbuc_ctx_reset()`** — and `--overflash=0|1|2` in `tests/probe_panelstream.c`. Unit witness `/tmp/over.hex`
+  (`ldi r30,0x04 / ldi r31,0x80 / lpm r8,Z+` → Z = 0x8004): r8 = `F0` / `FF` / `00` for k = 0/1/2.
+  Corpus: 101STARS is identical under all three (`lit 3880, data 28455, sent 0` over 40 frames) — its `lpm`
+  Z stays inside the image, so §F16 is not the 101STARS axis (§F14's C-C bisect stands). Gate: rc=0, ten golden
+  hashes matching.
+
 - `/home/willow/Arduino/Simbuino4Web-patched/` — JS engine + 6 test `.hex` games.
 - `/home/willow/Downloads/simavr/simavr-master` + gbsim clone
   `/tmp/pi-github-repos/.../240f0644...` (gbsim README, `main.c:40-46` keydefs,

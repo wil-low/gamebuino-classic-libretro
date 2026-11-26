@@ -1064,6 +1064,29 @@ static unsigned gbuc_skip_next(struct gbuc_ctx *ctx, int *mod_pc)
 	return 1u + sz;
 }
 
+
+/* The byte at program-memory byte address z (sim-flaws §F16). In range this is the flash array;
+ * at z >= 0x8000 — past ATmega328P FLASHEND, while the LPM Z operand is 16 bits — the answer is
+ * what ctx->lpm_overflash selects: 0 wraps mod 32 KB (the historical behaviour, the one the gate is
+ * green with), 1 answers 0xFF (erased: what the golden engine answers after F13's twin fix), 2
+ * answers 0x00 (hardware: a program-memory read above FLASHEND reads zero). Default 0 leaves the
+ * shipped machine byte-identical. Measured reason for the knob: 101STARS computes Z = RAM pointer +
+ * 0xBB9 (§F14 addendum 3/4) and with the pointer our chain ends up with, Z = 0xA108. */
+static uint8_t gbuc_pm_byte(struct gbuc_ctx *ctx, uint16_t z)
+{
+	uint16_t word;
+
+	if (z < GBUC_FLASH_BYTES) {
+		word = ctx->flash[z >> 1];
+		return (uint8_t)((z & 1u) ? (word >> 8) : word);
+	}
+	if (ctx->lpm_overflash == 2u)
+		return 0u;
+	if (ctx->lpm_overflash == 1u)
+		return 0xFFu;
+	word = ctx->flash[(z >> 1) % GBUC_FLASH_WORDS];
+	return (uint8_t)((z & 1u) ? (word >> 8) : word);
+}
 /* One instruction of group 1. Returns the cycles consumed and sets *mod_pc
  * when it wrote PC itself; a negative return means "not group 1" (T11's
  * handlers and the loud stop live in gbuc_execute). */
@@ -1079,6 +1102,7 @@ static int gbuc_exec_data(struct gbuc_ctx *ctx, uint16_t w, uint8_t id,
 	case GBUC_OP_MOV:
 		GBUC_R(ctx, R_D(w)) = GBUC_R(ctx, R_R(w));
 		return 1;
+
 	case GBUC_OP_MOVW:
 		/* d = 2*((w>>4)&0xF), r = 2*(w&0xF); copies the 16-bit pair
 		 * (upstream OpCode_MOVW). No flags. */
@@ -1573,8 +1597,7 @@ mul_done:
 	case GBUC_OP_LPM:
 		{
 			uint16_t z = PTR_GET(ctx, GBUC_PTR_Z);
-			uint16_t word = ctx->flash[(z >> 1) % GBUC_FLASH_WORDS];
-			uint8_t byte = (z & 1u) ? (uint8_t)(word >> 8) : (uint8_t)word;
+			uint8_t byte = gbuc_pm_byte(ctx, z);
 			unsigned nib = w & 0x0Fu;
 
 			if (nib == 0x08u)

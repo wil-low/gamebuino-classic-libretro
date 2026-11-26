@@ -308,6 +308,18 @@ struct gbuc_ctx {
 	 * the progress ledger name it, and the game keeps running. */
 	uint32_t spm_writes;
 
+	/* GBUC_LPM_OVERFLASH (sim-flaws §F16) — what a program-memory read at Z >= 0x8000 answers.
+	 * ATmega328P flash ends at byte 0x7FFF (FLASHEND), and the LPM/ELPM Z operand is 16 bits, so a
+	 * Z above FLASHEND is not in program memory at all. Measured 2026-11-27: 101STARS asks for exactly
+	 * that (its `lpm` chain computes Z = RAM pointer + 0xBB9 and, with the pointer our machine ends
+	 * up with, Z = 0xA108). The three candidate answers are listed here so the experiment is one knob:
+	 *   0 = wrap mod 32 KB (what this core did first, and what the gate is green with): 0xA108 reads
+	 *       the app's OWN code at byte 0x2108 — hardware has no such wrap;
+	 *   1 = 0xFF, the same answer as the golden engine after F13's twin fix (erased cell);
+	 *   2 = 0x00, out-of-range (hardware: reading program memory above FLASHEND reads zero).
+	 * Default 0 keeps the shipped behaviour byte-identical; set it from the environment in the glue. */
+	uint8_t lpm_overflash;
+
 	uint32_t rng_seed; /* plan.md §6.10 RNG seed core option */
 
 	/* ---- M1-b engine fields (handoff §6 field list). All of them are part of the
