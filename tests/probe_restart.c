@@ -593,16 +593,45 @@ int main(int argc, char **argv)
 				}
 				printf("   watch PC=0x%04X %04X %-8s SP=%04X ret2=%04X ret3=%04X "
 				       "X=%04X Y=%04X Z=%04X "
-				       "r14:r17=%02X:%02X:%02X:%02X r18:r23=%02X:%02X:%02X:%02X:%02X:%02X "
-				       "r24:r25=%02X:%02X prev=%s\n",
+				       "r0:r15=%02X:%02X:%02X:%02X:%02X:%02X:%02X:%02X:%02X:%02X:%02X:%02X:%02X:%02X:%02X:%02X "
+				       "r16:r31=%02X:%02X:%02X:%02X:%02X:%02X:%02X:%02X:%02X:%02X:%02X:%02X:%02X:%02X:%02X:%02X "
+				       "prev=%s\n",
 				       before, op, gbuc_cpu_table_mnemonic(op),
 				       (unsigned)b.ctx.sp, ret2, ret3,
 				       GBUC_X(&b.ctx), GBUC_Y(&b.ctx), GBUC_Z(&b.ctx),
-				       GBUC_R(&b.ctx, 14), GBUC_R(&b.ctx, 15),
-				       GBUC_R(&b.ctx, 16), GBUC_R(&b.ctx, 17),
-				       GBUC_R(&b.ctx, 18), GBUC_R(&b.ctx, 19), GBUC_R(&b.ctx, 20),
-				       GBUC_R(&b.ctx, 21), GBUC_R(&b.ctx, 22), GBUC_R(&b.ctx, 23),
-				       GBUC_R(&b.ctx, 24), GBUC_R(&b.ctx, 25), prev);
+				       GBUC_R(&b.ctx, 0),
+				       GBUC_R(&b.ctx, 1),
+				       GBUC_R(&b.ctx, 2),
+				       GBUC_R(&b.ctx, 3),
+				       GBUC_R(&b.ctx, 4),
+				       GBUC_R(&b.ctx, 5),
+				       GBUC_R(&b.ctx, 6),
+				       GBUC_R(&b.ctx, 7),
+				       GBUC_R(&b.ctx, 8),
+				       GBUC_R(&b.ctx, 9),
+				       GBUC_R(&b.ctx, 10),
+				       GBUC_R(&b.ctx, 11),
+				       GBUC_R(&b.ctx, 12),
+				       GBUC_R(&b.ctx, 13),
+				       GBUC_R(&b.ctx, 14),
+				       GBUC_R(&b.ctx, 15),
+				       GBUC_R(&b.ctx, 16),
+				       GBUC_R(&b.ctx, 17),
+				       GBUC_R(&b.ctx, 18),
+				       GBUC_R(&b.ctx, 19),
+				       GBUC_R(&b.ctx, 20),
+				       GBUC_R(&b.ctx, 21),
+				       GBUC_R(&b.ctx, 22),
+				       GBUC_R(&b.ctx, 23),
+				       GBUC_R(&b.ctx, 24),
+				       GBUC_R(&b.ctx, 25),
+				       GBUC_R(&b.ctx, 26),
+				       GBUC_R(&b.ctx, 27),
+				       GBUC_R(&b.ctx, 28),
+				       GBUC_R(&b.ctx, 29),
+				       GBUC_R(&b.ctx, 30),
+				       GBUC_R(&b.ctx, 31),
+				       prev);
 				pc_watch_prints++;
 			}
 			used = gbuc_cpu_step(&b.ctx);

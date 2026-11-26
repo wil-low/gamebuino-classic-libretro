@@ -2076,6 +2076,31 @@ nothing calls `0x4ADC` — it is reached through `icall`/`ijmp` (C++ virtual dis
 `X = arg − 0x1FB2`, i.e. the app's objects are addressed by pointer arithmetic on a base the startup is supposed to set up.
 Golden's app skipped that startup (F15), so its "title" comes from a control flow our machine cannot and should not copy.
 
+**Addendum 3 2026-11-27 (host): the app's object base is a ROM immediate (`0x048A`), its addressing idiom is
+`(RAM pointer + 0xBB9)` PROGMEM addressing, and our pointer sits `0x34E` below golden's.**
+
+* The call site is at byte `0x25E4`: `ldi r24,0x8A / ldi r25,0x04 / call 0x4adc` — the app's global object is at
+  **SRAM 0x048A**, a link-time immediate, identical for both engines; `lds r24,0x0485` (byte `0x2606`) confirms the app's
+  `.bss` globals live in `0x48x..0x4Fx`. Golden's `Y = 0x04D8` = `0x048A + 0x4E`, and `+0x4E` is exactly what the prologue
+  at byte `0x46E4` computes (`subi r28,0xB2 / sbci r29,0xFF` ≡ `+0x4E` mod 0x10000).
+* The app's idiom, decoded from bytes `0x5740..0x57A8`: `subi r30,0x33; sbci r31,0xF4` (≡ `+0xBCD`), `subi r30,0x1F;
+  sbci r31,0xF4` (≡ `+0xBE1`), `subi r30,0x01; sbci r31,0xF4` (≡ `+0xBBF`), `subi r30,0x47; sbci r31,0xF4` (≡ `+0xBB9`)
+  — i.e. **a PROGMEM address is computed as (RAM pointer + 0xBB9)**; and bytes `0x5770..0x5786` load a **RAM address out of
+  flash** (`lpm r26,Z+ / lpm r27,Z`, then `in r25,0x3f / cli / ld r24,X / … / st X,r24 / out 0x3f,r25`). So one wrong
+  pointer immediately becomes a wrong *flash* read: that is why the frame-buffer content diverges (§F14 addendum 2: 7 → 253
+  → 126 → 52 bytes) and why our app's strings at `0x194..0x1F8` get overwritten.
+* Measured at word `0x2BC9` (byte `0x5792`) with the **full register file** now printed by `tests/probe_restart.c`
+  (`r0:r15=… r16:r31=…`, added this pass to match golden's watch line):
+  ours `SP=08F0 X=002B Y=018A Z=0C08 r24:r25=0x018A r28:r29=0x018A`, and a second landing `Y=01D8 Z=0C04`;
+  golden `X=0028 Y=04D8 Z=0101 r24:r25=0x04D8 r28:r29=0x04D8 r30:r31=0x0115`.
+  **Our pointer is golden's minus 0x34E, and our Z lands past SRAM (0x0C08 > 0x08FF) where golden's Z = 0x0101 is inside
+  `.data`.** In our machine the stores from that routine land in the `.data` image (the copied strings, `0x194..0x1F8`);
+  golden's land in `.bss` (`0x4BC..0x4F7`), and `--watchaddr=0x4bc..0x4f7` gets **zero hits in our core in frames 0-2** —
+  our app never touches the region golden's app is building.
+* Next probe (instrumented, not run): with full registers on both sides, compare the chain that produces `r24:r25`
+  (`0x048A → +0x4E → …`) instruction by instruction from `0x4adc` / `0x46E4` down to `0x5792`, and name the instruction
+  where `0x34E` enters. Fidelity order applies: hardware > golden > invent.
+
 ## F15. MEASURED 2026-11-30 (host): golden's `jmp` decode lands **past the target on every corpus ROM** — every golden comparison starts from a different app
 
 All six corpus ROMs begin with the same reset word `0C 94 <lo> <hi>` = `0x940C` = `jmp k`
