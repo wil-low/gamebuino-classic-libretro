@@ -963,6 +963,26 @@ tests/games/101STARS.HEX 300 --settings=defaults` and `--settings=erased` give *
 (`--settings=defaults|erased`, same as `tests/smoke`'s) precisely to make the device machine measurable in
 the probe; `tests/probe_irq` gained PORTC/PINC/DDRC/PORTB rows in its watched table for the idiom above.
 
+**7. C-B named end to end (host 2026-11-30, the device machine `--settings=defaults`).** The routine entered at
+word `0x22C4` takes its base in `r25:r24` (`movw r28, r24` at word `0x2339` = byte `0x4672`). Measured, frames 0..5:
+frame 0 enters with `Y=0x048A, Z=0x0508` (the stores land in SRAM: words `0x233A..0x233D` = bytes `0x4674..0x467B` are
+`st Z,r22 / std Z+1,r23 / std Z+2,r24 / std Z+3,r25`, a 4-byte little-endian store at `Z = Y+0x7E`); from frame 1 it
+enters with **`Y=0x0000, Z=0x007E`** and the same stores land on **data
+`0x7E..0x86` = the extended-I/O window**, which is item 2's `TCCR1A 00->00 / TCCR1B 09->00 / TCCR1C 00->00 /
+TIMSK2 …` — Timer1 CTC prescale-1 **off**, and with it `__vector_10` (261/755 executions in frames 0-1, 0 from frame 2),
+which is the tick the title draws with. Where the base comes from: the `ret` at byte `0x549A` (word `0x2A4D`) returns
+from the helper at byte `0x5484`, whose body is `in r18,0x3f / cli / lds r22,0x0710 / lds r23,0x0711 / lds r24,0x0712 /
+lds r25,0x0713 / out 0x3f,r18 / ret` — **the base is the variable pair `0x0712:0x0713`**, and the census says that pair is
+**never written after the `.bss` clear**: `tests/probe_restart tests/games/101STARS.HEX 6 --settings=defaults
+--watchaddr=0x712` shows 16–17 window changes per frame, all of them byte `0x714` (the delay-loop counter, `sts` at
+`pc=0x2A2F`), and no write to `0x712`/`0x713` in the whole run. So from the first entry in frame 1 the base is the
+`.bss` clear fill (0), and every store of that routine goes to the chip's timer registers.
+Ruled out with the command: the stack axis — `--stackshadow=20` on the same machine prints **`misses=0`,
+`guest-SP-moves=1`, `final shadow=0x8C6 engine=0x8C6`**, so no instruction's stack effect is in question here.
+What the axis still needs: the hardware answer for the same variable (does a real unit run this path with base 0 too?
+the long 101STARS run asked in §6 above), and golden is no reference on it — golden takes **no** interrupts, so it
+never executes this call chain (F8).
+
 **2. The guest turns its own tick off, in a path that writes registers through pointers.**
 `tests/probe_irq tests/games/101STARS.HEX 120 8=256 20=0 --writes=100000`, every frame from 1:
 `pc=0x233B TCCR1A 00->00`, `pc=0x233C TCCR1B 09->00` (Timer1 CTC/prescale-1 → **off**),
