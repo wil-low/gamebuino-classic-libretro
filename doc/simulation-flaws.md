@@ -2155,6 +2155,37 @@ for f in 1 2 5; do node tests/golden/golden_trace.js tests/games/101STARS.HEX -1
 * Consequence for the hunt: **stop bisecting the drawing.** The remaining axis is the consume step — who calls the
   library's page-stream (`0x1C02/0x1C03` write `SPDR`, golden frame 1) and what gate stops it here (§F17's frozen tick).
 
+**Addendum 6 2026-11-30 (host): the base pair seeded BEHIND the .bss clear revives the tick and streams a
+second page — the first content-axis lever measured with a device-visible signature.**
+
+§F14 item 8b closed the seeding experiment because a `--poke=` seed is applied **before frame 0**, and the app's own
+`.bss` clear re-zeroes `0x0712:0x0713` in frame 0 (`@pc=0x06E1`). So `tests/probe_restart` gained `--pokeframe1=`
+(the same seed applied **after frame 0**, i.e. behind the clear), and `--fbnz=LO,HI` (frame-END non-zero census,
+twin of `tests/probe_draw --fbnz=`, addendum 5):
+```bash
+touch tests/probe_restart.c && make tests/probe_restart
+tests/probe_restart tests/games/101STARS.HEX 120 8=256 20=0 --pokeframe1=0x712=8A,0x713=04 \
+  --watchaddr=0x80 --fbnz=0x50d,0x700        # 8A/04 = 0x048A, the base the app itself computes in frame 0
+tests/probe_restart tests/games/101STARS.HEX 120 8=256 20=0                      # control, no seed
+```
+* The store that was killing Timer1 is the base dereference itself: `pc=0x233C st Z,r22` with `Z = Y+0x7E`, `Y` = the
+  base. With base 0 it writes `0x7E..0x81` = `TCCR1A`/`TCCR1B` (watched word `0x080`: `00000900->00000000`, §F17).
+  With the frame-1 seed the same two instructions write `00000900->00008A00` (word `0x080`) and `00008A00->00048A00`
+  (word `0x081` = **TCCR1B = 0x04**, prescale 4) — the value lands in the object at base+0x7E = 0x0508, not in the
+  register file. **§F17's tick death and §F14 item 7's base 0 are one instruction.**
+* Effect on the machine (120 frames, `8=256 20=0`, seeded vs control): IRQ **136/frame vs 16/frame**, TCCR1B stays
+  0x04 (no later write), **panel `data=1008`, `frames=2`** (control: `data=504`, `frames=1`) — our core streams a
+  **second page** for the first time; `--fbnz` shows the buffer being consumed and refilled (f=1 274, f=2..3 126,
+  f=80 28, f=119 126). `lit=0` persists, mode=normal: the streamed page is zeros, so the title is still not shown.
+* Probe bug found and fixed on the way (worth knowing): with `strtoul(base 0)`, `"8A"` parses as the single digit `8`
+  and stops on `A`, so a hex byte seed silently produced `08` plus a bogus `0x000` entry. `--poke*=` now parse values
+  base 16; the 2026-11-30 item-8b conclusion (panel stays `lit=0`) was measured through that parser, with
+  `0x0712 = 08`, `0x0713 = 04` — re-test if that axis is ever reopened.
+* Open, and it is a hardware question: does the app's own PROGMEM chain (`ptr + 0xBB9`, C-C) fill the base cell with a
+  valid pointer on a real unit (the loader-era machine, with a card) — our core computes the base 0 in frame 0, and the
+  device-visible signature of the seed is now measurable on tg5040 (`frames=2`, `data=1008`, ~136 IRQ/frame).
+  That needs an owner-ratified core option (seed a named RAM cell at a frame boundary); nothing in `src/` reads it today.
+
 ## F15. MEASURED 2026-11-30 (host): golden's `jmp` decode lands **past the target on every corpus ROM** — every golden comparison starts from a different app
 
 All six corpus ROMs begin with the same reset word `0C 94 <lo> <hi>` = `0x940C` = `jmp k`

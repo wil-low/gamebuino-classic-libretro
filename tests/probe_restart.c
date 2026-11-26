@@ -153,6 +153,16 @@ struct poke_req { uint16_t addr; uint8_t val; };
 #define POKE_MAX 16u
 static struct poke_req pokes[POKE_MAX];
 static unsigned n_pokes;
+/* --pokeframe1=ADDR=VAL[,...]: the same seed applied AFTER frame 0. The app's own .bss clear runs
+ * in frame 0 and re-zeroes any base pair seeded with --poke= (§F14 item 8b), so a hypothesis about a
+ * variable the app clears can only be tested behind the clear. Probe-only, nothing in src/ reads it. */
+static struct poke_req pokes2[POKE_MAX];
+static unsigned n_pokes2;
+
+/* --fbnz=LO,HI: non-zero census of an SRAM range at every frame END (the twin of
+ * tests/probe_draw --fbnz=, §F14 addendum 5). It lives here too because the frame-1 seed
+ * (--pokeframe1=) only shows its effect in this probe's census. */
+static unsigned fbnz_lo = 0u, fbnz_hi = 0u;
 
 static unsigned n_deep;
 static unsigned irq_sp_min = 0xFFFu, irq_sp_min_pc;
@@ -426,8 +436,36 @@ int main(int argc, char **argv)
 				return 2;
 			}
 			pokes[n_pokes].addr = (uint16_t)strtoul(argv[i] + 7, NULL, 0);
-			pokes[n_pokes].val = (uint8_t)strtoul(sep + 1, NULL, 0);
+			pokes[n_pokes].val = (uint8_t)strtoul(sep + 1, NULL, 16);   /* hex, see --pokeframe1= */
 			n_pokes++;
+			continue;
+		}
+
+		if (!strncmp(argv[i], "--fbnz=", 7)) {
+			const char *p = argv[i] + 7;
+
+			fbnz_lo = (unsigned)strtoul(p, (char **)&p, 0);
+			if (*p == ',')
+				fbnz_hi = (unsigned)strtoul(p + 1, NULL, 0);
+			continue;
+		}
+
+		if (!strncmp(argv[i], "--pokeframe1=", 13)) {
+			char *p = argv[i] + 13;
+
+			while (*p && n_pokes2 < POKE_MAX) {
+				char *sep = strchr(p, '=');
+
+				if (!sep)
+					break;
+				pokes2[n_pokes2].addr = (uint16_t)strtoul(p, (char **)&p, 0);
+				/* base 16 for the VALUE: with base 0, strtoul("8A") reads the digit 8 and
+				 * stops on 'A', which silently yields 08 followed by a bogus 0x000 entry. */
+				pokes2[n_pokes2].val = (uint8_t)strtoul(sep + 1, (char **)&p, 16);
+				n_pokes2++;
+				if (*p == ',')
+					p++;   /* consume the separator HERE: strtoul already stopped on it */
+			}
 			continue;
 		}
 
@@ -1098,6 +1136,25 @@ int main(int argc, char **argv)
 			}
 		}
 		b.frames_ran++;
+		if (fbnz_hi >= fbnz_lo && fbnz_hi) {
+			unsigned nz = 0u, sum = 0u, first = 0u, last = 0u, a;
+
+			for (a = fbnz_lo; a <= fbnz_hi; a++) {
+				const uint8_t v = (a >= GBUC_SRAM_BASE && a < GBUC_SRAM_BASE + GBUC_SRAM_SIZE)
+					? b.ctx.sram[a - GBUC_SRAM_BASE] : 0u;
+
+				if (v) { nz++; sum += v; if (!first) first = a; last = a; }
+			}
+			printf("   fbnz f=%u 0x%X..0x%X nz=%u sum=%u first=0x%X last=0x%X\n",
+			       (unsigned)b.frames_ran - 1u, fbnz_lo, fbnz_hi, nz, sum, first, last);
+		}
+		if (n_pokes2 && b.frames_ran == 1u) {
+			for (i = 0u; i < n_pokes2; i++) {
+				gbuc_mem_write(&b.ctx, pokes2[i].addr, pokes2[i].val);
+				printf("pokeframe1: 0x%03X = %02X (now %02X)\n", pokes2[i].addr, pokes2[i].val,
+				       gbuc_mem_read(&b.ctx, pokes2[i].addr));
+			}
+		}
 		(void)gbuc_eeprom_maybe_flush(gbuc_board_eeprom(&b), &b.ctx);   /* the ~10 s tick */
 
 		/* --findptr=: where does this 16-bit value live in SRAM right now?
