@@ -2210,7 +2210,10 @@ rjmp +1 / nop / rjmp -6`, so Z = `0x8004` every pass):
 tests/games/101STARS.HEX 40 --settings=defaults --overflash=k` gives `lit sum=3880, data sum=28455,
 sent sum=0` for k = 0, 1 **and** 2. Its `lpm` Z values stay inside the image (measured `Z = 0x0C04/0x0C08`
 at §F14's chain), so §F16 is **not** the 101STARS axis; §F14's C-C bisect stands, and this closes the
-"the app reads flash out of range" branch of it.
+"the app reads flash out of range" branch of it. No corpus ROM is measured to cross FLASHEND at all:
+`tests/probe_restart tests/games/<each> 60 --settings=defaults --watchpc=0x0016` answers the same reset-vector
+landing count at k = 0, 1 and 2 (blocks/a2k/101STARS/sndfx 300, moumou 0), and the gate's ten golden hashes
+match under the default (k = 0).
 
 **Gate after the change:** `make -j8` warning-free; `tests/run-tests.sh` rc=0 with all ten golden frame
 hashes matching (default `k = 0`, so the shipped machine is unchanged).
