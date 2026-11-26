@@ -128,11 +128,11 @@ struct gbuc_lcd {
 	int dc_portd;               /* §F17: the D/C level observed on PORTD */
 	uint8_t dc_source;            /* §F17: GBUC_LCD_DC_* — which line this panel reads D/C from
 	                               * (default GBUC_LCD_DC_PORTC = the shipped reading) */
-	uint8_t dc_rule;            /* §F17: 0 = shipped loose decode; 1 = reference-driver group only (bit 5);
+	uint8_t dc_rule;            /* §12 OD-13: SHIPPED 2 = group OR library base; 0 = the historical loose decode; 1 = reference-driver group only (bit 5);
 	                               * 2 = group OR library base (bit 5 | bit 3), the reading that satisfies both
 	                               * drivers (0x00/0x02/0x03/0x06/0x07 ignored, 0x0C and 0x2C accepted).
-	                               * Measured: 101STARS 40 frames blank=38 (0) vs normal=37 (1, 2);
-	                               * blocks 12/12 normal (0, 2) vs 12/12 blank (1). */
+	                               * Measured: 101STARS 40 frames blank=38 (0) vs 1 (2); blocks 12/12
+	                               * normal (0, 2) vs 12/12 blank (1). plan.md §12 OD-13. */
 	uint8_t nop00_nop;            /* GBUC_LCD_NOP00_NOP's runtime twin (0 = the shipped reading,
 	                               * 1 = treat 0x00 as a NOP); default from the macro, settable by
 	                               * a probe so the two readings run in ONE binary (§F17) */

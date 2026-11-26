@@ -79,6 +79,7 @@ static void stage_panel_state(void)
 	int i;
 
 	gbuc_lcd_init(&l);
+	gbuc_lcd_set_dc_rule(&l, 0u);   /* this suite is written against the loose decode; the shipped default is 2 (§12 OD-13) */
 	CHECK_EQ(l.in_reset, 1u, "panel starts in reset (RST line low)");
 	for (i = 0; i < 8; i++)
 		gbuc_lcd_mosi(&l, (uint8_t)i);
@@ -246,6 +247,7 @@ static void stage_compose(void)
 	int i;
 
 	gbuc_lcd_init(&l);
+	gbuc_lcd_set_dc_rule(&l, 0u);   /* this suite is written against the loose decode; the shipped default is 2 (§12 OD-13) */
 	gbuc_lcd_port_write(&l, GBUC_LCD_BIT_RST);
 	gbuc_lcd_command(&l, 0x0Cu);
 	memset(l.ram, 0, sizeof(l.ram));
@@ -486,6 +488,7 @@ static void stage_library(void)
 	uint64_t cmd0, data0;
 
 	gbuc_lcd_init(&l);
+	gbuc_lcd_set_dc_rule(&l, 0u);   /* this suite is written against the loose decode; the shipped default is 2 (§12 OD-13) */
 	gbuc_lcd_port_write(&l, GBUC_LCD_BIT_RST);     /* begin() ends its RST pulse */
 	cmd0 = l.bytes_cmd;
 	data0 = l.bytes_data;
@@ -556,9 +559,22 @@ static void stage_library(void)
 	rule_ = 1; gbuc_lcd_set_dc_rule(&l, rule_);
 	gbuc_lcd_mosi(&l, 0x0Cu);   /* rule 1 knows only the bit-5 group */
 	CHECK_EQ(l.blank, 1u, "F17 rule1: the library's 0x0C is ignored, so the panel KEEPS mode (blocks goes blank)");
+	rule_ = 3; gbuc_lcd_set_dc_rule(&l, rule_);   /* §12 OD-13: the SHIPPED reading = rule 2 + Function Set first */
+	gbuc_lcd_mosi(&l, 0x21u);   /* rules 1/2 swallow this byte; the shipped reading must act on it */
+	CHECK_EQ(l.extended, 1u, "OD-13: rule 3 leaves 0x21 as Function Set (begin() must reach the extended set)");
+	gbuc_lcd_mosi(&l, 0x20u);                      /* Function Set H==0 */
+	gbuc_lcd_mosi(&l, 0x28u);                      /* the library's begin() group value = blank */
+	CHECK_EQ(l.blank, 1u, "OD-13: 0x28 (bit5+bit3, D=0) blanks in the shipped reading");
+	gbuc_lcd_mosi(&l, 0x2Cu);                      /* the library's begin() display-on value */
+	CHECK_EQ(l.blank, 0u, "OD-13: 0x2C lights the panel in the shipped reading");
+	gbuc_lcd_mosi(&l, 0x24u);                      /* Adafruit DISPLAY_NORMAL: no bit 3 -> not an instruction here */
+	CHECK_EQ(l.blank, 0u, "OD-13: Adafruit's 0x24 is ignored (Function Set H==0 wins on the PCD8544)");
+	gbuc_lcd_mosi(&l, 0x00u);
+	gbuc_lcd_mosi(&l, 0x03u);
+	CHECK_EQ(l.blank, 0u, "OD-13: 101STARS' 0x00/0x03 stay non-instructions in the shipped reading");
 	rule_ = 0; gbuc_lcd_set_dc_rule(&l, rule_);
 	gbuc_lcd_mosi(&l, 0x00u);
-	CHECK_EQ(l.blank, 1u, "F17 loose (shipped): 0x00 still decodes as display-control 0 = blank");
+	CHECK_EQ(l.blank, 1u, "F17 loose (reading 0, kept for the probes): 0x00 decodes as display-control 0 = blank");
 	/* Restore the state begin() left (display on, extended set H==1) so the stage below is untouched.
 	 * Note the loose decode's own shape, measured here: it accepts 0x0C (its Display Control branch is
 	 * `(b & 0xF0) == 0x00`) and classifies 0x2C as Function Set H==0, i.e. it reads the library's 0x2C
@@ -843,6 +859,7 @@ static int up_lit(const struct up_lcd *u)
 static void parity_state(struct gbuc_lcd *l, struct up_lcd *u, int ext)
 {
 	gbuc_lcd_init(l);
+	gbuc_lcd_set_dc_rule(l, 0u);   /* the transcribed upstream model IS the loose decode (§12 OD-13) */
 	gbuc_lcd_port_write(l, GBUC_LCD_BIT_RST);
 	l->x = 10u;
 	l->y = 2u;
@@ -858,6 +875,10 @@ static void stage_upstream_parity(void)
 	struct gbuc_lcd l;
 	struct up_lcd u;
 	int pre, b, i;
+
+	/* Stage 6 compares our decoder with the TRANSCRIBED upstream model, which is the loose
+	 * (PCF-style) decode; the shipped reading is 3 (§12 OD-13), so this stage names its own. */
+	l.dc_rule = 0u;
 	int div = 0, clamp = 0, we_act_upstream_ignores = 0;
 
 	printf("== stage 6: upstream panel parity (plan2-port P0.6, GBUC_LCD_RST_GATE=%d)\n",
@@ -906,6 +927,7 @@ static void stage_upstream_parity(void)
 		int diff = 0;
 
 		gbuc_lcd_init(&l);
+	gbuc_lcd_set_dc_rule(&l, 0u);   /* this suite is written against the loose decode; the shipped default is 2 (§12 OD-13) */
 		gbuc_lcd_port_write(&l, GBUC_LCD_BIT_RST);      /* RST high, CE low, DC low */
 		up_init(&u);
 		gbuc_lcd_command(&l, 0x40u);                    /* page 0 */
@@ -941,6 +963,7 @@ static void stage_upstream_parity(void)
 		int at_wrap_x = -1, at_wrap_y = -1;
 
 		gbuc_lcd_init(&l);
+	gbuc_lcd_set_dc_rule(&l, 0u);   /* this suite is written against the loose decode; the shipped default is 2 (§12 OD-13) */
 		gbuc_lcd_port_write(&l, GBUC_LCD_BIT_RST | GBUC_LCD_BIT_DC);
 		up_init(&u);
 		for (i = 0; i < 2 * GBUC_LCD_PAGES * GBUC_LCD_W; i++) {
@@ -970,6 +993,7 @@ static void stage_upstream_parity(void)
 		 * The rising edge is a reset in both models, so it erases the injected
 		 * byte's effect: the state at the end of the pulse is parity. */
 		gbuc_lcd_init(&l);
+	gbuc_lcd_set_dc_rule(&l, 0u);   /* this suite is written against the loose decode; the shipped default is 2 (§12 OD-13) */
 		up_init(&u);
 		gbuc_lcd_port_write(&l, GBUC_LCD_BIT_RST);
 		up_reset_changed(&u, 0x00u, GBUC_LCD_BIT_RST);
@@ -1000,6 +1024,7 @@ static void stage_upstream_parity(void)
 		/* (ii) The falling edge alone: the chip clears the panel and drops bytes,
 		 * upstream keeps both. This is the divergence the knob selects. */
 		gbuc_lcd_init(&l);
+	gbuc_lcd_set_dc_rule(&l, 0u);   /* this suite is written against the loose decode; the shipped default is 2 (§12 OD-13) */
 		up_init(&u);
 		gbuc_lcd_port_write(&l, GBUC_LCD_BIT_RST);
 		up_reset_changed(&u, 0x00u, GBUC_LCD_BIT_RST);
@@ -1026,6 +1051,7 @@ static void stage_upstream_parity(void)
 		/* (iii) A byte delivered with CE high: upstream drops it, we record it
 		 * (divergence D8, the plan.md OD-6 record; stage 1 pins it too). */
 		gbuc_lcd_init(&l);
+	gbuc_lcd_set_dc_rule(&l, 0u);   /* this suite is written against the loose decode; the shipped default is 2 (§12 OD-13) */
 		gbuc_lcd_port_write(&l, GBUC_LCD_BIT_RST);
 		up_init(&u);
 		gbuc_lcd_port_write(&l, GBUC_LCD_BIT_RST | GBUC_LCD_BIT_CE);

@@ -1336,6 +1336,40 @@ Immediate next actions, in order (`doc/plan2-port.md` §5):
 
 ---
 
+**OD-13 — RATIFIED 2026-11-27 (owner: "promote rule 2 as the shipped default"). Shipped reading = **rule 3**:
+`(b & 0x28) != 0` — bit 5 (Adafruit_PCD8544.cpp's Display-Control group) OR bit 3 (Gamebuino `Display.h`'s
+`DISPLAYCONTROL` base `0x08`) — **with Function Set checked first**, so `0x21` (H=1, the byte `begin()` uses to enter the
+extended set, and the byte a real ATmega328P/PCD8544 acts on) is never swallowed as display control. Rules 1 and 2
+without that guard are measured to break `tests/lcd_test` ("Function Set 0x21 enters the extended set", and the
+512-case addressing-axis census: 2 divergences → 97), which is why the ratified rule ships with the guard; the guard
+changes nothing on the titles (rule 2 and rule 3 census identical).
+
+Why this one, measured (`tests/probe_panelstream`, 40 frames of 101STARS, 12 of blocks, 20 of a2k):
+
+| rule | filter | 101STARS | blocks | a2k |
+|---|---|---|---|---|
+| 0 (was shipped) | `(b & 0xF0) == 0` — accepts `0x00..0x0F` | blank 38 / normal 2 | 12/12 normal | 20/20 normal |
+| 1 (reference driver only) | `b & 0x20 == 0x20` | blank 3 / normal 37 | **12/12 BLANK** | **20/20 BLANK** |
+| 2 | `(b & 0x28) != 0` | **blank 1 / normal 39** | **12/12 normal** | **20/20 normal** |
+| **3 (shipped now)** | rule 2 **and** not Function Set (`(b & 0xF8) != 0x20`) | **blank 1 / normal 39** | **12/12 normal** | **20/20 normal** |
+
+Device evidence that set it up: the same run, same ROM, two builds — `GBUC-2026-11-26-101stars-notitle-new-emu5.txt`
+(rule 0): every census row `lcd blank lit=0 sent=504 dc_hi=504 byte=0x00`, owner saw an empty screen;
+`...new-emu6.txt` (`-DGBUC_LCD_STRICT=1`): `lcd normal lit=0 sent=504 dc_hi=504 byte=0x0C`, owner saw **"empty screen,
+white"** = LCD on, segments driven, nothing drawn. D/C and the page delivery were never the problem (`dc_hi=504`).
+
+Gate with rule 3 (`GBUC_LCD_STRICT 2` first, then 3 after the Function-Set guard was measured): `make -j8`
+warning-free, `tests/run-tests.sh` **rc=0 with `halts=0` on all five titles, all ten golden frame hashes matching**;
+`tests/lcd_test` passes with the new default and witnesses rule 3 explicitly (0x21 → extended, 0x28 blank, 0x2C on,
+0x24 ignored, `0x00`/`0x03` non-instructions).
+
+Consequences, said plainly: **101STARS' `0x00`/`0x02`/`0x03` bytes are not Display-Control instructions** (they carry
+neither bit), so the app no longer blanks its own panel — the shipped panel state for that title is **normal, white**,
+because the page it streams at frame 0 is all zeros and no page is streamed after frame 1 (§F14's content axis, unchanged
+by this ruling). `--nop00=nop` (the §F17 NOP experiment) is inert under rule 2. `GBUC_LCD_STRICT` keeps the same name
+(device builds), `gbuc_lcd_set_dc_rule()` and `--strict=0|1|2` are the runtime levers, `tests/lcd_test` stage 5 witnesses
+all three readings, gate rc=0 with all ten golden frame hashes.
+
 ## 13. Appendix — evidence and references
 
 Local material
