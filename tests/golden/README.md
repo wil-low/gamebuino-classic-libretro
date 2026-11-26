@@ -20,6 +20,24 @@ plan.md §10.1):
 <frame> fb=<hex> lit=<int> ee=<hex> rms=<int> pc=<hex> halted=<0|1>
 ```
 
+**Two machines, both frozen (owner's ruling 2026-11-26, plan.md §12 OD-12).** The file above is
+the **erased** machine (`tests/smoke <rom> 600`: no settings page — the shape every plan.md corpus
+number was measured on, and the shape the golden JS engine `golden_trace.js` is in). The **page**
+machine (`tests/smoke <rom> 600 --settings=defaults`, i.e. the SETTINGS_PAGE defaults page written
+at load — what `retro_load_game()` builds on tg5040) is frozen alongside it, prefixed so neither
+set shadows the other:
+
+```
+page:<game.hex> frames=<N> fnv1a=... fbhash=... eeprom=... audio_rms=... cycles=... halts=...
+@page:<game.hex>
+<frame> fb=<hex> lit=<int> ee=<hex> rms=<int> pc=<hex> halted=<0|1>
+```
+
+`tests/run-tests.sh` stage 4 compares the summary row of each title in both machines (10 rows);
+`--check` walks every frame of both. The two are not frame-identical — `readSettings()` costs
+cycles — and the frozen numbers say exactly how they differ (see the file header and plan.md
+§10.1/§12 OD-12).
+
 No wall clock is frozen on purpose: `cycles_per_s`/`speed%` are the harness's
 `P` line, plan.md §10.2's bar is the tg5040 number, and a clock inside a hash
 file is a flaky gate, not a measurement. (The format line here used to promise
