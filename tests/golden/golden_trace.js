@@ -437,6 +437,15 @@ function addrWatchAt(f, pcBefore, sp) {
  * printed keeps one PC per frame (the frame-end PC), which is why the 2026-11-26 F14
  * comparison could only compare frame-end clusters; this is the whole executed set. */
 const PCSTATS = FLAGS.pcstats !== undefined;
+/* --flashdump=word[,word] (dev): print golden's own flash words, word-addressed, so a ROM
+ * decode difference between the two engines becomes visible directly (§F14/§F17: golden never
+ * executes words 0x6E1/0x6E6/0x6E7/0x2573/0x1B9C/0x233C that our core runs). */
+if (FLAGS.flashdump !== undefined) {
+	for (const w of String(FLAGS.flashdump).split(',')) {
+		const a = parseInt(w, 16);
+		console.log(`FLASH 0x${hexOf(a)}: ${hexOf(AtmelContext.Flash[a]).padStart(4,'0')} ${hexOf(AtmelContext.Flash[a+1]).padStart(4,'0')}`);
+	}
+}
 const PCFIRST = new Set(FLAGS.pcfirst === undefined ? [] : String(FLAGS.pcfirst).split(',').map((x) => parseInt(x, 16)));
 let pcSeen = new Map();
 

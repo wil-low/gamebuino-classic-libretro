@@ -2365,6 +2365,24 @@ state, with the PC that made it).
   difference) is a **timeline** difference — golden's app runs its init sequence later in the frame — and the counter byte
   that decides `CS1` (§F17 above) is downstream of it.
 
+**"Same words, different data" — the code axis is closed (2026-11-27)**
+
+`--flashdump=word[,word]` (golden, dev) prints golden's own flash words. At words 0x0, 0x1, 0x2, 0x4, 0x6DB, 0x6DC and at
+the words the bisect cared about (0x6E1/0x6E2/0x6E6/0x6E7/0x6E9, 0x2553, 0x2573, 0x1B9C, 0x233C) golden's flash equals our
+decoded image word for word. The reset vector is `jmp 0x06CC` on both (decoded from word 0x0 = `940C 06CC`), and the
+startup code is the standard avr-gcc prologue at bytes 0xD98.. (SP=0x08FF, `.init8` copy `lpm r0,Z+ / st X+,r0` from
+`Z = 0x6A30` to `X = 0x0100..0x0124`, then the `.init3` clear `st X+,r1` from `X = 0x024C..0x02CB`).
+`GBUC_PM_CENSUS=1 --pmwin=0x6a30=0x6b53`: our core reads 292 bytes there and the copied block is **identical** to golden
+(`0x0100: 00 00 1C 07 80 00 01 00 00 00 65 01 30 00 48 49 47 48 53 43 4F 52 45 3A 00 47 41 4D 45 20 4F 56 45 52 00 43` =
+the "HIGHSCORE:" strings) — the app's data at 0x6A30 is inside the `.hex` (app ends at word 0x6B53), not in erased flash.
+
+`--pcfirst` word "misses" were attribution artefacts: golden's `--frange` attributes a change to the instruction
+**executed after** it, so 0x6E1 (the `.init3` body `st X+,r1`) appears as 0x6E2, word 0x2573 appears as 0x2553-0x2554 and
+word 0x233C appears as 0x236E/0x2371. Both engines run the same instructions; the differences this section has named are
+**operand values** (the counter byte that decides `CS1`, the value pushed into the stack slot at 0x08F3: golden `0x25`,
+ours `0x0D`) and the **frame in which** a code runs (word 0x1B9C in our frame 0, golden's frame 1) — i.e. the timeline
+set by golden running the bootloader first (plan.md §12 OD-11: we ship none).
+
 Open (the axis that remains): name the code that feeds pc 0x1C00's SPDR with `0x00/0x01/0x03` and prove, from the ROM,
 which line that app uses as D/C (the corpus library's `Display::data()` writes `SCR_DC` = A2 = PC2, our model; this app's
 transfers are its own SPI loop, not the library's, and it toggles PORTD bit5). Until that is named, no shipped default

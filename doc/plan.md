@@ -2561,3 +2561,10 @@ Terms: *pak* = NextUI folder with `launch.sh`; *.pakz* = SD-root zip installed a
   shows **word 0x1B9C is not executed in golden's frame 0** — golden spends frame 0 in its bootloader/loader context
   (237 word-0x16 landings, hot words 0x2A66-0x2A6F). The frame-0/frame-1 SRAM differences are a timeline difference
   (OD-11: we ship no bootloader, our app starts at cycle 0), and §F17's `CS1` counter byte is downstream of it. Gate rc=0.
+- 2026-11-27 (host, §F14 closure of the code axis): `golden_trace.js --flashdump=…` shows golden's flash equals our decoded
+  image at every word the bisect touched; reset vector `jmp 0x06CC` on both; the avr-gcc startup (SP=0x08FF, `.init8` copy
+  from `Z=0x6A30` to `0x0100..0x0124`, then `.init3` clear at `0x024C..0x02CB`) runs identically — the copied block is
+  byte-identical (`--pmwin=0x6a30=0x6b53`: 292 reads, the "HIGHSCORE:" strings land in both). `--pcfirst` word "misses"
+  were golden's attribution-by-design (change credited to the next instruction: 0x6E1→0x6E2, 0x2573→0x2553, 0x233C→0x236E).
+  Remaining differences are operand values (counter byte → `CS1`; the byte pushed at 0x08F3: golden 0x25, ours 0x0D) and
+  the frame in which a code runs (word 0x1B9C: our frame 0, golden's frame 1) — the OD-11 timeline. Gate rc=0.
