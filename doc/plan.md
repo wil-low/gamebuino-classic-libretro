@@ -2365,6 +2365,23 @@ Local material
   (`tests/hostview build/gbuc_libretro.so tests/games/blocks.hex 600 --opts gbuc_loader=<mode>`): `off` →
   `PC=0x3FFE halted=1 stalls=503 lit=223`; `shim` → `halted=0`, `lit=439/986`, 52 M AVR cycles/s.
 
+- **2026-11-30 — the golden JS engine's `jmp` decode is off on every corpus ROM (sim-flaws F15); our decode is
+  the one Binutils agrees with.** All six `.hex` reset words are `0C 94 lo hi` = `jmp k`, target = the second word
+  as a **word** address (`avr-as`/`avr-objdump` print it as a byte address: `jmp 0xd98` = word `0x6CC`). Measured
+  landing word, per ROM: true / ours / golden = `0x0314`/`0x0314`/**`0x0323`** (a2k), `0x0273`/`0x0273`/**`0x0282`**
+  (blocks), `0x041D`/`0x041D`/**`0x042C`** (braverats), `0x0295`/`0x0295`/**`0x02A4`** (moumou), `0x014E`/`0x014E`/**`0x015D`**
+  (sndfx), `0x06CC`/`0x06CC`/**`0x06DB`** (101STARS); on a hand-built program with target `0x0100` golden lands at
+  `0x013F` (**+63**) where we land at `0x0100` — so golden's offset is not constant, it is a decode bug
+  (`AtmelProcessor.js:1016`, the 22-bit-PC `k` form), and the +15 word is the `.data` copy loop's **branch test**
+  (`cpc r27, r17`) with the loop's setup words skipped. Consequence for §10.1 and every behaviour comparison: on
+  **all** titles golden's app never runs its own startup set-up (its `.data`/`.bss` init and ctors run with engine
+  leftovers; golden's reset also leaves `SP = 0`, visible on the probe as `SP=0000`), which is what §F14's disjoint
+  call-target census and frame-0 state split are. Fidelity order (real hardware > golden > invent) settles it: **no
+  change to `src/cpu.c`** — our row `{ 0xfe0f, 0x940c, "jmp", GBUC_OP_JMP, 2, 3 }` (`src/cpu.c:230`) matches the
+  toolchain and the chip. Probe: `tools/enc/probes/jmp-landing.s` (host-side, not shipped). Gate unchanged and green
+  after the measurement: `make -j8` warning-free, `tests/run-tests.sh` **rc=0**, 10 frame-hash rows (5 erased +
+  5 `page:`) match.
+
 - `/home/willow/Arduino/Simbuino4Web-patched/` — JS engine + 6 test `.hex` games.
 - `/home/willow/Downloads/simavr/simavr-master` + gbsim clone
   `/tmp/pi-github-repos/.../240f0644...` (gbsim README, `main.c:40-46` keydefs,

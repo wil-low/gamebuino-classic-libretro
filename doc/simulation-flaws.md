@@ -1029,7 +1029,10 @@ six frames: the split happens *before* frame 0 ends, and the census is the tool 
 trusting the diff, normalize the convention (print targets as bytes on both sides and re-diff) — a
 disjoint pair of sets is exactly what a convention bug looks like, so check that first.
 
-*The census is explained by the reset decode, and that is the finding to carry forward.* Both engines
+*The census is explained by the reset decode, and that is the finding to carry forward.* **2026-11-30 update:
+that landing bug is corpus-wide, not 101STARS-only — golden lands +15 words past the `jmp` target on all six
+ROMs (+63 on a hand-built target); our core lands exactly on Binutils' target in all seven cases → §F15
+(table + repro commands).** Both engines
 print word addresses, so the sets are comparable; what is not comparable is the **first instruction**.
 The image's reset word is `0C 94 CC 06` = `jmp 0x06CC` (the avr-libc `__start`: copy .data 0x0100..0x0224
 from flash 0x6A30, clear .bss 0x0224..0x071C, call the ctors at byte 0x63F2, then `main`). Golden's
@@ -1760,6 +1763,57 @@ OD-10, plan2 §2 D31 and THIRD-PARTY §6 D31:** the `1A CD` at word `0x3FFE` is 
 `7ffc: 1a cd rjmp .-1484 ; 0x7a32`; byte `0x7A32` = `load_game()`'s body: `cli / clr r1 / X=0x08F7 /
 copy 9 / EEAR=0x08F6 = RAMEND-9 / rcall load_file 0x7C8E / rjmp reboot 0x7A04`). **What stays open here is unchanged:**
 §F14 on the SPI/CE+DC axis and the frame-0 state split; §F12's frame-clock freeze.
+
+## F15. MEASURED 2026-11-30 (host): golden's `jmp` decode lands **past the target on every corpus ROM** — every golden comparison starts from a different app
+
+All six corpus ROMs begin with the same reset word `0C 94 <lo> <hi>` = `0x940C` = `jmp k`
+(our row `{ 0xfe0f, 0x940c, "jmp", GBUC_OP_JMP, 2, 3 }`, `src/cpu.c:230`), and `k` is the **second word,
+read as a word address**: Binutils prints `0c 94 cc 06` as `jmp 0xd98`, a **byte** address = word `0x6CC`.
+`tests/enc` discipline: `avr-as` is the oracle (plan.md §6.2).
+
+| ROM | reset words | true target (word) | our landing | golden's landing | delta |
+|---|---|---|---|---|---|
+| a2k.hex | `0C 94 14 03` | `0x0314` | `0x0314` | `0x0323` | +15 |
+| blocks.hex | `0C 94 73 02` | `0x0273` | `0x0273` | `0x0282` | +15 |
+| braverats.ino.hex | `0C 94 1D 04` | `0x041D` | `0x041D` | `0x042C` | +15 |
+| moumou.ino.hex | `0C 94 95 02` | `0x0295` | `0x0295` | `0x02A4` | +15 |
+| sndfx.ino.hex | `0C 94 4E 01` | `0x014E` | `0x014E` | `0x015D` | +15 |
+| 101STARS.HEX | `0C 94 CC 06` | `0x06CC` | `0x06CC` | `0x06DB` | +15 |
+| `tools/enc/probes/jmp-landing.s` probe | `.word 0x940C / .word 0x0100` | `0x0100` | `0x0100` | `0x013F` | **+63** |
+
+Repro (one line per row): `tests/probe_restart <rom> 1 --watchpc=0x<target>` for our core, and
+`node tests/golden/golden_trace.js <rom> 30 42 1 0 0` → its own trace line `E JMP 0323 @0000`.
+The probe's 24 x `adiw r24,1` from word 0x100 + `rjmp loop` make the landing readable off the
+`watch PC=` chain (words before the landing never execute). Target word list: build with
+`avr-as -mmcu=atmega328p` + `avr-objcopy -O ihex -j .text` (header of the probe file).
+
+**What golden's landing word is.** In both titles checked, the +15 word is the **branch test of the
+`.data` copy loop**: a2k word `0x323` = byte `0x646` `cpc r27, r17`; 101STARS word `0x6DB` = byte
+`0xDB6` `cpc r27, r17`. The words it skips are avr-libc `__start`'s setup —
+`eor r1,r1 / out 0x3f,r1 (cli) / ldi r28,FF / ldi r29,08 / out SPH / out SPL / ldi r17,<hi(data_end)> /
+ldi r26,r27 (0x0100) / ldi r30,r31 (flash image) / rjmp +4` — so golden runs the copy loop test with X, Z
+and r17 as **engine leftovers**, not as the compiler set them (§F14 measured `Y=0x08FF, Z=0x6A3A` at the
+callee on its side). Side effect of the same bug: golden's reset leaves `SP = 0` (the probe trace prints
+`SP=0000`, and a `PUSH` then dies in `AtmelProcessor.js:1462`); the corpus runs show `SP=08FF` only because
+the late landing happens to be **after** the app's own `out SPL/SPH`. Our model sets `SP = RAMEND` at reset
+(the chip's hardware reset, `src/ctx.c` `GBUC_SP_INIT`).
+
+**Consequence, and it is corpus-wide, not 101STARS-only.** On every title golden's app skips its
+`.data`/`.bss` init set-up and reaches `main()` with foreign registers, so §F14's "the split happens
+before frame 0 ends" and its **disjoint call-target census** (ours 52 / golden 20, no intersection in
+frames 0-5) are the *expected* result of a different first instruction, not a tool bug and not a state
+bug in our core. Golden's `lit=1032` title screen is drawn by an app that never ran its own startup.
+Every behaviour comparison against this engine (panel census, frame-0 state, audio shape) inherits that.
+
+**Ruling (fidelity order: hardware > golden > invent, plan.md).** Our decode is the one Binutils and
+the compiler agree on, so on this axis golden is **not** the reference; no change to `src/cpu.c`.
+Recorded, not fixed, because the reference engine is read-only (plan.md §4) and we do not port its bugs.
+
+**What this does NOT settle.** It does not answer §F14's hardware question (real hardware and the golden
+engine show the title; the open ask is a *long* device run of 101STARS — §F14's block keeps that). It does
+not touch the gate: plan.md §10.1's hashes are self-generated from our core (plan2 §0), not golden output,
+so all ten rows and `tests/run-tests.sh` **rc=0 with all golden hashes matching** stand unchanged (re-run
+2026-11-30 after this measurement: green).
 
 ## Rules for whoever picks these up
 
