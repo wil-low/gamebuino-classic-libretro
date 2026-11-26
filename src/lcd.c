@@ -66,6 +66,16 @@
 #define GBUC_LCD_NOP00_NOP 0
 #endif
 
+/* §F17: the reference-driver (Adafruit_PCD8544.cpp) Display-Control reading, compiled in.
+ * 0 = the shipped loose decode (accepts the library's 0x08 base, so blocks/a2k are unaffected).
+ * 1 = only `b & 0x20 == 0x20` is Display Control: Adafruit's 0x20/0x24/0x25/0x21 and the library's
+ * 0x2C are decoded, 101STARS' 0x00/0x02/0x03/0x06/0x07 are ignored by the chip's own rule.
+ * Measured on host: 101STARS ends normal (lit panel) with 1, blank with 0; blocks ends blank with 1.
+ * A DEVICE experiment therefore needs -DGBUC_LCD_STRICT=1 in this build line only. */
+#ifndef GBUC_LCD_STRICT
+#define GBUC_LCD_STRICT 0
+#endif
+
 
 static uint16_t pack5(int v)
 {
@@ -117,7 +127,7 @@ void gbuc_lcd_init(struct gbuc_lcd *l)
 	l->dc = 0;
 	l->mode_byte = 0xFFu;   /* §F17: no display-control byte seen yet */
 	l->nop00_nop = (uint8_t)GBUC_LCD_NOP00_NOP;
-	l->strict = 0;            /* §F17: the shipped decode; probes set it after every restart */
+	l->strict = (uint8_t)GBUC_LCD_STRICT;   /* §F17: shipped 0; probes/device build set it after every restart */
 	l->dc_source = GBUC_LCD_DC_PORTC;
 	l->in_reset = 1;          /* the panel is in reset until RST goes high */
 	gbuc_lcd_reset(l);

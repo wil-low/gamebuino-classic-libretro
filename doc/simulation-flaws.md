@@ -2392,6 +2392,19 @@ set by golden running the bootloader first (plan.md §12 OD-11: we ship none).
 - ⇒ the axis is not the pins, it is **the reading of the app's `0x00`/`0x02`/`0x03` stream** (the §F17 open owner call, now
   with hardware evidence for the panel state).
 
+**Build-rule gotcha, measured the hard way 2026-11-27**
+
+Changing a compile-time knob does NOT rebuild anything: `CFLAGS ?= ... ; CFLAGS += $(EXTRA_CFLAGS)`, so
+`make EXTRA_CFLAGS=-DGBUC_LCD_STRICT=1` reuses `build/obj/*.o` (no flag in the `.d` files) and the probe binaries land in
+`tests/`, not under `BUILDDIR`. Symptom: a "knobbed" measurement byte-identical to the default, plus 32 `lcd_test`
+failures from a half-knobbed tree. Rule: wipe the object tree (and the probe binaries) **before and after** any flag
+experiment: `rm -rf build/obj && make -j8 && make tests/lcd_test tests/probe_panelstream`.
+
+The device-buildable knob is `GBUC_LCD_STRICT` (`gbuc_lcd_init` seeds `l->strict` from it, `src/lcd.c`);
+`tests/probe_panelstream --strict=1` is the runtime twin. Clean-tree measurement: `-DGBUC_LCD_STRICT=1` gives
+101STARS `frames=40 blank=3 normal=37` (lit panel) and blocks `12/12 BLANK`; the default gives 101STARS
+`blank=38 normal=2` and blocks `12/12 normal`; `tests/lcd_test` passes with the default (it pins both readings).
+
 **Reference-driver reading added as a knob (`gbuc_lcd_set_strict`, probe `--strict=1`; shipped default unchanged)**
 
 `Adafruit_PCD8544.cpp` (the reference driver, https://github.com/adafruit/Adafruit-PCD8544-Nokia-5110-LCD-library/blob/master/Adafruit_PCD8544.cpp)
