@@ -484,6 +484,21 @@ for (let f = 0; f < frames; f++) {
 	if (f === pressAt) Buttons.A().set(true);
 	if (f === releaseAt) Buttons.A().set(false);
 	const tracing = f >= traceFrom && f <= traceTo;
+	if (FLAGS.ttrace !== undefined && f >= +(FLAGS.ttrace.split(',')[0] || 0) && f <= +(FLAGS.ttrace.split(',')[1] || 99)) {
+		const st = () => `TCCR1B=${hexOf(AtmelContext.RAM[0x81].get())} TCNT1=${hexOf(AtmelContext.RAM[0x85].get())}${hexOf(AtmelContext.RAM[0x84].get())} ` +
+			`OCR1A=${hexOf(AtmelContext.RAM[0x89].get())}${hexOf(AtmelContext.RAM[0x88].get())} TIMSK1=${hexOf(AtmelContext.RAM[0x7F].get())} ` +
+			`TIFR1=${hexOf(AtmelContext.RAM[0x7D].get())} SREG=${hexOf(AtmelContext.SREG.get())}`;
+		let last = '';
+		const stopT = AtmelContext.Clock + CPF;
+		let guard = 0;
+		while (AtmelContext.Clock < stopT && guard++ < 200000) {
+			const pcB = AtmelContext.PC;
+			AtmelProcessor.RunTo(AtmelContext.Clock + 1);
+			const line = st();
+			if (line !== last) { console.log(`T f=${f} @0x${hexOf(pcB)} ${line}`); last = line; }
+		}
+		console.log(`T f=${f} end ${st()}`);
+	}
 	if (tracing) {
 		const stop = AtmelContext.Clock + CPF;
 		let prevPc = AtmelContext.PC;
@@ -499,7 +514,19 @@ for (let f = 0; f < frames; f++) {
 			if (AtmelContext.PC !== prevPc) {
 				const sp = hexOf(AtmelContext.SP.get()).padStart(4, '0');
 				const H = (n) => hexOf(n).padStart(4, '0');
-				if (AtmelContext.PC < 0x40) console.log(`E VT ${H(AtmelContext.PC)} @${H(pcBefore)} SP=${sp}`);
+				if (AtmelContext.PC < 0x40) {
+					console.log(`E VT ${H(AtmelContext.PC)} @${H(pcBefore)} SP=${sp}`);
+					/* --vtregs: the timer/SREG state at every interrupt landing (the engine's own
+					 * RAM cells, data-space index, plan.md §2's alias rule): §F17 needs to know which
+					 * control values golden's Timer1 really acts on. */
+					if (FLAGS.vtregs !== undefined && AtmelContext.PC === 0x16)
+						console.log(`   VT0x16 regs: TCCR1A=${H(AtmelContext.RAM[0x80].get())} ` +
+							`TCCR1B=${H(AtmelContext.RAM[0x81].get())} TIFR1=${H(AtmelContext.RAM[0x7D].get())} ` +
+							`TIMSK1=${H(AtmelContext.RAM[0x7F].get())} TCNT1=${H(AtmelContext.RAM[0x85].get())}${H(AtmelContext.RAM[0x84].get())} ` +
+							`OCR1A=${H(AtmelContext.RAM[0x89].get())}${H(AtmelContext.RAM[0x88].get())} ` +
+							`SREG=${H(AtmelContext.SREG.get ? AtmelContext.SREG.get() : AtmelContext.SREG)} ` +
+							`NextTimerEvent=${AtmelContext.NextTimerEvent} Last=${AtmelContext.LastTimerUpdate}`);
+				}
 				else if (op === 0x940E) console.log(`E CALL ${H(AtmelContext.PC)} @${H(pcBefore)} SP=${sp}`);
 				else if (op === 0x940C) console.log(`E JMP ${H(AtmelContext.PC)} @${H(pcBefore)} SP=${sp}`);
 				/* encodings measured from an avr-gcc ISR, not from memory: ret = 0x9508,

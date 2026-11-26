@@ -2548,3 +2548,10 @@ Terms: *pak* = NextUI folder with `launch.sh`; *.pakz* = SD-root zip installed a
   frames 1 and 5 (`--lcdstream`: data 504, nz 329, pixels_changed 1032, lit 1032); our core takes 0 Timer1 interrupts
   and spends ~4300 hits/frame in the startup busy-wait words 0x1F06-0x1F0C. New census: probe `--ramwatch` covers the
   SFR window (`ctx->io[]`), `--ctxat/--ctxring/--ctxhits` (last N steps before a PC), `--pcstats=FROM,TO`. Gate rc=0.
+- 2026-11-27 (host, §F17 cont.): golden's timer state is now readable (`golden_trace.js --vtregs`, `--ttrace=LO,HI`):
+  golden's `TCCR1B` goes 0 → 3 (word 0x6ED) → **9 (word 0x2AE1) and stays 9** through frames 1-2, with 944-953 word-0x16
+  landings/frame; golden reaches the app's counter instruction (word 0x233C) and stores the counter MSB = **9** there,
+  while our core stores **0** (counter at SRAM 0x08F0..0x08F3 = 0x00000000, `--sramdump=0`) → `CS1 = 0` → Timer1 stopped,
+  which is the datasheet reading of `TCCR1B = 0`. Not an engine-model gap: the operand comes from the app's own stack
+  value, tracing back to §F14's frame-0 divergence at SRAM 0x0194 (golden has the ASCII "…escr…" there, ours binary).
+  Gate rc=0, ten golden hashes.

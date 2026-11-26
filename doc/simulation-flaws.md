@@ -2331,6 +2331,24 @@ before a PC; `--pcstats=FROM,TO` is the twin of golden's `--pcstats` (per-frame 
   and 5**: `data=504, data_nz=329, pixels_changed=1032, lit=1032`; our core streams data in frames 0-1 only and then the
   command-only loop (§F17's census above).
 
+**Resolved the "why does golden keep Timer1 running" question (2026-11-27): golden executes the same instruction and writes `9`, because its counter byte is 9**
+
+Golden-side dev flags added to `tests/golden/golden_trace.js`: `--vtregs` (the engine's own TCCR1A/B, TIFR1, TIMSK1,
+TCNT1, OCR1A, SREG, NextTimerEvent at every word-0x16 landing) and `--ttrace=LO,HI` (print every change of that timer
+state, with the PC that made it).
+
+- `--ttrace=0,2`: golden's `TCCR1B` is `0` at reset → `3` (word 0x6ED, the app's startup) → **`9` at word 0x2AE1, and it
+  stays 9 through frames 1 and 2**. Golden's `--frange=0x81,0x81` reports **no write to `TCCR1B` in frames 1-4**, and the
+  word-0x16 landings are 944-953/frame (`OCR1A = 0x0118`, `TIMSK1 = 0` at the landings).
+- Golden **does reach** our counter code (`--ttrace` shows it stepping at words 0x232F/0x236E/0x2371 in frame 2), and at
+  word 0x233C it stores the counter's MSB — in golden that byte is **9**, so the write leaves `TCCR1B = 9` (clk/8,
+  Timer1 runs). In our core the same instruction stores **0** (counter at SRAM 0x08F0..0x08F3 = `0x00000000`),
+  i.e. `CS1 = 0`, Timer1 stops — which is what the datasheet says a `TCCR1B = 0` write means (plan.md §6.4).
+- So this is **not** an engine-model difference: the operand differs because the value the app pushed on the stack differs,
+  and the stack value traces back to the app's own data — §F14's frame-0 divergence at SRAM 0x0194 (golden `65 20 53 63 72
+  65`= "e s c r e", ours `08 09 07 06 04 02`). F14's first-divergence cell is upstream of the counter, and the counter's
+  MSB decides `CS1`.
+
 Open (the axis that remains): name the code that feeds pc 0x1C00's SPDR with `0x00/0x01/0x03` and prove, from the ROM,
 which line that app uses as D/C (the corpus library's `Display::data()` writes `SCR_DC` = A2 = PC2, our model; this app's
 transfers are its own SPI loop, not the library's, and it toggles PORTD bit5). Until that is named, no shipped default
