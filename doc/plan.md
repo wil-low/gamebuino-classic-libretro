@@ -2391,6 +2391,21 @@ Local material
   after the measurement: `make -j8` warning-free, `tests/run-tests.sh` **rc=0**, 10 frame-hash rows (5 erased +
   5 `page:`) match.
 
+- **2026-11-30 (b) — §F6 input reading corrected; §F14 gains a first-divergence address.** (i) The owner's second
+  101STARS device run `doc/device-logs/GBUC-2026-11-26-101stars-notitle-new-emu3.txt.xz` (the union-input build, frames
+  0..187, 25 % speed, panel `0 lit, vop=96, data=504, 1 frames sent`) behaves like the previous one. Both logs print
+  `keys: B=00 C=00 D=10 -> PINB=DF PINC=FB PIND=E7` (6× emu2, 9× emu3): **the presses did reach the keypad model and the
+  app's `PIND` read in both builds**; `pad=0x0000` is a *sampling* artifact (a perf line is one line per 60 frames,
+  `GBUC_PERF_LOG_FRAMES`, `src/libretro.c:64`). So the MASK ∪ per-bit union shipped this morning is **defensive
+  hardening**, host-proven only (`tests/hostview --mask off`), not a measured device fix; §6.9 and sim-flaws §F6 say so,
+  and keep/revert is the owner's call. (ii) Golden lights the **same** `.hex`: `node tests/golden/golden_trace.js
+  tests/games/101STARS.HEX -1 -1 20 --peek=0x712` gives `lit=1032` with `peek0x712 = 0x0114→0x0125→0x0135→0x0145`, where
+  our core has `lit=0` and `0x0712:0x0713` never written in 600 frames. Frame 0 ends with **identical** SRAM in both
+  engines; at frame 1 **165 bytes** differ, first at **`0x194`** (right after the settings blob, §6.11): golden holds
+  text-like bytes, ours holds small integers plus `FF` (erased flash). Tool: the `--sramdiff` twins
+  `tests/probe_draw tests/games/101STARS.HEX 12 --sramdiff` and `golden_trace.js … --sramdiff` (sim-flaws §F14 item 8).
+  Gate unchanged and green: `make -j8` warning-free, `tests/run-tests.sh` **rc=0**, 10/10 hash rows.
+
 - `/home/willow/Arduino/Simbuino4Web-patched/` — JS engine + 6 test `.hex` games.
 - `/home/willow/Downloads/simavr/simavr-master` + gbsim clone
   `/tmp/pi-github-repos/.../240f0644...` (gbsim README, `main.c:40-46` keydefs,

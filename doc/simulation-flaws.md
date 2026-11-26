@@ -1007,8 +1007,32 @@ lds r25,0x0713 / out 0x3f,r18 / ret` — **the base is the variable pair `0x0712
 Ruled out with the command: the stack axis — `--stackshadow=20` on the same machine prints **`misses=0`,
 `guest-SP-moves=1`, `final shadow=0x8C6 engine=0x8C6`**, so no instruction's stack effect is in question here.
 What the axis still needs: the hardware answer for the same variable (does a real unit run this path with base 0 too?
-the long 101STARS run asked in §6 above), and golden is no reference on it — golden takes **no** interrupts, so it
-never executes this call chain (F8).
+the long 101STARS run asked in §6 above), and golden is no reference on it — golden takes **no** interrupts, so it never
+executes this call chain (F8).
+
+**8. Golden lights the SAME ROM, and the first divergence has an address (host 2026-11-30).** `node
+tests/golden/golden_trace.js tests/games/101STARS.HEX -1 -1 20 --peek=0x712` prints, per frame, `lit=1032` and
+`peek0x712 = 0x0114 → 0x0125 → 0x0135 → 0x0145`: in golden the pair `0x0712:0x0713` is a **live, moving SRAM cursor** and
+the panel **has content**; in our core the same pair is 0 in 600 frames (no `watch:` line at all) and `lit=0`. The app's
+own flash image contains **none** of the expected title strings (`python3` search over the `avr-objcopy -I ihex -O binary`
+image of 27 476 bytes: `Screen Control`, `Score`, `High Score`, `John Smith` all ABSENT), and golden's harness loads only
+this `.hex` (its `FILES` list is the JS engine; no loader hex) — so both engines run the same standalone app and the
+content difference is an engine divergence, not a loader presence effect.
+
+Per-frame SRAM comparison (the §F12 method, twins on purpose):
+```bash
+make -j8 tests/probe_draw
+tests/probe_draw tests/games/101STARS.HEX 12 --sramdiff | grep "sram f=" > /tmp/ours_sram.txt
+node tests/golden/golden_trace.js tests/games/101STARS.HEX -1 -1 12 --sramdiff | grep "sram f=" > /tmp/gold_sram.txt
+# replay both diff streams: frame 0 diffs=0, frame 1 diffs=165, first at 0x194
+```
+Frame 0 ends with **identical** SRAM in both engines; at frame 1, **165 bytes** differ, starting exactly at **`0x194`** —
+the byte right after the settings blob ends (plan.md §6.11). At `0x194..0x1A1` golden holds ASCII (`65 20 53 63 72 65 65 6E
+20 43 6F 4E 54 I`, text-like) where our core holds `08 09 07 06 04 02 11 FF FF FF 4F FF FF` (small integers and `FF`, i.e.
+erased-flash values). Both engines' frame-end PC clusters are the same routines (`0x1F13/0x1C01/0x2A44/0x1F18/0x701/0x22F9/
+0x21AC` vs our `0x1F10/0x1C1A/0x2A41/0x1F1E/0x6F6/0x22F6/0x21A9`), so the code paths agree; what diverges is **what gets
+stored**. Next step is the §F12 bisect inside frame 1: watch the writer of `0x194` on our side and match golden's PC at
+that store.
 
 **2. The guest turns its own tick off, in a path that writes registers through pointers.**
 `tests/probe_irq tests/games/101STARS.HEX 120 8=256 20=0 --writes=100000`, every frame from 1:
