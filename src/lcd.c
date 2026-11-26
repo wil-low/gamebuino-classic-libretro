@@ -66,12 +66,18 @@
 #define GBUC_LCD_NOP00_NOP 0
 #endif
 
-/* §F17: the reference-driver (Adafruit_PCD8544.cpp) Display-Control reading, compiled in.
- * 0 = the shipped loose decode (accepts the library's 0x08 base, so blocks/a2k are unaffected).
- * 1 = only `b & 0x20 == 0x20` is Display Control: Adafruit's 0x20/0x24/0x25/0x21 and the library's
- * 0x2C are decoded, 101STARS' 0x00/0x02/0x03/0x06/0x07 are ignored by the chip's own rule.
- * Measured on host: 101STARS ends normal (lit panel) with 1, blank with 0; blocks ends blank with 1.
- * A DEVICE experiment therefore needs -DGBUC_LCD_STRICT=1 in this build line only. */
+/* §F17: which Display-Control reading the decoder uses (compiled-in default; runtime twin
+ * gbuc_lcd_set_dc_rule(), because gbuc_lcd_init() re-seeds it at every restart).
+ *   0 = SHIPPED loose decode: the library's 0x08 base group (blocks/a2k/gate measured with this).
+ *   1 = reference driver only (Adafruit_PCD8544.cpp): `b & 0x20 == 0x20` is Display Control, so
+ *       Adafruit's 0x20/0x24/0x25/0x21 and the library's 0x2C decode, and bytes with no bit 5
+ *       (101STARS' 0x00/0x02/0x03/0x06/0x07) are not instructions -> ignored. Device-measured:
+ *       the panel goes WHITE (LCD on, nothing drawn) instead of blank.
+ *   2 = group OR library base: `(b & 0x28) != 0` (bit 5 = Adafruit's group, bit 3 = the library's
+ *       DISPLAYCONTROL base 0x08). Keeps blocks/a2k working AND ignores 101STARS' census, i.e. the
+ *       reading that satisfies both drivers: 0x00/0x02/0x03/0x06/0x07 carry neither bit -> ignored.
+ * Measured (tests/probe_panelstream, 40 frames): 101STARS blank=38/normal=2 (0), blank=3/normal=37 (1, 2);
+ * blocks 12/12 normal (0, 2) vs 12/12 blank (1). Changing the shipped default is the owner's call. */
 #ifndef GBUC_LCD_STRICT
 #define GBUC_LCD_STRICT 0
 #endif
@@ -109,12 +115,12 @@ void gbuc_lcd_reset(struct gbuc_lcd *l)
 	l->bias = 0u;
 }
 
-void gbuc_lcd_set_strict(struct gbuc_lcd *l, int on)
+void gbuc_lcd_set_dc_rule(struct gbuc_lcd *l, unsigned rule)
 {
 	if (l == NULL) {
 		return;
 	}
-	l->strict = on ? 1u : 0u;   /* §F17: per-instance, so one probe run cannot leak the reading into the next */
+	l->dc_rule = (uint8_t)rule;   /* §F17: per-instance, so one probe run cannot leak the reading into the next */
 }
 
 void gbuc_lcd_init(struct gbuc_lcd *l)
@@ -127,7 +133,7 @@ void gbuc_lcd_init(struct gbuc_lcd *l)
 	l->dc = 0;
 	l->mode_byte = 0xFFu;   /* §F17: no display-control byte seen yet */
 	l->nop00_nop = (uint8_t)GBUC_LCD_NOP00_NOP;
-	l->strict = (uint8_t)GBUC_LCD_STRICT;   /* §F17: shipped 0; probes/device build set it after every restart */
+	l->dc_rule = (uint8_t)GBUC_LCD_STRICT;   /* §F17: shipped 0; probes/device build set it after every restart */
 	l->dc_source = GBUC_LCD_DC_PORTC;
 	l->in_reset = 1;          /* the panel is in reset until RST goes high */
 	gbuc_lcd_reset(l);
@@ -322,7 +328,7 @@ void gbuc_lcd_command(struct gbuc_lcd *l, uint8_t b)
 	 * loose decode turns into blank/inverted and which the chip does not act on. Bit 2 is the chip's
 	 * "display on" bit; the library's base 0x08 puts that flag on bit 2 of the value we hand to
 	 * display_control(), so translate bit 2 -> bit 3 (0x24 -> 0x0C normal, 0x20 -> 0x08 blank). */
-	if (l->strict && !l->extended && (b & 0x20u) == 0x20u) {
+	if (l->dc_rule && !l->extended && ((b & 0x20u) == 0x20u || (l->dc_rule >= 2u && (b & 0x08u) != 0u))) {
 		uint8_t xlate = (uint8_t)(0x08u | (b & 0x05u));   /* bit2 -> our D flag, bit0 = "all segments on" */
 		LCD_GRP(GBUC_LCD_GRP_DISPLAY);
 		display_control(l, xlate);
@@ -386,7 +392,7 @@ void gbuc_lcd_command(struct gbuc_lcd *l, uint8_t b)
 			 * 0x06, 0x07 — the 101STARS census) is not an instruction at all, and the
 			 * chip IGNORES it. 101STARS' device log ends with the panel in mode
 			 * "blank" and dc_hi=504: the page WAS delivered, then 0x00 blanked it. */
-			if (l->strict && (b & 0x20u) != 0x20u) {
+			if (l->dc_rule && (l->dc_rule == 1u ? (b & 0x20u) != 0x20u : (b & 0x28u) == 0u)) {
 				LCD_GRP(GBUC_LCD_GRP_NOP00);   /* the census row that already means "not an instruction" */
 				l->bytes_ignored++;
 				return;

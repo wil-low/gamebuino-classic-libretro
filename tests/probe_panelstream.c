@@ -136,7 +136,7 @@ int main(int argc, char **argv)
 	if (g_dc >= 0)
 		b.lcd.dc_source = (uint8_t)g_dc;
 	if (g_strict >= 0)
-		gbuc_lcd_set_strict(&b.lcd, g_strict);   /* after load: gbuc_lcd_init() re-zeroes it */
+		gbuc_lcd_set_dc_rule(&b.lcd, (unsigned)g_strict);   /* after load: gbuc_lcd_init() re-seeds it */
 	if (g_nop00 >= 0)   /* §F17: the 0x00 reading, in one binary */
 		b.lcd.nop00_nop = (uint8_t)g_nop00;
 	if (g_overflash >= 0)   /* §F16: wrap / erased 0xFF / hardware 0x00 above FLASHEND */
@@ -155,8 +155,9 @@ int main(int argc, char **argv)
 	       g_nop00 < 0 ? "default (display-control 0 = blank)" :
 	       (g_nop00 ? "NOP (upstream + chip)" : "display-control 0 = blank"));
 	printf("Display-Control reading: %s (l->strict=%u, set after load)\n",
-	       g_strict > 0 ? "STRICT (bit5 group only, §F17)" : (g_strict == 0 ? "loose (shipped)" : "default"),
-	       (unsigned)b.lcd.strict);
+	       g_strict == 2 ? "STRICT-2 (bit5 group | library 0x08 base, §F17)" :
+	       (g_strict == 1 ? "STRICT-1 (bit5 group only, §F17)" : (g_strict == 0 ? "loose (shipped)" : "default")),
+	       (unsigned)b.lcd.dc_rule);
 	printf("lpm over-FLASHEND answer: %s\n",
 	       g_overflash < 0 ? "default (wrap, shipped)" :
 	       (g_overflash == 1 ? "0xFF (erased, golden's answer)" :

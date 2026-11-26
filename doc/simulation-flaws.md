@@ -2392,6 +2392,20 @@ set by golden running the bootloader first (plan.md §12 OD-11: we ship none).
 - ⇒ the axis is not the pins, it is **the reading of the app's `0x00`/`0x02`/`0x03` stream** (the §F17 open owner call, now
   with hardware evidence for the panel state).
 
+**Three Display-Control readings, measured side by side (`gbuc_lcd_set_dc_rule(0|1|2)`, probe `--strict=0|1|2`)**
+
+| reading | filter | 101STARS (40 f) | blocks (12 f) | a2k (20 f) |
+|---|---|---|---|---|
+| 0 = shipped loose | `(b & 0xF0) == 0` accepts 0x00..0x0F | `blank=38 normal=2` (byte 0x00) | `12/12 normal` | `20/20 normal` |
+| 1 = reference driver (Adafruit) | bit 5 only (`b & 0x20 == 0x20`) | `blank=3 normal=37` | **`12/12 BLANK`** (library's 0x0C/0x08 ignored) | `20/20 BLANK` |
+| **2 = group OR library base** | `(b & 0x28) != 0` (bit 5 = Adafruit's group, bit 3 = Display.h base 0x08) | **`blank=1 normal=39`** | **`12/12 normal`** | **`20/20 normal`** |
+
+Reading 2 is the one that satisfies **both** drivers at once: it accepts Adafruit's 0x20/0x24/0x25/0x21 and the
+library's 0x08/0x0C/0x2C, and it **ignores 101STARS' whole census** (`0x00 0x02 0x03 0x06 0x07` carry neither bit).
+`--nop00=nop` is inert under 2 (identical census), because 0x00 is already not an instruction. Unit witness:
+`tests/lcd_test` stage 5 pins all three readings. Shipped default is **0** (gate-measured, ten golden hashes green);
+promoting 2 is the owner's call. Device repro: `-DGBUC_LCD_STRICT=2` in `build-tg5040.sh`'s `EXTRA_CFLAGS`.
+
 **The content axis, measured on both engines (2026-11-27): golden streams a non-zero page, we never do**
 
 `node tests/golden/golden_trace.js tests/games/101STARS.HEX -1 -1 6 --lcdstream=1` (per-frame panel stream census):

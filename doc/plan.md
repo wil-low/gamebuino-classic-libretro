@@ -2594,3 +2594,8 @@ Terms: *pak* = NextUI folder with `launch.sh`; *.pakz* = SD-root zip installed a
   seeding TCCR1B=9 (golden's `--peek=0x81` at frame 0) and the 32-bit counter 0x08F0..0x08F3 = 09 00 00 00 is
   **measured inert** on the panel census; `--watchaddr=0x81` shows our own init rewrites TCCR1B in frame 0
   (`0x2AB0 st`->2, `0x2AB3 st`->3, then 0x13), so the seed is overwritten. Remaining axis: frame-1 buffer content (§F14).
+- 2026-11-27 (host, §F17): Display-Control reading is now a 3-way choice `l->dc_rule` (0 shipped loose, 1 Adafruit
+  bit-5 group, **2 = bit5 group OR library 0x08 base**). Measured (probe_panelstream): 101STARS 40 f — 0: blank=38;
+  1: normal=37; **2: blank=1 normal=39**; blocks 12 f — 0/2: 12/12 normal, 1: 12/12 BLANK; a2k 20 f — 0/2 normal, 1 blank.
+  Reading 2 accepts Adafruit's 0x20/0x24/0x25/0x21 and the library's 0x08/0x0C/0x2C and ignores 101STARS' census
+  (0x00/0x02/0x03/0x06/0x07 have neither bit). Default stays 0 (owner's call); gate rc=0, ten golden hashes.

@@ -515,7 +515,7 @@ static void stage_library(void)
 	gbuc_lcd_mosi(&l, 0x20u);                      /* Function Set H==0: leave the extended set */
 	gbuc_lcd_mosi(&l, 0x2Cu);                      /* the library's begin() value 0x20|0x0C = display on */
 	CHECK_EQ(l.blank, 0u, "F17: 0x2C (library display on) works in loose mode");
-	gbuc_lcd_set_strict(&l, 1);
+	unsigned rule_ = 1; gbuc_lcd_set_dc_rule(&l, rule_);
 	gbuc_lcd_mosi(&l, 0x20u);   /* Adafruit DISPLAY_BLANK: bit2=0 -> blank */
 	CHECK_EQ(l.blank, 1u, "F17 strict: 0x20 (Adafruit DISPLAY_BLANK) = blank");
 	gbuc_lcd_mosi(&l, 0x24u);   /* Adafruit DISPLAY_NORMAL: bit2=1 -> normal */
@@ -537,7 +537,26 @@ static void stage_library(void)
 	CHECK_EQ(l.blank, 0u, "F17 strict: the 0x08 base alone is not an instruction (no bit 5)");
 	gbuc_lcd_mosi(&l, 0x20u);
 	CHECK_EQ(l.blank, 1u, "F17 strict: blanking works again");
-	gbuc_lcd_set_strict(&l, 0);
+	rule_ = 0; gbuc_lcd_set_dc_rule(&l, rule_);
+	rule_ = 2; gbuc_lcd_set_dc_rule(&l, rule_);   /* §F17 reading 2: group OR the library's 0x08 base */
+	gbuc_lcd_mosi(&l, 0x0Cu);   /* Gamebuino Display.h DISPLAYCONTROL base 0x08 + D flag */
+	CHECK_EQ(l.blank, 0u, "F17 rule2: the library's 0x0C is a Display Control instruction (bit 3)");
+	gbuc_lcd_mosi(&l, 0x08u);   /* the library's "display off" value */
+	CHECK_EQ(l.blank, 1u, "F17 rule2: the library's 0x08 blanks (bit 3, D flag clear)");
+	gbuc_lcd_mosi(&l, 0x24u);   /* Adafruit DISPLAY_NORMAL */
+	CHECK_EQ(l.blank, 0u, "F17 rule2: Adafruit's 0x24 lights the panel (bit 5)");
+	gbuc_lcd_mosi(&l, 0x00u);   /* 101STARS' top byte: bit 5? no; bit 3? no -> not an instruction */
+	gbuc_lcd_mosi(&l, 0x02u);
+	gbuc_lcd_mosi(&l, 0x03u);
+	gbuc_lcd_mosi(&l, 0x06u);
+	gbuc_lcd_mosi(&l, 0x07u);
+	CHECK_EQ(l.blank, 0u, "F17 rule2: 101STARS' 0x00/0x02/0x03/0x06/0x07 carry neither bit 5 nor bit 3 -> ignored");
+	gbuc_lcd_mosi(&l, 0x20u);
+	CHECK_EQ(l.blank, 1u, "F17 rule2: the library's 0x08-group blanking works (0x20 = Adafruit BLANK)");
+	rule_ = 1; gbuc_lcd_set_dc_rule(&l, rule_);
+	gbuc_lcd_mosi(&l, 0x0Cu);   /* rule 1 knows only the bit-5 group */
+	CHECK_EQ(l.blank, 1u, "F17 rule1: the library's 0x0C is ignored, so the panel KEEPS mode (blocks goes blank)");
+	rule_ = 0; gbuc_lcd_set_dc_rule(&l, rule_);
 	gbuc_lcd_mosi(&l, 0x00u);
 	CHECK_EQ(l.blank, 1u, "F17 loose (shipped): 0x00 still decodes as display-control 0 = blank");
 	/* Restore the state begin() left (display on, extended set H==1) so the stage below is untouched.
