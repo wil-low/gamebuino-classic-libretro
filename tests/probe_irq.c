@@ -72,6 +72,11 @@ static struct reg regs[] = {
 	{ GBUC_IO_PCMSK2, "PCMSK2", 1 },
 	{ GBUC_IO_PIND,   "PIND",  1 }, { GBUC_IO_PORTD, "PORTD", 1 },
 	{ GBUC_IO_DDRD,   "DDRD",  1 },
+	/* The panel's control lines (plan.md §2: PC0 RST, PC1 CE, PC2 DC) and the other port the
+	 * corpus touches: F14's CE-high census needs the writes that SET them, and a `out <PINA>`
+	 * is the toggle idiom. Measured 2026-11-26 on the device log pair. */
+	{ GBUC_IO_PORTC,  "PORTC", 1 }, { GBUC_IO_PINC,   "PINC",  1 },
+	{ GBUC_IO_DDRC,   "DDRC",  1 }, { GBUC_IO_PORTB,  "PORTB", 1 },
 	{ GBUC_IO_TCCR0A, "TCCR0A", 1 }, { GBUC_IO_TCCR0B, "TCCR0B", 1 },
 	{ GBUC_IO_TCNT0,  "TCNT0",  1 }, { GBUC_IO_OCR0A,  "OCR0A",  1 },
 	{ GBUC_IO_OCR0B,  "OCR0B",  1 }, { GBUC_IO_TIMSK0, "TIMSK0", 1 },

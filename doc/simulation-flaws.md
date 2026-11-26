@@ -491,6 +491,12 @@ a START press is invisible to every consumer — unverifiable, and "no crash wit
 nothing. UP = pad bit 4 (probe bit 3 is dead). Fix = map START to something a consumer reads, with a
 device-visible effect, or document it as unsupported.
 
+**Device evidence 2026-11-26 (101STARS, `GBUC-2026-11-26-101stars-notitle-new-emu2.txt`):** the owner pressed
+**A twice** and the core printed `pad=0x0000` in every perf line over frames 60..507, with
+`keys: B=00 C=00 D=00 -> PINB=DF PINC=FB PIND=F7`; the app polled `PINB/PINC/PIND` 172/169/267 times by frame 60.
+So an A press on tg5040 reached the core **not at all** on that run — the axis is not just START, and it is
+observable in the log (`pad=` + the `keys:` line), which is the check to run on the next device session.
+
 ## F7. ADC: modelled with fixed codes, unexercised by the corpus
 
 `src/adc.c` (plan §6.8, 2026-11-22): a conversion start with `ADEN` on completes immediately
@@ -929,6 +935,33 @@ the picture bytes as commands (`cmd C0`, `cmd 3C`, `cmd 78`, `cmd 1C`, `cmd 7F`,
 a blank panel **is** the owner's "empty screen". Golden has no blank mode, so its `lit=1032`
 cannot settle this axis; the ledger's panel-rule parity (`tests/lcd_test` stage 6) says our
 decode is not the residual.
+**Correction 2026-11-30, measured:** the CE clause is **not a drop** — our shipped gate drops
+nothing on CE by design (`src/lcd.c:340-366`, the a2k measurement of 2026-11-21 recorded there:
+a2k asserts CE low once in `begin()`, raises it and never lowers it, and it *paints* → so CE is
+recorded in `bytes_ce_high`, not acted on). The live axis is **DC**: `probe_lcdpins … 8 -c` counts the
+DC assertions per title — **blocks/braverats/moumou: 9 DC-high windows in 8 frames, `data=1512 = 3 pages`;
+sndfx: `data=1008 = 2 pages`; 101STARS: 6 DC-high windows, `data=504 = 1 page`, `cmd=3102`,
+`frames_sent=1`**. The app's per-byte idiom is `PORTC 03→01` (CE low) → `SPDR byte` → `PORTC 01→03`
+(CE high) at `pc=0x2BC3`, the byte written with CE low; the DC line rises only in those 6 windows.
+DDRC = 0x07, DDRB = 0x2C, DDRD = 0x28 — the same direction setup as the five gate titles, so this is
+**not** a pin-map/build difference (that hypothesis was measured out on the same day).
+
+**6. Device 2026-11-26, the OD-11+OD-12 build, `gbuc_loader = shim` (`doc/device-logs/GBUC-2026-11-26-101stars-notitle-new-emu2.txt`, owner's
+sequence: one blink, 2 presses of A, exit).** One continuous run, frames 0..507 (no reset), 25 % of 16 MHz.
+Frame-end PCs are the app's own loop cluster (`0x1F0C/0x1F0E/0x1F11/0x1F1E/0x1F2D`, plus `0x6F6/0x6FB`,
+`0x1C17/0x1C2B`) — it is **not** spinning in a delay, which is what the erased-machine host run of §F14 shows.
+Panel: `frame 0-1: normal, vop=116` → `frame 2..507: blank, vop=96, lit=0`, `data=504`, `1 frames sent`.
+That single page **is the owner's "one blink"** (§2.3 above, same axis). `spi w=43950` at frame 60 = 732
+SPDR bytes/frame, `ports c=76` total (the control lines move only in the first frames), and the core's own
+breadcrumb fires: "no panel refresh for ~3 s". `pad=0x0000` in **every** perf line, frames 60..507, with
+`keys: B=00 C=00 D=00 -> PINB=DF PINC=FB PIND=F7` while the app polls `PINx` 172/169/267 times by frame 60:
+**the two A presses never reached the core** (§F6's axis, device-visible). `vop=96` proves the OD-12 page is
+read by this title (contrast 60 → VOP 96), so the page is wired on device.
+Host reproduces the device machine exactly, and the settings page is inert here: `tests/probe_restart
+tests/games/101STARS.HEX 300 --settings=defaults` and `--settings=erased` give **identical** numbers
+(`data=504 cmd=224396 ce_high=224378 mode=blank vop=96 lit=0`, 300 frames). The probe gained that switch
+(`--settings=defaults|erased`, same as `tests/smoke`'s) precisely to make the device machine measurable in
+the probe; `tests/probe_irq` gained PORTC/PINC/DDRC/PORTB rows in its watched table for the idiom above.
 
 **2. The guest turns its own tick off, in a path that writes registers through pointers.**
 `tests/probe_irq tests/games/101STARS.HEX 120 8=256 20=0 --writes=100000`, every frame from 1:

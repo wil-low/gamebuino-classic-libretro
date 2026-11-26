@@ -39,6 +39,10 @@
  *   slot holds 0x00 where frame 0 held 0x08.) --savedir=<dir> (plan.md §6.6 EEPROM file: open
  *   <dir>/<rom basename>.eeprom at start, tick the ~10 s flush per frame, save at
  *   the end — the A/B of the GBUC_EE_FILE knob and of "the save comes back").
+ *   --settings=defaults|erased (the OD-12 settings page written at load, as retro_load_game()
+ *   does = the machine the device runs; `erased` is the probe's own default and the machine the
+ *   pre-OD-12 numbers were measured on. Same switch as tests/smoke's; plan.md §12 OD-12 measured
+ *   the two are NOT frame-identical, so a device symptom has to be reproduced on `defaults`.)
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -53,6 +57,7 @@
 #include "../src/ihex.h"
 #include "../src/input.h"
 #include "../src/lcd.h"
+#include "../src/settings.h"
 #include "../src/state.h"
 #include "../src/timer.h"
 
@@ -80,6 +85,7 @@ static unsigned sp_min_seen = 0xFFFu;
  * that take SP below this level, plus how deep the stack is at interrupt entry. */
 #define DEEP_MAX 64u
 static unsigned deep_watch = 0x700u;
+static int g_settings_page;   /* --settings=defaults: the device machine (plan.md §12 OD-12) */
 static unsigned n_deep;
 static unsigned irq_sp_min = 0xFFFu, irq_sp_min_pc;
 static unsigned irq_deep;
@@ -344,6 +350,12 @@ int main(int argc, char **argv)
 	for (i = 3u; i < (unsigned)argc; i++) {
 		char *eq = strchr(argv[i], '=');
 
+		if (!strncmp(argv[i], "--settings=", 11)) {
+			if (!strcmp(argv[i] + 11, "defaults")) g_settings_page = 1;
+			else if (!strcmp(argv[i] + 11, "erased")) g_settings_page = 0;
+			else fprintf(stderr, "--settings= wants defaults or erased\n");
+			continue;
+		}
 		if (!strncmp(argv[i], "--watchpc=", 10)) {
 			const char *p = argv[i] + 10;
 
@@ -432,6 +444,10 @@ int main(int argc, char **argv)
 	}
 
 	gbuc_board_init(&b);
+	/* The page written at load = the machine retro_load_game() builds on tg5040; it survives
+	 * gbuc_board_reset() (it is flash-side), same as in tests/smoke.c:291-296. */
+	if (g_settings_page)
+		gbuc_board_set_settings_page(&b, gbuc_settings_defaults);
 	gbuc_board_load_flash(&b, image, GBUC_FLASH_SIZE);
 	(void)gbuc_eeprom_file_open(gbuc_board_eeprom(&b), &b.ctx, save_dir, argv[1]);
 	gbuc_bus_attach_write(&b.ctx, GBUC_SPL, sp_write, NULL);
