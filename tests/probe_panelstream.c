@@ -35,6 +35,7 @@
 
 static int g_settings_page;   /* --settings=defaults: the device machine (plan.md §12 OD-12) */
 static int g_dc = -1;         /* --dc=portc|portd5|portd0: which line is D/C (§F17) */
+static int g_strict = -1;     /* --strict=0|1: PCD8544-strict Display-Control decode (§F17) */
 static int g_nop00 = -1;      /* --nop00=nop|blank: runtime GBUC_LCD_NOP00_NOP (§F17) */
 static int g_overflash = -1;  /* --overflash=0|1|2: what an LPM at Z >= 0x8000 answers (§F16) */
 
@@ -91,10 +92,12 @@ int main(int argc, char **argv)
 			else { fprintf(stderr, "bad --settings=%s\n", argv[i] + 11); return 2; }
 			continue;
 		}
+		if (!strncmp(argv[i], "--strict=", 9)) g_strict = atoi(argv[i] + 9);
 		if (!strncmp(argv[i], "--dc=", 5)) {
 			if (!strcmp(argv[i] + 5, "portc")) g_dc = GBUC_LCD_DC_PORTC;
 			else if (!strcmp(argv[i] + 5, "portd5")) g_dc = GBUC_LCD_DC_PORTD5;
 			else if (!strcmp(argv[i] + 5, "portd0")) g_dc = GBUC_LCD_DC_PORTD0;
+			else if (!strcmp(argv[i] + 5, "portd6")) g_dc = GBUC_LCD_DC_PORTD6;
 			else { fprintf(stderr, "bad --dc\n"); return 2; }
 			continue;
 		}
@@ -132,6 +135,8 @@ int main(int argc, char **argv)
 	 * models_attach() (gbuc_lcd_init), which zero a field set earlier. */
 	if (g_dc >= 0)
 		b.lcd.dc_source = (uint8_t)g_dc;
+	if (g_strict >= 0)
+		gbuc_lcd_set_strict(&b.lcd, g_strict);   /* after load: gbuc_lcd_init() re-zeroes it */
 	if (g_nop00 >= 0)   /* §F17: the 0x00 reading, in one binary */
 		b.lcd.nop00_nop = (uint8_t)g_nop00;
 	if (g_overflash >= 0)   /* §F16: wrap / erased 0xFF / hardware 0x00 above FLASHEND */
@@ -144,10 +149,14 @@ int main(int argc, char **argv)
 	       g_settings_page);
 	printf("D/C from: %s; ",
 	       g_dc == GBUC_LCD_DC_PORTD5 ? "PORTD bit5" :
-	       (g_dc == GBUC_LCD_DC_PORTD0 ? "PORTD bit0" : "PORTC bit2 (plan.md §2)"));
+	       (g_dc == GBUC_LCD_DC_PORTD0 ? "PORTD bit0" :
+		(g_dc == GBUC_LCD_DC_PORTD6 ? "PORTD bit6" : "PORTC bit2 (plan.md §2)")));
 	printf("0x00 as command: %s; ",
 	       g_nop00 < 0 ? "default (display-control 0 = blank)" :
 	       (g_nop00 ? "NOP (upstream + chip)" : "display-control 0 = blank"));
+	printf("Display-Control reading: %s (l->strict=%u, set after load)\n",
+	       g_strict > 0 ? "STRICT (bit5 group only, §F17)" : (g_strict == 0 ? "loose (shipped)" : "default"),
+	       (unsigned)b.lcd.strict);
 	printf("lpm over-FLASHEND answer: %s\n",
 	       g_overflash < 0 ? "default (wrap, shipped)" :
 	       (g_overflash == 1 ? "0xFF (erased, golden's answer)" :

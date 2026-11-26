@@ -2383,6 +2383,34 @@ word 0x233C appears as 0x236E/0x2371. Both engines run the same instructions; th
 ours `0x0D`) and the **frame in which** a code runs (word 0x1B9C in our frame 0, golden's frame 1) — i.e. the timeline
 set by golden running the bootloader first (plan.md §12 OD-11: we ship none).
 
+**The D/C question is CLOSED by the next device run (`GBUC-2026-11-26-101stars-notitle-new-emu5.txt`, 38 420 lines, frame 300 reached at 26 %)**
+
+- The new census answers it: every `perf:` row reads **`lcd blank lit=0 sent=504 dc_hi=504 byte=0x00`** (10/10 samples,
+  identical from frame 30 to frame 300). So **D/C DOES go high** and **504 display-data bytes are delivered** (one full
+  page), then the panel's mode is set by **byte 0x00** = our display-control 0 = BLANK. 25 536 display-control bytes in the
+  log, top `0x03 (mode 0x03)` = 13 516; `pad=0x0000` in all 12 samples; audio flat, as in emu4.
+- ⇒ the axis is not the pins, it is **the reading of the app's `0x00`/`0x02`/`0x03` stream** (the §F17 open owner call, now
+  with hardware evidence for the panel state).
+
+**Reference-driver reading added as a knob (`gbuc_lcd_set_strict`, probe `--strict=1`; shipped default unchanged)**
+
+`Adafruit_PCD8544.cpp` (the reference driver, https://github.com/adafruit/Adafruit-PCD8544-Nokia-5110-LCD-library/blob/master/Adafruit_PCD8544.cpp)
+sends Display Control as `0x20` BLANK, `0x24` NORMAL, `0x25` INVERSE, `0x21` ALL-ON: the group marker is **bit 5** and
+bit 2 is "display on". The Gamebuino library's `DISPLAYCONTROL` base is `0x08`, and `begin()` ends with `0x20|0x0C = 0x2C`.
+So the strict filter is `b & 0x20 == 0x20` (bit 5): it **accepts both** 0x2C and Adafruit's four, and **rejects
+101STARS' whole census** (0x00, 0x02, 0x03, 0x06, 0x07 — no bit 5), which the shipped loose decode turns into blank/inverted.
+Measured (host, `tests/probe_panelstream`):
+- 101STARS, 40 frames: loose = 38 blank / 2 normal, mode byte 0x00; **strict = 37 normal / 3 blank, mode byte 0x0C**
+  (the panel stays lit on the page it streamed at frame 0) — the device-visible difference the owner's log asks for.
+- 101STARS, `--nop00=nop` (the chip's NOP reading, not strict): frames 3+ = **all-on** (byte 0x01), i.e. a dark screen,
+  so the NOP reading alone is NOT the title.
+- blocks/a2k (library-driven): loose = all frames normal (lit 986 / 686); **strict = all frames blank**, because the
+  library's `0x0C`/`0x08` have no bit 5 and are ignored. Strict is therefore a per-title reading, not a library-wide
+  default: `gbuc_lcd_set_strict()` defaults 0 and `gbuc_lcd_init()` re-zeroes it (per instance, measured — a file-scope
+  flag leaked the reading from one stage into the next).
+- Unit witness in `tests/lcd_test` stage 5 pins all of it, including the loose decode's own shape: it accepts `0x0C`
+  (branch `(b & 0xF0) == 0x00`) and reads the library's `0x2C` as **Function Set**, not as display control.
+
 **Device corroboration, 2026-11-26 (`doc/device-logs/GBUC-2026-11-26-101stars-notitle-new-emu4.txt`, 38 193 lines, owner: "no visible improvement")**
 
 `crc 0x5536FA58`, 27 476 bytes, options `audio=1 vol=80 dcblock=1 gray=3 contrast=0 rng=1 logging=1 loader=0`.

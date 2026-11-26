@@ -2575,3 +2575,10 @@ Terms: *pak* = NextUI folder with `launch.sh`; *.pakz* = SD-root zip installed a
   composition). Audio goes flat at `samples≈53 655` (`chg=0 ac=0 tone=0`) for the rest of the run. No mode flip in the log.
   Census added for the next run: `gbuc_lcd.bytes_dc_high` + `mode_byte` in the `perf:` line (`dc_hi=N byte=0xNN`);
   `dc_hi=0` end-to-end = the panel never received a pixel. Gate rc=0, ten golden hashes.
+- 2026-11-27 (device + host, §F17): the emu5 run's new census closes the D/C question — every `perf:` row reads
+  `lcd blank lit=0 sent=504 dc_hi=504 byte=0x00` (frames 30…300): D/C goes high, one full page is delivered, then the
+  panel's mode is set by **0x00** = our display-control 0 = blank. Added the reference-driver reading as a knob
+  (`gbuc_lcd_set_strict`, probe `--strict=1`, default 0): filter bit 5 (`b & 0x20 == 0x20`) accepts Adafruit's
+  0x20/0x24/0x25/0x21 and the library's 0x2C, and rejects 101STARS' census (0x00/0x02/0x03/0x06/0x07). Measured:
+  101STARS 40 frames loose 38 blank / strict 37 normal (byte 0x0C); `--nop00=nop` gives all-on (dark screen);
+  blocks/a2k strict = all frames blank (library 0x0C/0x08 ignored) → strict is per-title, not a default. Gate rc=0.
