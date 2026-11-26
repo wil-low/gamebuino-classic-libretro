@@ -2264,6 +2264,21 @@ The mechanism behind those PORTD writes is named: `st X,r24` at word 0x2BC3 with
 (the `portOutputRegister` idiom, plan.md §2) — and the port it reaches is PORTD, whose bits 5/0/6 are also what the
 backlight/speaker pins are on this hardware.
 
+**Negative results, 2026-11-27 (the engine's own LPM window census: `ctx.pm_win_lo/pm_win_hi/pm_hist[256]`, probe
+`--pmwin=LO=HI`, 128-byte buckets; census implied by the window)**
+
+`tests/probe_restart tests/games/101STARS.HEX 20 --settings=defaults --pmwin=0x0=0x7fff` — 20 frames, 82321 LPM reads,
+all in low program memory: `0x0680=27683, 0x0700=22272, 0x0B00=16576, 0x0A80=7324, 0x0B80=2825, 0x0C00=2805,
+0x0600=2006, 0x0C80=378, 0x0080=136, 0x6A80=128, 0x6B00=84, 0x6A00=80, 0x07780=20`. So the app's `lpm` traffic is its
+**data blobs in 0x0600-0x0C80** (read every frame) plus the settings page (0x7780, 20 reads/frame = the OD-12 window);
+no code region is `lpm`'d. The pointer chain therefore does NOT come from a flash table.
+
+**And the C-C arithmetic has no ROM source** (byte search over the whole image, word-aligned 16-bit patterns):
+`8A 01` (ours Y=0x018A) occurs **once**, at byte 0x5B5C; `D8 04` (golden's Y=0x04D8) occurs **once**, at byte 0x3722;
+`8A 04` (the "app base 0x048A" of §F14 addendum 2) and `96 11` (the pointer 0x1196 that yields 0x018A) occur **zero**
+times. Both engines' Y is therefore *computed*, not table-loaded, and §F14 addendum 2's "the base is a ROM immediate
+0x048A (call site byte 0x25E4)" is **measured false** — that name must not be reused. The 0x34E deficit stays unnamed.
+
 Open (the axis that remains): name the code that feeds pc 0x1C00's SPDR with `0x00/0x01/0x03` and prove, from the ROM,
 which line that app uses as D/C (the corpus library's `Display::data()` writes `SCR_DC` = A2 = PC2, our model; this app's
 transfers are its own SPI loop, not the library's, and it toggles PORTD bit5). Until that is named, no shipped default

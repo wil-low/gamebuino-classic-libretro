@@ -85,6 +85,7 @@ static unsigned sp_min_seen = 0xFFFu;
  * that take SP below this level, plus how deep the stack is at interrupt entry. */
 #define DEEP_MAX 64u
 static unsigned deep_watch = 0x700u;
+static uint16_t g_pmwin_lo = 0xFFFFu, g_pmwin_hi = 0u;   /* --pmwin=LO=HI (§F14 LPM window census) */
 static int g_settings_page;   /* --settings=defaults: the device machine (plan.md §12 OD-12) */
 
 /* --poke=ADDR=VAL[,...]: probe-only seeding of guest RAM, applied after gbuc_board_load_flash()
@@ -391,6 +392,22 @@ int main(int argc, char **argv)
 			}
 			continue;
 		}
+		if (!strncmp(argv[i], "--pmwin=", 8)) {   /* §F14: LPM window census, e.g. --pmwin=0x600=0x800 */
+			const char *q = argv[i] + 8;
+			char *e2 = NULL;
+			unsigned long lo = strtoul(q, &e2, 0);
+			unsigned long hi = 0u;
+
+			if (e2 != NULL && *e2 == '=')
+				hi = strtoul(e2 + 1, NULL, 0);
+			if (e2 == NULL || *e2 != '=' || hi < lo || hi >= 0x8000u) {
+				fprintf(stderr, "bad --pmwin= (use --pmwin=LO=HI, program byte addresses)\n");
+				return 2;
+			}
+			g_pmwin_lo = (uint16_t)lo;
+			g_pmwin_hi = (uint16_t)hi;
+			continue;
+		}
 		if (!strncmp(argv[i], "--ywatch", 8)) { y_watch = 1; continue; }
 		if (!strncmp(argv[i], "--watchyh", 9)) {
 			watch_yh = argv[i][9] == '=' ? (unsigned)strtoul(argv[i] + 10, NULL, 0) : 0u;
@@ -511,6 +528,11 @@ int main(int argc, char **argv)
 			b.ctx.lpm_overflash = (uint8_t)atoi(ov);
 		if (pm != NULL)
 			b.ctx.pm_census = (uint8_t)atoi(pm);
+		if (g_pmwin_hi >= g_pmwin_lo) {   /* implies the census on: a window with no census is meaningless */
+			b.ctx.pm_census = 1u;
+			b.ctx.pm_win_lo = g_pmwin_lo;
+			b.ctx.pm_win_hi = g_pmwin_hi;
+		}
 	}
 
 	for (f = 0u; f < frames; f++) {
@@ -1010,7 +1032,22 @@ int main(int argc, char **argv)
 		gbuc_diag_summary(&b.diag, sum, sizeof(sum));
 		gbuc_bus_summary(&b.ctx, bus, sizeof(bus));
 		printf("diag: %s\n", sum);
-		printf("census: lpm reads=%u over0x8000=%u zmax=0x%04X (GBUC_PM_CENSUS=%u)\n",
+		{   /* §F14: the window histogram — which 128-byte program regions the app's LPM reads hit */
+		unsigned hb, any = 0u;
+
+		if (g_pmwin_hi >= g_pmwin_lo) {
+			printf("pmwin [0x%04X..0x%04X]:", (unsigned)g_pmwin_lo, (unsigned)g_pmwin_hi);
+			for (hb = 0u; hb < 256u; hb++) {
+				if (b.ctx.pm_hist[hb] != 0u) {
+					printf(" 0x%04X=%u", (unsigned)(g_pmwin_lo + hb * 128u),
+					       (unsigned)b.ctx.pm_hist[hb]);
+					any++;
+				}
+			}
+			printf(" (%u bucket%s)\n", any, any == 1u ? "" : "s");
+		}
+	}
+	printf("census: lpm reads=%u over0x8000=%u zmax=0x%04X (GBUC_PM_CENSUS=%u)\n",
 		(unsigned)b.ctx.pm_reads, (unsigned)b.ctx.pm_over,
 		(unsigned)b.ctx.pm_z_max, (unsigned)b.ctx.pm_census);
 	printf("bus:  %s\n", bus);

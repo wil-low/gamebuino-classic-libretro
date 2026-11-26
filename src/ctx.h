@@ -329,6 +329,13 @@ struct gbuc_ctx {
 	uint32_t pm_reads;
 	uint32_t pm_over;
 	uint16_t pm_z_max;
+	/* §F14: the window census. When pm_win_lo <= pm_win_hi, every LPM with Z inside
+	 * [pm_win_lo, pm_win_hi] is tallied in pm_hist[(Z - pm_win_lo) / 128] (256 buckets of
+	 * 128 program bytes) - the probe asks "which program-memory region does the app read
+	 * its globals from, and how often", i.e. is the .init8/.ndata table the source of our
+	 * pointer values? Flag-gated by pm_census, so the shipped LPM path pays one test. */
+	uint16_t pm_win_lo, pm_win_hi;
+	uint32_t pm_hist[256];
 
 	uint32_t rng_seed; /* plan.md §6.10 RNG seed core option */
 

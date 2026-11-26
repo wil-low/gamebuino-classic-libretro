@@ -1606,6 +1606,8 @@ mul_done:
 					ctx->pm_over++;
 				if (z > ctx->pm_z_max)
 					ctx->pm_z_max = z;
+				if (z >= ctx->pm_win_lo && z <= ctx->pm_win_hi)
+					ctx->pm_hist[(z - ctx->pm_win_lo) / 128u]++;
 			}
 
 			if (nib == 0x08u)
