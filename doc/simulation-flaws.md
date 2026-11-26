@@ -1903,6 +1903,48 @@ OD-10, plan2 §2 D31 and THIRD-PARTY §6 D31:** the `1A CD` at word `0x3FFE` is 
 copy 9 / EEAR=0x08F6 = RAMEND-9 / rcall load_file 0x7C8E / rjmp reboot 0x7A04`). **What stays open here is unchanged:**
 §F14 on the SPI/CE+DC axis and the frame-0 state split; §F12's frame-clock freeze.
 
+**Addendum 2026-11-30 (owner's device report measured): the "blinking every 5 s" IS in our panel stream — it is a
+one-frame mode flip, and the byte that decides the mode is the 0x00 the app streams.** The owner re-ran 101STARS on
+tg5040 with the OD-11+OD-12 build and reported "no visible changes: empty screen, blinking every 5 s,
+`gbuc_loader=shim`". Both halves read off the logs we already have:
+
+*The blink.* `doc/device-logs/GBUC-2026-11-26-101stars-notitle-new-emu2.txt` prints the panel mode once per frame.
+It says **blank for 505 of 507 frames** and flips for exactly one frame each at **228, 263, 355, 390, 436** —
+spacings **35, 92, 35, 46 frames** = 0.58/1.53/0.58/0.77 s of gameplay = **2.3/6.1/2.3/3.1 s of wall time** at the
+25 % this title reaches. That is the owner's "every 5 sec": a one-frame flash inside a long blank stretch. The
+shorter `-new-emu3.txt` (186 frames) contains only the frame-2 flip, so it shows no blink — the period is longer
+than that run.
+
+*The mode.* New dev probe `tests/probe_panelstream.c` (reads `struct gbuc_lcd`'s P0.6 census, adds no engine API;
+`tests/probe_panelstream tests/games/101STARS.HEX 1800 --settings=defaults`): **546–756 of the ~750 command bytes
+per frame are `0x00`** (census `nop00=990121` of `cmd=1354558` in 1800 frames), and `gbuc_lcd_command()` sends them
+through `display_control()` → mode 0 = **blank** — which is the branch this section's §2/§6 census and `src/lcd.c`
+already name as our divergence from upstream (LcdDevice.cs:262-264 = NOP) and from the chip (the Display Instruction
+carries base bit `0x08`, Nokia5110.pdf / plan.md §6.4). The host reproduces the blink shape: flips at frames 101,
+324, 440, 475, 545, 580, 685, 790, 825, 1000, 1151, 1186, 1221, 1256, 1291, 1361, 1466, 1501, 1536, 1676 —
+spacings 34–222 frames = 2.3–14.8 s wall at 25 %, i.e. the same one-frame-flash shape as the device.
+
+*The knob, measured, default unchanged.* `GBUC_LCD_NOP00_NOP` in `src/lcd.c` (0 = shipped reading, 1 = upstream/chip
+NOP). Measured, 300 frames, `--settings=defaults`, both builds:
+
+| ROM | shipped (knob 0) | knob 1 (NOP) |
+|---|---|---|
+| 101STARS | 297 blank / 2 normal, flips 3 | 0 blank (mode = **all-on**, from the 5 Function-Set bytes' TD bit), normal 4, flips 3 |
+| blocks / a2k / braverats / moumou / sndfx | normal 300/300, `nop00=0` | identical (`nop00=0`: these five send **no** `0x00` command byte) |
+
+`make -j8 BUILDDIR=build-nop EXTRA_CFLAGS=-DGBUC_LCD_NOP00_NOP=1` + the same 10 smoke rows (5 titles × erased/page):
+**every golden hash matches** — the axis is inert on the gate set and live only on this title. Repro:
+`make -j8 && make tests/probe_panelstream && tests/probe_panelstream tests/games/101STARS.HEX 300 --settings=defaults --every=300`.
+**What it does not fix:** the content axis stays, because the panel RAM is empty in every reading — `lit=0` with the
+mode forced, `data=504` = exactly one page (all zeros) in 1800 frames, `frames_sent=1`. Removing the blank would show
+a panel with nothing on it, not a title. `lit>0` needs §1-§2/§7-§8 (the DC-high page stream and the dead Timer1 tick).
+
+*And the LOADER setting the owner named is inert for this title — re-measured on the device machine:* with
+`--settings=defaults --watchpc=0x3FFE,0x238D` (the vector word and this ROM's idiom word, byte `0x471A`) the app
+**never executes either** in 300 or 1800 frames (`shim` answers a call that is never made), so `shim` vs `off` cannot
+change what 101STARS shows. Same command on blocks: 0 hits on its idiom word `0x0E68` too, so the watch is not the
+limit — only a C press reaches the vector (the OD-11 addendum above).
+
 ## F15. MEASURED 2026-11-30 (host): golden's `jmp` decode lands **past the target on every corpus ROM** — every golden comparison starts from a different app
 
 All six corpus ROMs begin with the same reset word `0C 94 <lo> <hi>` = `0x940C` = `jmp k`

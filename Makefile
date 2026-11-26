@@ -125,6 +125,18 @@ tests/probe_draw: tests/probe_draw.c $(filter-out $(OBJDIR)/libretro.o,$(OBJS)) 
 	    $(filter-out $(OBJDIR)/libretro.o,$(OBJS)) $(LDLIBS)
 endif
 
+# Dev-only panel-mode stream probe (tests/probe_panelstream.c): which byte decides the
+# panel MODE at the end of each frame. The owner's 101STARS device report ("empty screen,
+# blinking every 5 s", gbuc_loader=shim) is a one-frame mode flip inside a long blank
+# stretch (doc/device-logs/GBUC-2026-11-26-101stars-notitle-new-emu2.txt: 505 blank rows,
+# 2 normal rows). Reads struct gbuc_lcd's own P0.6 census counters per frame, so it adds no
+# engine API. Outside `all`, never a gate.
+ifneq ($(wildcard tests/probe_panelstream.c),)
+tests/probe_panelstream: tests/probe_panelstream.c $(filter-out $(OBJDIR)/libretro.o,$(OBJS)) | $(BUILDDIR)
+	$(CC) $(CFLAGS) -o $@ tests/probe_panelstream.c \
+	    $(filter-out $(OBJDIR)/libretro.o,$(OBJS)) $(LDLIBS)
+endif
+
 # Dev-only LCD control-line probe (tests/probe_lcdpins.c): the a2k shape - CPU
 # healthy, MOSI bytes sent, every one of them dropped by src/lcd.c's CE gate.
 # Traces every PORTC/DDRC/PORTB/SPDR/SPSR/SPCR write with its PC plus the panel's

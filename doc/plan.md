@@ -2421,6 +2421,20 @@ Local material
   no interrupts, §F8). The frame-1 divergence at `0x194+` (165 bytes) stands as measured (sim-flaws §F14 items 8/8b).
   Gate unchanged: `make -j8` warning-free, `tests/run-tests.sh` **rc=0**, 10/10 hash rows.
 
+- **2026-11-30 (d) — the owner's "empty screen, blinking every 5 s" on 101STARS is measured, and the LOADER option is
+  inert for it.** The blink is in our panel stream: the 2026-11-26 device log prints the mode per frame — **blank 505 of
+  507 frames**, one-frame flips at 228/263/355/390/436 = spacings 35/92/35/46 frames = **2.3–6.1 s wall** at this title's
+  25 % (sim-flaws §F14 addendum 2026-11-30). The byte that decides the mode is `0x00`: 546–756 per frame (census
+  `nop00=990121` in 1800 frames, `tests/probe_panelstream`, new dev probe, reads the P0.6 census only), and
+  `gbuc_lcd_command()` decodes it as display-control 0 = blank — the branch `src/lcd.c` already names as our divergence
+  from upstream (`LcdDevice.cs:262-264` = NOP) and from the chip (Display Instruction needs base bit `0x08`). Knob
+  `GBUC_LCD_NOP00_NOP` measured both ways: knob 1 → 101STARS `0 blank` (mode all-on, TD bit of the 5 Function-Set bytes),
+  five gate titles **unchanged** (`nop00=0`: they send no `0x00` command byte) and **all 10 golden hash rows match**.
+  Shipped default stays **0**. It fixes the blank, not the content: `lit=0` with the mode forced, `data=504` = one page
+  (zeros) in 1800 frames. LOADER: `--settings=defaults --watchpc=0x3FFE,0x238D` → the vector and this ROM's idiom are
+  **never executed** (300 and 1800 frames), so `shim` vs `off` cannot change 101STARS; blocks' idiom word `0x0E68` gets
+  0 hits too, so the watch is not the limit — only a C press reaches the vector (OD-11 above).
+
 - `/home/willow/Arduino/Simbuino4Web-patched/` — JS engine + 6 test `.hex` games.
 - `/home/willow/Downloads/simavr/simavr-master` + gbsim clone
   `/tmp/pi-github-repos/.../240f0644...` (gbsim README, `main.c:40-46` keydefs,
