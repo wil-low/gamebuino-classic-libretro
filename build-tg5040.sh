@@ -32,12 +32,14 @@ docker image inspect "$IMAGE" >/dev/null 2>&1 \
 # Repo mounted at /src/gbuc; the Makefile writes build/cross/$PLATFORM/.
 docker run --rm \
 	-e HUID="$(id -u)" -e HGID="$(id -g)" \
+	-e GBUC_EXTRA_CFLAGS="${GBUC_EXTRA_CFLAGS:-}" \
 	-v "$HERE":/src/gbuc -w /src/gbuc "$IMAGE" /bin/bash -lc "
 	set -e
 	make -j\$(nproc) \
 		BUILDDIR=build/cross/$PLATFORM \
 		CC=aarch64-nextui-linux-gnu-gcc \
 		EXTRA_CFLAGS='-march=armv8-a+crc -mtune=cortex-a53 -fno-plt -fomit-frame-pointer' \
+		GBUC_EXTRA_CFLAGS="$GBUC_EXTRA_CFLAGS" \
 		LDFLAGS='-shared -Wl,--no-undefined -Wl,-O1 -static-libgcc' \
 		libretro
 	aarch64-nextui-linux-gnu-strip /src/gbuc/build/cross/$PLATFORM/gbuc_libretro.so

@@ -2184,7 +2184,13 @@ tests/probe_restart tests/games/101STARS.HEX 120 8=256 20=0                     
 * Open, and it is a hardware question: does the app's own PROGMEM chain (`ptr + 0xBB9`, C-C) fill the base cell with a
   valid pointer on a real unit (the loader-era machine, with a card) — our core computes the base 0 in frame 0, and the
   device-visible signature of the seed is now measurable on tg5040 (`frames=2`, `data=1008`, ~136 IRQ/frame).
-  That needs an owner-ratified core option (seed a named RAM cell at a frame boundary); nothing in `src/` reads it today.
+* The device lever exists: `src/libretro.c` gained **`GBUC_SEED_F1` (compile-time, shipped default 0 = no seed, no code)**.
+  With `-DGBUC_SEED_F1=1` the core writes `0x0712=0x8A, 0x0713=0x04` at the frame-0/frame-1 boundary and logs
+  `seed: 0x712=8A 0x713=04 at frame 1 (now 8A:04) — §F14 addendum 6 experiment`; the census rows are the measurement
+  (`sent`/`frames sent` should reach 1008/2, mode normal, `lit` is the content question). Build it without editing the
+  script: `GBUC_EXTRA_CFLAGS=-DGBUC_SEED_F1=1 ./build-tg5040.sh` (the Makefile appends `$(GBUC_EXTRA_CFLAGS)` to
+  `CFLAGS`; host default build stays identical — `libretro.o` 118 072 B, no seed string, vs 119 096 B seeded).
+  Gate with the knob off: rc=0, 54 ok lines, ten golden hashes.
 
 ## F15. MEASURED 2026-11-30 (host): golden's `jmp` decode lands **past the target on every corpus ROM** — every golden comparison starts from a different app
 

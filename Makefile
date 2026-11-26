@@ -22,7 +22,7 @@ STD       ?= -std=c11
 WARN      ?= -Wall -Wextra -Wpedantic -Wshadow -Wstrict-prototypes -Wmissing-prototypes \
             -Wnested-externs -Wcast-align -Wpointer-arith -Wwrite-strings
 CFLAGS    ?= -O2 -g $(STD) $(WARN) -D_GNU_SOURCE -fPIC -MMD -MP
-CFLAGS    += $(EXTRA_CFLAGS)
+CFLAGS    += $(EXTRA_CFLAGS) $(GBUC_EXTRA_CFLAGS)   # GBUC_EXTRA_CFLAGS: device-experiment knobs, e.g. -DGBUC_SEED_F1=1 (plan2-port §F14 addendum 6)
 LDFLAGS   ?= -shared -Wl,-O1
 LDLIBS    ?= -lm
 

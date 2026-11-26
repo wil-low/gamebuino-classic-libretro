@@ -966,6 +966,25 @@ void retro_run(void)
 				gbuc_opt.logging, gbuc_opt.loader_mode);
 	}
 
+	/* plan2-port §F14 addendum 6 — the RAM-seed switch, OFF in the shipped build.
+	 *
+	 * Measured on the host (tests/probe_restart --pokeframe1=0x712=8A,0x713=04): seeding the app's
+	 * object base pair 0x0712:0x0713 = 0x048A at the frame-0/frame-1 boundary keeps Timer1 alive
+	 * (the app's own `st Z,r22` at pc=0x233C writes base+0x7E instead of the register file, so
+	 * TCCR1B stays 0x04), the app takes ~136 IRQ/frame instead of 16, and our core streams a SECOND
+	 * page (panel data=1008, frames=2, against 504/1 unseeded). It is a compile-time knob because the
+	 * seed is a named guest-RAM cell at a named frame boundary — the §F14 C-C hypothesis (does the
+	 * app's PROGMEM chain ptr+0xBB9 fill that cell on real hardware?) becomes device-testable with
+	 * it, and the device census row below is the measurement. Shipped default: 0 = no seed, no code.
+	 */
+#ifndef GBUC_SEED_F1
+#define GBUC_SEED_F1 0
+#endif
+#define GBUC_SEED_F1_ADDR 0x712u   /* the app's base pair low byte; 0x713 = 0x048A>>8 */
+#define GBUC_SEED_F1_ADDR2 0x713u
+#define GBUC_SEED_F1_VAL 0x8Au
+#define GBUC_SEED_F1_VAL2 0x04u
+
 	/* The frame budget (plan.md §5): 266 666 AVR cycles in 4096-cycle slices.
 	 * The PCD8544 panel drains inside that loop through the SPDR/PORTC hooks
 	 * board.c attaches (plan.md §6.4), so there is nothing to post-process.
@@ -973,6 +992,18 @@ void retro_run(void)
 	if (g_have_rom) {
 		g_frame_cycle = g_board.ctx.cycles;   /* the plan.md §5 window start */
 		gbuc_board_run_frame(&g_board);
+
+#if GBUC_SEED_F1
+		if (g_board.frames_ran == 1u) {   /* the frame-0/frame-1 boundary, behind the app's .bss clear */
+			gbuc_mem_write(&g_board.ctx, GBUC_SEED_F1_ADDR, GBUC_SEED_F1_VAL);
+			gbuc_mem_write(&g_board.ctx, GBUC_SEED_F1_ADDR2, GBUC_SEED_F1_VAL2);
+			gbuc_log(RETRO_LOG_INFO, "seed: 0x%03X=%02X 0x%03X=%02X at frame 1 "
+				   "(now 0x%02X:%02X) — §F14 addendum 6 experiment",
+				   GBUC_SEED_F1_ADDR, GBUC_SEED_F1_VAL, GBUC_SEED_F1_ADDR2, GBUC_SEED_F1_VAL2,
+				   gbuc_mem_read(&g_board.ctx, GBUC_SEED_F1_ADDR),
+				   gbuc_mem_read(&g_board.ctx, GBUC_SEED_F1_ADDR2));
+		}
+#endif
 
 		/* plan.md §6.6: "flush ... every ~10 s of gameplay" — counted on the machine
 		 * clock (10 s x 16 MHz = 160 000 000 cycles = 600 frames), and only when the
