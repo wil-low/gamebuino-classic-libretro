@@ -2422,8 +2422,8 @@ timeline (§F12's C-B: base 0 from a failed `new`).
 **Strict reading confirmed on the device (`GBUC-2026-11-26-101stars-notitle-new-emu6.txt`, 5 932 lines, `-DGBUC_LCD_STRICT=1`)**
 
 All 8 census rows read **`lcd normal lit=0 sent=504 dc_hi=504 byte=0x0C`** — the panel is in **normal** (not blank),
-the 504-byte page is delivered, `lit=0`. Owner's report: "empty screen again". That is the predicted outcome, and it
-separates the two axes:
+the 504-byte page is delivered, `lit=0`. Owner's report, asked explicitly: **"empty screen, white"** — i.e. segments driven, LCD on, nothing drawn. That is
+the predicted outcome, and it separates the two axes:
 - the MODE axis is real and the strict reading fixes it (loose: blank/`byte 0x00`; strict: normal/`byte 0x0C`);
 - the CONTENT axis is what is left: the page the app streams at frame 0 **is zeros** —
   `tests/probe_irq tests/games/101STARS.HEX 2 --writes=600 --take=600 --from=0 | grep SPDR` →
