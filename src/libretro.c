@@ -533,90 +533,15 @@ void retro_reset(void)
 	LOGI("reset: PC=0, SP=0x%X", (unsigned)g_board.ctx.sp);
 }
 
-/* ------------------------------------------------- LOADER image (plan.md §12 OD-10) */
-
-#define GBUC_LOADER_FILE     "gamebuino_boot.hex"
-#define GBUC_LOADER_TEXT_MAX (160u * 1024u)
-
-/* gbuc_loader=require + no file: the load path sets this, retro_run spends ONE complete
- * frame (video + audio out, so the frontend has a live picture) and then asks the frontend
- * to exit the game with RETRO_ENVIRONMENT_SHUTDOWN. What tg5040's minarch does with that
- * request is UNMEASURED - this line is the device probe (plan.md §12 OD-10). */
-static int g_loader_shutdown;
-
-/* Overlay the user's Gamebuino LOADER/bootloader image onto dst (gaps stay as they
- * are; only bytes the file actually carries are written). Candidates, in order:
- *   <system dir>/gamebuino_boot.hex        minarch reports $BIOS_PATH/GBUC
- *   <system dir>/GBUC/gamebuino_boot.hex   minarch reports $BIOS_PATH
- * The file is the user's: the image is GPL-2.0+ (Optiboot-derived, the notice is in
- * ~/Arduino/hardware/gamebuino/bootloaders/gamebuino_boot/src/gamebuino_boot.c) and
- * GBUC embeds, ships and copies none of it (plan.md §12 OD-10, THIRD-PARTY.md §6).
- * Returns the number of bytes overlaid, 0 = no file found, -1 = read/decode failure.
- * path_out = the candidate path tried; why = the REASON only ("not found", "empty file",
- * the decoder's own line) - never the path nested inside it (see the caller's LOG lines). */
-static int loader_overlay_bios(uint8_t *dst, size_t dst_size, char *why, size_t whylen,
-	char *path_out, size_t pathlen)
-{
-	static const char *sub[2] = { "", "GBUC/" };
-	uint8_t *img;
-	char *text;
-	size_t i, j;
-
-	why[0] = '\0';
-	path_out[0] = '\0';
-	if (!g_system_dir || !g_system_dir[0]) {
-		snprintf(why, whylen, "no system directory reported by the frontend");
-		return 0;
-	}
-	img = malloc(dst_size);
-	text = malloc(GBUC_LOADER_TEXT_MAX);
-	if (!img || !text) {
-		snprintf(why, whylen, "out of memory for the LOADER image");
-		free(img);
-		free(text);
-		return -1;
-	}
-	for (i = 0; i < 2; i++) {
-		struct ihex_stats st;
-		FILE *f;
-		size_t n, copied = 0;
-
-		snprintf(path_out, pathlen, "%s/%s%s", g_system_dir, sub[i], GBUC_LOADER_FILE);
-		f = fopen(path_out, "rb");
-		if (!f)
-			continue;
-		n = fread(text, 1, GBUC_LOADER_TEXT_MAX - 1, f);
-		fclose(f);
-		memset(img, 0xFF, dst_size);
-		memset(&st, 0, sizeof(st));
-		st.keep_boot = 1;             /* the boot section is the point of this file */
-		if (n == 0 || ihex_load(text, n, img, dst_size, &st) != 0) {
-			/* why carries the REASON only, never the path: nesting a 256-byte path here is
-			 * what -Wformat-truncation objects to (cross build, 2026-11-28), and a reason
-			 * that survives without its path is the better log line anyway. */
-			snprintf(why, whylen, "%s", n == 0 ? "empty file"
-				: (st.error[0] ? st.error : "decode failed"));
-			free(img);
-			free(text);
-			return -1;
-		}
-		for (j = 0; j < dst_size; j++) {
-			if (img[j] != 0xFF) {
-				dst[j] = img[j];
-				copied++;
-			}
-		}
-		free(img);
-		free(text);
-		if (copied == 0)
-			snprintf(why, whylen, "carries no bytes");
-		return (int)copied;
-	}
-	snprintf(why, whylen, "not found");
-	free(img);
-	free(text);
-	return 0;
-}
+/* ------------------------------------------------- LOADER vector (plan.md §12 OD-10/OD-11)
+ *
+ * GBUC ships and reads NO bootloader (OD-11, ratified 2026-11-26): what answers the
+ * library's call at flash word 0x3FFE is our own ret (`shim`, the default — the case the
+ * library's own "No SD card or no LOADER.HEX" path covers) or the erased word (`off`, the
+ * measuring stick). gbuc_board_set_loader_shim() decides, inside gbuc_board_load_flash(),
+ * so the dev probes and the device run the same machine. The user's gamebuino_boot.hex
+ * overlay (`bios`) and the ask-the-frontend-to-exit mode (`require`) are removed, together
+ * with their unmeasured RETRO_ENVIRONMENT_SHUTDOWN probe. */
 
 bool retro_load_game(const struct retro_game_info *game)
 {
@@ -639,36 +564,13 @@ bool retro_load_game(const struct retro_game_info *game)
 		return false;
 	}
 
-	char loader_why[192], loader_path[256];   /* why = ihex_stats.error's own width */
-	int loader_bytes = 0;
 	size_t fi;
 
-	/* plan.md §12 OD-10: the LOADER image goes in FIRST and the app decodes over it -
-	 * the order the golden reference uses (tests/golden/golden_trace.js decodes
-	 * Bootloader.js, then the app; plan.md's per-frame rule "decode the Bootloader .hex
-	 * before the app .hex"). Only gbuc_loader=bios looks for the file, and nobody ships
-	 * it: the real image is GPL-2.0+, so it can only come from the user. */
+	/* plan.md §12 OD-10/OD-11: the core reads **no** bootloader, so the image starts erased
+	 * and the app decodes into its own window; everything past the app stays 0xFF = erased
+	 * flash. What answers flash word 0x3FFE is the shim set below, applied by
+	 * gbuc_board_load_flash() (the dev probes measure the same machine). */
 	memset(g_flash, 0xFF, sizeof(g_flash));
-	loader_why[0] = loader_path[0] = '\0';
-	g_loader_shutdown = 0;   /* one request per load, gbuc_loader=require only */
-	if (gbuc_opt.loader_mode == GBUC_LOPT_BIOS || gbuc_opt.loader_mode == GBUC_LOPT_REQUIRE) {
-		loader_bytes = loader_overlay_bios(g_flash, sizeof(g_flash), loader_why,
-			sizeof(loader_why), loader_path, sizeof(loader_path));
-		if (loader_bytes <= 0) {
-			LOGE("GBUC: loader: missing %s (%s); gbuc_loader=%s needs that file and "
-				"GBUC ships none, so flash word 0x3FFE stays erased",
-				loader_path[0] ? loader_path : "gamebuino_boot.hex",
-				loader_why[0] ? loader_why : "no attempt made",
-				gbuc_opt.loader_mode == GBUC_LOPT_REQUIRE ? "require" : "bios");
-			if (gbuc_opt.loader_mode == GBUC_LOPT_REQUIRE) {
-				gbuc_message("GBUC: needs Bios/GBUC/gamebuino_boot.hex");
-				g_loader_shutdown = 1;
-			}
-		} else {
-			LOGI("GBUC: loader: %s overlaid under the app (%d bytes)",
-				loader_path, loader_bytes);
-		}
-	}
 
 	if (ihex_load(game->data, (size_t)game->size, g_app, sizeof(g_app),
 			&st) != 0) {
@@ -688,10 +590,9 @@ bool retro_load_game(const struct retro_game_info *game)
 			(unsigned)st.bytes_dropped_boot, (unsigned)GBUC_BOOT_REGION);
 	if (st.bytes_kept_boot)
 		LOGI("GBUC: loader: kept %u appended boot-section bytes from the content file "
-			"(0x%04X..0x%04X, gbuc_loader=%s)",
+			"(0x%04X..0x%04X; the core ships and reads no bootloader, plan.md §12 OD-11)",
 			(unsigned)st.bytes_kept_boot, (unsigned)st.boot_min_addr,
-			(unsigned)st.boot_max_addr,
-			gbuc_opt.loader_mode == GBUC_LOPT_BIOS ? "bios" : "shim");
+			(unsigned)st.boot_max_addr);
 	if (st.bytes_dropped_far)
 		LOGI("GBUC: ignored %u data bytes outside the flash window", (unsigned)st.bytes_dropped_far);
 	if (st.lines_after_eof)
@@ -706,9 +607,9 @@ bool retro_load_game(const struct retro_game_info *game)
 	snprintf(g_rom_path, sizeof(g_rom_path), "%s", game->path ? game->path : "");
 
 	/* The shim policy is set BEFORE the pack: gbuc_board_load_flash() applies it to every
-	 * image (engine-side, so the dev probes measure the same machine the device runs). */
-	gbuc_board_set_loader_shim(&g_board,
-		gbuc_opt.loader_mode != GBUC_LOPT_OFF && gbuc_opt.loader_mode != GBUC_LOPT_REQUIRE);
+	 * image (engine-side, so the dev probes measure the same machine the device runs).
+	 * gbuc_loader=shim writes our ret at word 0x3FFE; off leaves the erased word. */
+	gbuc_board_set_loader_shim(&g_board, gbuc_opt.loader_mode == GBUC_LOPT_SHIM);
 
 	/* The app wins its WHOLE decoded window, 0xFF bytes included - an app's own 0xFF is
 	 * content, not absence, and the pre-OD-10 rule "non-0xFF wins" corrupted every 0xFF
@@ -734,16 +635,12 @@ bool retro_load_game(const struct retro_game_info *game)
 		int calls = gbuc_board_find_loader_call(&g_board, &at);
 		unsigned vector = (unsigned)g_board.ctx.flash[GBUC_LOADER_VECTOR];
 
-		if (vector == 0x9508u && gbuc_opt.loader_mode != GBUC_LOPT_OFF) {
+		if (vector == 0x9508u) {
 			LOGI("GBUC: loader: shim = our own ret at word 0x3FFE (no LOADER present, "
 				"the case the library's own message covers)");
-		} else if (gbuc_opt.loader_mode == GBUC_LOPT_REQUIRE) {
-			LOGI("GBUC: loader: require, word 0x3FFE = 0x%04X (%s)", vector,
-				loader_bytes > 0 ? "the user's file owns it" : "no file, shim off: a "
-				"loader call lands where the chip would land");
 		} else if (vector != 0xFFFF) {
-			LOGI("GBUC: loader: word 0x3FFE = 0x%04X from the loaded image%s", vector,
-				gbuc_opt.loader_mode == GBUC_LOPT_OFF ? " (gbuc_loader=off)" : "");
+			LOGI("GBUC: loader: word 0x3FFE = 0x%04X from the loaded image "
+				"(gbuc_loader=off)", vector);
 		} else {
 			LOGI("GBUC: loader: off, word 0x3FFE = erased flash%s",
 				calls ? " and this ROM calls it" : "");
@@ -924,16 +821,6 @@ static unsigned gbuc_audio_emit_frames(void)
 
 void retro_run(void)
 {
-	/* gbuc_loader=require with no file: spend one complete frame, then ask to exit
-	 * (plan.md §12 OD-10). One request per load, never a repeat. */
-	if (g_loader_shutdown) {
-		g_loader_shutdown = 0;
-		LOGI("GBUC: loader: requesting RETRO_ENVIRONMENT_SHUTDOWN (gbuc_loader=require, "
-			"no LOADER file) - what the frontend does with this is the measurement");
-		g_env(RETRO_ENVIRONMENT_SHUTDOWN, NULL);
-		return;
-	}
-
 	static const unsigned ids[14] = {
 		RETRO_DEVICE_ID_JOYPAD_B,     RETRO_DEVICE_ID_JOYPAD_Y,
 		RETRO_DEVICE_ID_JOYPAD_SELECT,RETRO_DEVICE_ID_JOYPAD_START,

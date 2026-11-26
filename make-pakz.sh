@@ -6,7 +6,8 @@
 #
 # plan.md §7 packaging contract. The .pakz is an SD-root zip NextUI's boot script
 # unzips onto /mnt/SDCARD: Emus/tg5040/GBUC.pak/{launch.sh,gbuc_libretro.so,
-# default.cfg} + Roms/Gamebuino Classic (GBUC)/*.hex + Bios/GBUC/.
+# default.cfg} + Roms/Gamebuino Classic (GBUC)/*.hex + Bios/GBUC/ (empty by design,
+# plan.md §12 OD-11: the core reads no bootloader file).
 # The core lives INSIDE the pak: .system/cores is wiped on every NextUI update,
 # pak-local cores survive (plan.md §7, turns #4/#17).
 #
@@ -51,7 +52,8 @@ for g in $SAMPLES; do
 done
 
 # --- stage the pak
-mkdir -p "$DIST/$PAK" "$DIST/Bios/$TAG"
+mkdir -p "$DIST/$PAK" "$DIST/Bios/$TAG"   # plan.md §12 OD-11: the core reads NOTHING here -
+# the directory is the pak's convention only, the loader file it once invited is out of scope
 cp "$CROSS" "$DIST/$PAK/${EXE}_libretro.so"
 chmod 755 "$DIST/$PAK/launch.sh"
 chmod 644 "$DIST/$PAK/${EXE}_libretro.so" "$DIST/$PAK/default.cfg"

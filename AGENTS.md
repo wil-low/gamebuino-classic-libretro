@@ -47,8 +47,9 @@ state.c` do not exist). The licence baseline is OD-1 Option A: MIT→MIT transla
 ## Rules earned by measurement here
 
 - **Gates:** `make -j8` (warning-free) then `tests/run-tests.sh`; `rc=0` all games full speed,
-  `rc=1` halt lines + tally. Today the only expected failures are the three `PC=0x3FFE` halts
-  (blocks/a2k/moumou — erased-flash tail past the loaded image), and the frame-hash stage SKIPs
+  `rc=1` halt lines + tally. Ratified 2026-11-26 (plan.md §12 OD-11): **`rc=0` with `halts=0` on all five gate
+  titles and all golden frame hashes matching** — the old "three `PC=0x3FFE` halts (blocks/a2k/moumou)" expectation is
+  dead text (`gbuc_loader=shim` answers the vector). The frame-hash stage SKIPs
   (`tests/smoke` + `tools/freeze-golden.sh` land with plan2 P3). Baseline numbers: plan2 §0.
   Never weaken a gate to get green; changing what a gate accepts is the user's call.
 - **Measure, then design:** name the failing PC + opcode + registers first
@@ -73,6 +74,11 @@ state.c` do not exist). The licence baseline is OD-1 Option A: MIT→MIT transla
   the probe binary (`probe_*`); an engine API with no caller is removed, not commented.
 - **New features get a device-visible switch** (`RST low -> reset`, `Set VOP = 60`); wire only real
   signals.
+- **No bootloader, no loader (plan.md §12 OD-11):** `gbuc_loader = shim|off` only — the core ships and reads **no**
+  `gamebuino_boot.hex`; word `0x3FFE` is answered by our own `ret`, so GBUC *is* a console with no card and no
+  `LOADER.HEX` (the library's own documented fallback: pressing C shows "No SD card or no LOADER.HEX"). SPM
+  self-programming, the WDT reset, the `SP=RAMEND-9` repoint and SD/FAT16 are out of scope and stay named as such.
+  SD work (OD-8/P4) is closed; do not restart it without the owner.
 - **Fidelity order:** real hardware > golden engine > invent. Unmodelled says so in code and docs;
   datasheet facts bind even when golden ignores them (11-bit SP via `GBUC_SP_MASK`, today 0xFFF —
   plan2 D3; non-atomic `out SPL/SPH`, SRAM < 0x0100 = register file, 0xFFFF = erased flash).

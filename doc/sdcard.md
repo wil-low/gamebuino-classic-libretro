@@ -1,4 +1,15 @@
-# SD card emulation — design study + **DEFERRED** (2026-11-26)
+# SD card emulation — design study + **CLOSED / out of scope** (2026-11-26)
+
+**2026-11-26 addendum (ratified, `plan.md §12` **OD-11**): the card is no longer a deferred feature — it has no
+consumer.** The owner's ruling is that GBUC does not support `change_game()` (game switching is the frontend's job,
+persistence is `plan.md §6.6`'s per-ROM `.eeprom`, measured in the gate as moumou `eeprom w=123 r=41 ok=13`). With
+that out of scope, nothing in a game touches the card: the 2015 library tree has **no SD code at all** —
+`grep -n "sd\." ~/Arduino/libraries/Gamebuino/Gamebuino.cpp` returns only two printed strings, `:136` the title
+screen's `"\27SD"` glyph (no card detection) and `:516` "No SD card or no LOADER.HEX" — and `write_flash_page`
+(the other bootloader export) has **zero call sites in all six corpus ROMs**. The only writer of `.SAV` was
+`LOADER.HEX`, which we do not ship and do not run. So P4 (P4a/b/c) is closed, not deferred; `plan.md §6.7`'s
+`sd_freeze` stays the shipped answer for a title outside the corpus that enables CS, and everything below stays as
+the reopen design. The trigger list below therefore has no live entry today.
 
 **Decision (owner, 2026-11-26): SD emulation is postponed; the freeze of plan.md §6.7 stays the planned
 answer to a game that enables the card. Recorded as `plan.md §12` OD-8, `plan2-port §2` D8 (deferred),

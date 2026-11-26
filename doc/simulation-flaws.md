@@ -1742,6 +1742,25 @@ section) and on the 1000-iteration count loop (§F9 note above); and `bios` equa
 of "the loader runs and gets nowhere without the SD model", not a claim that the LOADER worked. Licence line: the
 loader file is GPL-2.0+ and GBUC ships **none** of it — input only (`THIRD-PARTY.md` §6 D31).
 
+**Addendum 2026-11-26 (plan.md §12 OD-11 ratified: the loader vector is settled, and it is not F14):** the owner's
+ruling — "the active game doesn't need `load_game()`; we won't support `change_game()`" — is measured, not assumed.
+The library's only caller of `changeGame()` is the title-screen loop (`Gamebuino.cpp:150-151`
+`if(buttons.pressed(BTN_C)) changeGame();`), so the vector at word `0x3FFE` is reached **only by pressing C**
+(`RETRO_DEVICE_ID_JOYPAD_X`, `src/libretro.c:314`). `tests/probe_restart <rom> 600 --watchpc=<word>`: with **no key**,
+**0 hits** for blocks (`0x0E68`), a2k (`0x0BBA`), moumou (`0x3FFE`), 101STARS (`0x238D`); with `5=512` (C) blocks hits
+and continues `lit=439`, a2k hits twice (`lit=439`), moumou hits once **by `icall` with `Z=3FFE`** — it carries **no**
+idiom — and **101STARS stays at 0 hits with and without C**, so this whole axis leaves §F14 untouched. Two rows this
+closes: the `PC=0x3FFE` stall class (§F12's and the gate's) is answered by `shim` — `tests/run-tests.sh` **rc=0,
+halts=0 on all five titles, golden hashes match** — and `write_flash_page` (word `0x3FFD`) has **zero call sites in all
+six ROMs**, so the second bootloader export is never needed. Dropped from the product with OD-11: `gbuc_loader=bios`
+and `require`, and the `gamebuino_boot.hex` read; **kept**: `shim` (our own `0x9508 ret`) and `off` as the measuring
+stick (`off` = blocks/a2k halt `lit=223`, `shim` = `lit=439`). **Number correction, applies to §F14 above, plan.md
+OD-10, plan2 §2 D31 and THIRD-PARTY §6 D31:** the `1A CD` at word `0x3FFE` is `rjmp` with `imm7 = -742` → word
+`0x3D19` = **byte `0x7A32`**, not `0x7A0A` (`avr-objdump -b binary -m avr5 -D --start-address=0x7F5E` prints
+`7ffc: 1a cd rjmp .-1484 ; 0x7a32`; byte `0x7A32` = `load_game()`'s body: `cli / clr r1 / X=0x08F7 /
+copy 9 / EEAR=0x08F6 = RAMEND-9 / rcall load_file 0x7C8E / rjmp reboot 0x7A04`). **What stays open here is unchanged:**
+§F14 on the SPI/CE+DC axis and the frame-0 state split; §F12's frame-clock freeze.
+
 ## Rules for whoever picks these up
 
 - Measure before designing: name the exact instruction (PC + opcode + register state). Start from

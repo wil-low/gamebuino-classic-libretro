@@ -40,7 +40,7 @@ typedef struct {
 	int contrast_ramp;     /* gbuc_lcd_contrast_ramp        0/1/2    */
 	int rng_mode;          /* gbuc_rng_seed                 0/1/2    */
 	int logging;           /* gbuc_logging                  1 = on   */
-	int loader_mode;       /* gbuc_loader                   0/1/2    */
+	int loader_mode;       /* gbuc_loader                   0/1      */
 } gbuc_options;
 
 extern gbuc_options gbuc_opt;
@@ -58,11 +58,13 @@ bool gbuc_options_read(retro_environment_t env);
 /* White pixel level, 0..31 per channel, from the contrast ramp option. */
 int gbuc_options_white_level(void);
 
-/* gbuc_loader (plan.md §12 OD-10): how the core answers the library's LOADER call at
- * flash word 0x3FFE. Menu order = shim, bios, off. */
+/* gbuc_loader (plan.md §12 OD-10; menu ratified by §12 **OD-11** on 2026-11-26): how the
+ * core answers the library's LOADER call at flash word 0x3FFE. GBUC ships and reads **no**
+ * bootloader, so there are exactly two shapes: shim = our own ret (the case the library's own
+ * "No SD card or no LOADER.HEX" path covers), off = leave the vector erased (the measuring
+ * stick). `bios` (the user's gamebuino_boot.hex overlay) and `require` (log + message +
+ * RETRO_ENVIRONMENT_SHUTDOWN) are removed with the loader feature. Menu order = shim, off. */
 #define GBUC_LOPT_SHIM    0
-#define GBUC_LOPT_BIOS    1
-#define GBUC_LOPT_REQUIRE 2   /* bios, and if the file is absent: log + message + ask to exit */
-#define GBUC_LOPT_OFF     3
+#define GBUC_LOPT_OFF     1
 
 #endif /* GBUC_OPTIONS_H */

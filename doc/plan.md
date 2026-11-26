@@ -470,6 +470,9 @@ permitted (§4); the C is ours, the behaviour and opcode semantics are Simbuino'
   in a second representation), and `LOADER.HEX` does not run on this core (`DDRC=00`, panel held in reset,
   `lit=0`). Nothing here is built; §6.7's text is unchanged, and the persistence need a card would serve is
   served by §6.6's file + §6.11's state. Reopen triggers: §12 OD-8.
+  **Closed as scope 2026-11-26 (§12 OD-11):** with `change_game()` out of the product the card has no in-game
+  consumer (the 2015 library has **no SD code at all** — `grep -n "sd\." Gamebuino.cpp` = the printed strings at
+  `:136` and `:516`), so P4 is closed, not deferred. **This section's freeze is the shipped answer**, unchanged.
 
 ### 6.8 ADC / backlight / I2C / USART stubs
 - ADC (**implemented 2026-11-22, `src/adc.c` + `tests/board_test.c` stage 10**): answer channel 6
@@ -522,6 +525,7 @@ in-game **Emulator → Options** menu. Persisted by minarch in
 | `gbuc_lcd_contrast_ramp` | low / normal / high (white level mapping) | normal |
 | `gbuc_rng_seed` | fixed / random / per-game deterministic | fixed 1 |
 | `gbuc_logging` | enabled / disabled | disabled |
+| `gbuc_loader` | **shim / off** (menu ratified 2026-11-26, §12 **OD-11**: `bios` and `require` removed) | shim |
 
 Not shipped, with the evidence recorded (§2): an **LCD pin map** option — considered on
 2026-11-21 for the a2k title, measured against the schematics, both Gamebuino libraries and
@@ -642,6 +646,10 @@ on `show.elf` existing (its argument shape is unmeasured on device). Which modes
 `gbuc_loader=bios` and `require` (the two that look for the file). **Only `require` asks the frontend to exit**
 (`RETRO_ENVIRONMENT_SHUTDOWN` after one complete frame, plus `SET_MESSAGE`); `bios` logs and keeps running, and
 the default `shim` never mentions a file at all. Exit is therefore the user's choice of option, not a pak rule.
+**Superseded 2026-11-26 (§12 OD-11):** `gbuc_loader` is `shim|off` only, so **no mode produces
+`GBUC: loader: missing` any more** — the `grep` + `show.elf` sentence above is removed from `launch.sh`, and
+`Bios/GBUC/` is no longer the place a bootloader file is expected. `shim` answers word `0x3FFE` with our own `ret`,
+which is the library's own "no SD card or no LOADER.HEX" case, so the C key shows that screen and nothing else.
 
 `make-pakz.sh` → `out/nextui.gbuc.tg5040.pakz` (zip rooted at SD root, exec bit kept):
 
@@ -654,8 +662,8 @@ Roms/Gamebuino Classic (GBUC)/a2k.hex                5 titles: minus the one tha
 Roms/Gamebuino Classic (GBUC)/braverats.ino.hex      not a working app, 2026-11-21)
 Roms/Gamebuino Classic (GBUC)/moumou.ino.hex
 Roms/Gamebuino Classic (GBUC)/sndfx.ino.hex
-Bios/GBUC/            (created by launch.sh; empty by default — the user's
-                      gamebuino_boot.hex goes here for gbuc_loader=bios, §12 OD-10)
+Bios/GBUC/            (created by launch.sh; empty by default — **§12 OD-11, 2026-11-26: no file is expected
+                      here; `gbuc_loader = shim|off` and the core reads no bootloader)**
 ```
 
 Install/verify:
@@ -967,6 +975,10 @@ folder, not a per-ROM file. Reopen triggers: a corpus title that drives CS **act
 `SETTINGS.HEX`; the LOADER `DDRC`/reset finding fixed. Design, comparison and repro commands:
 `doc/sdcard.md`; the dated record is §13.
 
+**Closed 2026-11-26 by OD-11 — this is now closed, not deferred.** `change_game()` is out of scope and the library tree
+contains no SD code (`grep -n "sd\." Gamebuino.cpp` = the two printed strings at `:136` and `:516`), so a card has no
+in-game consumer; the accepted `Saves/GBUC/sdcard.img` shape and the trigger list stay as the reopen record only.
+
 **OD-9 — OPEN, owner's ruling recorded 2026-11-28 (D30 of plan2-port §2): the step loop batches; the golden
 engine is the reference for the axis and for semantics, never for its timing.** Two halves.
 
@@ -1035,7 +1047,7 @@ to a shell script that sees only a pak — a pre-launch BIOS check would nag on 
 **What the vector is on real hardware.** With `bootlen=2048` the ATmega328P's **reset vector is word 0x3FFE**
 (byte 0x7FFC). In golden's `Bootloader.js` and in the board package's `gamebuino_boot.hex` — **byte-identical
 over 0x7800..0x7FFF, 2048/2048 measured** — it holds `1A CD`, which `avr-objdump -m avr5` decodes as
-`rjmp .-1484` → **byte 0x7A0A**, inside the loader code. A plain app `.hex` leaves it `0xFFFF`; our CPU halts
+`rjmp .-1484` → **byte 0x7A32** (word `0x3D19`; corrected 2026-11-26 by OD-11 — this row said `0x7A0A`), inside `load_game()`. A plain app `.hex` leaves it `0xFFFF`; our CPU halts
 on that illegal word, which is the whole of §F12's freeze and of the three by-design `PC=0x3FFE` stalls the gate
 has carried since 2026-11-21. `gamebuino_boot.hex` is a **full 0x0000..0x7FFF image** (its low half is an
 application carrying the `"LOADER"`/`"GRAY"` strings at 0x48B6, ~20.5 KB non-0xFF), so the merge order matters:
@@ -1099,7 +1111,90 @@ inside 0x7800..0x7FFF are not measured yet; (ii) `show.elf`'s argument shape and
 rendering are unmeasured on tg5040, so §7's message is guarded by `command -v show.elf`; (iii) the gate's
 expected-failure list (three `PC=0x3FFE` stalls) is now **dead text** — with `shim` as default the stalls do
 not occur, and the two golden-hash rows for blocks/a2k match: ratifying that as the new gate baseline is the
-owner's call.
+owner's call. **Closed 2026-11-26 by OD-11: rc=0 with halts=0 on all five titles, all golden hashes match, is the
+ratified baseline.**
+
+**OD-11 — RATIFIED 2026-11-26 (owner: "we won't support change_game() — everything is on libretro, including
+`.eeprom` read/write"): the core answers the LOADER vector with its own `ret` and never reads a bootloader file.
+`gbuc_loader` becomes `shim` (default) | `off`; `bios`, `require` and the `gamebuino_boot.hex` input are removed.**
+
+Measured basis for it (host runs on this date, `make -j8` warning-free, `tests/run-tests.sh` **rc=0 with halts=0 on
+all five titles**, `tests/probe_restart <rom> 600 --watchpc=<word>`; key knob `5=512` = joypad bit 9 = Gamebuino **C**,
+which `src/libretro.c:314` maps to `RETRO_DEVICE_ID_JOYPAD_X`):
+
+| ROM | idiom word (byte) | hits with **no key** | hits with **C** | after the shim `ret` |
+|---|---|---|---|---|
+| blocks.hex | `0x0E68` (`0x1CD0`) | 0 in 600 frames | yes | `lit=439`, panel streams |
+| a2k.hex | `0x0BBA` (`0x1774`) | 0 | 2 | `lit=439` |
+| moumou.ino.hex | **no idiom** (reaches `0x3FFE` by `icall`, `Z=3FFE`) | 0 | 1 | `lit=439` |
+| 101STARS.HEX | `0x238D` (`0x471A`) | 0 | **0** — §F14 keeps it inside frames 0-1 | n/a |
+| braverats / sndfx | none in the image | 0 | 0 | — |
+
+- **C is the only door to the vector.** The library's only caller of `changeGame()` is the title-screen loop
+  (`Gamebuino.cpp:150-151` `if(buttons.pressed(BTN_C)) changeGame();`), and `changeGame()` is the only caller of the
+  `load_game` macro. No key, no landing: the games run app-only.
+- **`write_flash_page` (the other jump-table entry, word `0x3FFD` = `0x7ffa/2`) is never called**: zero call sites in
+  all six corpus ROMs (byte-idiom census `FD EF FE FF 09 95`) and no caller inside the library. We do not need it.
+- **The library contains no SD code at all**: `grep -n "sd\." ~/Arduino/libraries/Gamebuino/Gamebuino.cpp` returns two
+  printed strings only — `:136` the title screen's `"\27SD"` glyph (no card detection) and `:516` "No SD card or no
+  LOADER.HEX". With `change_game()` out of scope the card model has **no in-game consumer left**, so **OD-8's P4 is
+  closed, not deferred** — `.SAV` was the LOADER's product and dies with it. Persistence stays §6.6's per-ROM
+  `.eeprom` (the gate's moumou row: `eeprom w=123 r=41 ok=13`), which is unaffected by this decision.
+- **Drop the file, keep the word.** With `gbuc_loader=off` (vector erased) blocks and a2k halt at `PC=0x3FFE`
+  (`lit=223`) and moumou lands there with no idiom at all; `shim` gives `lit=439` and the panel keeps streaming, at
+  the default setting. So "no bootloader" must mean "no **file**", never "no answer at `0x3FFE`".
+- **Gate baseline ratified** (this closes OD-10's open item (iii)): rc=0, halts=0 on all five titles, all golden frame
+  hashes match. The "three `PC=0x3FFE` halts" expected-failure text is dead and is removed from `AGENTS.md`.
+- **Number correction to OD-10 / plan2 §2 D31 / THIRD-PARTY §6 D31:** the `1A CD` at word `0x3FFE` is `rjmp` with
+  `imm7 = -742` → word `0x3D19` = **byte `0x7A32`**, not byte `0x7A0A`. Two independent proofs:
+  `avr-objdump -b binary -m avr5 -D --start-address=0x7F5E …/gamebuino_boot.bin` prints
+  `7ffc: 1a cd rjmp .-1484 ; 0x7a32`, and byte `0x7A32` disassembles as `load_game()`'s own body —
+  `cli / clr r1 / X=0x08F7 (FILENAME_LOCATION) / copy 9 filename bytes / EEAR=0x08F6 = RAMEND-9 / rcall load_file
+  (0x7C8E) / rjmp reboot (0x7A04)`, matching `gamebuino_boot.c:709-723`.
+
+**What GBUC is, stated.** With `shim` the core is a console **with no card and no LOADER.HEX** — exactly the case the
+library's own message covers. On hardware `load_game()` is terminal: `cli` → `SP=RAMEND-9` → SD/FAT16 read → SPM page
+program of app flash (the loader's own guard refuses `addr > 0x7800-2*SPM_PAGESIZE`, `prog_flash.c:68-73`, so the
+settings page and the boot section survive) → `WDTCSR`=16 ms + `sei` + `while(1)` → **reset**. Here the call returns
+with the app's own stack and its interrupts alive, the app prints "No SD card or no LOADER.HEX / :Exit" and waits for
+A. Out of scope from this date, and stated in code and docs as unmodelled: SPM/RWW self-programming, the WDT reset,
+the `SP` repoint, SD/FAT16. Device-visible consequence, kept as is: pressing C shows that library screen.
+
+**Implemented 2026-11-26, the same date as the ruling (gates re-run after it):** `src/options.{h,c}` —
+`GBUC_LOPT_SHIM=0`, `GBUC_LOPT_OFF=1`, the `bios`/`require` constants and their strings deleted, the menu
+row now `shim / off` (the option **count** stays 9); `src/libretro.c` — `loader_overlay_bios()`, the
+`GBUC_LOADER_FILE` reader and the `g_loader_shutdown` `RETRO_ENVIRONMENT_SHUTDOWN` probe in `retro_run()`
+removed (84 lines out), the load path is now "flash starts erased, the app decodes its own window", and the
+evidence line is `shim` / `off` only; `gbuc_board_set_loader_shim()` takes `loader_mode == SHIM`; the
+`bytes_kept_boot` log no longer names a mode; `dist/…/launch.sh` — the `grep "GBUC: loader: missing"` +
+`show.elf` sentence is deleted with its now-impossible trigger; `make-pakz.sh` keeps the `Bios/GBUC/` pak
+directory as the pak convention and says the core reads nothing in it; `tests/run-tests.sh` — the option-
+count comment plus a **new check**: the printed `gbuc_loader` menu line must contain `shim` and `off` and
+must contain no `bios`/`require`, on all three wire-format versions.
+
+**Gates after the code (2026-11-26):** `make -j8` warning-free; `tests/run-tests.sh` **rc=0** — ihex **129/0**,
+cpu **278/0**, board **489/0** (stage 20 unchanged: the idiom census blocks `0x1CD0` / a2k `0x1774` /
+101STARS `0x471A` + the braverats/sndfx negatives + the shim trio at word `0x3FFE`), lcd pass, the
+`gbuc_loader = shim/off` menu check green for v2/v1/v0, five titles **halts=0**, **all golden frame hashes
+match**; cross build in the tg5040 image **0 warnings** + `tools/audit-so.sh` **AUDIT PASS**; the
+`strings build/gbuc_libretro.so | grep -i gamebuino_boot` census is **empty**, which is the licence line
+proven on the shipped object. Behaviour bar unchanged by the removal (`tests/hostview … 600
+--opts gbuc_loader=<mode>`): `off` → `PC=0x3FFE halted=1 stalls=503 lit=223`; `shim` → `halted=0`,
+`lit=439/986`, 52 M AVR cycles/s.
+
+**OD-12 — OPEN 2026-11-26, owner's ruling requested: the `SETTINGS_PAGE` reads (this is what "everything is on
+libretro" must answer).** Every corpus ROM reads app-space flash page `0x7780..0x77A6` — contrast, backlight min/max,
+ambient light, volume max/default, start-menu timer, four battery thresholds, username (`settings.c:48`
+`SETTINGS_PAGE = 0x7800-128`, read in `Gamebuino.cpp:527-547`), measured as the `ldi r30,0x80 / ldi r31,0x77` pair at
+101STARS `0x49EA`, a2k `0x1BAC`, blocks `0x2600`, braverats `0x30BC`, moumou `0x2C66`, sndfx `0x0DF2`. That page is
+written by **`SETTINGS.HEX` (an app)**, not by the bootloader, so OD-11 removes nothing here. Our images leave it
+erased → `pgm_read_word(0x7780) = 0xFFFF ≠ SETTINGS_TOKEN 0xC001` → `settingsAvailable()` false → every game runs on
+its compiled defaults, and `gbuc_vop` (§6.10) is the only contrast lever we expose. Ruling needed between **(a)**
+accept "erased settings page" as the machine and say so in code + docs; **(b)** a 128-byte settings-page overlay
+(`.page` file under the core's system dir, **pure data** — the same "input only, ships zero bytes" line as D31 —
+copied into `0x7780` at load); **(c)** core options (contrast/backlight/volume/battery/username) materialised into
+that page at load. Not started: no measurement exists of what the titles visibly do with (b)/(c), so this is a ruling,
+not a build.
 
 Immediate next actions, in order (`doc/plan2-port.md` §5):
 
@@ -2121,6 +2216,45 @@ Local material
   which `launch.sh` (§7) keys its post-exit `show.elf` sentence on — **no pre-launch nag**. Licence: GPL-2.0+ Optiboot
   image is input only, **zero bytes shipped or embedded**; `THIRD-PARTY.md` §6 **D31**. Unmeasured on device: `show.elf`
   argument shape, `RETRO_ENVIRONMENT_SET_MESSAGE` rendering.
+
+- **2026-11-26 — plan.md §12 OD-11 RATIFIED (no bootloader, `shim|off` only) + OD-12 opened (the settings page).**
+  Owner's ruling: "the active game doesn't need loader routines `load_game()`; we won't support `change_game()` —
+  everything is on libretro, including `*.eeprom` read/write". Measurements that decide it (host, `make -j8` clean,
+  `tests/run-tests.sh` **rc=0, halts=0 on all five titles**, golden hashes match): (1) **C is the only door** — the
+  library's only `changeGame()` caller is `Gamebuino.cpp:150-151` in the title-screen loop, and with no key the vector
+  is never reached: `--watchpc` 0 hits in 600 frames for blocks (`0x0E68`), a2k (`0x0BBA`), moumou (`0x3FFE`),
+  101STARS (`0x238D`); with `5=512` (joypad bit 9 = C) blocks hits and continues `lit=439`, a2k hits twice
+  (`lit=439`), moumou hits once **by `icall` with `Z=3FFE`** (it carries **no** idiom) `lit=439`, and **101STARS
+  stays 0 hits** with and without C — §F14 is untouched by this decision. (2) `write_flash_page` (word `0x3FFD`):
+  **zero call sites in all six ROMs**, none in the library. (3) The 2015 library has **no SD code at all** (the two
+  printed strings only) → **OD-8 P4 closed, not deferred**; `.SAV` dies with the LOADER; §6.6's per-ROM `.eeprom`
+  (moumou `w=123 r=41 ok=13` in the gate) is the persistence axis and is unaffected. (4) Drop the **file**, keep the
+  **word**: `off` leaves `0xFFFF` → blocks/a2k halt `lit=223`; `shim`'s own `0x9508 ret` → `lit=439`. (5) Number
+  correction, measured two ways: the `1A CD` at word `0x3FFE` is `rjmp imm7=-742` → word `0x3D19` = **byte `0x7A32`**
+  (`avr-objdump` prints `; 0x7a32`), where the code is `load_game()`'s body (`cli / clr r1 / X=0x08F7 / copy 9 /
+  EEAR=0x08F6 = RAMEND-9 / rcall load_file 0x7C8E / rjmp reboot 0x7A04`, `gamebuino_boot.c:709-723`); the earlier
+  `0x7A0A` in OD-10, plan2 §2 D31, THIRD-PARTY §6 D31 and flaws §F14 is superseded. (6) Stated machine: **GBUC = a
+  console with no card and no LOADER.HEX**, the library's own documented fallback; unmodelled and now out of scope —
+  SPM/RWW self-programming, the WDT-16 ms reset, the `SP=RAMEND-9` repoint, SD/FAT16. **OD-12 opened for the owner's
+  ruling:** all six ROMs read `SETTINGS_PAGE` `0x7780..0x77A6` (`ldi r30,0x80 / ldi r31,0x77` at 101STARS `0x49EA`,
+  a2k `0x1BAC`, blocks `0x2600`, braverats `0x30BC`, moumou `0x2C66`, sndfx `0x0DF2`) — a page `SETTINGS.HEX` writes
+  (app flash, **not** the boot section), erased in our images → `settingsAvailable()` false → compiled defaults.
+  Options (a) accept erased / (b) 128-byte data overlay / (c) core options materialised into the page. Date source:
+  the host clock (`date` = 2026-11-26), per the owner's rule "use current date for doc changes today".
+- **2026-11-26 — plan.md §12 **OD-11 implemented** (same date as the ruling; docs first, then code, per the owner's
+  "proceed"). Removed: `loader_overlay_bios()` and its file-path strings (84 lines out of `src/libretro.c`), the
+  `require` mode's `SET_MESSAGE` + `RETRO_ENVIRONMENT_SHUTDOWN` path in `retro_run()` (with its unmeasured device probe),
+  `GBUC_LOPT_BIOS`/`GBUC_LOPT_REQUIRE`, and `launch.sh`'s `grep "GBUC: loader: missing"` + `show.elf` sentence (its
+  trigger line is now unprintable). Kept: `gbuc_loader = shim|off` (menu `LOADER vector`, default `shim`; option count
+  unchanged at 9), `gbuc_board_set_loader_shim()`/`gbuc_board_find_loader_call()` reporting, `src/ihex.c`'s `keep_boot`
+  contract (no caller in the shipped path, gated by `tests/ihex_test`), the pak's empty `Bios/GBUC/` as convention.
+  **Gates:** `make -j8` warning-free; `tests/run-tests.sh` **rc=0** — ihex **129/0**, cpu **278/0**, board **489/0**
+  (stage 20 untouched), lcd pass, five titles **halts=0**, **all golden frame hashes match**; tg5040 cross build
+  **0 warnings** + `tools/audit-so.sh` **AUDIT PASS**; `tests/run-tests.sh` gains a check that the `gbuc_loader` menu
+  line carries `shim`+`off` and **no** `bios`/`require` on all three wire-format versions. **Licence proof on the shipped
+  object:** `strings build/gbuc_libretro.so | grep -i gamebuino_boot` → **empty**. **Behaviour bar reproduced exactly**
+  (`tests/hostview build/gbuc_libretro.so tests/games/blocks.hex 600 --opts gbuc_loader=<mode>`): `off` →
+  `PC=0x3FFE halted=1 stalls=503 lit=223`; `shim` → `halted=0`, `lit=439/986`, 52 M AVR cycles/s.
 
 - `/home/willow/Arduino/Simbuino4Web-patched/` — JS engine + 6 test `.hex` games.
 - `/home/willow/Downloads/simavr/simavr-master` + gbsim clone

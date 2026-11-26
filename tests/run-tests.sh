@@ -130,7 +130,8 @@ if [ -f "$HERE/tests/hostview.c" ] && [ -f "$CORE" ]; then
 		N="$(echo "$OUT" | sed -n 's/^core options seen: //p' | head -1)"
 		# 9 = the §6.10 table + gbuc_audio_dcblock (the F11/D27 device-visible switch)
 		# + gbuc_audio_pace (the D28 delivery switch), both added 2026-11-26, + gbuc_loader
-		# (the OD-10 LOADER-vector switch, added 2026-11-28, 4 values shim/bios/require/off).
+		# (the OD-10 LOADER-vector switch, added 2026-11-28; menu 2 values shim/off since the
+		# OD-11 ratification of 2026-11-26, which removed bios and require).
 		# This constant is the option COUNT, not a behaviour: adding an option to the menu
 		# moves it, and the check's point is that all three wire formats register the SAME
 		# count the core table holds.
@@ -155,7 +156,22 @@ if [ -f "$HERE/tests/hostview.c" ] && [ -f "$CORE" ]; then
 				fail "audio delivery contract (stereo frames/batch): ${AV:-tests/hostview printed no census}"
 				;;
 		esac
-		echo "  ok: version $v -> 8 options registered, payload minarch-safe, audio wire stereo 735"
+		# plan.md §12 **OD-11** (ratified 2026-11-26): the LOADER menu is exactly shim/off. A
+		# bios or require value back here means the removed loader modes are wired again. Checked on
+		# the printed line itself, because v2 lists "values=shim/off" and v1/v0 print the legacy
+		# string "LOADER vector ; shim|off".
+		LV="$(echo "$OUT" | grep -m1 '^  option gbuc_loader' || true)"
+		case "$LV" in
+			*bios*|*require*)
+				rm -rf "$OPT_TMP"
+				fail "gbuc_loader menu carries a removed mode: ${LV} (plan.md §12 OD-11)"
+				;;
+		esac
+		if ! echo "$LV" | grep -q "shim" || ! echo "$LV" | grep -q "off"; then
+			rm -rf "$OPT_TMP"
+			fail "gbuc_loader menu is not shim/off: '${LV:-option line not printed}'"
+		fi
+		echo "  ok: version $v -> 9 options registered (gbuc_loader = shim/off), payload minarch-safe, audio wire stereo 735"
 	done
 	rm -rf "$OPT_TMP"
 else
