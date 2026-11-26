@@ -2588,3 +2588,9 @@ Terms: *pak* = NextUI folder with `launch.sh`; *.pakz* = SD-root zip installed a
   the strict reading; content axis (§F14, title in the buffer, never streamed after frame 1) is what remains. The TCCR1B
   write is a register-file read-back (`base+0x7F` = data 0x7F = TCCR1B, C-E), so golden's 0x09 is **inherited loader
   state** — the OD-11 boundary seen from the app side; no D/C reading changes it.
+- 2026-11-27 (host, §F17): per-frame stream census on both engines — golden frame 0 = 504 zero bytes (same as ours),
+  golden **frame 1 = 502 bytes with 329 non-zero (the title, sum 30295, 1032 pixels)**, frame 5 re-streams it; ours
+  streams only frame 0 and nothing after. Added `GBUC_INHERIT_SEED`/`GBUC_SFR_SEED_PAIRS` (`src/board.c`, default 0):
+  seeding TCCR1B=9 (golden's `--peek=0x81` at frame 0) and the 32-bit counter 0x08F0..0x08F3 = 09 00 00 00 is
+  **measured inert** on the panel census; `--watchaddr=0x81` shows our own init rewrites TCCR1B in frame 0
+  (`0x2AB0 st`->2, `0x2AB3 st`->3, then 0x13), so the seed is overwritten. Remaining axis: frame-1 buffer content (§F14).

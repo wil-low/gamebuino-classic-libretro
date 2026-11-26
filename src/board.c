@@ -23,6 +23,23 @@
 #include <stddef.h>
 #include <string.h>
 
+/* §F17 experiment (plan.md §12 OD-11 boundary): the state an app inherits from its loader.
+ * A real console boots the loader first, and the app starts inside it: measured in golden, data
+ * 0x081 (TCCR1B) reads 0x09 ALREADY AT FRAME 0 (`node tests/golden/golden_trace.js
+ * tests/games/101STARS.HEX -1 -1 3 --peek=0x81` -> peek0x81=0x08000009), while our core, which
+ * ships no bootloader and no loader, starts with 0x00 there.
+ * 0 = shipped (cold boot, nothing inherited; the gate is measured with this).
+ * 1 = seed the named bytes after every image load, using GBUC_SFR_SEED_PAIRS.
+ * Experiment build line (host):  rm -rf build/obj && make -j8 OBJDIR=/tmp/seed OBJDIR=/tmp/seed/obj \
+ *     EXTRA_CFLAGS='-DGBUC_INHERIT_SEED=1 -DGBUC_SFR_SEED_PAIRS=0x81u,9u' tests/probe_panelstream
+ * (the pairs are (addr, value) pairs; wipe build/obj before AND after: flags do not trigger rebuilds). */
+#ifndef GBUC_INHERIT_SEED
+#define GBUC_INHERIT_SEED 0
+#endif
+#ifndef GBUC_SFR_SEED_PAIRS
+#define GBUC_SFR_SEED_PAIRS
+#endif
+
 /* plan.md §2 pin map, ctx.h data addresses (I/O address + 0x20). Port index
  * space is input.h's GBUC_PORT_B/C/D. */
 static const uint8_t addr_pin[3]  = { GBUC_IO_PINB, GBUC_IO_PINC, GBUC_IO_PIND };
@@ -276,6 +293,16 @@ void gbuc_board_load_flash(struct gbuc_board *b, const uint8_t *image,
 	b->settings_census.token = gbuc_settings_token(&b->ctx);
 	if (b->settings_valid)
 		(void)gbuc_settings_apply(&b->ctx, b->settings_page, &b->settings_census);
+#if GBUC_INHERIT_SEED
+	{   /* §F17: the loader-inherited state, applied to the register file after the image is loaded. */
+		static const uint16_t seed[] = { GBUC_SFR_SEED_PAIRS };
+		size_t si;
+		for (si = 0; si + 1u < sizeof(seed) / sizeof(seed[0]); si += 2u)
+			gbuc_mem_write(&b->ctx, seed[si], (uint8_t)seed[si + 1u]);
+		LOGI("inherit seed: %u SFR byte(s) applied (GBUC_INHERIT_SEED=%d, plan.md §12 OD-11)",
+		     (unsigned)(sizeof(seed) / sizeof(seed[0]) / 2u), (int)GBUC_INHERIT_SEED);
+	}
+#endif
 	gbuc_timer_init(&b->ctx);                     /* hooks survive resets anyway */
 	gbuc_keys_zero(&b->keys);
 	models_attach(b);

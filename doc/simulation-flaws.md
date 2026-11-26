@@ -2392,6 +2392,33 @@ set by golden running the bootloader first (plan.md §12 OD-11: we ship none).
 - ⇒ the axis is not the pins, it is **the reading of the app's `0x00`/`0x02`/`0x03` stream** (the §F17 open owner call, now
   with hardware evidence for the panel state).
 
+**The content axis, measured on both engines (2026-11-27): golden streams a non-zero page, we never do**
+
+`node tests/golden/golden_trace.js tests/games/101STARS.HEX -1 -1 6 --lcdstream=1` (per-frame panel stream census):
+```
+frame 0: data=504 data_nz=0   cmd=18  pixels=4032 pixels_changed=0     <- the same all-zero page BOTH engines stream
+frame 1: data=502 data_nz=329 cmd=12  pixels=4016 pixels_changed=1032  <- golden's title page (sum 30295)
+frame 2: data=2   data_nz=0   cmd=1
+frame 5: data=504 data_nz=329 cmd=13  pixels=4032 pixels_changed=0     <- the title re-streamed, unchanged
+```
+Ours (`tests/probe_panelstream tests/games/101STARS.HEX 8`): `data=504` at frame 0 **and nothing after** (frames 2+:
+`data+=0`, `sent+=0`), so we stream only the zero page and the panel shows white. Frame 0 agrees with golden;
+**frame 1 is where the frame buffer is empty in our run and full in golden's.**
+
+**Inherited-state experiment (`GBUC_INHERIT_SEED` + `GBUC_SFR_SEED_PAIRS`, `src/board.c`; default 0)**
+
+Seeding the loader-inherited state after the image load (the app starts *inside* the loader's machine: golden's
+`--peek=0x81` = 0x08000009 at frame 0, ours 0x00000000) is **measured inert** on the panel stream:
+```
+seed TCCR1B=9                      : frames=8 blank=6 normal=2 (nop00=2785 display=509 data=504)  == default
+seed TCCR1B=9 + counter 0x08F0..03 = 09 00 00 00 : identical census (nop00=2785 display=509 data=504)
+```
+`--watchaddr=0x81` explains part of it: in **our** frame 0 the app's own init writes TCCR1B (`0x2AB0 st` -> 2,
+`0x2AB3 st` -> 3, then bytes 0x05/0x0D/0x13), so a seeded value is overwritten at frame 0 — the seed is not where
+golden's page comes from. The knob stays (default 0, log line `inherit seed: N SFR byte(s) applied`) for the owner's
+experiments; the axis that remains is the frame-1 frame-buffer content, i.e. §F14's content axis in the frame-0/1
+timeline (§F12's C-B: base 0 from a failed `new`).
+
 **Strict reading confirmed on the device (`GBUC-2026-11-26-101stars-notitle-new-emu6.txt`, 5 932 lines, `-DGBUC_LCD_STRICT=1`)**
 
 All 8 census rows read **`lcd normal lit=0 sent=504 dc_hi=504 byte=0x0C`** — the panel is in **normal** (not blank),
