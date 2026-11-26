@@ -923,12 +923,15 @@ void retro_run(void)
 		g_pace_have_t = 1;
 	}
 
-	/* One poll per frame (plan.md §6.9). The MASK is read when the frontend offers it AND the
-	 * 14 ids are read as well: tg5040's minarch answers GET_INPUT_BITMASKS with 1 and, on the
-	 * 2026-11-26 101STARS run, the MASK came back 0 in every frame of a 507-frame run in which the
-	 * owner pressed A twice (`pad=0x0000` in every perf line, flaws §F6). The union of the two
-	 * reports is what the console sees, so a frontend that only implements the per-bit path is
-	 * still served. Cost: 14 extra input_state calls per frame, no allocation. */
+	/* One poll per frame (plan.md §6.9): the MASK is read when the frontend offers it AND the 14 ids
+	 * are read, unioned. That is a DEFENSIVE superset, not a measured device fix: tg5040's minarch
+	 * answers GET_INPUT_BITMASKS with 1 and its MASK DOES carry the presses (measured 2026-11-30 on
+	 * both 101STARS logs: `keys: B=00 C=00 D=10 -> PINB=DF PINC=FB PIND=E7`, 6x in the 2026-11-26
+	 * run and 9x in the 2026-11-26 emu3 run, the emu2 log's build included). The `pad=0x0000` that
+	 * every perf line prints is a SAMPLING artifact, not a lost press: the perf line is one line per
+	 * GBUC_PERF_LOG_FRAMES = 60 frames and reports the pad at that instant (flaws §F6). The per-bit
+	 * union is kept for frontends that advertise bitmasks and answer the MASK with 0; cost 14 extra
+	 * input_state calls per frame, no allocation. */
 	if (g_input_poll)
 		g_input_poll();
 	g_pad = 0;

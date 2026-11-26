@@ -491,19 +491,28 @@ a START press is invisible to every consumer — unverifiable, and "no crash wit
 nothing. UP = pad bit 4 (probe bit 3 is dead). Fix = map START to something a consumer reads, with a
 device-visible effect, or document it as unsupported.
 
-**Device evidence 2026-11-26 (101STARS, `GBUC-2026-11-26-101stars-notitle-new-emu2.txt`):** the owner pressed
-**A twice** and the core printed `pad=0x0000` in every perf line over frames 60..507, with
-`keys: B=00 C=00 D=00 -> PINB=DF PINC=FB PIND=F7`; the app polled `PINB/PINC/PIND` 172/169/267 times by frame 60.
-So an A press on tg5040 reached the core **not at all** on that run — the axis is not just START, and it is
-observable in the log (`pad=` + the `keys:` line), which is the check to run on the next device session.
+**Device evidence 2026-11-30 — my first reading of it was wrong, and here is the correction.** In
+`GBUC-2026-11-26-101stars-notitle-new-emu2.txt` (the 11:56 build, MASK-only read) the owner pressed **A twice** and the log
+prints `keys: B=00 C=00 D=10 -> PINB=DF PINC=FB PIND=E7` **6×** — the press reached the keypad model and the app's `PIND`
+read. The same line appears **9×** in `…-new-emu3.txt` (the 11:03 union build). What is 0 in every perf line is the
+**`pad=` sample**: a perf line is printed once per 60 frames (`GBUC_PERF_LOG_FRAMES`, `src/libretro.c:64`) and reports the
+pad at that instant, so a short press usually misses it. My sentence "an A press on tg5040 reached the core not at all" is
+**withdrawn**: presses are visible on device in both builds, and the reliable press record in a tg5040 log is the `keys:`
+change line, not `pad=`.
 
-**Fix shipped 2026-11-30 (the read side): the core now takes the union of the MASK and the 14 per-bit ids**
-(`src/libretro.c`, plan.md §6.9). Cause as measured: the log's own trace says `GET_INPUT_BITMASKS -> 1`, so the core
-used the MASK alone, and the MASK came back 0 for the whole 507-frame run. Host proof (`tests/hostview --mask off`,
-which stubs the MASK to 0 and keeps the per-bit ids correct): on `blocks.hex` the core's key-change lines are
-identical in both modes — `B=01 B=02 C=08 D=04 D=10 D=40 D=80 D=00` — all eight scripted keys arrive through the
-per-bit path alone. The device half is still open: the next run must show `pad=` leaving `0x0000` on a press (and
-START stays unmapped by design, plan.md §2/§6.9).
+**What shipped, and what it is.** `retro_run` now reads the MASK **and** the 14 per-bit ids and passes the union
+(`src/libretro.c`, plan.md §6.9). That is a **defensive superset** for frontends that advertise bitmasks and answer the MASK
+with 0 — proven on the host (`tests/hostview --mask off` on `blocks.hex`: the key-change lines are identical in both modes,
+`B=01 B=02 C=08 D=04 D=10 D=40 D=80 D=00`) — and it is **not proven necessary on tg5040**, where the MASK works. Cost: 14
+extra `input_state` calls per frame. **Open owner call: keep as hardening, or revert to the MASK-only read.** START stays
+unmapped by design (plan.md §2/§6.9).
+
+```bash
+grep -oE "keys: B=[0-9A-F]+ C=[0-9A-F]+ D=[0-9A-F]+ -> PINB=[0-9A-F]+ PINC=[0-9A-F]+ PIND=[0-9A-F]+" \
+  doc/device-logs/GBUC-2026-11-26-101stars-notitle-new-emu2.txt | sort | uniq -c    # 6x D=10 -> PIND=E7
+grep -c "pad=0x0000" doc/device-logs/GBUC-2026-11-26-101stars-notitle-new-emu2.txt  # the 60-frame sample, not a lost press
+tests/hostview tests/games/blocks.hex 200 --mask off | grep "^gbuc: keys:"          # the defensive proof (host)
+```
 
 ## F7. ADC: modelled with fixed codes, unexercised by the corpus
 
@@ -961,10 +970,20 @@ Frame-end PCs are the app's own loop cluster (`0x1F0C/0x1F0E/0x1F11/0x1F1E/0x1F2
 Panel: `frame 0-1: normal, vop=116` → `frame 2..507: blank, vop=96, lit=0`, `data=504`, `1 frames sent`.
 That single page **is the owner's "one blink"** (§2.3 above, same axis). `spi w=43950` at frame 60 = 732
 SPDR bytes/frame, `ports c=76` total (the control lines move only in the first frames), and the core's own
-breadcrumb fires: "no panel refresh for ~3 s". `pad=0x0000` in **every** perf line, frames 60..507, with
-`keys: B=00 C=00 D=00 -> PINB=DF PINC=FB PIND=F7` while the app polls `PINx` 172/169/267 times by frame 60:
-**the two A presses never reached the core** (§F6's axis, device-visible). `vop=96` proves the OD-12 page is
-read by this title (contrast 60 → VOP 96), so the page is wired on device.
+breadcrumb fires: "no panel refresh for ~3 s". **Key axis, corrected 2026-11-30:** the log prints
+`keys: B=00 C=00 D=10 -> PINB=DF PINC=FB PIND=E7` **6×** — the owner's A presses **did** reach the keypad model and the app's
+`PIND` read (PD4 low, plan.md §6.9); `pad=0x0000` in the perf lines is the 60-frame instant sample (§F6). The app's
+`PINx` polls are 172/169/267 by frame 60. `vop=96` proves the OD-12 page is read by this title (contrast 60 → VOP 96), so
+the page is wired on device.
+
+**6b. Device 2026-11-26, same title, the union-input build (`…-new-emu3.txt`, 1.5 MB, 20 845 lines, mtime 11:12; the log
+carries the build's own traces, incl. the OD-12 page line).** Shorter run: frames 0..187, `perf 4.06 M cycles/s = 25%`,
+`spi w=134425`, `ports c=76 d=6495`. Panel unchanged from 6 above: `frame 186: lcd blank, 0 lit, vop=96, x=0 y=0, data=504,
+1 frames sent, 139073 with CE high`. Keys: `D=10 -> PIND=E7` **9×**, i.e. the presses land exactly as in emu2 — the input
+read change moved nothing observable, and the owner reports the same behaviour. What the log adds: the app keeps sending
+decodable bytes (`0x03`, `0x0E`, `0x02` display-control bytes flagged outside plan.md §6.4 → normal) while the panel stays
+blank, i.e. it is *talking* to the LCD and the panel model follows the protocol; the content axis is F14 items 2/7 (the dead
+Timer1 tick), not the LCD path.
 Host reproduces the device machine exactly, and the settings page is inert here: `tests/probe_restart
 tests/games/101STARS.HEX 300 --settings=defaults` and `--settings=erased` give **identical** numbers
 (`data=504 cmd=224396 ce_high=224378 mode=blank vop=96 lit=0`, 300 frames). The probe gained that switch
@@ -1327,6 +1346,10 @@ $ tests/probe_restart tests/games/101STARS.HEX 300 100=256    # A, correctly
 ```
 So the input axis is measured **not** to be F14's gate on host: with A held from frame 100 the app
 reads it (`low=` bit 4 = 0) and the picture is still 504 bytes in one frame, `lit=0`, `mode=blank`.
+**Confirmed on hardware 2026-11-30**: the 101STARS device logs print `keys: B=00 C=00 D=10 -> PINB=DF PINC=FB PIND=E7`
+(6× in `…-new-emu2.txt`, 9× in `…-new-emu3.txt`), i.e. the same PD4-low read happens on tg5040 and the panel is unchanged
+(`frame 186: … 0 lit, vop=96, data=504, 1 frames sent`). Device-side reading rule: presses are recorded by the `keys:`
+change lines; `pad=` in a perf line is a once-per-60-frames instant (§F6), so `pad=0x0000` is not a lost press.
 
 **The routine map, named (host, 2026-11-28).** Two naming methods were tried; the mechanical one
 fails and is recorded so nobody repeats it: rebuild the app with `arduino-cli compile --library
