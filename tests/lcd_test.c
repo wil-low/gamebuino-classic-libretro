@@ -502,6 +502,57 @@ static void stage_library(void)
 	CHECK_EQ(l.blank, 0u, "6402: begin() ends with the display on");
 	CHECK_EQ(l.extended, 0u, "6402: setContrast leaves the extended set");
 
+	/* §F17 unit witness: the strict Display-Control reading, pinned to the reference
+	 * driver Adafruit_PCD8544.cpp (https://github.com/adafruit/Adafruit-PCD8544-Nokia-5110-LCD-library):
+	 * DISPLAY_NORMAL 0x24, DISPLAY_ALL_ON 0x21, DISPLAY_INVERSE 0x25, DISPLAY_BLANK 0x20 — the group
+	 * marker is bit 5 (0x20) and the mode lives in the low bits. Gamebuino's library sends 0x0C
+	 * (base 0x08 + the same low bits) and Adafruit sends 0x24: BOTH are accepted, in strict and
+	 * loose mode. What strict mode refuses is a byte WITHOUT bit 5 — exactly 101STARS' census
+	 * (0x00, 0x02, 0x03, 0x06, 0x07 = 25 383 "outside the §6.4 table" + 10 996 "H==0 unmodelled"
+	 * in the owner's device log), which the shipped loose decode turns into display-control 0/2/3
+	 * and which the chip, per the reference driver, does not act on. */
+	gbuc_lcd_port_write(&l, GBUC_LCD_BIT_RST);      /* D/C low: these are COMMANDS */
+	gbuc_lcd_mosi(&l, 0x20u);                      /* Function Set H==0: leave the extended set */
+	gbuc_lcd_mosi(&l, 0x2Cu);                      /* the library's begin() value 0x20|0x0C = display on */
+	CHECK_EQ(l.blank, 0u, "F17: 0x2C (library display on) works in loose mode");
+	gbuc_lcd_set_strict(&l, 1);
+	gbuc_lcd_mosi(&l, 0x20u);   /* Adafruit DISPLAY_BLANK: bit2=0 -> blank */
+	CHECK_EQ(l.blank, 1u, "F17 strict: 0x20 (Adafruit DISPLAY_BLANK) = blank");
+	gbuc_lcd_mosi(&l, 0x24u);   /* Adafruit DISPLAY_NORMAL: bit2=1 -> normal */
+	CHECK_EQ(l.blank, 0u, "F17 strict: 0x24 (Adafruit DISPLAY_NORMAL) = normal");
+	gbuc_lcd_mosi(&l, 0x25u);   /* Adafruit DISPLAY_INVERSE: bit2=1 + bit0 -> inverted */
+	CHECK_EQ(l.invert, 1u, "F17 strict: 0x25 (Adafruit DISPLAY_INVERSE) = inverted");
+	CHECK_EQ(l.blank, 0u, "F17 strict: 0x25 keeps the display on (bit2=1)");
+	gbuc_lcd_mosi(&l, 0x21u);   /* Adafruit DISPLAY_ALL_ON: bit2=0 + bit0 -> the library's 0x09 = all-on */
+	CHECK_EQ(l.allon, 1u, "F17 strict: 0x21 (Adafruit DISPLAY_ALL_ON) = all-on (library's 0x09)");
+	gbuc_lcd_mosi(&l, 0x2Cu);
+	CHECK_EQ(l.blank, 0u, "F17 strict: the library's 0x2C is accepted (group marker = bit 5)");
+	gbuc_lcd_mosi(&l, 0x00u);   /* 101STARS' top byte: no bit 5 -> not an instruction */
+	gbuc_lcd_mosi(&l, 0x02u);   /* the log's 0x02: no bit 5 -> not an instruction */
+	gbuc_lcd_mosi(&l, 0x03u);   /* the log's 0x03: no bit 5 -> not an instruction */
+	gbuc_lcd_mosi(&l, 0x06u);
+	gbuc_lcd_mosi(&l, 0x07u);
+	CHECK_EQ(l.blank, 0u, "F17 strict: 0x00/0x02/0x03/0x06/0x07 are ignored, the panel keeps its mode");
+	gbuc_lcd_mosi(&l, 0x0Cu);   /* the library's 0x08-base byte: strict mode has no bit 5 -> ignored */
+	CHECK_EQ(l.blank, 0u, "F17 strict: the 0x08 base alone is not an instruction (no bit 5)");
+	gbuc_lcd_mosi(&l, 0x20u);
+	CHECK_EQ(l.blank, 1u, "F17 strict: blanking works again");
+	gbuc_lcd_set_strict(&l, 0);
+	gbuc_lcd_mosi(&l, 0x00u);
+	CHECK_EQ(l.blank, 1u, "F17 loose (shipped): 0x00 still decodes as display-control 0 = blank");
+	/* Restore the state begin() left (display on, extended set H==1) so the stage below is untouched.
+	 * Note the loose decode's own shape, measured here: it accepts 0x0C (its Display Control branch is
+	 * `(b & 0xF0) == 0x00`) and classifies 0x2C as Function Set H==0, i.e. it reads the library's 0x2C
+	 * as Function Set, NOT as display control — §F17's loose/strict difference in one line. */
+	gbuc_lcd_mosi(&l, 0x20u);                      /* Function Set H==0 */
+	gbuc_lcd_mosi(&l, 0x0Cu);                      /* loose Display Control 0x0C = normal */
+	CHECK_EQ(l.blank, 0u, "F17: display on restored (loose 0x0C)");
+	gbuc_lcd_mosi(&l, 0x20u);                      /* Function Set H==0: stay in the BASIC set — the frame
+	                                              * flush below needs Set Y (0x4x) to decode as SETYADDR,
+	                                              * which the extended set reads as Set bias. */
+	gbuc_lcd_port_write(&l, GBUC_LCD_BIT_RST | GBUC_LCD_BIT_DC);
+	CHECK_EQ(l.blank, 0u, "F17: the F17 witness restores begin()'s end state");
+
 	/* The frame flush: 6 pages of data, then the trailing SETYADDR that ends
 	 * Display::update() (Gamebuino_Display.cpp). */
 	gbuc_lcd_port_write(&l, GBUC_LCD_BIT_RST | GBUC_LCD_BIT_DC);

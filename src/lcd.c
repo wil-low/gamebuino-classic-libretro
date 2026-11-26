@@ -99,6 +99,14 @@ void gbuc_lcd_reset(struct gbuc_lcd *l)
 	l->bias = 0u;
 }
 
+void gbuc_lcd_set_strict(struct gbuc_lcd *l, int on)
+{
+	if (l == NULL) {
+		return;
+	}
+	l->strict = on ? 1u : 0u;   /* §F17: per-instance, so one probe run cannot leak the reading into the next */
+}
+
 void gbuc_lcd_init(struct gbuc_lcd *l)
 {
 	if (l == NULL) {
@@ -109,6 +117,7 @@ void gbuc_lcd_init(struct gbuc_lcd *l)
 	l->dc = 0;
 	l->mode_byte = 0xFFu;   /* §F17: no display-control byte seen yet */
 	l->nop00_nop = (uint8_t)GBUC_LCD_NOP00_NOP;
+	l->strict = 0;            /* §F17: the shipped decode; probes set it after every restart */
 	l->dc_source = GBUC_LCD_DC_PORTC;
 	l->in_reset = 1;          /* the panel is in reset until RST goes high */
 	gbuc_lcd_reset(l);
@@ -292,6 +301,24 @@ void gbuc_lcd_command(struct gbuc_lcd *l, uint8_t b)
 	 * the census, stage 6 asserts the branch set against the transcribed model). */
 #define LCD_GRP(g) (l->cmd_grp[(g)]++)
 
+	/* §F17 strict Display Control: the group filter is bit 5 ALONE (`001x xxxx` = b & 0x20 == 0x20):
+	 * bit 2 is the chip's "display on" bit, bit 0 is "all segments on", bits 4/3/1 are don't-care.
+	 * which is exactly the union of the two drivers we are measured against —
+	 *   Adafruit_PCD8544.cpp: DISPLAY_BLANK 0x20, DISPLAY_ALL_ON 0x21, DISPLAY_INVERSE 0x25,
+	 *                            DISPLAY_NORMAL 0x24  (all four match the mask)
+	 *   Gamebuino Display.h:  DISPLAYCONTROL base 0x08, begin() ends with 0x20|0x0C = 0x2C
+	 *                            (matches: 0x2C has bit 5)
+	 * and it EXCLUDES 101STARS' whole census (0x00, 0x02, 0x03, 0x06, 0x07 — no bit 5), which the
+	 * loose decode turns into blank/inverted and which the chip does not act on. Bit 2 is the chip's
+	 * "display on" bit; the library's base 0x08 puts that flag on bit 2 of the value we hand to
+	 * display_control(), so translate bit 2 -> bit 3 (0x24 -> 0x0C normal, 0x20 -> 0x08 blank). */
+	if (l->strict && !l->extended && (b & 0x20u) == 0x20u) {
+		uint8_t xlate = (uint8_t)(0x08u | (b & 0x05u));   /* bit2 -> our D flag, bit0 = "all segments on" */
+		LCD_GRP(GBUC_LCD_GRP_DISPLAY);
+		display_control(l, xlate);
+		return;
+	}
+
 	if ((b & 0xF8u) == GBUC_LCD_CMD_FUNCTIONSET) {
 		LCD_GRP(GBUC_LCD_GRP_FUNCSET);
 		/* Function Set (H is bit0, PD bit1, TD bit2 — plan.md §6.4). Handled
@@ -343,11 +370,24 @@ void gbuc_lcd_command(struct gbuc_lcd *l, uint8_t b)
 			 * the chip acts on; ours decodes it as display-control 0 = blank.
 			 * The census row NOP00 + the ending mode name measure how often it is
 			 * sent and whether the blank survives (tests/lcd_test stage 5). */
+			/* §F17 strict reading: the PCD8544 Display Control instruction is
+			 * `0010 1H1D 1000` = 0x28 (blank) / 0x2C (normal), i.e. bits 5,3 + the H
+			 * bit are REQUIRED. A byte that only has bits 3/4/5 set (0x00, 0x02, 0x03,
+			 * 0x06, 0x07 — the 101STARS census) is not an instruction at all, and the
+			 * chip IGNORES it. 101STARS' device log ends with the panel in mode
+			 * "blank" and dc_hi=504: the page WAS delivered, then 0x00 blanked it. */
+			if (l->strict && (b & 0x20u) != 0x20u) {
+				LCD_GRP(GBUC_LCD_GRP_NOP00);   /* the census row that already means "not an instruction" */
+				l->bytes_ignored++;
+				return;
+			}
 			LCD_GRP(b == 0x00u ? GBUC_LCD_GRP_NOP00 : GBUC_LCD_GRP_DISPLAY);
 			if (b == 0x00u && (l->nop00_nop || GBUC_LCD_NOP00_NOP)) {
 				return;   /* upstream + chip: 0x00 is a NOP, not display-control 0 */
 			}
-			display_control(l, b);
+			display_control(l, b);   /* §F17 pass-through: the group marker is bit 5, the mode
+			                              * bits are the low 3 — the same decode the library's
+			                              * 0x0C and Adafruit's 0x24/0x20/0x25/0x21 both satisfy. */
 			return;
 		}
 		LCD_GRP(GBUC_LCD_GRP_H0_UNMODELLED);
