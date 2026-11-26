@@ -2101,6 +2101,34 @@ Golden's app skipped that startup (F15), so its "title" comes from a control flo
   (`0x048A → +0x4E → …`) instruction by instruction from `0x4adc` / `0x46E4` down to `0x5792`, and name the instruction
   where `0x34E` enters. Fidelity order applies: hardware > golden > invent.
 
+**Addendum 4 2026-11-27 (host): the pointer chain is the app's own `lpm`-loaded table, and golden is not a
+tiebreaker for 101STARS' boot screen.**
+
+* The routine at byte `0x5796` is the app's **ldm/PROGMEM-pointer** idiom, fully decoded:
+  `push r28,r29 / mov r18,r24 (ptr) / ldi r19,0 / movw r30,r18 / subi r30,0x47; sbci r31,0xF4 / lpm r24,Z` then the same
+  with `0x33` into `r29` and with `0x1F` into `r28` — i.e. it reads three bytes at `ptr+0xBB9`, `ptr+0xBCD`, `ptr+0xBE1`,
+  and **the last two become Y* (`lpm r29,Z` / `lpm r28,Z`). So `Y = (uint16) *(uint16*)(ptr + 0xBB9 + 20)` — a RAM address
+  stored in flash. Our core runs it in frame 0 (`--watchpc=0x2bcb`: `SP=08E8 X=0024 Y=0194 Z=0C04 r24:r25=0x0008`,
+  successive landings `Y = 0x0194, 0x0195, 0x0196`); **golden never executes that word in frames 0-2.**
+* Consequence, stated as a rule for this title: the two engines execute disjoint code in frames 0-2 — golden's hot PCs are
+  `0x2A6C..0x2A6E`, `0x22C2..0x22DD`, `0x1F07..0x1F2D`, `0x2EE4` plus ~950 landings at the vector word `0x16`, and it never
+  reaches `0x473E`, `0x4ADC`, `0x5796`, `0x3734`; ours runs exactly those. F15 (golden starts the app 15 words late, so no
+  global constructor, no `.noinit` clear, no `main` setup) is why. **Golden's "title at frame 1" is therefore not a
+  behaviour to copy: for 101STARS the tiebreaker is real hardware** (fidelity order: hardware > golden > invent), and the
+  hardware evidence we hold says the app draws content for 701 frames and then streams blanks (the 2026-11-24 log,
+  §F14 §2) — i.e. hardware shows the same *content-then-blank* shape as our core, not golden's static title.
+* What is *not* wild any more: the stores at `0x194..0x1F8` are reached through the app's own table (`lpm`-loaded pointers,
+  `+0xBB9` arithmetic), not through stray writes — C-B's "wild pointer" wording is replaced by this chain. The pointer our
+  chain yields is `0x018A/0x0194` (inside the app's copied `.data` image, `0x100..0x224`), golden's is `0x04D8` (in `.bss`),
+  and `0x4D8 − 0x18A = 0x34E`.
+* Open, hardware-decidable candidates, renamed:
+  - **C-A (kept):** `__stackmark = SP` — the app's local objects live below SP; our core starts SP at `0x8FF`.
+  - **C-C (new, replaces C-B):** the app's PROGMEM-relative addressing (`ptr + 0xBB9`) resolves against *our* object
+    placement. It is exact only if the object the app passes to these routines is at the linked address; our chain passes
+    `0x018A` (a `.data`-image address), so the table read lands at flash `0xD43` — inside the app's *text*, i.e. the app
+    reads its own code as data. The question to answer is which of the app's own stores wrote `0x018A` into the cell this
+    routine dereferences, and why golden's chain never reaches that state (it skips the constructor that writes it).
+
 ## F15. MEASURED 2026-11-30 (host): golden's `jmp` decode lands **past the target on every corpus ROM** — every golden comparison starts from a different app
 
 All six corpus ROMs begin with the same reset word `0C 94 <lo> <hi>` = `0x940C` = `jmp k`
