@@ -2392,6 +2392,23 @@ set by golden running the bootloader first (plan.md §12 OD-11: we ship none).
 - ⇒ the axis is not the pins, it is **the reading of the app's `0x00`/`0x02`/`0x03` stream** (the §F17 open owner call, now
   with hardware evidence for the panel state).
 
+**Strict reading confirmed on the device (`GBUC-2026-11-26-101stars-notitle-new-emu6.txt`, 5 932 lines, `-DGBUC_LCD_STRICT=1`)**
+
+All 8 census rows read **`lcd normal lit=0 sent=504 dc_hi=504 byte=0x0C`** — the panel is in **normal** (not blank),
+the 504-byte page is delivered, `lit=0`. Owner's report: "empty screen again". That is the predicted outcome, and it
+separates the two axes:
+- the MODE axis is real and the strict reading fixes it (loose: blank/`byte 0x00`; strict: normal/`byte 0x0C`);
+- the CONTENT axis is what is left: the page the app streams at frame 0 **is zeros** —
+  `tests/probe_irq tests/games/101STARS.HEX 2 --writes=600 --take=600 --from=0 | grep SPDR` →
+  `21 14 F4 20 0C 40 80` then `00` x163 (172 bytes, 163 zero). A lit panel showing an all-zero page is a white screen.
+  The title pixels are in the frame buffer (addendum 2) but never streamed: after frame 1 no page is streamed (§F17
+  Timer1 chain). Note this run has `logging=0` (thin log) — keep `logging=1` for census runs, and `ce_high=3084`
+  (probe census) records that a discrete CE gate would have dropped the whole page.
+- The TCCR1B write is a **register-file read-back**: the app's base-0 object stores at `base+0x7F` → data 0x7F, which
+  IS TCCR1B (C-E: data 0x20..0xFF = I/O+0x20), so the app copies TCCR1B into itself. Golden's copy carries 0x09
+  (Timer1 CTC/prescale-1, as the loader left it), ours 0x00 (cold boot, nothing set Timer1) — the value is inherited
+  state, i.e. plan.md OD-11 ("no bootloader, no loader") seen from the app side. No D/C reading can change it.
+
 **Build-rule gotcha, measured the hard way 2026-11-27**
 
 Changing a compile-time knob does NOT rebuild anything: `CFLAGS ?= ... ; CFLAGS += $(EXTRA_CFLAGS)`, so

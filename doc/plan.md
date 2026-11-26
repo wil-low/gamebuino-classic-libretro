@@ -2582,3 +2582,9 @@ Terms: *pak* = NextUI folder with `launch.sh`; *.pakz* = SD-root zip installed a
   0x20/0x24/0x25/0x21 and the library's 0x2C, and rejects 101STARS' census (0x00/0x02/0x03/0x06/0x07). Measured:
   101STARS 40 frames loose 38 blank / strict 37 normal (byte 0x0C); `--nop00=nop` gives all-on (dark screen);
   blocks/a2k strict = all frames blank (library 0x0C/0x08 ignored) → strict is per-title, not a default. Gate rc=0.
+- 2026-11-27 (device + host, §F17): `-DGBUC_LCD_STRICT=1` on the device (`...new-emu6.txt`) → all census rows
+  `lcd normal lit=0 sent=504 dc_hi=504 byte=0x0C` (owner: "empty screen again") = the predicted **lit panel showing the
+  all-zero page** the app streams at frame 0 (`probe_irq` frame 0: `21 14 F4 20 0C 40 80` + 163 x `00`). Mode axis fixed by
+  the strict reading; content axis (§F14, title in the buffer, never streamed after frame 1) is what remains. The TCCR1B
+  write is a register-file read-back (`base+0x7F` = data 0x7F = TCCR1B, C-E), so golden's 0x09 is **inherited loader
+  state** — the OD-11 boundary seen from the app side; no D/C reading changes it.
