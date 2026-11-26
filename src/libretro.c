@@ -46,6 +46,7 @@
 #include "state.h"
 #include "options.h"
 #include "pattern.h"
+#include "settings.h"
 
 #define GBUC_CORE_ID        "gbuc"            /* minarch core name, turn #17 */
 #define GBUC_CORE_NAME_LONG "Gamebuino Classic"
@@ -611,6 +612,24 @@ bool retro_load_game(const struct retro_game_info *game)
 	 * gbuc_loader=shim writes our ret at word 0x3FFE; off leaves the erased word. */
 	gbuc_board_set_loader_shim(&g_board, gbuc_opt.loader_mode == GBUC_LOPT_SHIM);
 
+	/* plan.md §12 **OD-12** (owner's ruling 2026-11-26: "we don't need so many options for the
+	 * settings dump — just put the defaults into RAM"): the machine gets GBUC's authored
+	 * defaults page at app-space 0x7780 (flash WORD 0x3BC0 - the guest resolves PROGMEM addresses as
+	 * flash[Z >> 1], src/cpu.c:1566), unconditionally and with no core option. It is the page
+	 * SETTINGS.HEX writes on a fresh console (src/settings.c: token 0xC001, contrast 60,
+	 * backlight 0/255, ambient 800/980, volume 1/1, start-menu timer 255, battery thresholds
+	 * 3500/3550/3700/3900 = BAT_LVL_* (library settings.c:84-87), player "John Smith"
+	 * = restoreSettings.ino:3), so `settingsAvailable()` is true and the library takes the values
+	 * out of flash instead of its compiled fallbacks - and every one of those values IS its
+	 * fallback (the else-branch at Gamebuino.cpp:551-566 assigns the same constants, volume 1/1
+	 * included), which is why this shape needs no knob: the levers stay where they were
+	 * (gbuc_lcd_contrast_ramp, gbuc_audio_volume). Set BEFORE the pack, like the shim, so the dev
+	 * probes measure the device's machine; the apply is per byte and never overwrites a byte the
+	 * app owns. Measured cost: readSettings() costs cycles, so the page machine is not
+	 * frame-identical to the erased one - panel stream identical on 4 of the 5 gate titles, sndfx
+	 * moves (board_test stage 21 H); the frozen §10.1 hashes are the erased machine's. */
+	gbuc_board_set_settings_page(&g_board, gbuc_settings_defaults);
+
 	/* The app wins its WHOLE decoded window, 0xFF bytes included - an app's own 0xFF is
 	 * content, not absence, and the pre-OD-10 rule "non-0xFF wins" corrupted every 0xFF
 	 * byte of the app with a loader byte (measured 2026-11-28: blocks/braverats went
@@ -648,6 +667,60 @@ bool retro_load_game(const struct retro_game_info *game)
 		if (calls)
 			LOGI("GBUC: loader: this ROM calls the LOADER vector (ldi r30,0xFE / "
 				"ldi r31,0x3F / icall at byte 0x%04X)", (unsigned)at);
+	}
+
+	/* plan.md §12 OD-12: the settings page this machine now has, and what the ROM does with it.
+	 * The numbers below are read back out of flash (gbuc_settings_byte), not out of the table, so
+	 * the line describes the machine - the same rule as the loader line above. */
+	{
+		const struct gbuc_settings_census *sc = gbuc_board_settings_census(&g_board);
+		uint16_t site = 0;
+		int reads = gbuc_board_find_settings_read(&g_board, &site);
+
+		LOGI("GBUC: settings: defaults page at 0x%04X (word 0x%04X) = %u of %u bytes written "
+			"(%u kept by the app), token 0x%04X -> settingsAvailable()=%s; "
+			"contrast=%u backlight=%u/%u ambient=%u/%u volume=%u/%u menu timer=%u "
+			"battery=%u/%u/%u/%u player=\"%c%c%c%c%c%c%c%c%c%c\"",
+			(unsigned)GBUC_SETTINGS_PAGE, (unsigned)GBUC_SETTINGS_WORDS,
+			sc ? sc->placed : 0u, (unsigned)GBUC_SETTINGS_SIZE, sc ? sc->kept_app : 0u,
+			(unsigned)gbuc_settings_token(&g_board.ctx),
+			gbuc_settings_available(&g_board.ctx) ? "yes" : "no",
+			(unsigned)gbuc_settings_byte(&g_board.ctx, GBUC_SET_OFF_CONTRAST),
+			(unsigned)gbuc_settings_byte(&g_board.ctx, GBUC_SET_OFF_BKLIT_MIN),
+			(unsigned)gbuc_settings_byte(&g_board.ctx, GBUC_SET_OFF_BKLIT_MAX),
+			(unsigned)(gbuc_settings_byte(&g_board.ctx, GBUC_SET_OFF_LIGHT_MIN) |
+				((uint16_t)gbuc_settings_byte(&g_board.ctx, GBUC_SET_OFF_LIGHT_MIN + 1u) << 8)),
+			(unsigned)(gbuc_settings_byte(&g_board.ctx, GBUC_SET_OFF_LIGHT_MAX) |
+				((uint16_t)gbuc_settings_byte(&g_board.ctx, GBUC_SET_OFF_LIGHT_MAX + 1u) << 8)),
+			(unsigned)gbuc_settings_byte(&g_board.ctx, GBUC_SET_OFF_VOL_MAX),
+			(unsigned)gbuc_settings_byte(&g_board.ctx, GBUC_SET_OFF_VOL_DEF),
+			(unsigned)gbuc_settings_byte(&g_board.ctx, GBUC_SET_OFF_MENU_TIMER),
+			(unsigned)(gbuc_settings_byte(&g_board.ctx, GBUC_SET_OFF_BAT_CRITIC) |
+				((uint16_t)gbuc_settings_byte(&g_board.ctx, GBUC_SET_OFF_BAT_CRITIC + 1u) << 8)),
+			(unsigned)(gbuc_settings_byte(&g_board.ctx, GBUC_SET_OFF_BAT_LOW) |
+				((uint16_t)gbuc_settings_byte(&g_board.ctx, GBUC_SET_OFF_BAT_LOW + 1u) << 8)),
+			(unsigned)(gbuc_settings_byte(&g_board.ctx, GBUC_SET_OFF_BAT_MED) |
+				((uint16_t)gbuc_settings_byte(&g_board.ctx, GBUC_SET_OFF_BAT_MED + 1u) << 8)),
+			(unsigned)(gbuc_settings_byte(&g_board.ctx, GBUC_SET_OFF_BAT_FULL) |
+				((uint16_t)gbuc_settings_byte(&g_board.ctx, GBUC_SET_OFF_BAT_FULL + 1u) << 8)),
+			gbuc_settings_byte(&g_board.ctx, GBUC_SET_OFF_USERNAME + 0),
+			gbuc_settings_byte(&g_board.ctx, GBUC_SET_OFF_USERNAME + 1),
+			gbuc_settings_byte(&g_board.ctx, GBUC_SET_OFF_USERNAME + 2),
+			gbuc_settings_byte(&g_board.ctx, GBUC_SET_OFF_USERNAME + 3),
+			gbuc_settings_byte(&g_board.ctx, GBUC_SET_OFF_USERNAME + 4),
+			gbuc_settings_byte(&g_board.ctx, GBUC_SET_OFF_USERNAME + 5),
+			gbuc_settings_byte(&g_board.ctx, GBUC_SET_OFF_USERNAME + 6),
+			gbuc_settings_byte(&g_board.ctx, GBUC_SET_OFF_USERNAME + 7),
+			gbuc_settings_byte(&g_board.ctx, GBUC_SET_OFF_USERNAME + 8),
+			gbuc_settings_byte(&g_board.ctx, GBUC_SET_OFF_USERNAME + 9));
+		if (reads)
+			LOGI("GBUC: settings: this ROM reads the page at word 0x%04X (byte 0x%04X) = "
+				"ldi r30,0x80 / ldi r31,0x77 (%d site%s in the image; readSettings() reads "
+				"offsets 22..39 only)",
+				(unsigned)site, (unsigned)(2u * site), reads, reads == 1 ? "" : "s");
+		else
+			LOGI("GBUC: settings: this ROM never reads the page (no ldi r31,0x77 site) - "
+				"the defaults page is inert for it");
 	}
 
 	/* plan.md §6.6: the saved EEPROM array comes back AFTER the reset the flash load

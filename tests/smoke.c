@@ -92,6 +92,7 @@
 #include "../src/input.h"
 #include "../src/lcd.h"
 #include "../src/options.h"
+#include "../src/settings.h"
 #include "../src/spi.h"
 #include "../src/usart.h"
 
@@ -105,6 +106,11 @@
 #define FRAME_MAX 4000u
 #define SM_LINE_MAX  160
 #define KNOBS_MAX   320
+
+/* --settings=defaults: build the machine with the OD-12 defaults page written at load, the shape
+ * retro_load_game() runs on the device. 0 (the default) keeps the harness in the shape the frozen
+ * plan.md §10.1 hashes were measured in. */
+static int g_settings_page;
 
 struct press {
 	unsigned frame;
@@ -282,6 +288,12 @@ static void run_pass(struct pass *p, unsigned frames, struct runout *out)
 	double t0, t1;
 
 	gbuc_board_init(p->b);
+	/* --settings=defaults runs the device machine (the page written at load, what
+	 * retro_load_game() does); the default `erased` runs the machine the frozen plan.md §10.1
+	 * hashes describe. OD-12 measured that the two are NOT frame-identical (readSettings() costs
+	 * cycles), so a baseline for the page machine has to be frozen explicitly. */
+	if (g_settings_page)
+		gbuc_board_set_settings_page(p->b, gbuc_settings_defaults);
 	gbuc_board_load_flash(p->b, p->image, GBUC_FLASH_SIZE);
 
 	memset(out, 0, sizeof(*out));
@@ -636,6 +648,17 @@ int main(int argc, char **argv)
 			if (!strncmp(argv[i], "--audio=", 8)) {
 				audio_on = (unsigned)(atoi(argv[i] + 8) ? 1 : 0);
 				gbuc_opt.audio_enabled = (int)audio_on;
+				continue;
+			}
+			if (!strncmp(argv[i], "--settings=", 11)) {
+				if (!strcmp(argv[i] + 11, "defaults"))
+					g_settings_page = 1;
+				else if (!strcmp(argv[i] + 11, "erased"))
+					g_settings_page = 0;
+				else {
+					fprintf(stderr, "--settings= wants defaults or erased\n");
+					return 2;
+				}
 				continue;
 			}
 			fprintf(stderr, "unknown flag %s\n", argv[i]);

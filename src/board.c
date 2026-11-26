@@ -268,6 +268,14 @@ void gbuc_board_load_flash(struct gbuc_board *b, const uint8_t *image,
 	gbuc_ctx_load_flash(&b->ctx, image, count);   /* ends in gbuc_ctx_reset */
 	if (b->loader_shim)
 		(void)gbuc_board_loader_shim(b);     /* plan.md §12 OD-10, per image */
+	/* plan.md §12 OD-12: the settings-page policy, applied to every image for the same
+	 * reason as the shim (probes and device must run one machine). An empty census is the
+	 * erased page. gbuc_ctx_reset() does not touch flash[], so a later gbuc_board_reset()
+	 * keeps the page exactly like a real console keeps it across a reboot. */
+	memset(&b->settings_census, 0, sizeof(b->settings_census));
+	b->settings_census.token = gbuc_settings_token(&b->ctx);
+	if (b->settings_valid)
+		(void)gbuc_settings_apply(&b->ctx, b->settings_page, &b->settings_census);
 	gbuc_timer_init(&b->ctx);                     /* hooks survive resets anyway */
 	gbuc_keys_zero(&b->keys);
 	models_attach(b);
@@ -322,6 +330,35 @@ int gbuc_board_loader_shim(struct gbuc_board *b)
 		return 0;                      /* a loader image owns the vector: leave it be */
 	b->ctx.flash[GBUC_LOADER_VECTOR] = 0x9508u;   /* ret = "no LOADER present" */
 	return 1;
+}
+
+/* ------------------------------------------------- plan.md §12 OD-12: SETTINGS_PAGE */
+
+void gbuc_board_set_settings_page(struct gbuc_board *b, const uint8_t *page)
+{
+	if (b == NULL)
+		return;
+	if (page == NULL) {
+		b->settings_valid = 0;
+		memset(b->settings_page, 0, sizeof(b->settings_page));
+		return;   /* erased page: the next load leaves 0x7780..0x77FF as the image left it */
+	}
+	memcpy(b->settings_page, page, GBUC_SETTINGS_SIZE);
+	b->settings_valid = 1;
+}
+
+const struct gbuc_settings_census *gbuc_board_settings_census(const struct gbuc_board *b)
+{
+	if (b == NULL)
+		return NULL;
+	return &b->settings_census;
+}
+
+int gbuc_board_find_settings_read(const struct gbuc_board *b, uint16_t *first_word)
+{
+	if (b == NULL)
+		return 0;
+	return gbuc_settings_find_read(&b->ctx, first_word);
 }
 
 void gbuc_board_reset(struct gbuc_board *b)

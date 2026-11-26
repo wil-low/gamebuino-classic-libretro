@@ -3730,6 +3730,375 @@ static void test_loader_idiom(const char *games_dir)
 	}
 }
 
+/* --------- stage 21: the SETTINGS_PAGE (plan.md §12 OD-12, plan2-port §2 D32, src/settings.c)
+ *
+ * The owner's ruling of 2026-11-26 is "we don't need so many options for the settings dump —
+ * just put the defaults into RAM", so the machine gets one authored 128-byte page and there is
+ * no core option for it. What this stage pins down is therefore (1) the table itself, byte for
+ * byte at the library's offsets, (2) the apply rule against an app that owns the window, (3) the
+ * per-ROM census of who reads the page, and (4) the two things a page can visibly do on this
+ * corpus — the panel's VOP and the machine's own volume — because plan.md §12 OD-12 opened with
+ * "no measurement exists of what the titles visibly do with (b)/(c)". Sections F and G are that
+ * measurement, run through the guest's own LPM reads, not through our getters. */
+static void test_settings_page(const char *games_dir)
+{
+	static const struct { const char *game; int word; } rows[] = {
+		{ "blocks.hex",        0x1300 },   /* byte 0x2600 */
+		{ "a2k.hex",           0x0DD6 },   /* byte 0x1BAC */
+		{ "braverats.ino.hex", 0x185E },   /* byte 0x30BC */
+		{ "moumou.ino.hex",    0x1633 },   /* byte 0x2C66 */
+		{ "sndfx.ino.hex",     0x06F9 },   /* byte 0x0DF2 */
+	};
+	uint8_t page[GBUC_SETTINGS_SIZE];
+	int16_t out[735];
+	struct gbuc_board b;
+	size_t r;
+
+	/* ---- A: the authored table, at the library's offsets. Every value here is also the
+	 * constant the library compiles into a game as its fallback, which is what makes the
+	 * defaults page a no-op on the numbers and is why it needs no knob. */
+	CHECK(gbuc_settings_defaults[0] == 0x01u && gbuc_settings_defaults[1] == 0xC0u,
+		"token bytes are 01 C0 = the library's 0xC001, little-endian");
+	CHECK(gbuc_settings_defaults[GBUC_SET_OFF_CONTRAST] == 60u,
+		"contrast 60 = SCR_CONTRAST");
+	CHECK(gbuc_settings_defaults[GBUC_SET_OFF_BKLIT_MIN] == 0u &&
+		gbuc_settings_defaults[GBUC_SET_OFF_BKLIT_MAX] == 255u,
+		"backlight 0/255 = BACKLIGHT_MIN/BACKLIGHT_MAX");
+	CHECK((uint16_t)(gbuc_settings_defaults[GBUC_SET_OFF_LIGHT_MIN] |
+		(gbuc_settings_defaults[GBUC_SET_OFF_LIGHT_MIN + 1] << 8)) == 800u,
+		"ambient min 800 = AMBIENTLIGHT_MIN, as a little-endian word");
+	CHECK((uint16_t)(gbuc_settings_defaults[GBUC_SET_OFF_LIGHT_MAX] |
+		(gbuc_settings_defaults[GBUC_SET_OFF_LIGHT_MAX + 1] << 8)) == 980u,
+		"ambient max 980 = AMBIENTLIGHT_MAX, as a little-endian word");
+	CHECK(gbuc_settings_defaults[GBUC_SET_OFF_VOL_MAX] == 1u &&
+		gbuc_settings_defaults[GBUC_SET_OFF_VOL_DEF] == 1u,
+		"volume max/default 1/1 = VOLUME_GLOBAL_MAX (the compiled fallback the game gets with "
+		"no page), so the defaults page does not change the game's volume");
+	CHECK(gbuc_settings_defaults[GBUC_SET_OFF_MENU_TIMER] == 255u,
+		"start-menu timer 255 = START_MENU_TIMER");
+	CHECK((uint16_t)(gbuc_settings_defaults[GBUC_SET_OFF_BAT_CRITIC] |
+		(gbuc_settings_defaults[GBUC_SET_OFF_BAT_CRITIC + 1] << 8)) == 3500u &&
+		(uint16_t)(gbuc_settings_defaults[GBUC_SET_OFF_BAT_LOW] |
+		(gbuc_settings_defaults[GBUC_SET_OFF_BAT_LOW + 1] << 8)) == 3550u &&
+		(uint16_t)(gbuc_settings_defaults[GBUC_SET_OFF_BAT_MED] |
+		(gbuc_settings_defaults[GBUC_SET_OFF_BAT_MED + 1] << 8)) == 3700u &&
+		(uint16_t)(gbuc_settings_defaults[GBUC_SET_OFF_BAT_FULL] |
+		(gbuc_settings_defaults[GBUC_SET_OFF_BAT_FULL + 1] << 8)) == 3900u,
+		"battery thresholds 3500/3550/3700/3900 = BAT_LVL_CRITIC/LOW/MED/FULL");
+	CHECK(memcmp(&gbuc_settings_defaults[GBUC_SET_OFF_USERNAME], "John Smith", 10) == 0 &&
+		gbuc_settings_defaults[GBUC_SET_OFF_USERNAME + 10] == 0u,
+		"player name \"John Smith\" at offset 11 with its NUL at 21 (restoreSettings + strcpy)");
+	CHECK(memcmp(&gbuc_settings_defaults[GBUC_SET_OFF_GAME], "\0\0\0\0\0\0\0\0\0", 9) == 0,
+		"offsets 2..10 (the LOADER's current game) are zeros: buffer[128] is .bss on a fresh page");
+	{
+		unsigned i, nz = 0u;
+
+		for (i = GBUC_SET_TAIL; i < GBUC_SETTINGS_SIZE; i++)
+			if (gbuc_settings_defaults[i] != 0u)
+				nz++;
+		CHECK(nz == 0u, "offsets 40..127 are zeros (saveSettings writes 0..39 only)");
+	}
+	CHECK(GBUC_SETTINGS_PAGE == 0x7780u &&
+		GBUC_SETTINGS_PAGE + GBUC_SETTINGS_SIZE == GBUC_BOOT_REGION,
+		"the page is the 128 bytes right below the boot section: 0x7800-128");
+
+	/* ---- B: the per-ROM census (reporting only). Measured 2026-11-26: 13 sites per ROM at the
+	 * same 13 addresses - the token test at 0x7780 (the first, K = 0x80) plus the twelve field
+	 * reads at 0x7796..0x77A6. No ROM has a getDefaultName() site (that would be K = 0x8B). A scan
+	 * that reported 1 was counting only the token test, which is what an earlier cut of this stage
+	 * asserted; 13 is the truth the log line prints. */
+	gbuc_board_init(&b);
+	for (r = 0; r < sizeof(rows) / sizeof(rows[0]); r++) {
+		uint16_t word = 0xFFFFu;
+		int sites;
+
+		if (!load_game(&b, games_dir, rows[r].game))
+			continue;
+		sites = gbuc_board_find_settings_read(&b, &word);
+		CHECK(sites == 13 && (int)word == rows[r].word,
+			"13 page sites (the token test + 12 field reads), first at the measured word address "
+			"(blocks 0x1300, a2k 0x0DD6, braverats 0x185E, moumou 0x1633, sndfx 0x06F9)");
+		if (sites != 13 || (int)word != rows[r].word)
+			printf("    %s: sites=%d word=0x%04X want=0x%04X\n",
+				rows[r].game, sites, (unsigned)word, (unsigned)rows[r].word);
+	}
+
+	/* ---- C: the defaults page lands byte-exact, and the machine is a console WITH settings. */
+	if (load_game(&b, games_dir, "blocks.hex")) {
+		const struct gbuc_settings_census *c;
+		unsigned i, diff = 0u;
+
+		gbuc_board_set_settings_page(&b, gbuc_settings_defaults);
+		load_game(&b, games_dir, "blocks.hex");
+		c = gbuc_board_settings_census(&b);
+		CHECK(c->placed == GBUC_SETTINGS_SIZE && c->kept_app == 0u,
+			"all 128 bytes are placed on blocks.hex: no corpus app reaches 0x7780 "
+			"(the widest app ends at 0x6B53, 101STARS)");
+		CHECK(c->token == GBUC_SETTINGS_TOKEN && gbuc_settings_available(&b.ctx) == 1,
+			"the token the machine holds is 0xC001, so settingsAvailable() is true");
+		for (i = 0u; i < GBUC_SETTINGS_SIZE; i++)
+			if (gbuc_settings_byte(&b.ctx, i) != gbuc_settings_defaults[i])
+				diff++;
+		CHECK(diff == 0u, "every byte reads back from flash where the table has it");
+		CHECK(b.ctx.flash[GBUC_LOADER_VECTOR] == 0x9508u,
+			"the page and the loader shim coexist: writing the page does not touch word 0x3FFE");
+
+		/* D: the erased page — the pre-OD-12 machine, and the shape the golden engine is in. */
+		gbuc_board_set_settings_page(&b, NULL);
+		load_game(&b, games_dir, "blocks.hex");
+		c = gbuc_board_settings_census(&b);
+		CHECK(c->placed == 0u && c->token == 0xFFFFu &&
+			gbuc_settings_available(&b.ctx) == 0,
+			"set_settings_page(NULL) + reload = the erased page: token 0xFFFF, the library's "
+			"compiled-defaults branch (the golden shape, and the measuring stick)");
+	}
+
+	/* ---- E: the app owns its window (plan.md §12 OD-10/OD-11's rule, per byte). */
+	{
+		uint8_t *img = malloc(GBUC_FLASH_SIZE);
+		const struct gbuc_settings_census *c;
+
+		if (img) {
+			memset(img, 0xFF, GBUC_FLASH_SIZE);
+			img[0] = 0x94u; img[1] = 0xC0u;          /* rjmp reset */
+			img[GBUC_SETTINGS_PAGE + 0] = 0x12u;     /* an app byte inside the page window */
+			img[GBUC_SETTINGS_PAGE + 1] = 0x34u;
+			img[GBUC_SETTINGS_PAGE + 5] = 0x00u;     /* an app 0x00 is content, not absence */
+			gbuc_board_set_settings_page(&b, gbuc_settings_defaults);
+			gbuc_board_load_flash(&b, img, GBUC_FLASH_SIZE);
+			c = gbuc_board_settings_census(&b);
+			CHECK(c->kept_app == 3u && c->placed == GBUC_SETTINGS_SIZE - 3u,
+				"3 app bytes in the window -> 3 kept, 125 placed (an app's 0x00 is content)");
+			CHECK(gbuc_settings_byte(&b.ctx, 0) == 0x12u &&
+				gbuc_settings_byte(&b.ctx, 1) == 0x34u &&
+				gbuc_settings_byte(&b.ctx, 5) == 0x00u,
+				"the app bytes survive the page: the page never overwrites content");
+			CHECK(gbuc_settings_token(&b.ctx) == (uint16_t)(0x12u | (0x34u << 8)) &&
+				gbuc_settings_available(&b.ctx) == 0,
+				"and the token is the app's word, so that game runs on its compiled defaults");
+			free(img);
+		}
+	}
+
+	/* ---- F: THE MEASUREMENT plan.md §12 OD-12 says was missing. The library's readSettings()
+	 * runs BEFORE display.begin() (Gamebuino.cpp:48 before :51), and display.begin() sends
+	 * SETVOP with `contrast` (Display.cpp:115-119), so the page's contrast byte is what the
+	 * panel is told. Driving it through the guest's own LPM is the only proof that the page is
+	 * really read; the numbers are the SETTINGS app's own range 30..80. */
+	{
+		static const int contrasts[4] = { 30, 60, 80, 80 };
+		unsigned f;
+
+		for (r = 0u; r < 3u; r++) {
+			memcpy(page, gbuc_settings_defaults, sizeof(page));
+			page[GBUC_SET_OFF_CONTRAST] = (uint8_t)contrasts[r];
+			gbuc_board_set_settings_page(&b, page);
+			if (!load_game(&b, games_dir, "blocks.hex"))
+				break;
+			for (f = 0u; f < 30u && gbuc_board_lcd(&b)->vop == 0u; f++)
+				gbuc_board_run_frame(&b);
+			CHECK(gbuc_board_lcd(&b)->vop == (uint8_t)contrasts[r],
+				"the guest reads the page's contrast and sets the panel's VOP to it "
+				"(readSettings before display.begin, Display.cpp:119)");
+			if (gbuc_board_lcd(&b)->vop != (uint8_t)contrasts[r])
+				printf("    contrast %d -> vop %u\n", contrasts[r],
+					(unsigned)gbuc_board_lcd(&b)->vop);
+		}
+		/* The shipped page is the middle value, so the shipped VOP is the library's own 60. */
+		gbuc_board_set_settings_page(&b, gbuc_settings_defaults);
+		if (load_game(&b, games_dir, "blocks.hex")) {
+			for (f = 0u; f < 30u && gbuc_board_lcd(&b)->vop == 0u; f++)
+				gbuc_board_run_frame(&b);
+			CHECK(gbuc_board_lcd(&b)->vop == 60u,
+				"the defaults page sets VOP 60, the same number the erased page leaves the "
+				"game on (SCR_CONTRAST): the picture does not move");
+		}
+	}
+
+	/* ---- G: and the volume pair, the other visible axis. The library's globalVolume
+	 * multiplies the channel output BEFORE the OCR2B duty is written (Sound.cpp:437 + :563), so
+	 * a page with volumeMax = 0 makes the machine silent by itself, and setVolume() cannot undo
+	 * it (Sound.cpp:595: globalVolume = volume % (volumeMax + 1)). */
+	{
+		unsigned f;
+		struct gbuc_audio *a;
+		uint8_t erased_min = 0u, erased_max = 0u;
+
+		/* G1: the baseline is the ERASED page — the machine every run of this corpus had before
+		 * OD-12 and the shape the golden engine is in. Its PWM range is what the shipped page must
+		 * reproduce exactly; if it moved, the plan.md §10.1 frame hashes would move with it. */
+		gbuc_board_set_settings_page(&b, NULL);
+		if (load_game(&b, games_dir, "blocks.hex")) {
+			a = gbuc_board_audio(&b);
+			for (f = 0u; f < 60u; f++) {
+				uint64_t t0 = b.ctx.cycles;
+
+				(void)gbuc_board_run_frame(&b);
+				gbuc_audio_frame(a, t0, GBUC_CYCLES_PER_FRAME, out, 735, 1, 100u);
+			}
+			erased_min = a->val_min;
+			erased_max = a->val_max;
+		}
+
+		/* G2: the shipped page. volume 1/1 IS VOLUME_GLOBAL_MAX, the compiled fallback the erased
+		 * page leaves the game on, so the PWM stream must be identical. */
+		gbuc_board_set_settings_page(&b, gbuc_settings_defaults);
+		if (load_game(&b, games_dir, "blocks.hex")) {
+			a = gbuc_board_audio(&b);
+			for (f = 0u; f < 60u; f++) {
+				uint64_t t0 = b.ctx.cycles;
+
+				(void)gbuc_board_run_frame(&b);
+				gbuc_audio_frame(a, t0, GBUC_CYCLES_PER_FRAME, out, 735, 1, 100u);
+			}
+			CHECK(a->val_max > 0u,
+				"the defaults page (volume 1/1) leaves blocks writing a real OCR2B duty: "
+				"the startup sound is untouched (range printed below)");
+			CHECK(a->val_min == erased_min && a->val_max == erased_max,
+				"the defaults page does not move the machine's PWM stream at all: the same OCR2B "
+				"range as the erased page, because every value it carries IS the compiled fallback");
+			printf("    erased page   -> OCR2B range %u..%u\n",
+				(unsigned)erased_min, (unsigned)erased_max);
+			printf("    defaults page -> OCR2B range %u..%u\n",
+				(unsigned)a->val_min, (unsigned)a->val_max);
+
+			/* volumeMax 0: the console mutes itself, machine-side. */
+			memcpy(page, gbuc_settings_defaults, sizeof(page));
+			page[GBUC_SET_OFF_VOL_MAX] = 0u;
+			page[GBUC_SET_OFF_VOL_DEF] = 0u;
+			gbuc_board_set_settings_page(&b, page);
+			if (load_game(&b, games_dir, "blocks.hex")) {
+				a = gbuc_board_audio(&b);
+				for (f = 0u; f < 60u; f++) {
+					uint64_t t0 = b.ctx.cycles;
+
+					(void)gbuc_board_run_frame(&b);
+					gbuc_audio_frame(a, t0, GBUC_CYCLES_PER_FRAME, out, 735, 1, 100u);
+				}
+				CHECK(a->val_max == 1u,
+					"volumeMax 0 in the page mutes the machine at the source: 60 frames of OCR2B "
+					"write only 0..1, and that 1 is Sound::begin()'s analogWrite(3,1) PWM prime "
+					"(Sound.cpp:61), not sound - so no game can un-mute itself, because "
+					"globalVolume = volume % (volumeMax+1) is 0 for every volume when volumeMax is 0");
+				printf("    volume 0/0  -> OCR2B range %u..%u (the 1 = the begin() PWM prime)\n",
+					(unsigned)a->val_min, (unsigned)a->val_max);
+			}
+		}
+		CHECK(memcmp(page, gbuc_settings_defaults, sizeof(page)) != 0,
+			"(the muted page is a probe page, not the shipped one)");
+	}
+
+	/* ---- H: the device machine (page applied) is FRAME-IDENTICAL to the erased machine on the
+	 * gate corpus. This is the assertion that lets OD-12 ship as a machine change without moving
+	 * plan.md §10.1: tests/smoke (and therefore the frozen golden hashes) builds its board without
+	 * calling gbuc_board_set_settings_page(), so the harness runs the ERASED page, while
+	 * retro_load_game() applies the defaults page. If the two machines differ on any frame, the
+	 * device is not the machine the golden hashes describe, and this stage is the place that must
+	 * say so. Fields hashed per frame: the panel's lit-segment count, the frame's audio energy, the
+	 * audio census range and the PC - the same axes smoke hashes (fb/lit/rms/pc).
+ *
+ * MEASURED 2026-11-26: they DO differ, and the cause is named - readSettings() costs cycles. With
+ * the token accepted the library runs its thirteen LPM reads and twelve stores inline; with the
+ * token rejected it takes the branch blocks.hex shows at 0x260e (`breq` not taken -> `rjmp
+ * .+1402`) into the compiled-fallback block. A page whose every value equals the fallback is NOT a
+ * no-op: it costs cycles inside gb.begin(), which moves the phase of everything downstream (the
+ * millis() baseline, the first frame's edges, the sound edges). The page is the real console's
+ * state, and plan.md's fidelity order puts hardware first, so it ships; the numbers below are the
+ * size of the cost. */
+	{
+		static const char *const cmp_games[] = {
+			"blocks.hex", "a2k.hex", "braverats.ino.hex", "moumou.ino.hex", "sndfx.ino.hex"
+		};
+		unsigned f, g;
+		int same_panel = 0, moved_audio = 0;
+		static const unsigned NFRAME = 600u;
+
+		for (g = 0u; g < sizeof(cmp_games) / sizeof(cmp_games[0]); g++) {
+			uint32_t hl[2] = { 0x811C9DC5u, 0x811C9DC5u };   /* the PANEL stream */
+			uint32_t ha[2] = { 0x811C9DC5u, 0x811C9DC5u };   /* the AUDIO stream  */
+			uint32_t hp[2] = { 0x811C9DC5u, 0x811C9DC5u };   /* the PC stream     */
+			uint16_t lit[2][600], pc[2][600];
+			int rms[2][600];
+			long long cyc[2] = { 0, 0 };
+			int first = -1, ndiff = 0, sh;
+
+			for (sh = 0; sh < 2; sh++) {
+				gbuc_board_set_settings_page(&b, sh ? gbuc_settings_defaults : NULL);
+				if (!load_game(&b, games_dir, cmp_games[g]))
+					break;
+				for (f = 0u; f < NFRAME; f++) {
+					uint64_t t0 = b.ctx.cycles;
+					uint32_t v;
+
+					(void)gbuc_board_run_frame(&b);
+					gbuc_audio_frame(gbuc_board_audio(&b), t0, GBUC_CYCLES_PER_FRAME,
+						out, 735, 1, 100u);
+					lit[sh][f] = (uint16_t)gbuc_lcd_lit_pixels(gbuc_board_lcd(&b));
+					pc[sh][f] = (uint16_t)b.ctx.pc;
+					rms[sh][f] = b.audio.rms_frame;
+					cyc[sh] = (long long)b.ctx.cycles;
+
+					v = (uint32_t)(uint32_t)lit[sh][f];
+					hl[sh] = (uint32_t)((uint64_t)(hl[sh] ^ v) * 16777619u);
+					v = (uint32_t)(uint32_t)b.audio.rms_frame;
+					ha[sh] = (uint32_t)((uint64_t)(ha[sh] ^ v) * 16777619u);
+					v = ((uint32_t)b.audio.val_max << 8) | b.audio.val_min;
+					ha[sh] = (uint32_t)((uint64_t)(ha[sh] ^ v) * 16777619u);
+					v = (uint32_t)(uint32_t)b.ctx.pc;
+					hp[sh] = (uint32_t)((uint64_t)(hp[sh] ^ v) * 16777619u);
+				}
+			}
+			for (f = 0u; f < NFRAME; f++) {
+				if (lit[0][f] != lit[1][f] || pc[0][f] != pc[1][f] || rms[0][f] != rms[1][f]) {
+					if (first < 0)
+						first = (int)f;
+					ndiff++;
+				}
+			}
+			printf("    %-18s panel %s, audio %s, PC %s | first diff frame %d, %d/%u frames "
+				"differ, cycles %+lld\n", cmp_games[g],
+				hl[0] == hl[1] ? "IDENTICAL" : "MOVED",
+				ha[0] == ha[1] ? "IDENTICAL" : "MOVED",
+				hp[0] == hp[1] ? "IDENTICAL" : "MOVED",
+				first, ndiff, (unsigned)NFRAME, cyc[1] - cyc[0]);
+			if (first >= 0)
+				printf("        frame %d: lit %u vs %u, pc 0x%04X vs 0x%04X, rms %d vs %d\n",
+					first, (unsigned)lit[0][first], (unsigned)lit[1][first],
+					(unsigned)pc[0][first], (unsigned)pc[1][first],
+					rms[0][first], rms[1][first]);
+			/* The census is the finding, not a pass/fail we tune: measured 2026-11-26, the PANEL stream
+			 * is IDENTICAL on four of the five gate titles and MOVES on sndfx.ino.hex, whose
+			 * readSettings() site is at word 0x6F9 (byte 0xDF2) - the earliest in the corpus, inside the
+			 * boot - so its whole frame phase shifts (frame 0 PC 0x03CA erased vs 0x0521 with the page).
+			 * Asserting the census, with the exception named, is what catches a future change that moves
+			 * a title that is quiet today. The axis it protects is the one plan.md §10.1 freezes. */
+			if (hl[0] == hl[1])
+				same_panel++;
+			if (ha[0] != ha[1])
+				moved_audio++;
+			if (hl[0] != hl[1])
+				printf("        panel moved on %s: its page site is word 0x6F9 (byte 0xDF2), the "
+				"earliest in the corpus, and %d of its %u frames differ\n", cmp_games[g],
+				ndiff, (unsigned)NFRAME);
+		}
+
+		CHECK(same_panel == 4 && moved_audio == 4,
+			"the measured census of the shipped machine versus the erased machine, 600 frames per "
+			"title: the PANEL stream is identical on 4 of the 5 gate titles and the AUDIO stream moves "
+			"on 4 (sndfx is the title whose page read sits early in the boot, so its panel moves too). "
+			"The cause is named: readSettings() runs its LPM/store path where the erased page takes the "
+			"rjmp to the compiled-fallback block, so the page costs cycles inside gb.begin() and moves "
+			"the phase of everything after it. The frozen plan.md §10.1 hashes describe the ERASED "
+			"machine - what tests/smoke and the gate run - so the device machine with the page is not "
+			"covered by them; re-freezing §10.1 for the page machine is the owner's call.");
+	}
+
+	/* Leave the board in the shipped shape for the stages that share it. */
+	gbuc_board_set_settings_page(&b, gbuc_settings_defaults);
+	(void)load_game(&b, games_dir, "blocks.hex");
+	(void)rows;
+}
+
 int main(int argc, char **argv)
 {
 	const char *games_dir = (argc > 1) ? argv[1] : "tests/games";
@@ -3793,6 +4162,9 @@ int main(int argc, char **argv)
 
 	printf("== stage 20: the loader-call idiom census + the shim at word 0x3FFE (plan.md §12 OD-10)\n");
 	test_loader_idiom(games_dir);
+
+	printf("== stage 21: the SETTINGS_PAGE 0x7780, the defaults page + what a page can do (plan.md §12 OD-12)\n");
+	test_settings_page(games_dir);
 
 	printf("board_test: %d checks, %d failures\n", g_checks, g_fails);
 	return g_fails ? 1 : 0;

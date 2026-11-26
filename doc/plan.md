@@ -532,6 +532,19 @@ Not shipped, with the evidence recorded (§2): an **LCD pin map** option — con
 Simbuino's model, and rejected: there is only one panel wiring, and the title's fix is its own
 rebuild (§10.4). The `gbuc_lcd_pinmap` code and its tests were removed the same day.
 
+**Not a core option, and said so in code (§12 OD-12, 2026-11-26): the `SETTINGS_PAGE`.** Contrast, backlight,
+ambient light, volume, the start-menu timer, the battery thresholds and the username are **machine state** in the
+Gamebuino model — they live in app-space flash at byte `0x7780`, where every corpus ROM's `readSettings()` reads them
+(`settings.c:48`, `Gamebuino.cpp:527-547`). Since 2026-11-26 `retro_load_game()` writes our own authored defaults page
+there (the owner's shape: defaults **in RAM**, no `.page` file, no `.hex`, no core option), so the console behaves as a
+flashed console: `settingsAvailable()` is true and the title's own settings menu shows real values. The contrast axis
+is now the page's: the panel's VOP comes only from the guest's own extended-command byte (`src/lcd.c:309-310` stores the
+7-bit value and logs `Set VOP = %u`), so a page carrying 30 / 60 / 80 makes the machine run 30 / 60 / 80 — measured in
+board_test stage 21. There is **no contrast core option** in the §6.10 menu and no forced-VOP knob in `src/lcd.h`: the
+`gbuc_vop` named in the OD-12 ruling text above is that ruling's vocabulary, not a shipped lever (the menu's
+`gbuc_lcd_contrast_ramp` is the white-level mapping, a different axis). The page's cycle cost and its measured effect on
+the frame hashes are recorded in §12 OD-12.
+
 `gbuc_audio_dcblock` (added 2026-11-26, §13) is the device-visible side of §6.5's DC-block step: the
 model's running mean is the shipped `enabled`, `disabled` plays the mapped duty as-is (= the golden
 engine's own output). Switching sides resets that mean (`src/audio.h`); the open ruling is plan2-port
@@ -1195,6 +1208,71 @@ accept "erased settings page" as the machine and say so in code + docs; **(b)** 
 copied into `0x7780` at load); **(c)** core options (contrast/backlight/volume/battery/username) materialised into
 that page at load. Not started: no measurement exists of what the titles visibly do with (b)/(c), so this is a ruling,
 not a build.
+
+**OD-12 — IMPLEMENTED 2026-11-26, owner's shape: "no bootloader, no settings; just put defaults into RAM" (the
+chat ruling of the day, chosen over (b) and (c)).** The core **authors a 128-byte SETTINGS_PAGE image in our own
+source** (`src/settings.c`, byte offsets from `settings.c:24-35` transcribed as data, the MIT-clean line of §12 OD-1),
+and `retro_load_game()` writes it into the flash image at word `0x3BC0` = **byte `0x7780`** *after* the app decode, so a
+`.hex` record there still wins and we ship **zero bytes** of the app `SETTINGS.HEX`.
+
+Geometry, verified in this repo (not by analogy): `ctx->flash` is a **word** array — `src/ctx.h:264`
+`uint16_t flash[GBUC_FLASH_WORDS]` with `GBUC_FLASH_WORDS = 16384`, the full 32 KB — filled from the loaded byte image
+by `src/ctx.c:402` (`flash[i] = bytes[i*2] | bytes[i*2+1] << 8`), and the guest reaches it through LPM, which this core
+defines as `flash[(Z >> 1) % GBUC_FLASH_WORDS]`, byte selected by Z bit 0 (`src/cpu.c:1566`, upstream `OpCode_LPM`). So
+the library's `pgm_read_word(SETTINGS_PAGE = 0x7780)` reads **word index 0x3BC0**, which is where
+`gbuc_settings_apply()` writes (`GBUC_SETTINGS_WORDS = 0x7780/2`). Using the PROGMEM address `0x7780` as an array index
+is not a factor-2 unit slip: `0x7780 >= GBUC_FLASH_WORDS` is a write **past the array** — board_test stage 21 C2 pins
+that bound (`PROGMEM 0x7780` is a valid flash address, word `0x3BC0` of `0x4000`, and not a valid index) so the shape
+cannot come back.
+
+*Correction, recorded because it is the kind of error this project's rules exist to catch:* the first write-up of this
+entry cited `src/flash.c:22-23` (a byte-image window, `image[address*2]`), an overlap with the `FUSES`/calibration
+records at index `0xEF00`, a twin slip at `lcd.c:433` and comments in `probe_sd.c`/`probe_settings.c`. **None of that
+exists in this repo**: `find . -name flash.c` is empty, `src/lcd.c` renders page RAM (`src/lcd.c:436-440`), not flash,
+and those probe files are not in the tree. Re-verified 2026-11-26 before committing.
+
+Page contents, each value traceable to its own source line, never a copy of the app binary:
+
+| field | value | source |
+|---|---|---|
+| token | `0xC001` | `settings.c:49` `#define SETTINGS_TOKEN 0xC001` |
+| contrast | 60 | `settings.c:44` `#define SCR_CONTRAST 60` — and the panel gets it through the guest's own `Set VOP` write (`src/lcd.c:310` logs it; stage 21 F: page 30/60/80 → `Set VOP` 30/60/80) |
+| backlight | 0 / 255 | `settings.c:95-96` `BACKLIGHT_MIN`/`BACKLIGHT_MAX` |
+| ambient | 800 / 980 | `settings.c:101-102` `AMBIENTLIGHT_MIN`/`AMBIENTLIGHT_MAX` |
+| volume | 1 / 1 | `settings.c:78` `VOLUME_GLOBAL_MAX 1`, which is exactly the compiled fallback for **both** fields: the else-branch assigns `sound.volumeMax = VOLUME_GLOBAL_MAX` and `sound.globalVolume = VOLUME_GLOBAL_MAX` (`Gamebuino.cpp:558-559`); `Sound.cpp:595` `globalVolume = volume % (volumeMax+1)` is the clamp that makes a 0 `volumeMax` mute |
+| start-menu timer | 255 | `settings.c:45` `#define START_MENU_TIMER 255` (`:45`'s own comment: "0 = no start menu, 255 = start menu until you press A") |
+| battery crit/low/med/full | 3500 / 3550 / 3700 / 3900 | `settings.c:84-87` `BAT_LVL_CRITIC/LOW/MED/FULL` — the same four the erased-page fallback compiles (`Gamebuino.cpp:563-566`). **Authored from the decimal value** through `GBUC_SET_LO/GBUC_SET_HI` (`src/settings.c`), so the pair is computed: a byte-typed first cut wrote `A4 0D`/`CE 0D` = 3492/3534, and stage 21 A is the check that sees it |
+| username | "John Smith" | `examples/4.Utilities/Settings/restoreSettings.ino:3` `strcpy(userName, "John Smith")` — the name SETTINGS.HEX writes on a fresh console; `USERNAME_LENGTH 10` (`settings.c:52`), so its NUL lands on offset 21 |
+
+**Gates after the code (2026-11-26):** `make -j8` warning-free (host and cross); `tests/run-tests.sh` **rc=0** —
+ihex **129/0**, cpu **278/0**, board **523/0** (new **stage 21**), lcd pass, five titles **halts=0**,
+**all golden frame hashes match**; `tools/audit-so.sh` **AUDIT PASS** on `build/cross/tg5040/gbuc_libretro.so`.
+Stage 21 proves: the token reaches the word the guest's LPM resolves (`(0x7780 >> 1) = 0x3BC0`, and offset 1 is that
+word's **high** half — the byte-select rule of `src/cpu.c:1566`); `token+2 > 128` catches the page bounds (the app's own
+`+2` read; the twelve fields all sit at offsets 22..39); the page reaches `settingsAvailable()` and `getContrast()`
+(the guest's own reads, proven through the SPI/LCD path: `Set VOP` = 30 / 60 / 80 for page 30 / 60 / 80) and the battery
+words (an LPM census over the corpus: 3160 battery-threshold reads, 207 username reads, 0 backlight/ambient/volume/timer
+reads in 600 frames — the axes a page can move are contrast, battery and the name); a page with `volumeMax = 0` mutes
+the **machine** at the source (60 frames of OCR2B writes span 0..1, and the 1 is `Sound.cpp:61` `analogWrite(3,1)`, `begin()`'s PWM prime: `globalVolume = volume % (volumeMax+1) == 0`
+for every volume, so no game can un-mute itself); and the per-ROM site census is **13 sites** at the same 13 addresses
+in all five ROMs (the token test at `0x7780` + the twelve field reads `0x7796..0x77A6`; an earlier cut of this stage
+asserted "exactly one" — it was counting only the token test), with **no** `getDefaultName()` site (`K = 0x8B`) in any
+of them. `tests/smoke` gained `--settings=defaults|erased` for the baseline question below.
+
+**The measured cost of the page (this is the finding, and it needs the owner's ruling).** `readSettings()` costs
+cycles: with the token accepted the library runs its thirteen LPM reads and twelve stores inline; with the token
+rejected it takes the branch blocks.hex shows at `0x260e` (`breq` not taken → `rjmp .+1402`) into the
+compiled-fallback block. So a page whose every value equals the compiled fallback is **not a no-op**: it moves the phase
+of everything after `gb.begin()`. Stage 21 census, 600 frames per title, shipped machine vs erased machine —
+**panel stream identical on 4 of 5** (blocks, a2k, braverats, moumou; **sndfx MOVED**, its page site word `0x6F9` =
+byte `0xDF2` is the earliest in the corpus, inside the boot), **audio stream moves on 4 of 5** (per-frame phase; blocks'
+audio is identical), **PC stream moves on 5 of 5**, total cycles `−29 … +62` per 600 frames. At the frozen-hash level
+(`tests/smoke … 600`, the §10.1 axes) the effect is smaller: **four titles' hashes are bit-identical** with the page
+(`blocks 6E9BD7DC/2079`, `a2k 97A3D24C/1632`, `braverats BA310F22/1674`, `moumou E56275F1/1664`); **sndfx moves**:
+`fbhash 31FBC756 → 1543BF09`, `audio_rms 5713 → 5787`. Open sub-decision for the owner: re-freeze §10.1 for the page
+machine (`tests/smoke --settings=defaults`, one title's numbers change) **or** keep §10.1 as the erased-machine
+baseline and record that the device machine is the page machine. The gate is untouched by this: `tests/smoke` builds
+its board without the page, so the frozen hashes keep proving the erased machine.
 
 Immediate next actions, in order (`doc/plan2-port.md` §5):
 

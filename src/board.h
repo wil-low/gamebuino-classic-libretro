@@ -47,6 +47,7 @@
 #include "usart.h"  /* struct gbuc_usart, the USART0/Serial model (plan2-port §4 P1) */
 #include "eeprom.h" /* struct gbuc_eeprom, the EEPROM model (plan.md §6.6, plan2-port §4 P2) */
 #include "audio.h"  /* struct gbuc_audio, the OCR2B sound model (plan.md §6.5, plan2-port §4 P3) */
+#include "settings.h" /* the SETTINGS_PAGE 0x7780..0x77FF (plan.md §12 OD-12, plan2-port §2 D32) */
 
 /* plan.md §5 frame budget: 16 MHz AVR / 60 fps = 266 666 cycles per frame,
  * stepped in 4096-cycle slices so the LCD/audio side effects drain as they
@@ -101,6 +102,16 @@ struct gbuc_board {
 	uint8_t pin_level[3];     /* last computed PINB/PINC/PIND (§6.3) */
 	int stall_logged;         /* log the halt once, not every frame */
 	int loader_shim;          /* plan.md §12 OD-10: answer the LOADER vector with our ret */
+
+	/* plan.md §12 OD-12: the SETTINGS_PAGE policy, the same shape as loader_shim - a
+	 * 128-byte page is applied by gbuc_board_load_flash() to EVERY image, so the dev
+	 * probes and the device run the same machine. settings_valid = 0 (the memset default,
+	 * and gbuc_board_init()'s state) is the erased page: token 0xFFFF != 0xC001, so the
+	 * library's settingsAvailable() is false and every title runs on its compiled
+	 * defaults - the shape the golden engine is in, and the gate baseline (§10.1). */
+	int settings_valid;
+	uint8_t settings_page[GBUC_SETTINGS_SIZE];
+	struct gbuc_settings_census settings_census;   /* the last apply's counts */
 };
 
 /* Build one Gamebuino Classic board: ctx_init -> timer hooks -> ioport hooks
@@ -154,6 +165,34 @@ void gbuc_board_reset(struct gbuc_board *b);
 
 /* 1 = this image contains the loader-call idiom; *at_byte = its byte address. */
 int gbuc_board_find_loader_call(const struct gbuc_board *b, uint16_t *at_byte);
+
+/* plan.md §12 OD-12 — the SETTINGS_PAGE (app-space flash 0x7780..0x77FF, the last 128 bytes
+ * of the app region; the library's SETTINGS_PAGE = 0x7800-128, settings.c:48).
+ *
+ * Every corpus ROM reads it at gb.begin(): the library's readSettings() checks the token word
+ * at 0x7780 against 0xC001 and, when it matches, loads contrast / backlight / ambient light /
+ * volume / start-menu timer / battery thresholds out of the page (Gamebuino.cpp:533-565);
+ * otherwise it uses the constants compiled into that game. Measured 2026-11-26: **13 sites per ROM**
+ * — the token test at 0x7780 plus the twelve field reads at 0x7796..0x77A6 (word addresses of the
+ * first: blocks 0x1300, a2k 0x0DD6, braverats 0x185E, moumou 0x1633, sndfx 0x06F9, 101STARS 0x24F5) —
+ * and no getDefaultName() site (K = 0x8B) in any of them, so none reads the player name at offset 11.
+ *
+ * The page is written by SETTINGS.HEX, an APP, and a plain game .hex leaves it erased. OD-12 shipped
+ * the defaults page (the owner's "just put defaults into RAM"), so retro_load_game() calls this with
+ * gbuc_settings_defaults; page == NULL is the erased page, which is what the dev probes and the
+ * frame-hash harness run. Call it BEFORE gbuc_board_load_flash(), like gbuc_board_set_loader_shim() —
+ * the flash load is what rebuilds the window. The apply rule is per byte (an app big enough to reach 0x7780 owns those
+ * bytes: settings.h). The page SURVIVES gbuc_board_reset() because it is flash
+ * (gbuc_ctx_reset() does not touch flash[]) - a reset on real hardware keeps it too, which is
+ * why a title's settings survive a reboot. */
+void gbuc_board_set_settings_page(struct gbuc_board *b, const uint8_t *page);
+
+/* The last apply's counts (placed / kept_app / token); zeroed before any apply. */
+const struct gbuc_settings_census *gbuc_board_settings_census(const struct gbuc_board *b);
+
+/* Reporting only (the gbuc_board_find_loader_call precedent): how many sites in this image
+ * load 0x77xx into Z, and the first site's WORD address. Never changes the machine. */
+int gbuc_board_find_settings_read(const struct gbuc_board *b, uint16_t *first_word);
 
 /* 1 = the vector was erased and now holds our `ret`; 0 = a loader image owns it. */
 int gbuc_board_loader_shim(struct gbuc_board *b);
