@@ -1378,6 +1378,17 @@ all three readings, gate rc=0 with all ten golden frame hashes.
   same 126 bytes from frame 2 on, `sent=504` only in frame 0). The `TCCR1B` operand counter `0x08F0..0x08F3` is
   `00 00 00 00` in **both** engines at frames 1/2/5, so §F17's "golden's TCCR1B=9" is loader state, not that counter.
 
+- **2026-11-30 (m) [host + device] — the seed knob measured on tg5040, and the hardware baseline named.** Device
+  `GBUC-2026-11-26-101stars-notitle-seed.txt` (`-DGBUC_SEED_F1=1`): the log prints `seed: 0x712=8A 0x713=04 at frame 1`
+  and every perf row from frame 60 to 360 reads `lcd normal lit=0 sent=1008 dc_hi=1008 byte=0x0C` (control: `sent=504`)
+  — the device streams **2 pages then stops**, exactly as the host probe does; `keys: B=00 C=00 D=00` in all 376 rows,
+  so no press reached the app in that run. Owner's hardware fact, on the record: **a real Gamebuino Classic with a card
+  plays 101STARS normally and shows its title** — the title is a hardware fact, and our loader-less core (OD-11) is the
+  machine that does not show it; golden agrees on the outcome, not the path (§F14 addendum 4). Tick census after the
+  seed (`tests/probe_irq --pokeframe1=`): Timer1 COMPA `vec=0x16` **120/frame** in frames 2-4 (unseeded: 0 after
+  frame 1); golden: **944-953/frame**, re-streaming the title page every 4 frames. Remaining axis: the app's own "send
+  the next page" gate — 120 ticks/frame do not satisfy it (sim-flaws §F14 addendum 6).
+
 ## 13. Appendix — evidence and references
 
 Local material
