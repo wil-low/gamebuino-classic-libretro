@@ -96,6 +96,15 @@ static struct reg regs[] = {
 #define NREG ((int)(sizeof(regs) / sizeof(regs[0])))
 
 static struct gbuc_board *pb;
+
+/* --pokeframe1=ADDR=VAL[,...]: seed guest RAM AFTER frame 0 (the twin of tests/probe_restart's
+ * flag, plan2-port §F14 addendum 6). The app's .bss clear runs in frame 0 and re-zeroes the base
+ * pair 0x0712:0x0713, so the seed that keeps Timer1 alive must be applied behind that clear.
+ * Values are hex; probe-only, nothing in src/ reads it. */
+struct poke_req { uint16_t addr; uint8_t val; };
+#define POKE_MAX 16u
+static struct poke_req pokes2[POKE_MAX];
+static unsigned n_pokes2;
 static unsigned frame_now;
 static unsigned max_writes = 400u, max_take = 200u, n_writes, n_take;
 static unsigned max_reads = 0u, n_reads;
@@ -194,6 +203,23 @@ int main(int argc, char **argv)
 			from_frame = (unsigned)atoi(argv[i] + 7);
 		else if (!strncmp(argv[i], "--reads=", 8))
 			max_reads = (unsigned)atoi(argv[i] + 8);
+		else if (!strncmp(argv[i], "--pokeframe1=", 13)) {
+			const char *p2 = argv[i] + 13;
+
+			while (*p2 && n_pokes2 < POKE_MAX) {
+				const char *sep = strchr(p2, '=');
+				long v;
+
+				if (!sep)
+					break;
+				v = strtol(p2, (char **)&p2, 0);
+				pokes2[n_pokes2].addr = (uint16_t)v;
+				pokes2[n_pokes2].val = (uint8_t)strtol(p2 + 1, (char **)&p2, 16);
+				n_pokes2++;
+				if (*p2 == ',')
+					p2++;
+			}
+		}
 	}
 
 	text = read_file(argv[1], &len);
@@ -274,6 +300,14 @@ int main(int argc, char **argv)
 				break;
 		}
 		b.frames_ran++;
+		if (n_pokes2 && b.frames_ran == 1u) {
+			for (i = 0u; i < n_pokes2; i++)
+				gbuc_mem_write(&b.ctx, pokes2[i].addr, pokes2[i].val);
+			printf("   pokeframe1 applied (n=%u): ", n_pokes2);
+			for (i = 0u; i < n_pokes2; i++)
+				printf("0x%03X=%02X ", pokes2[i].addr, gbuc_mem_read(&b.ctx, pokes2[i].addr));
+			printf("\n");
+		}
 
 		printf("frame %3u: IRQ=%3u", f, irq_frame);
 		for (i = 0u; i < max_vec_print; i++)

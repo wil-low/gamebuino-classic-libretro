@@ -2192,6 +2192,31 @@ tests/probe_restart tests/games/101STARS.HEX 120 8=256 20=0                     
   `CFLAGS`; host default build stays identical — `libretro.o` 118 072 B, no seed string, vs 119 096 B seeded).
   Gate with the knob off: rc=0, 54 ok lines, ten golden hashes.
 
+**Device corroboration 2026-11-30 (`GBUC-2026-11-26-101stars-notitle-seed.txt`, owner: "screen empty").** The seeded
+build reproduces the host machine exactly, and the knob is visible in the log: `seed: 0x712=8A 0x713=04 at frame 1
+(now 0x8A:04)`; every perf row from frame 60 to 360 reads `lcd normal lit=0 sent=1008 dc_hi=1008 byte=0x0C` against
+the control's `sent=504` — i.e. the device also streams **2 pages and then stops**, frames 2..376 all `normal, 0 lit`.
+Frame 2 shows the one `blank` row (`byte 0x08`, display-off, rule 3). `keys: B=00 C=00 D=00` in **all 376 rows**
+(PINB=DF, the owner's pad reads) — no press reached the app, so this run does not test the press→title axis (§F14's
+rule: silent input is not proof).
+
+**Hardware baseline (owner, 2026-11-30): "On a real Gamebuino Classic with a card (loader era) 101STARS plays
+normally, shows its title."** So the title is a hardware fact; our loader-less core (OD-11) is the machine that does
+not show it, and golden agrees with hardware on the *outcome* while disagreeing on the *path* (addendum 4).
+
+**Tick-rate measurement (host, same seed).** `tests/probe_irq` gained `--pokeframe1=` for exactly this question:
+```bash
+make -j8 tests/probe_irq
+tests/probe_irq tests/games/101STARS.HEX 5 --take=6000 --pokeframe1=0x712=8A,0x713=04 | awk '/^TAKEN/{v[$2" "$3]++} END{for(k in v) print k, v[k]}'
+node tests/golden/golden_trace.js tests/games/101STARS.HEX -1 -1 6 0 5 --pcstats | grep -oE "pcstats f=[0-9]+|0x16=[0-9]+"
+```
+Unseeded: `f1 vec=0x16 755`, then **0** in frames 2-4 (only `vec=0x20` = ADC, 16/frame) — §F17's dead tick.
+Seeded: `vec=0x16` **120/frame in frames 2-4** (TCCR1B=0x04 = prescale 4, OCR1A=0x118). Golden's own census:
+**944-953** landings at `0x16` per frame, and it re-streams the title page every 4 frames (§F14 addendum 5).
+So after the seed our app ticks at ~1/8 of golden's rate and streams 2 pages in 120 frames; the drawn glyphs
+(126 non-zero at 0x513..0x5B4) stay in the buffer, never streamed. **Open axis: the app's own "send the next page"
+gate** — which counter/tick it needs, at which PC, and why 120 ticks/frame do not satisfy it.
+
 ## F15. MEASURED 2026-11-30 (host): golden's `jmp` decode lands **past the target on every corpus ROM** — every golden comparison starts from a different app
 
 All six corpus ROMs begin with the same reset word `0C 94 <lo> <hi>` = `0x940C` = `jmp k`
