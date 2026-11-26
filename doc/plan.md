@@ -2533,3 +2533,11 @@ Terms: *pak* = NextUI folder with `launch.sh`; *.pakz* = SD-root zip installed a
   blank; frames 2+ unchanged). PC2 is the only reading that ever passes display data. Mechanism of the app's PORTD writes
   named: `st X,r24` at word 0x2BC3 with X from a PROGMEM table (`lpm r26,Z+ / lpm r27,Z` at 0x5770) — a pointer to a port
   register read out of flash. Gate rc=0, ten golden hashes matching, defaults unchanged.
+- 2026-11-27 (host, §F14/§F17 bisect tooling): probe `--ytrace[=N]`, `--yset=<hex>`, `--ramwatch=LO,HI[,VAL]` (whole
+  address space incl. the register file, per instruction); golden `--frange` extended to 0x000..0x8FF + new
+  `--frmatch=CELL,VAL` (writer pc, `flash=`/`next=`, X/Y/Z/SP). Measured on 101STARS: the "pointer cell" 0x08CC/0x08CD is
+  the **stack** (SP = 0x08CD there); cell 0x04D8 holds `0x0219` in **both** engines and the first five words from 0x048A
+  are identical; **our core reaches Y = 0x04D8 at word 0x21DA (`movw r28,r24`, r24:r25 = D8:04, frame 1) — golden's value
+  too**, so §F14's "Y = 0x018A vs 0x04D8" is a timing sample, not an incompatible chain. PORTD census in frames 2+:
+  `PIND/PORTD/DDRD = F7/20/28` steady (PD5 backlight, PD0, PD6 toggle), **no PORTC write at all** and `sent+ = 0` from
+  frame 1 — the app draws its RAM page and never streams a frame. Gate rc=0, ten golden hashes.

@@ -2302,6 +2302,13 @@ Measured, on the cells §F14 named as the pointer's home:
   0x34E offset enters through a value that a callee leaves in r24:r25, not through the base.
 - Frame-1 SRAM at frame end: **439 cells differ of 2048, first divergence 0x0194** (re-measured, matches §F14).
 
+**PORTD census names the app's frame-2+ port traffic (dev): `tests/probe_irq tests/games/101STARS.HEX 12 --writes=60 --take=60 --from=2`**
+`PIND/PORTD/DDRD = F7/20/28` (steady), `F7/21/28`, `F7/60/28`, `F7/41/28` — the toggling bits are **PD5 (0x20, output:
+the backlight), PD0 (0x01) and PD6 (0x40)**, with DDRD = 0x28 (PD5 + PD3 outputs). No PORTC write appears in the whole
+frame-2+ census, and `sent+` (bytes the panel accepted as a completed frame) is **0 from frame 1 on**, so the library's
+`Display::update()` sequence is never run there: the app draws into its RAM page (measured in §F14) and never streams it.
+That is the shape of the device symptom — content in the buffer, no frame streamed, panel held by the last command.
+
 Open (the axis that remains): name the code that feeds pc 0x1C00's SPDR with `0x00/0x01/0x03` and prove, from the ROM,
 which line that app uses as D/C (the corpus library's `Display::data()` writes `SCR_DC` = A2 = PC2, our model; this app's
 transfers are its own SPI loop, not the library's, and it toggles PORTD bit5). Until that is named, no shipped default
