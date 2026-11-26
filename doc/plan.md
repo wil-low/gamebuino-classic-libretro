@@ -2555,3 +2555,9 @@ Terms: *pak* = NextUI folder with `launch.sh`; *.pakz* = SD-root zip installed a
   which is the datasheet reading of `TCCR1B = 0`. Not an engine-model gap: the operand comes from the app's own stack
   value, tracing back to §F14's frame-0 divergence at SRAM 0x0194 (golden has the ASCII "…escr…" there, ours binary).
   Gate rc=0, ten golden hashes.
+- 2026-11-27 (host, §F14/§F17, frame-0 ordering): the string copy at words 0x6D9/0x6DA (`std Y+k,r24` → `65 20 53 63 72 65`
+  at SRAM 0x0194) runs **in both engines** (`--ramwatch` vs `--frange`); our core then executes word **0x1B9C `st Z,r24`
+  (Z=0x0194, Y=0x018A, SP=0x08F1)** in frame 0 and overwrites it with binary, while golden's `--pcfirst=0x6d9,0x1b9c,0x1c00`
+  shows **word 0x1B9C is not executed in golden's frame 0** — golden spends frame 0 in its bootloader/loader context
+  (237 word-0x16 landings, hot words 0x2A66-0x2A6F). The frame-0/frame-1 SRAM differences are a timeline difference
+  (OD-11: we ship no bootloader, our app starts at cycle 0), and §F17's `CS1` counter byte is downstream of it. Gate rc=0.

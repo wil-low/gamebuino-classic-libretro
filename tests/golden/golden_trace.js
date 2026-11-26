@@ -437,6 +437,7 @@ function addrWatchAt(f, pcBefore, sp) {
  * printed keeps one PC per frame (the frame-end PC), which is why the 2026-11-26 F14
  * comparison could only compare frame-end clusters; this is the whole executed set. */
 const PCSTATS = FLAGS.pcstats !== undefined;
+const PCFIRST = new Set(FLAGS.pcfirst === undefined ? [] : String(FLAGS.pcfirst).split(',').map((x) => parseInt(x, 16)));
 let pcSeen = new Map();
 
 /* --frange=LO,HI (the golden twin of a bus-write hook): every SRAM change in the range,
@@ -502,6 +503,7 @@ for (let f = 0; f < frames; f++) {
 	if (tracing) {
 		const stop = AtmelContext.Clock + CPF;
 		let prevPc = AtmelContext.PC;
+		const pcFirstSeen = (FLAGS.pcfirst !== undefined && f === traceFrom) ? {} : (globalThis.__pfs || (globalThis.__pfs = {}));
 	while (AtmelContext.Clock < stop) {
 			watchAt(AtmelContext.PC);
 			if (PCSTATS) pcSeen.set(AtmelContext.PC, (pcSeen.get(AtmelContext.PC) || 0) + 1);
@@ -536,6 +538,16 @@ for (let f = 0; f < frames; f++) {
 				else if (op === 0x9509) console.log(`E ICALL @${H(pcBefore)} SP=${sp} target=${H(AtmelContext.PC)}`);
 				else if (op === 0x9401) console.log(`E IJMP @${H(pcBefore)} SP=${sp} target=${H(AtmelContext.PC)}`);
 				prevPc = AtmelContext.PC;
+			}
+			/* --pcfirst=<word list>: the first time each watched word is EXECUTED in a traced frame,
+			 * with the full register set — the order question ("does the app copy its strings before
+			 * or after the binary writes at 0x1B9C?", §F14's frame-0 divergence). */
+			if (FLAGS.pcfirst !== undefined && PCFIRST.has(pcBefore & 0xFFFF) && !(pcBefore in pcFirstSeen)) {
+				pcFirstSeen[pcBefore] = 1;
+				console.log(`FIRST 0x${hexOf(pcBefore)} f=${f} op=${hexOf(AtmelContext.Flash[pcBefore])} ` +
+					`X=${hexOf(reg(26)|(reg(27)<<8))} Y=${hexOf(reg(28)|(reg(29)<<8))} ` +
+					`Z=${hexOf(reg(30)|(reg(31)<<8))} SP=${hexOf(AtmelContext.SP.get())} ` +
+					`r24:r25=${hexOf(reg(24))}:${hexOf(reg(25))}`);
 			}
 			const sp = AtmelContext.SP.get();
 			addrWatchAt(f, pcBefore, sp);

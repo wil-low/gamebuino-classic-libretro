@@ -2349,6 +2349,22 @@ state, with the PC that made it).
   65`= "e s c r e", ours `08 09 07 06 04 02`). F14's first-divergence cell is upstream of the counter, and the counter's
   MSB decides `CS1`.
 
+**And the frame-0 ordering is now named (2026-11-27): the same string copy runs in both engines; our core then runs a code the app does not run in golden's frame 0**
+
+`--pcfirst=<word list>` (golden, dev): the first execution of each watched word in a traced frame, with X/Y/Z/SP/r24:r25.
+
+- `--frange=0x194,0x199` (golden) → the bytes `65 20 53 63 72 65` are written at words 0x6D9/0x6DA (`std Y+k, r24`, the
+  app's string copy). `--ramwatch=0x194,0x199` (ours) → **the same writes, same words, same bytes** (`st X,r24` with
+  `X = 0x0194..`, `Z = 0x6AC5..`), and then, in our frame 0, **word 0x1B9C `st Z,r24` (Z = 0x0194, Y = 0x018A, SP = 0x08F1)
+  overwrites them with `08 09 07 06 04 02`**.
+- `--pcfirst=0x6d9,0x1b9c,0x1c00` (golden, frame 0): word 0x6D9 runs (`X=0x130 Y=0x8FF Z=0x6A60`), and **word 0x1B9C is
+  not executed in golden's frame 0 at all**. Golden's frame 0 is busy elsewhere (`--pcstats`: 237 word-0x16 landings and
+  the hot words 0x2A66-0x2A6F with 80+ hits each), i.e. golden spends frame 0 in its bootloader/loader context
+  (plan.md §12 OD-11: our core ships no bootloader, so our app starts at cycle 0 of frame 0).
+- Consequence, stated as a fact, not a fix: the frame-0 SRAM content difference at 0x0194 (and the 439-cell frame-1
+  difference) is a **timeline** difference — golden's app runs its init sequence later in the frame — and the counter byte
+  that decides `CS1` (§F17 above) is downstream of it.
+
 Open (the axis that remains): name the code that feeds pc 0x1C00's SPDR with `0x00/0x01/0x03` and prove, from the ROM,
 which line that app uses as D/C (the corpus library's `Display::data()` writes `SCR_DC` = A2 = PC2, our model; this app's
 transfers are its own SPI loop, not the library's, and it toggles PORTD bit5). Until that is named, no shipped default
