@@ -50,6 +50,17 @@ struct gbuc_ctx;
 #define GBUC_LCD_BIT_CE  0x02u      /* PC1 (A1) */
 #define GBUC_LCD_BIT_DC  0x04u      /* PC2 (A2) */
 
+/* §F17 experiment: D/C taken from PORTD instead of PORTC. Measured on 101STARS: from frame 2
+ * the app writes NO PORTC at all, yet keeps transferring (its own SPI spin at word 0x1C00:
+ * `out SPDR,r24`, poll SPSR.7, `in SPDR`), and its control writes are `st X,r24` with X loaded
+ * from a PROGMEM table (word 0x5770 `lpm r26,Z+ / lpm r27,Z`) — i.e. the app points a pointer at
+ * a port register and the observed port is PORTD (bits 5 and 0 toggle, word 0x2BC3).
+ *   GBUC_LCD_DC_PORTC  (default, shipped, plan.md §2): D/C = PC2.
+ *   GBUC_LCD_DC_PORTD5 / _PORTD0: D/C = PD5 / PD0 (the app's own wiring, under test). */
+#define GBUC_LCD_DC_PORTC  0u
+#define GBUC_LCD_DC_PORTD5 1u
+#define GBUC_LCD_DC_PORTD0 2u
+
 /* PCD8544 command groups, plan.md §6.4. */
 #define GBUC_LCD_CMD_FUNCTIONSET  0x20u   /* bit2 TD, bit1 PD, bit0 V/V (extended) */
 #define GBUC_LCD_CMD_SETYADDR     0x40u   /* page address, H==0 */
@@ -112,6 +123,9 @@ struct gbuc_lcd {
 	uint8_t bias;               /* extended set: bias record */
 
 	int rst, ce, dc;            /* last observed control-line levels */
+	int dc_portd;               /* §F17: the D/C level observed on PORTD */
+	uint8_t dc_source;            /* §F17: GBUC_LCD_DC_* — which line this panel reads D/C from
+	                               * (default GBUC_LCD_DC_PORTC = the shipped reading) */
 	uint8_t nop00_nop;            /* GBUC_LCD_NOP00_NOP's runtime twin (0 = the shipped reading,
 	                               * 1 = treat 0x00 as a NOP); default from the macro, settable by
 	                               * a probe so the two readings run in ONE binary (§F17) */
@@ -163,6 +177,12 @@ void gbuc_lcd_init(struct gbuc_lcd *l);
  * fallback) or in the Gamebuino libraries (old and current: SCR_RST = A0,
  * SCR_CS = A1, SCR_DC = A2). */
 void gbuc_lcd_port_write(struct gbuc_lcd *l, uint8_t portc);
+
+/* §F17: the PORTD observation entry (only D/C is taken from here, and only when
+ * l->dc_source selects a PORTD bit; RST/CE keep their PORTC meaning). */
+void gbuc_lcd_portd_write(struct gbuc_lcd *l, uint8_t portd);
+struct gbuc_ctx;
+struct gbuc_lcd;
 
 /* Subscribe the panel to one machine: the PORTC write chain entry for the
  * RST/CE/DC lines. Call after gbuc_ctx_init() (which clears the hook tables) —

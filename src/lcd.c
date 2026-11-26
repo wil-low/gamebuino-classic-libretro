@@ -109,6 +109,7 @@ void gbuc_lcd_init(struct gbuc_lcd *l)
 	l->dc = 0;
 	l->mode_byte = 0xFFu;   /* §F17: no display-control byte seen yet */
 	l->nop00_nop = (uint8_t)GBUC_LCD_NOP00_NOP;
+	l->dc_source = GBUC_LCD_DC_PORTC;
 	l->in_reset = 1;          /* the panel is in reset until RST goes high */
 	gbuc_lcd_reset(l);
 	l->bytes_data = 0u;
@@ -143,6 +144,8 @@ void gbuc_lcd_port_write(struct gbuc_lcd *l, uint8_t port)
 
 	l->ce = (port & GBUC_LCD_BIT_CE) != 0;
 	l->dc = (port & GBUC_LCD_BIT_DC) != 0;
+	if (l->dc_source != GBUC_LCD_DC_PORTC)
+		l->dc = l->dc_portd;   /* §F17: D/C comes from the PORTD observation below */
 
 #if GBUC_LCD_RST_GATE
 	if (!rst) {
@@ -184,12 +187,39 @@ static void lcd_portc_write(void *user, struct gbuc_ctx *ctx, unsigned addr,
 	gbuc_lcd_port_write((struct gbuc_lcd *)user, newv);
 }
 
+
+/* §F17: the PORTD side. Stored so gbuc_lcd_port_write() can re-apply it on every PORTC edge
+ * (the app of 101STARS writes no PORTC from frame 2 on, so the DC level must be re-derived
+ * from the last PORTD value it wrote). */
+static void lcd_portd_write(void *user, struct gbuc_ctx *ctx, unsigned addr,
+	uint8_t oldv, uint8_t newv)
+{
+	(void)ctx;
+	(void)addr;
+	(void)oldv;
+	gbuc_lcd_portd_write((struct gbuc_lcd *)user, newv);
+}
+
+void gbuc_lcd_portd_write(struct gbuc_lcd *l, uint8_t portd);
+
+void gbuc_lcd_portd_write(struct gbuc_lcd *l, uint8_t portd)
+{
+	if (l == NULL)
+		return;
+	l->dc_portd = (l->dc_source == GBUC_LCD_DC_PORTD5)
+		? ((portd & 0x20u) != 0) : ((portd & 0x01u) != 0);
+	if (l->dc_source != GBUC_LCD_DC_PORTC)
+		l->dc = l->dc_portd;
+}
+
 void gbuc_lcd_attach(struct gbuc_lcd *l, struct gbuc_ctx *ctx)
 {
 	if (l == NULL || ctx == NULL) {
 		return;
 	}
 	gbuc_bus_attach_write(ctx, GBUC_IO_PORTC, lcd_portc_write, l);
+	if (l->dc_source != GBUC_LCD_DC_PORTC)   /* §F17 experiment only (default: no extra hook) */
+		gbuc_bus_attach_write(ctx, GBUC_IO_PORTD, lcd_portd_write, l);
 }
 
 void gbuc_lcd_data(struct gbuc_lcd *l, uint8_t b)

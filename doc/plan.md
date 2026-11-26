@@ -2528,3 +2528,8 @@ Web
 Terms: *pak* = NextUI folder with `launch.sh`; *.pakz* = SD-root zip installed at boot;
 *minarch* = NextUI's libretro frontend; *TAG* = ROM-folder tag mapping a folder to
 `Emus/<platform>/<TAG>.pak`; *page RAM* = PCD8544's 84x6 byte shift RAM.
+- 2026-11-27 (host, §F17 cont.): the PORTD D/C hypothesis is **inert** — `l->dc_source` (`GBUC_LCD_DC_PORTC` default,
+  probe `--dc=portc|portd5|portd0`) takes D/C from PORTD bit5/bit0 and the census degrades (frame 0: `data 0 / cmd 504`,
+  blank; frames 2+ unchanged). PC2 is the only reading that ever passes display data. Mechanism of the app's PORTD writes
+  named: `st X,r24` at word 0x2BC3 with X from a PROGMEM table (`lpm r26,Z+ / lpm r27,Z` at 0x5770) — a pointer to a port
+  register read out of flash. Gate rc=0, ten golden hashes matching, defaults unchanged.

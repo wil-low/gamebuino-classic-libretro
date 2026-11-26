@@ -34,6 +34,7 @@
 #include "../src/timer.h"
 
 static int g_settings_page;   /* --settings=defaults: the device machine (plan.md §12 OD-12) */
+static int g_dc = -1;         /* --dc=portc|portd5|portd0: which line is D/C (§F17) */
 static int g_nop00 = -1;      /* --nop00=nop|blank: runtime GBUC_LCD_NOP00_NOP (§F17) */
 static int g_overflash = -1;  /* --overflash=0|1|2: what an LPM at Z >= 0x8000 answers (§F16) */
 
@@ -90,6 +91,13 @@ int main(int argc, char **argv)
 			else { fprintf(stderr, "bad --settings=%s\n", argv[i] + 11); return 2; }
 			continue;
 		}
+		if (!strncmp(argv[i], "--dc=", 5)) {
+			if (!strcmp(argv[i] + 5, "portc")) g_dc = GBUC_LCD_DC_PORTC;
+			else if (!strcmp(argv[i] + 5, "portd5")) g_dc = GBUC_LCD_DC_PORTD5;
+			else if (!strcmp(argv[i] + 5, "portd0")) g_dc = GBUC_LCD_DC_PORTD0;
+			else { fprintf(stderr, "bad --dc\n"); return 2; }
+			continue;
+		}
 		if (!strncmp(argv[i], "--nop00=", 8)) {
 			if (!strcmp(argv[i] + 8, "nop")) g_nop00 = 1;
 			else if (!strcmp(argv[i] + 8, "blank")) g_nop00 = 0;
@@ -122,6 +130,8 @@ int main(int argc, char **argv)
 	gbuc_board_load_flash(&b, image, GBUC_FLASH_SIZE);
 	/* Set the switches AFTER the load: gbuc_board_load_flash() ends in gbuc_ctx_reset() +
 	 * models_attach() (gbuc_lcd_init), which zero a field set earlier. */
+	if (g_dc >= 0)
+		b.lcd.dc_source = (uint8_t)g_dc;
 	if (g_nop00 >= 0)   /* §F17: the 0x00 reading, in one binary */
 		b.lcd.nop00_nop = (uint8_t)g_nop00;
 	if (g_overflash >= 0)   /* §F16: wrap / erased 0xFF / hardware 0x00 above FLASHEND */
@@ -132,6 +142,9 @@ int main(int argc, char **argv)
 	printf("loaded %s: %u records, %u bytes, crc=%08X; frames=%u settings=%d\n",
 	       argv[1], st.data_records, st.bytes_written, (unsigned)st.crc32, frames,
 	       g_settings_page);
+	printf("D/C from: %s; ",
+	       g_dc == GBUC_LCD_DC_PORTD5 ? "PORTD bit5" :
+	       (g_dc == GBUC_LCD_DC_PORTD0 ? "PORTD bit0" : "PORTC bit2 (plan.md §2)"));
 	printf("0x00 as command: %s; ",
 	       g_nop00 < 0 ? "default (display-control 0 = blank)" :
 	       (g_nop00 ? "NOP (upstream + chip)" : "display-control 0 = blank"));

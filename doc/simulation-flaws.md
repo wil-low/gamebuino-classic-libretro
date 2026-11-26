@@ -2254,6 +2254,16 @@ the same census: `SPSR 01 -> 81` + `SPDR = 40/80/00/F0` at **pc 0x1C00** (the `S
 app writes **no PORTC at all** — the control lines (RST/CE/**D/C**) are never re-asserted there, while PORTD bit5
 (0x20 ↔ 0x21, pc 0x2BC3) toggles around those transfers.
 
+**Measured, 2026-11-27, and the PORTD D/C hypothesis is INERT (dev knob `--dc=portc|portd5|portd0`, `l->dc_source`,
+default `GBUC_LCD_DC_PORTC`)**: taking D/C from PORTD bit5 or bit0 makes the census **worse**, not better — frame 0 becomes
+blank with `data 0 / cmd 504` (the 504 display-data bytes of the startup page are read as commands), frames 2+ are
+identical to the shipped reading (`blank`, `nop00 139→756`). So the app's PORTD bit5/bit0 toggles are **not** this panel's
+D/C line, and the shipped PC2 reading is the only one that ever lets display data through (`data 504` in frames 0-1).
+The mechanism behind those PORTD writes is named: `st X,r24` at word 0x2BC3 with **X loaded from a PROGMEM table**
+(word 0x5770 `lpm r26,Z+ / lpm r27,Z`), i.e. the app writes a port register through a pointer it read out of flash
+(the `portOutputRegister` idiom, plan.md §2) — and the port it reaches is PORTD, whose bits 5/0/6 are also what the
+backlight/speaker pins are on this hardware.
+
 Open (the axis that remains): name the code that feeds pc 0x1C00's SPDR with `0x00/0x01/0x03` and prove, from the ROM,
 which line that app uses as D/C (the corpus library's `Display::data()` writes `SCR_DC` = A2 = PC2, our model; this app's
 transfers are its own SPI loop, not the library's, and it toggles PORTD bit5). Until that is named, no shipped default
