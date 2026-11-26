@@ -2568,3 +2568,10 @@ Terms: *pak* = NextUI folder with `launch.sh`; *.pakz* = SD-root zip installed a
   were golden's attribution-by-design (change credited to the next instruction: 0x6E1→0x6E2, 0x2573→0x2553, 0x233C→0x236E).
   Remaining differences are operand values (counter byte → `CS1`; the byte pushed at 0x08F3: golden 0x25, ours 0x0D) and
   the frame in which a code runs (word 0x1B9C: our frame 0, golden's frame 1) — the OD-11 timeline. Gate rc=0.
+- 2026-11-27 (host, §F17 device corroboration, emu4 log): the owner's 101STARS run (38 193 lines, crc 0x5536FA58,
+  `loader=0`) shows the panel receiving **25 383 + 10 996** command-classified bytes, the top values being pixel-like
+  (`0x11 0x3F 0x1F 0x7F 0x7C 0x78 0x70 0x5C`), and **the same 84-byte block repeating 498 times at stride ~73** from the
+  first minute to the last (that block is not in the ROM in any of raw/complement/bit-reverse/shift readings → runtime
+  composition). Audio goes flat at `samples≈53 655` (`chg=0 ac=0 tone=0`) for the rest of the run. No mode flip in the log.
+  Census added for the next run: `gbuc_lcd.bytes_dc_high` + `mode_byte` in the `perf:` line (`dc_hi=N byte=0xNN`);
+  `dc_hi=0` end-to-end = the panel never received a pixel. Gate rc=0, ten golden hashes.

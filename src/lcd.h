@@ -56,10 +56,12 @@ struct gbuc_ctx;
  * from a PROGMEM table (word 0x5770 `lpm r26,Z+ / lpm r27,Z`) — i.e. the app points a pointer at
  * a port register and the observed port is PORTD (bits 5 and 0 toggle, word 0x2BC3).
  *   GBUC_LCD_DC_PORTC  (default, shipped, plan.md §2): D/C = PC2.
- *   GBUC_LCD_DC_PORTD5 / _PORTD0: D/C = PD5 / PD0 (the app's own wiring, under test). */
+ *   GBUC_LCD_DC_PORTD5 / _PORTD0 / _PORTD6: D/C = PD5 / PD0 / PD6 (the app's own wiring, under test;
+ *   PD6 is the third bit the frame-2+ census shows toggling, `PORTD 60`, so it is the last candidate). */
 #define GBUC_LCD_DC_PORTC  0u
 #define GBUC_LCD_DC_PORTD5 1u
 #define GBUC_LCD_DC_PORTD0 2u
+#define GBUC_LCD_DC_PORTD6 3u
 
 /* PCD8544 command groups, plan.md §6.4. */
 #define GBUC_LCD_CMD_FUNCTIONSET  0x20u   /* bit2 TD, bit1 PD, bit0 V/V (extended) */
@@ -135,6 +137,8 @@ struct gbuc_lcd {
 	int in_reset;               /* RST line is low now: MOSI is ignored
 	                             * (GBUC_LCD_RST_GATE = 1, plan2-port P0.6) */
 
+	uint64_t bytes_dc_high;       /* §F17: MOSI bytes taken while D/C was high (display data).
+	                               * 0 for a whole run = the panel never saw a pixel. */
 	uint64_t bytes_data;        /* MOSI bytes taken as display data */
 	uint64_t bytes_cmd;         /* MOSI bytes taken as commands */
 	uint64_t bytes_ignored;     /* MOSI bytes dropped: the panel is in reset */

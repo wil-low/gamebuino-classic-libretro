@@ -2383,6 +2383,24 @@ word 0x233C appears as 0x236E/0x2371. Both engines run the same instructions; th
 ours `0x0D`) and the **frame in which** a code runs (word 0x1B9C in our frame 0, golden's frame 1) — i.e. the timeline
 set by golden running the bootloader first (plan.md §12 OD-11: we ship none).
 
+**Device corroboration, 2026-11-26 (`doc/device-logs/GBUC-2026-11-26-101stars-notitle-new-emu4.txt`, 38 193 lines, owner: "no visible improvement")**
+
+`crc 0x5536FA58`, 27 476 bytes, options `audio=1 vol=80 dcblock=1 gray=3 contrast=0 rng=1 logging=1 loader=0`.
+- Panel census in the log: **25 383** "display control … outside the plan.md §6.4 table → normal" and **10 996** "H==0 command
+  unmodelled" — i.e. bytes with bits 3/4/5 set (`0x70 0x5C 0x4F 0x7F 0x3E 0x1F 0x78 0x1C 0x7F 0x11`, the top values are
+  `0x11`=2490, `0x3F`=1508, `0x1F`=1496, `0x7F`=996, `0x7C/0x78/0x70/0x5C`=498 each) reach the panel **as commands**;
+  `Set VOP` appears 62 times with 6+ different values.
+- The same 84-byte block reappears **498 times** at stride ~73 bytes, identical from the first minute to the last
+  (`grep -oE "(display control|H==0 command) 0x…" | sed 's/.*0x//'` then a 12-byte signature search): the app re-streams one
+  static page every loop. That block is **not in the ROM** (searched raw, complemented, bit-reversed, reversed, shifted):
+  it is composed at runtime.
+- Audio proves the same stall: `chg/ac/tone` are alive to `samples=11760` (~21 s wall, `tone=1200 Hz`), weak at 53 655, then
+  `chg=0 ac=0 tone=0 peak=rms=27` flat for the remaining ~240 s.
+- No mode flip appears in the log (`display control … -> normal` every time), matching the host: the bytes that would be
+  pixels arrive with **D/C low**. New census field for the next log: `bytes_dc_high` (MOSI bytes taken while D/C high) and
+  `mode_byte` in the `perf:` line (`lcd <mode> lit=N sent=N dc_hi=N byte=0xNN`) — `dc_hi=0` for a whole run is the one
+  number that proves the panel never received a pixel.
+
 Open (the axis that remains): name the code that feeds pc 0x1C00's SPDR with `0x00/0x01/0x03` and prove, from the ROM,
 which line that app uses as D/C (the corpus library's `Display::data()` writes `SCR_DC` = A2 = PC2, our model; this app's
 transfers are its own SPI loop, not the library's, and it toggles PORTD bit5). Until that is named, no shipped default

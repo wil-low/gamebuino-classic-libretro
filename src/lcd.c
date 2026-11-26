@@ -206,8 +206,10 @@ void gbuc_lcd_portd_write(struct gbuc_lcd *l, uint8_t portd)
 {
 	if (l == NULL)
 		return;
-	l->dc_portd = (l->dc_source == GBUC_LCD_DC_PORTD5)
-		? ((portd & 0x20u) != 0) : ((portd & 0x01u) != 0);
+	unsigned mask = (l->dc_source == GBUC_LCD_DC_PORTD5) ? 0x20u
+		: ((l->dc_source == GBUC_LCD_DC_PORTD6) ? 0x40u : 0x01u);
+
+	l->dc_portd = (portd & mask) != 0;
 	if (l->dc_source != GBUC_LCD_DC_PORTC)
 		l->dc = l->dc_portd;
 }
@@ -409,6 +411,10 @@ void gbuc_lcd_mosi(struct gbuc_lcd *l, uint8_t data)
 		l->bytes_ce_high++;   /* the discrete-module gate would have dropped this */
 	}
 	if (l->dc) {
+		l->bytes_dc_high++;   /* §F17 device census: how many MOSI bytes were taken as DISPLAY DATA
+		                       * (D/C high). 101STARS' log shows its page arriving with D/C low, so
+		                       * this counter is the one number that says whether the panel ever
+		                       * receives pixels on a device run. */
 		gbuc_lcd_data(l, data);
 	} else {
 		gbuc_lcd_command(l, data);
