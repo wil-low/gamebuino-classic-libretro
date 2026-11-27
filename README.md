@@ -118,8 +118,9 @@ Printed summary: core name/version, base geometry, aspect, fps, sample rate, the
 accepted pixel format, wall fps, the audio RMS per frame, and the **audio delivery census** — the batch
 sizes in stereo frames (`min`/`max`), how many ms of audio the run delivered against the wall time it
 spent, and whether `L != R` anywhere. `--dwell MS` spends wall time per frame on purpose, which
-reproduces the tg5040's "core cannot reach 60 fps" condition on the host (measured: 22.1 fps wall at
-41 ms/frame → 37 % of the audio consumed, 95 % with `gbuc_audio_pace=on`).
+reproduces the tg5040's "core cannot reach 60 fps" condition on the host (measured on the shipped
+build: 22 fps wall at 41 ms/frame → **37 %** of the audio consumed; the 735-stereo-frames batch size
+is the contract on both the fast and the slow side).
 
 ## Core options (plan.md §6.10)
 
@@ -130,8 +131,6 @@ minarch shows these under **Emulator → Options** (persisted in
 |---|---|---|
 | `gbuc_audio_enabled` | enabled / disabled | enabled |
 | `gbuc_audio_volume` | 0…100 (steps of 5) | 80 |
-| `gbuc_audio_dcblock` | enabled / disabled | enabled |
-| `gbuc_audio_pace` | off / on | off |
 | `gbuc_lcd_gray_blend` | off / 2 / 3 / 4 | 3 |
 | `gbuc_lcd_contrast_ramp` | low / normal / high | normal |
 | `gbuc_rng_seed` | fixed / random / per-game | fixed |
@@ -139,16 +138,32 @@ minarch shows these under **Emulator → Options** (persisted in
 
 No frameskip, and no CPU % / turbo option in the shipped menu.
 
-`gbuc_audio_dcblock` is the device-visible side of the running-mean DC-block (flaws
-ledger **F11**, decision **D27**): `enabled` subtracts the mean of every level the
-model has played, `disabled` plays the mapped duty as-is, which is what the golden
-engine's own `AudioPlayer` emits. Switching sides resets that mean (`src/audio.h`).
+**Three switches left the menu on 2026-11-30 (plan.md §12 OD-14); their measured defaults are in
+the code and the menu carries no axis whose answer the machine has already settled:**
 
-`gbuc_audio_pace` is the delivery-axis switch (decision **D28**, flaws **F11**): `off` = exactly 735 stereo
-frames per frame (plan.md §5); `on` = the frame's samples spread over the frame's measured wall time, so a
-core that cannot reach 60 fps stops starving the frontend's audio ring (measured on the host at the
-reproduced tg5040 rate: 37 % → 95 % of the audio consumed; inert at full speed). Pitch is preserved,
-tempo stretched — it is a delivery knob, not a model one.
+| Axis | Where the default lives | Shipped value | The A/B is a build |
+|---|---|---|---|
+| Speaker DC-block | `GBUC_AUDIO_DCBLOCK`, `src/audio.h` | 1 = enabled | `-DGBUC_AUDIO_DCBLOCK=0` |
+| Audio pacing | the delivery contract itself, `src/libretro.c` | 735 stereo frames per frame | removed (one shape) |
+| LOADER vector at word `0x3FFE` | `GBUC_LOADER_SHIM`, `src/board.h` | 1 = shim (our own `ret`) | `-DGBUC_LOADER_SHIM=0` |
+
+The DC-block (flaws **F11**, decision **D27**) subtracts the running mean of every level the model
+has played; `-DGBUC_AUDIO_DCBLOCK=0` plays the mapped duty as-is, which is what the golden engine's
+own `AudioPlayer` emits. The device A/B of that axis came back a **NULL** — the tg5040 buzzed on both
+sides — and the frame-shape measurements are in `src/audio.h`, so the axis is a fidelity question for
+the code, not a taste question for the player (`tests/board_test` stage 16 A12 witnesses both sides).
+
+Audio pacing (decision **D28**) was the delivery-axis switch: `on` spread each frame's samples over
+the frame's measured wall time, which raised the audio the frontend consumes from 37 % to 95 % at the
+reproduced tg5040 rate, and the owner's device verdict was that **`off` sounds more accurate**
+(flaws **F11** item 11). The shipped delivery is therefore `off`'s stream alone — exactly 735 stereo
+frames per frame, plan.md §5 — and the wall-time spread is gone from the code with it.
+
+The LOADER vector (plan.md §12 **OD-10/OD-11**) answers the library's `icall` to flash word `0x3FFE`
+(the C key on a title screen). GBUC ships and reads no bootloader, so game switching is the frontend's
+job and the vector only has to answer: `shim` = our own `ret`, the case the library's own "No SD card
+or no LOADER.HEX" screen covers. `off` — the erased vector, where a loader call lands the way an
+app-only image would leave it — is the measuring stick, kept as the build knob.
 
 **Measured on tg5040 (plan.md §10.2):** 5.26-5.97 M AVR cycles/s = **33-37 %** of the
 16 MHz the emulated ATmega328P runs at (braverats, `perf:` log lines, frames 120-240;
@@ -157,7 +172,9 @@ which is audible: the speaker buzzes, because the audio FIFO starves while the c
 burns its frame budget. Half of what the tg5040 buzzed on was ours — the core delivered
 mono samples to a contract that counts stereo frames, i.e. half the frame's audio on the
 wire (found 2026-11-26, flaws **F11**, decision **D28**); that is fixed, the frame-rate
-deficit is not, and `gbuc_audio_pace` is the mitigation that costs no fidelity. The cycles/s number authorises
+deficit is not, and the frame's 735 stereo frames are the contract on both the fast and the slow side
+(the pacing mitigation measured 37 % → 95 % and was shipped as `off`, then removed with its menu entry,
+plan.md §12 OD-14). The cycles/s number authorises
 the turn #51 contingency
 (`gbuc_cpu_speed` 10/25/50/75/100 % + `gbuc_turbo` on L2, plan.md §6.10, risk **R1**);
 it is not implemented yet, so every game currently plays at ~1/3 speed. The core's

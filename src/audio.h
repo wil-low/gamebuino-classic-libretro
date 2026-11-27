@@ -124,9 +124,10 @@
  *     round(65536*(1 - exp(-1/4))), a 4-sample time constant = 90.7 us = a 1.75 kHz
  *     corner. Calibrating k on the real unit is the open §10.5 leg.
  *
- *   GBUC_AUDIO_DCBLOCK (default 1) — plan.md §6.5's "DC-block" step. It is only the
- *     DEFAULT: gbuc_audio_set_dcblock() makes it a runtime switch, and the §6.10 core
- *     option gbuc_audio_dcblock is the device-visible side of it (the F11 A/B).
+ *   GBUC_AUDIO_DCBLOCK (default 1) — plan.md §6.5's "DC-block" step. It IS the shipped
+ *     side: gbuc_audio_reset() seeds a->dcblock from it, src/state.c carries it across a
+ *     save/load, and there is no core option for it (plan.md §12 **OD-14**, 2026-11-30 —
+ *     the F11 A/B is now two builds, `make EXTRA_CFLAGS=-DGBUC_AUDIO_DCBLOCK=0`).
  *     1: subtract the running mean of the LEVELS this model has played (the mean of
  *        the source signal, never of its own output: a block fed by its own output
  *        is a feedback loop that converges to half the level, which is not
@@ -309,7 +310,7 @@ struct gbuc_audio {
 	uint64_t frames;
 	uint64_t dc_sum;           /* the running mean's numerator (DCBLOCK = 1) */
 	uint64_t dc_n;             /* samples in that mean */
-	int      dcblock;          /* runtime side of GBUC_AUDIO_DCBLOCK (core option) */
+	int      dcblock;          /* the side this machine runs (GBUC_AUDIO_DCBLOCK at reset) */
 	int32_t  peak;             /* max |sample| over the run */
 	int32_t  peak_frame;       /* max |sample| of the last frame */
 	int32_t  rms_frame;        /* root mean square of the last frame's samples */
@@ -370,12 +371,6 @@ void gbuc_audio_frame(struct gbuc_audio *a, uint64_t t0, uint64_t span,
 int gbuc_audio_golden(void);
 int gbuc_audio_mode_knob(void);   /* 1 = the decoded duty, 0 = golden's OCR2B/256 */
 int gbuc_audio_rc_knob(void);     /* the Q16 coefficient k, 0 = off */
-
-/* The runtime DC-block switch (the gbuc_audio_dcblock core option, plan.md §6.10).
- * Changing sides RESETS the running mean (dc_sum/dc_n/dc): the mean is the DC term of
- * the levels this model has played, and a side that never filled it has no claim on
- * the samples the other side played. peak/rms/samples/w are the census and stay. */
-void gbuc_audio_set_dcblock(struct gbuc_audio *a, int on);
 
 /* The prescaler of CS22..0 (AtmelProcessor.cs:1574/:1600's table, DS40011 Table
  * 18-9): index 0 = the clock is stopped. Exported for the unit stage. */

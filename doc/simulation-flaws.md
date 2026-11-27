@@ -739,6 +739,12 @@ shipped side), wired `gbuc_audio_set_dcblock()` ← `gbuc_opt.audio_dcblock` in 
 RESETS the running mean (`src/audio.h` contract, `tests/board_test.c` stage 16 A12). The DEBUG audio line and the
 transition WARN print `dcblock=`.
 
+> **Addendum 2026-11-30 (§12 OD-14): that menu option is gone.** The shipped side is
+> `GBUC_AUDIO_DCBLOCK = 1` (`src/audio.h`) and the A/B is now two builds, commands:
+> `rm -rf build/obj && make -j8 EXTRA_CFLAGS=-DGBUC_AUDIO_DCBLOCK=0 && ./tests/board_test tests/games`
+> (and the same host probes above on that build). `gbuc_audio_set_dcblock()` is removed with its only caller,
+> so `dcblock=` in the log lines is the machine's side, read off `g_board.audio.dcblock`.
+
 **6. The device A/B is a NULL — the shape axis is not the buzz (owner, 2026-11-26).** Flipping `gbuc_audio_dcblock`
 on the same title and build: **the buzz is present on both sides**. Combined with item 5 (the notes are at the same
 pitch on both sides), the running-mean DC-block is out as an explanation of the reported symptom; D27 remains open
@@ -790,13 +796,21 @@ Pacing duplicates each frame's 735 samples over the wall time the frame really t
 measured, the perf interface is absent in the host harness, so `clock()` stood still during the dwell and pacing
 stayed clamped.
 
+> **Addendum 2026-11-30 (§12 OD-14): the pacing knob is removed, the `off` stream is the contract.**
+> `gbuc_audio_pace` left the menu with the device verdict of item 11, so the core emits one batch of
+> 735 stereo frames per frame and nothing else; `gbuc_audio_emit_frames()`, `GBUC_AUDIO_EMIT_MAX`, the
+> `g_pace_*` census and `mono_seconds()` are gone from `src/libretro.c`. Repro of the 37 % row on the
+> shipped build: `tests/hostview build/gbuc_libretro.so tests/games/blocks.hex 120 /tmp/hv 4 --dwell 41`
+> → `av=735 stereo frames/frame (1470 int16)`, `37% of the audio the frontend consumes`, 22 fps wall.
+
 **11. Device confirmation: the buzz is GONE, and the exact frame stream sounds better than the paced one
 (owner, 2026-11-26, new pakz).** Installed the build with the stereo pairing: **no buzz** on braverats (the symptom
 that survived every audio knob, every DCBLOCK side, volume 0, audio disabled, logging off). With
 **`gbuc_audio_pace = off`** (735 stereo frames per frame, the plan.md §5 stream) the sound is **more accurate** than
 with `pace = on`, which is the expected direction: pacing duplicates samples to fill the ring, so it trades accuracy
 for continuity. Shipped default stays **off**; the option stays as the mitigation for a title whose frame rate is
-low enough that the gaps matter. What remains is the frame-rate axis (R1: ~22 fps on tg5040), which shows as game
+low enough that the gaps matter. *(Superseded 2026-11-30, §12 **OD-14**: `off` is no longer a default, it is the
+only delivery shape — the option and the pacing code are removed.)* What remains is the frame-rate axis (R1: ~22 fps on tg5040), which shows as game
 speed, not as buzz. F11's cause is closed on device evidence; the D27 DC-block ruling and §10.5's `k` stay open
 as fidelity calls, untouched by this.
 
@@ -1917,6 +1931,17 @@ OD-10, plan2 §2 D31 and THIRD-PARTY §6 D31:** the `1A CD` at word `0x3FFE` is 
 `7ffc: 1a cd rjmp .-1484 ; 0x7a32`; byte `0x7A32` = `load_game()`'s body: `cli / clr r1 / X=0x08F7 /
 copy 9 / EEAR=0x08F6 = RAMEND-9 / rcall load_file 0x7C8E / rjmp reboot 0x7A04`). **What stays open here is unchanged:**
 §F14 on the SPI/CE+DC axis and the frame-0 state split; §F12's frame-clock freeze.
+
+**Addendum 2026-11-30 (§12 OD-14): `gbuc_loader` is off the menu, `shim` is the machine's build default.**
+`GBUC_LOADER_SHIM = 1` (`src/board.h`) is read by `gbuc_board_load_flash()` exactly as before, so the probes and
+the device run one machine and **no vector behaviour changes**; `gbuc_board_set_loader_shim()` is removed with
+its only caller. The measuring stick is now a build — `rm -rf build/obj && make -j8 EXTRA_CFLAGS=-DGBUC_LOADER_SHIM=0`
+— and its gate is `tests/board_test` stage 20, measured 2026-11-30: **517 checks, 1 failure = a2k.hex HALTED at
+frame 600 `PC=0x3FFE`, opcode `0xFFFF`, `stalls=501`** (the shim build: 523/0). So the `--opts gbuc_loader=<mode>`
+commands quoted in the two addenda above are **menu-era commands** and no longer select the axis; today's host
+twin of that measurement is the same hostview command run on the two builds, and it is **identical on both sides**
+(`lit=380 stalls=0` at frame 600): hostview's scripted key cycle does not reach the vector on the OD-13 machine,
+so the `lit=223`/`stalls=503` halt census is reproducible through `board_test`'s leg, not that command.
 
 **Addendum 2026-11-30 (owner's device report measured): the "blinking every 5 s" IS in our panel stream — it is a
 one-frame mode flip, and the byte that decides the mode is the 0x00 the app streams.** The owner re-ran 101STARS on

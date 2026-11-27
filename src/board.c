@@ -283,7 +283,7 @@ void gbuc_board_load_flash(struct gbuc_board *b, const uint8_t *image,
 	}
 	LOGI("trace: gbuc_board_load_flash: enter (%u bytes)", (unsigned)count);
 	gbuc_ctx_load_flash(&b->ctx, image, count);   /* ends in gbuc_ctx_reset */
-	if (b->loader_shim)
+	if (b->loader_shim)                       /* GBUC_LOADER_SHIM, the build's policy */
 		(void)gbuc_board_loader_shim(b);     /* plan.md §12 OD-10, per image */
 	/* plan.md §12 OD-12: the settings-page policy, applied to every image for the same
 	 * reason as the shim (probes and device must run one machine). An empty census is the
@@ -335,18 +335,6 @@ int gbuc_board_find_loader_call(const struct gbuc_board *b, uint16_t *at_byte)
 		}
 	}
 	return 0;
-}
-
-void gbuc_board_set_loader_shim(struct gbuc_board *b, int enable)
-{
-	if (b == NULL)
-		return;
-	b->loader_shim = enable ? 1 : 0;
-	if (!enable) {
-		if (b->ctx.flash[GBUC_LOADER_VECTOR] == 0x9508u)
-			b->ctx.flash[GBUC_LOADER_VECTOR] = 0xFFFFu;   /* back to erased */
-	} else
-		(void)gbuc_board_loader_shim(b);
 }
 
 int gbuc_board_loader_shim(struct gbuc_board *b)

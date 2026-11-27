@@ -29,7 +29,8 @@ EXIT_CODE=$?
 
 # plan.md §12 OD-11 (ratified 2026-11-26): GBUC ships and reads **no** bootloader, so there is
 # no LOADER file to ask the user for and no pre-launch BIOS check here. The core answers the
-# library's loader call at flash word 0x3FFE with its own ret (gbuc_loader=shim, the library's
+# library's loader call at flash word 0x3FFE with its own ret (the machine's own default,
+# GBUC_LOADER_SHIM=1 in src/board.h - not a core option since §12 OD-14, 2026-11-30; the library's
 # own "no SD card / no LOADER.HEX" case), it is decided per ROM inside the core, and the core
 # never logs "GBUC: loader: missing" - so the post-run show.elf sentence this script used to
 # print is gone with it. Game switching is the frontend's job: pick another .hex from the

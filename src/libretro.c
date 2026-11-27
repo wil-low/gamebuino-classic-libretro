@@ -127,17 +127,16 @@ static int16_t g_audio[GBUC_SAMPLES_PER_FRAME];
  * (an audio-ring underrun twice per frame: the F11 buzz that no audio knob moves) and
  * every other sample of a tune on a channel (pitch an octave low).
  *
- * plan2-port §2 D28 (the same delivery axis): `gbuc_audio_pace=on` spreads the frame's
- * samples over the frame's measured wall time, so a core that cannot reach 60 fps stops
- * starving the frontend's ring. Inert at full speed — the count is clamped to >= 735, so
- * `on` at 60 fps is the plan.md §5 stream bit for bit. */
-#define GBUC_AUDIO_EMIT_MAX 4410u   /* 100 ms at 44 100 Hz: the pacing clamp */
-static int32_t g_audio_st[GBUC_AUDIO_EMIT_MAX] __attribute__((aligned(16)));
-static double g_pace_dt = 1.0 / GBUC_FPS;   /* EMA of wall seconds per frame */
-static double g_pace_t_last;
-static int g_pace_have_t;
-static unsigned g_pace_last_n;
-static uint64_t g_pace_emit, g_pace_stretch, g_pace_frames;
+ * plan2-port §2 D28 (the same delivery axis) shipped as `off`, the plan.md §5 contract:
+ * every frame hands the frontend exactly 735 stereo frames. The wall-time spread that
+ * `on` did is REMOVED with the menu option (plan.md §12 **OD-14**, 2026-11-30): the
+ * device verdict was `off` sounds more accurate (flaws §F11 item 11), so there is one
+ * delivery shape and it is the contract. The frame's wall time is still measured, for
+ * the `dt=` field of the perf line only. */
+static int32_t g_audio_st[GBUC_SAMPLES_PER_FRAME] __attribute__((aligned(16)));
+static double g_frame_dt = 1.0 / GBUC_FPS;   /* EMA of wall seconds per frame (perf `dt=`) */
+static double g_frame_t_last;
+static int g_frame_have_t;
 static uint64_t g_frame_cycle;   /* the machine cycle the current frame's budget started at */
 static uint32_t g_frame;
 /* The transition-WARN tally of the loaded run (GBUC_AUDIO_CHG_ALARM, unit 5): it
@@ -172,21 +171,6 @@ static struct gbuc_keys g_keys;
 static struct retro_perf_callback g_perf;
 static double g_perf_t_base;
 static uint64_t g_perf_c_base;
-
-/* The pacing clock: CLOCK_MONOTONIC, not wall_seconds(). The §10.2 speed line can use
- * libc clock() because a single-threaded core's CPU time tracks wall time while it runs,
- * but the pacing measures the time the FRONTEND spent on a frame, which is wall time
- * including everything the core does not spend CPU on. Measured 2026-11-26 on the host
- * harness with --dwell: with the perf interface absent, clock() stood still during the
- * dwell and the pacing stayed clamped. */
-static double mono_seconds(void)
-{
-	struct timespec ts;
-
-	if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0)
-		return 0.0;
-	return (double)ts.tv_sec + (double)ts.tv_nsec / 1e9;
-}
 
 static double wall_seconds(void)
 {
@@ -366,10 +350,12 @@ void retro_set_environment(retro_environment_t cb)
 
 	gbuc_options_read(cb);
 	TRACE("retro_set_environment: gbuc_options_read done");
-	LOGI("options: audio=%d vol=%d dcblock=%d gray=%d contrast=%d rng=%d logging=%d loader=%d",
-		gbuc_opt.audio_enabled, gbuc_opt.audio_volume, gbuc_opt.audio_dcblock,
+	LOGI("options: audio=%d vol=%d gray=%d contrast=%d rng=%d logging=%d | code defaults: "
+		"dcblock=%d loader=%s pacing=off (%d stereo frames/frame)",
+		gbuc_opt.audio_enabled, gbuc_opt.audio_volume,
 		gbuc_opt.gray_blend, gbuc_opt.contrast_ramp, gbuc_opt.rng_mode, gbuc_opt.logging,
-		gbuc_opt.loader_mode);
+		GBUC_AUDIO_DCBLOCK, GBUC_LOADER_SHIM ? "shim" : "off",
+		(int)GBUC_SAMPLES_PER_FRAME);
 }
 
 /* -------------------------------------------------- EEPROM file (plan.md §6.6) */
@@ -537,12 +523,15 @@ void retro_reset(void)
 /* ------------------------------------------------- LOADER vector (plan.md §12 OD-10/OD-11)
  *
  * GBUC ships and reads NO bootloader (OD-11, ratified 2026-11-26): what answers the
- * library's call at flash word 0x3FFE is our own ret (`shim`, the default — the case the
- * library's own "No SD card or no LOADER.HEX" path covers) or the erased word (`off`, the
- * measuring stick). gbuc_board_set_loader_shim() decides, inside gbuc_board_load_flash(),
- * so the dev probes and the device run the same machine. The user's gamebuino_boot.hex
- * overlay (`bios`) and the ask-the-frontend-to-exit mode (`require`) are removed, together
- * with their unmeasured RETRO_ENVIRONMENT_SHUTDOWN probe. */
+ * library's call at flash word 0x3FFE is our own ret (`shim`, the shipped default — the case
+ * the library's own "No SD card or no LOADER.HEX" path covers) or the erased word (`off`, the
+ * measuring stick). The decision lives in the machine: GBUC_LOADER_SHIM (src/board.h) is read by
+ * gbuc_board_load_flash(), so the dev probes and the device run the same machine. It is not a
+ * menu option since plan.md §12 **OD-14** (2026-11-30); the measuring stick is a build,
+ * `make EXTRA_CFLAGS=-DGBUC_LOADER_SHIM=0` (wipe build/obj first, AGENTS.md). The user's
+ * gamebuino_boot.hex overlay (`bios`) and the ask-the-frontend-to-exit mode (`require`) are
+ * removed with the loader feature, together with their unmeasured RETRO_ENVIRONMENT_SHUTDOWN
+ * probe. */
 
 bool retro_load_game(const struct retro_game_info *game)
 {
@@ -607,10 +596,10 @@ bool retro_load_game(const struct retro_game_info *game)
 	g_audio_warn = 0;
 	snprintf(g_rom_path, sizeof(g_rom_path), "%s", game->path ? game->path : "");
 
-	/* The shim policy is set BEFORE the pack: gbuc_board_load_flash() applies it to every
-	 * image (engine-side, so the dev probes measure the same machine the device runs).
-	 * gbuc_loader=shim writes our ret at word 0x3FFE; off leaves the erased word. */
-	gbuc_board_set_loader_shim(&g_board, gbuc_opt.loader_mode == GBUC_LOPT_SHIM);
+	/* The shim policy is the machine's own (GBUC_LOADER_SHIM, src/board.h) and is applied by
+	 * gbuc_board_load_flash() to every image, so the dev probes measure the machine the device
+	 * runs: shim writes our ret at word 0x3FFE, the -DGBUC_LOADER_SHIM=0 build leaves the
+	 * erased word. No core option since plan.md §12 OD-14. */
 
 	/* plan.md §12 **OD-12** (owner's ruling 2026-11-26: "we don't need so many options for the
 	 * settings dump — just put the defaults into RAM"): the machine gets GBUC's authored
@@ -658,10 +647,10 @@ bool retro_load_game(const struct retro_game_info *game)
 			LOGI("GBUC: loader: shim = our own ret at word 0x3FFE (no LOADER present, "
 				"the case the library's own message covers)");
 		} else if (vector != 0xFFFF) {
-			LOGI("GBUC: loader: word 0x3FFE = 0x%04X from the loaded image "
-				"(gbuc_loader=off)", vector);
+			LOGI("GBUC: loader: word 0x3FFE = 0x%04X from the loaded image",
+				vector);
 		} else {
-			LOGI("GBUC: loader: off, word 0x3FFE = erased flash%s",
+			LOGI("GBUC: loader: off (GBUC_LOADER_SHIM=0), word 0x3FFE = erased flash%s",
 				calls ? " and this ROM calls it" : "");
 		}
 		if (calls)
@@ -874,24 +863,6 @@ bool retro_unserialize(const void *data, size_t size)
 
 /* --------------------------------------------------------------------- run */
 
-/* The frame's delivery size, in STEREO frames (the unit the batch callback counts):
- * 735 with pacing off, and with `gbuc_audio_pace=on` the number of samples the frame's
- * measured wall time represents (plan2-port §2 D28), clamped to [735, GBUC_AUDIO_EMIT_MAX]
- * so a frame's own audio is never dropped. */
-static unsigned gbuc_audio_emit_frames(void)
-{
-	unsigned n = GBUC_SAMPLES_PER_FRAME;
-
-	if (!gbuc_opt.audio_pace)
-		return n;
-	n = (unsigned)(GBUC_SAMPLE_RATE * g_pace_dt + 0.5);
-	if (n < GBUC_SAMPLES_PER_FRAME)
-		return GBUC_SAMPLES_PER_FRAME;
-	if (n > GBUC_AUDIO_EMIT_MAX)
-		return GBUC_AUDIO_EMIT_MAX;
-	return n;
-}
-
 void retro_run(void)
 {
 	static const unsigned ids[14] = {
@@ -910,17 +881,20 @@ void retro_run(void)
 	TRACE("retro_run: enter (frame %u, rom=%d, pixfmt=%d, have_rom=%d)",
 		(unsigned)g_frame, (int)g_have_rom, (int)g_pixfmt, (int)g_have_rom);
 
-	/* Delivery pacing measures the wall time between two retro_run() calls — exactly what
-	 * the frontend spent on a frame (plan2-port §2 D28) — measured before the machine runs. */
-	if (gbuc_opt.audio_pace) {
-		const double t = mono_seconds();
-		if (g_pace_have_t) {
-			const double dt = t - g_pace_t_last;
+	/* The frame's wall time, for the perf line's `dt=` field only (measured before the
+	 * machine runs, so it is what the FRONTEND spent on the previous frame). The delivery
+	 * size never follows it: the plan.md §5 contract is 735 stereo frames per frame
+	 * (plan2-port D28 shipped `off`, removed from the menu by plan.md §12 OD-14). */
+	{
+		const double t = wall_seconds();
+
+		if (g_frame_have_t) {
+			const double dt = t - g_frame_t_last;
 			if (dt > 1.0 / 4000.0 && dt < 1.0 / 4.0)
-				g_pace_dt += (dt - g_pace_dt) * 0.1;   /* EMA, ~10 frames */
+				g_frame_dt += (dt - g_frame_dt) * 0.1;   /* EMA, ~10 frames */
 		}
-		g_pace_t_last = t;
-		g_pace_have_t = 1;
+		g_frame_t_last = t;
+		g_frame_have_t = 1;
 	}
 
 	/* One poll per frame (plan.md §6.9), MASK-first with a per-bit fallback (ratified by the owner
@@ -960,10 +934,12 @@ void retro_run(void)
 
 	if (g_env(RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE, &updated) && updated) {
 		if (gbuc_options_read(g_env))
-			LOGI("options: audio=%d vol=%d dcblock=%d gray=%d contrast=%d rng=%d logging=%d loader=%d",
-				gbuc_opt.audio_enabled, gbuc_opt.audio_volume, gbuc_opt.audio_dcblock,
+			LOGI("options: audio=%d vol=%d gray=%d contrast=%d rng=%d logging=%d | code defaults: "
+				"dcblock=%d loader=%s pacing=off (%d stereo frames/frame)",
+				gbuc_opt.audio_enabled, gbuc_opt.audio_volume,
 				gbuc_opt.gray_blend, gbuc_opt.contrast_ramp, gbuc_opt.rng_mode,
-				gbuc_opt.logging, gbuc_opt.loader_mode);
+				gbuc_opt.logging, GBUC_AUDIO_DCBLOCK, GBUC_LOADER_SHIM ? "shim" : "off",
+				(int)GBUC_SAMPLES_PER_FRAME);
 	}
 
 	/* plan2-port §F14 addendum 6 — the RAM-seed switch, OFF in the shipped build.
@@ -1050,8 +1026,8 @@ void retro_run(void)
 		 * -> 735 samples. The window is the frame BUDGET (266 666 cycles), not the
 		 * cycles the CPU ran: a halted machine (plan.md §9 M4 — a halted core keeps
 		 * producing frames) is silent, never a click, and every frame costs exactly 735
-		 * samples at the declared 44 100 Hz. Volume/mute are the §6.10 options. */
-		gbuc_audio_set_dcblock(&g_board.audio, gbuc_opt.audio_dcblock);
+		 * samples at the declared 44 100 Hz. Volume/mute are the §6.10 options; the DC-block
+		 * side is the machine's build default (GBUC_AUDIO_DCBLOCK, plan.md §12 OD-14). */
 		gbuc_audio_frame(gbuc_board_audio(&g_board), g_frame_cycle, GBUC_CYCLES_PER_FRAME,
 			g_audio, GBUC_SAMPLES_PER_FRAME, gbuc_opt.audio_enabled,
 			(unsigned)gbuc_opt.audio_volume);
@@ -1090,22 +1066,17 @@ void retro_run(void)
 	/* One batch per frame, plan.md §5: the frame's 735 samples at 44.1 kHz, as the
 	 * OCR2B model made them (plan.md §6.5, plan2-port §4 P3 unit 1); the no-content card
 	 * is silence. Mono on the machine, stereo on the wire: every sample goes out on both
-	 * channels, and `gbuc_audio_pace` spreads them over the frame's measured wall time. */
+	 * channels, once per frame, in the frame's own order — the delivery size is the contract,
+	 * never a function of the frame's wall time (plan2-port D28 shipped `off`, menu option
+	 * removed by plan.md §12 OD-14). */
 	if (g_audio_batch) {
-		const unsigned n = gbuc_audio_emit_frames();
 		unsigned i;
 
-		for (i = 0; i < n; i++) {
-			const unsigned src = (unsigned)((uint64_t)i * GBUC_SAMPLES_PER_FRAME / n);
-			const uint32_t v = (uint32_t)(uint16_t)g_audio[src];
+		for (i = 0; i < GBUC_SAMPLES_PER_FRAME; i++) {
+			const uint32_t v = (uint32_t)(uint16_t)g_audio[i];
 			g_audio_st[i] = (int32_t)(v * 0x00010001u);   /* L = R = the sample */
 		}
-		g_pace_last_n = n;
-		g_pace_emit += n;
-		g_pace_frames++;
-		if (n != GBUC_SAMPLES_PER_FRAME)
-			g_pace_stretch++;
-		g_audio_batch((const int16_t *)g_audio_st, n);
+		g_audio_batch((const int16_t *)g_audio_st, GBUC_SAMPLES_PER_FRAME);
 	}
 
 	g_frame++;
@@ -1137,7 +1108,7 @@ void retro_run(void)
 		LOGI("perf: %.2f M AVR cycles/s = %.0f%% of 16 MHz | frame %llu PC=0x%X "
 			"halted=%d stalls=%llu pad=0x%04X | lcd %s lit=%u sent=%llu dc_hi=%llu byte=0x%02X | "
 			"audio w=%llu chg=%u ac=%d tone=%u.%02uHz rms=%d peak=%d gaps=%llu/%llu/%llu "
-			"| av=%u stereo frames/frame (%u int16) dt=%.2fms stretch=%llu | %s | %s",
+			"| av=%u stereo frames/frame (%u int16) dt=%.2fms | %s | %s",
 			mcs, mcs * 6.25, (unsigned long long)g_board.frames_ran,
 			(unsigned)g_board.ctx.pc, (int)g_board.ctx.halted,
 			(unsigned long long)g_board.stalls, g_pad,
@@ -1153,8 +1124,8 @@ void retro_run(void)
 			(unsigned long long)(g_board.audio.gap_n ? g_board.audio.gap_min : 0u),
 			(unsigned long long)(g_board.audio.gap_n ? g_board.audio.gap_sum / g_board.audio.gap_n : 0u),
 			(unsigned long long)g_board.audio.gap_max,
-			g_pace_last_n, (unsigned)(2u * g_pace_last_n), g_pace_dt * 1000.0,
-			(unsigned long long)g_pace_stretch,
+			(unsigned)GBUC_SAMPLES_PER_FRAME, (unsigned)(2u * GBUC_SAMPLES_PER_FRAME),
+			g_frame_dt * 1000.0,
 			sum, bus);
 
 		/* Device-visible switch of the buzz census: the frame that ends this line

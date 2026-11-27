@@ -3,8 +3,8 @@
  * MIT — Gamebuino Classic (GBUC) libretro core contributors, 2026.
  * See LICENSE, NOTICE, THIRD-PARTY.md.
  *
- * The menu is the §6.10 table: audio enable + volume + the speaker DC-block, LCD
- * gray blend, LCD contrast ramp, RNG seed, debug logging. Frameskip is not offered, and
+ * The menu is the §6.10 table: audio enable + volume, LCD gray blend, LCD contrast
+ * ramp, RNG seed, debug logging. Frameskip is not offered, and
  * gbuc_cpu_speed / gbuc_turbo appear ONLY if the M1 aarch64 perf spike records a
  * gbuc_cpu_speed / gbuc_turbo appear ONLY if the M1 aarch64 perf spike records a
  * tg5040 number below 16 MHz AVR (turn #51, risk R1; measured 2026-11-21:
@@ -15,15 +15,17 @@
  * panel lines are PC0/PC1/PC2 in every source of truth we have, so the fix for a
  * title that drives nothing is its own build, not a core option.
  *
- * gbuc_audio_dcblock is the device-visible side of the F11 A/B (plan2-port §2 D27):
- * GBUC_AUDIO_DCBLOCK is the reset default, this option is what the owner flips on the
- * device to hear the two sides of the running-mean DC-block on the same title.
- *
- * gbuc_audio_pace is the delivery axis (plan2-port §2 D28): with `off` the core hands the
- * frontend exactly 735 samples per frame (the plan.md §5 contract); with `on` it hands the
- * number of samples the wall time of that frame represents, so a core that cannot reach
- * 60 fps stops starving the frontend's audio ring. It is a delivery-layer knob: the
- * emulated machine's stream is unchanged, only how it is spread over wall time.
+ * NOT in the menu — the three axes that were device switches, measured and settled, are
+ * defaults in the code (owner's ruling 2026-11-30, plan.md §12 **OD-14**):
+ *   - the speaker DC-block: `GBUC_AUDIO_DCBLOCK` (src/audio.h), default 1 = enabled;
+ *   - audio pacing: removed outright — the core delivers exactly 735 stereo frames per
+ *     frame, the plan.md §5 contract (plan2-port D28 shipped `off`, device verdict
+ *     `off` sounds more accurate, flaws §F11 item 11);
+ *   - the LOADER vector at flash word 0x3FFE: `GBUC_LOADER_SHIM` (src/board.h), default
+ *     1 = shim, our own ret (plan.md §12 OD-10/OD-11).
+ * Each stays a named build-time knob (`make EXTRA_CFLAGS=-DGBUC_AUDIO_DCBLOCK=0`,
+ * `-DGBUC_LOADER_SHIM=0`) with its measurement cited at its definition, so the A/B is
+ * reproducible without an entry in the user's menu.
  */
 #ifndef GBUC_OPTIONS_H
 #define GBUC_OPTIONS_H
@@ -34,13 +36,10 @@
 typedef struct {
 	int audio_enabled;     /* gbuc_audio_enabled            1 = on   */
 	int audio_volume;      /* gbuc_audio_volume             0..100   */
-	int audio_dcblock;     /* gbuc_audio_dcblock            1 = on   */
-	int audio_pace;        /* gbuc_audio_pace               0 = off  */
 	int gray_blend;        /* gbuc_lcd_gray_blend           1..4     */
 	int contrast_ramp;     /* gbuc_lcd_contrast_ramp        0/1/2    */
 	int rng_mode;          /* gbuc_rng_seed                 0/1/2    */
 	int logging;           /* gbuc_logging                  1 = on   */
-	int loader_mode;       /* gbuc_loader                   0/1      */
 } gbuc_options;
 
 extern gbuc_options gbuc_opt;
@@ -57,14 +56,5 @@ bool gbuc_options_read(retro_environment_t env);
 
 /* White pixel level, 0..31 per channel, from the contrast ramp option. */
 int gbuc_options_white_level(void);
-
-/* gbuc_loader (plan.md §12 OD-10; menu ratified by §12 **OD-11** on 2026-11-26): how the
- * core answers the library's LOADER call at flash word 0x3FFE. GBUC ships and reads **no**
- * bootloader, so there are exactly two shapes: shim = our own ret (the case the library's own
- * "No SD card or no LOADER.HEX" path covers), off = leave the vector erased (the measuring
- * stick). `bios` (the user's gamebuino_boot.hex overlay) and `require` (log + message +
- * RETRO_ENVIRONMENT_SHUTDOWN) are removed with the loader feature. Menu order = shim, off. */
-#define GBUC_LOPT_SHIM    0
-#define GBUC_LOPT_OFF     1
 
 #endif /* GBUC_OPTIONS_H */

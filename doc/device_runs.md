@@ -74,6 +74,11 @@ the notes stay at the same pitch, and the buzz should be gone in every moment th
 are bit-exact constant there, and a piezo plus the device's AC-coupled output play a constant as nothing). In the
 log, check the `audio:` line for `dcblock=0` and `chg=0` in the silent frames.
 
+> **Superseded 2026-11-30 (§12 OD-14):** `gbuc_audio_dcblock` is no longer in the menu, so this leg is a
+> **pair of builds**, not one: `rm -rf build/obj && make -j8 EXTRA_CFLAGS=-DGBUC_AUDIO_DCBLOCK=0` for the raw side,
+> `./build-tg5040.sh && ./make-pakz.sh` to ship it, and the `audio:` line keeps printing `dcblock=` (the machine's
+> side) on both. The ladder rows below that say "done" are the menu-era measurements and stand as recorded.
+
 ### Run landed: the D27 A/B is a NULL (owner, 2026-11-26)
 
 `gbuc_audio_dcblock` flipped on the device, same title, same build: **the buzz is there on both sides**. So the
@@ -83,6 +88,9 @@ buzz. What is left is the delivery axis, and the ladder below walks it by exclus
 number recorded each time.
 
 ### Exclusion ladder: turn one thing off at a time (all switches are menu switches; no rebuild between steps)
+
+*(Rows 1's switch is off the menu since 2026-11-30, §12 **OD-14**: the DC-block side is the build knob
+`GBUC_AUDIO_DCBLOCK`. Rows 2-4 are menu switches and remain device-visible.)*
 
 Record on every step, in the same place in the game (braverats title screen, no presses): **how many buzzes per 10 s**
 (count by ear), the `perf:` `M AVR cycles/s`, and the log file. fps = `cycles/s ÷ 266 666`, so 6.00 M = **22.5 fps**.
@@ -113,7 +121,9 @@ the ring underruns twice per frame at any frame rate (the buzz, which is why no 
 is split odd/even across two channels (an octave low). Fixed in the glue (`L = R =` the sample, 735 stereo
 frames); the host census + gate are in `tests/hostview`/`run-tests.sh` stage 2b, and the residual deficit at
 22 fps is measured there too: `--dwell 41` reproduces the tg5040 rate (22.1 fps wall), **37 %** of the audio the
-frontend consumes, **95 %** with `gbuc_audio_pace = on`.
+frontend consumes, **95 %** with `gbuc_audio_pace = on`. *(The pacing option and its code are removed
+2026-11-30, §12 **OD-14** — the owner's device verdict was that the exact frame stream sounds better, so
+**37 %** is the shipped delivery and the batch census is `min 735 max 735` on every side.)*
 
 **Device leg on the new `out/nextui.gbuc.tg5040.pakz` (one build, three observations, braverats title, no presses):**
 

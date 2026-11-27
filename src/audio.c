@@ -411,20 +411,6 @@ int gbuc_audio_rc_knob(void)
 	return GBUC_AUDIO_RC;
 }
 
-void gbuc_audio_set_dcblock(struct gbuc_audio *a, int on)
-{
-	if (a == NULL)
-		return;
-	on = on ? 1 : 0;
-	if (a->dcblock == on)
-		return;
-	a->dcblock = on;
-	/* The mean belongs to the side that filled it (src/audio.h's contract). */
-	a->dc_sum = 0u;
-	a->dc_n = 0u;
-	a->dc = 0;
-}
-
 int32_t gbuc_audio_level(uint8_t ocr2b)
 {
 	/* plan.md §6.5 + AudioPlayer.js:50: y = (v - 128)/512, in int16 units
@@ -497,8 +483,10 @@ static void emit(struct gbuc_audio *a, int16_t *out, unsigned k, int32_t lvl,
 	 * not silence. With the RC on, the mean of the filtered stream converges on the
 	 * same number, so the term stays the signal's, not the filter's.
 	 *
-	 * Runtime side: a->dcblock (gbuc_audio_set_dcblock / the gbuc_audio_dcblock core
-	 * option) selects it per frame; GBUC_AUDIO_DCBLOCK is only the reset default. */
+	 * Runtime side: a->dcblock carries the side this machine runs - gbuc_audio_reset()
+	 * seeds it from GBUC_AUDIO_DCBLOCK (the build knob, src/audio.h) and src/state.c
+	 * carries it across a save/load. No core option since plan.md §12 **OD-14** (2026-11-30),
+	 * so the A/B is two builds: `make EXTRA_CFLAGS=-DGBUC_AUDIO_DCBLOCK=0`. */
 	if (a->dcblock) {
 		s = (int32_t)(((int64_t)s - (int64_t)a->dc) * (int32_t)volume / 100);
 	} else {

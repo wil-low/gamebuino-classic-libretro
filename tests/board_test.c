@@ -2517,24 +2517,23 @@ static void test_audio(const char *games_dir)
 	CHECK(a.events_lost == 0u, "the dropped stream costs nothing: no write is counted lost");
 	CHECK(a.samples == n, "the fill after a machine reset is a full frame again");
 
-	/* ---- A12: the DC-block is a RUNTIME switch (gbuc_audio_set_dcblock, wired to the
-	 * §6.10 core option gbuc_audio_dcblock). Measured 2026-11-26 on the owner's device
+	/* ---- A12: the DC-block is the machine's BUILD side, not a menu option (GBUC_AUDIO_DCBLOCK,
+	 * src/audio.h; plan.md §12 **OD-14** removed gbuc_audio_dcblock on 2026-11-30, so the A/B is
+	 * two builds: `make EXTRA_CFLAGS=-DGBUC_AUDIO_DCBLOCK=0` with build/obj wiped).
+	 * Measured 2026-11-26 on the owner's device
 	 * log doc/device-logs/GBUC-2026-11-24-braverats-buzz.txt plus the pitch dump of
 	 * both sides (tests/probe_audio --wav=): the tune's pitch (130 / 259 / 525 Hz, the
-	 * library's octave-ascending startup jingle) is IDENTICAL on both sides, so the
-	 * switch is not a tone control. What it moves is the frames the guest leaves a
-	 * level HELD: golden's own AudioPlayer emits a bit-exact flat frame there (chg=0,
-	 * ac=0), the running-mean side emits a ramp (chg=734 on the corpus's densest
-	 * frame) - and a ramp has edges, so the silent moments hum on the device. */
+	 * library's octave-ascending startup jingle) is IDENTICAL on both sides, so the side is not
+	 * a tone control. What it moves is the frames the guest leaves a level HELD: golden's own
+	 * AudioPlayer emits a bit-exact flat frame there (chg=0, ac=0), the running-mean side emits a
+	 * ramp (chg=734 on the corpus's densest frame) - and a ramp has edges, so the silent moments
+	 * hum on the device. Both legs below run the SAME corpus shape, on whichever side this
+	 * build is on. */
 	{
-		int32_t first;
-		unsigned k, flat = 1u;
-
 		gbuc_audio_reset(&a);
+		CHECK(a.dcblock == GBUC_AUDIO_DCBLOCK,
+		      "a reset machine runs the build's DC-block side (GBUC_AUDIO_DCBLOCK)");
 		aw_begin(&ctx, t0);
-		gbuc_audio_set_dcblock(&a, 1);
-		CHECK(a.dcblock == 1 && a.dc_n == 0u,
-		      "the runtime DC-block side starts on the build's default, with an empty mean");
 		/* The corpus's shape (tests/probe_audio: 17 OCR2B writes/frame, 0<->252): the
 		 * level alternates every frame, so the mean is always a step behind. */
 		for (i = 0u; i < 4u; i++) {
@@ -2543,32 +2542,34 @@ static void test_audio(const char *games_dir)
 		}
 		gbuc_audio_frame(&a, t0 + 4u * span, span, out, n, 1, 100u);   /* NO write this frame */
 		nt = aw_transitions(out, n, idx, 8u);
+#if GBUC_AUDIO_DCBLOCK
 		CHECK(nt > 1u,
-		      "DC side: a level the guest NEVER touches again still changes at every sample "
+		      "DC side (shipped): a level the guest NEVER touches again still changes at every sample "
 		      "(the mean chases it): F11's 734 transitions/frame against golden's 17 max");
+		CHECK(a.dc_n > 0u,
+		      "the mean is fed only on the side that uses it, so dc_n counts the samples the mean saw");
+#else
+		{
+			const int32_t first = out[0];
+			unsigned k, flat = 1u;
 
-		gbuc_audio_set_dcblock(&a, 0);
-		CHECK(a.dcblock == 0 && a.dc_n == 0u,
-		      "set_dcblock(0) RESETS the running mean that side owned: the mean is the DC term of the "
-		      "levels the side played, so it cannot cross the switch (src/audio.h's contract)");
-		gbuc_audio_frame(&a, t0 + span, span, out, n, 1, 100u);
-		nt = aw_transitions(out, n, idx, 8u);
-		first = out[0];
-		for (k = 1u; k < n; k++)
-			if (out[k] != first)
-				flat = 0u;
-		CHECK(nt == 0u && flat,
-		      "raw side: the same held level is BIT-EXACT flat - golden's flat frame (chg=0, ac=0), "
-		      "which the piezo of plan.md §2 plays as silence");
+			for (k = 1u; k < n; k++)
+				if (out[k] != first)
+					flat = 0u;
+			CHECK(nt == 0u && flat,
+			      "raw side (-DGBUC_AUDIO_DCBLOCK=0): the same held level is BIT-EXACT flat - golden's "
+			      "flat frame (chg=0, ac=0), which the piezo of plan.md §2 plays as silence");
 #if !GBUC_AUDIO_RC
-		CHECK(flat && first == lvl0, "and it is flat at the MAPPED level (v-128)/512*64 = -8192, unblocked");
+			CHECK(flat && first == lvl0,
+			      "and it is flat at the MAPPED level (v-128)/512*64 = -8192, unblocked");
 #endif
-		gbuc_audio_set_dcblock(&a, 1);
-		CHECK(a.dcblock == 1 && a.dc_n == 0u && a.samples > 0u && a.peak > 0,
-		      "flipping back resets the mean and NOTHING else: samples/peak/w survive the switch");
+		}
+		CHECK(a.dc_n == 0u && a.dc == 0,
+		      "raw side keeps no mean at all: dc_n and dc stay 0, so no sample owes the other side anything");
+#endif
 		gbuc_audio_reset(&a);
 		CHECK(a.dcblock == GBUC_AUDIO_DCBLOCK,
-		      "gbuc_audio_reset returns to the build's default side (a core restart is not sticky)");
+		      "gbuc_audio_reset returns to the build's side (a core restart is not sticky)");
 	}
 
 	/* ---- A10: the device-visible leg: the shipped board, a title that plays */
@@ -3717,16 +3718,21 @@ static void test_loader_idiom(const char *games_dir)
 		}
 	}
 	/* The vector itself: an app-only image leaves it erased, and the shim is what
-	 * gbuc_board_load_flash() writes there (GBUC_LOADER_SHIM, default on). */
+	 * gbuc_board_load_flash() writes there (GBUC_LOADER_SHIM, the build's policy, default on;
+	 * no core option since plan.md §12 **OD-14**, so the erased side is the -DGBUC_LOADER_SHIM=0
+	 * build = the measuring stick). */
 	if (load_game(&b, games_dir, "blocks.hex")) {
+#if GBUC_LOADER_SHIM
 		CHECK(b.ctx.flash[GBUC_LOADER_VECTOR] == 0x9508u,
-			"loaded app leaves the shim's ret at word 0x3FFE");
-		gbuc_board_set_loader_shim(&b, 0);
+			"GBUC_LOADER_SHIM=1: loaded app leaves the shim's ret at word 0x3FFE");
+		CHECK(gbuc_board_loader_shim(&b) == 0
+				&& b.ctx.flash[GBUC_LOADER_VECTOR] == 0x9508u,
+			"the shim answers once and never overwrites a vector that already answers "
+			"(a loader image owns the vector, so it stays untouched)");
+#else
 		CHECK(b.ctx.flash[GBUC_LOADER_VECTOR] == 0xFFFFu,
-			"gbuc_board_set_loader_shim(0) restores the erased vector");
-		gbuc_board_set_loader_shim(&b, 1);
-		CHECK(b.ctx.flash[GBUC_LOADER_VECTOR] == 0x9508u,
-			"gbuc_board_set_loader_shim(1) re-applies the ret");
+			"GBUC_LOADER_SHIM=0: the vector stays erased flash, which is where a loader call lands");
+#endif
 	}
 }
 
@@ -3840,8 +3846,10 @@ static void test_settings_page(const char *games_dir)
 			if (gbuc_settings_byte(&b.ctx, i) != gbuc_settings_defaults[i])
 				diff++;
 		CHECK(diff == 0u, "every byte reads back from flash where the table has it");
+#if GBUC_LOADER_SHIM
 		CHECK(b.ctx.flash[GBUC_LOADER_VECTOR] == 0x9508u,
 			"the page and the loader shim coexist: writing the page does not touch word 0x3FFE");
+#endif
 
 		/* D: the erased page — the pre-OD-12 machine, and the shape the golden engine is in. */
 		gbuc_board_set_settings_page(&b, NULL);

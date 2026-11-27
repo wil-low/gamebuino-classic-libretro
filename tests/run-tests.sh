@@ -128,16 +128,18 @@ if [ -f "$HERE/tests/hostview.c" ] && [ -f "$CORE" ]; then
 			fail "SET_CORE_OPTIONS_V2 sent categories == NULL: minarch dereferences it and SEGFAULTS"
 		fi
 		N="$(echo "$OUT" | sed -n 's/^core options seen: //p' | head -1)"
-		# 9 = the §6.10 table + gbuc_audio_dcblock (the F11/D27 device-visible switch)
-		# + gbuc_audio_pace (the D28 delivery switch), both added 2026-11-26, + gbuc_loader
-		# (the OD-10 LOADER-vector switch, added 2026-11-28; menu 2 values shim/off since the
-		# OD-11 ratification of 2026-11-26, which removed bios and require).
+		# 6 = the §6.10 table as shipped: audio, volume, gray blend, contrast, RNG seed, logging.
+		# The three axes that used to sit on top of it (gbuc_audio_dcblock, gbuc_audio_pace,
+		# gbuc_loader) are OFF the menu since the owner's ruling of 2026-11-30 (plan.md §12
+		# **OD-14**): their measured defaults live in the code (GBUC_AUDIO_DCBLOCK=1,
+		# the 735-stereo-frames contract, GBUC_LOADER_SHIM=1), so the menu carries no
+		# F11/D27/D28/OD-10 switch at all.
 		# This constant is the option COUNT, not a behaviour: adding an option to the menu
 		# moves it, and the check's point is that all three wire formats register the SAME
 		# count the core table holds.
-		if [ "$N" != "9" ]; then
+		if [ "$N" != "6" ]; then
 			rm -rf "$OPT_TMP"
-			fail "frontend core options version $v registered ${N:-0} options (want 9)"
+			fail "frontend core options version $v registered ${N:-0} options (want 6)"
 		fi
 		if ! echo "$OUT" | grep -q "core options registered: "; then
 			rm -rf "$OPT_TMP"
@@ -156,22 +158,23 @@ if [ -f "$HERE/tests/hostview.c" ] && [ -f "$CORE" ]; then
 				fail "audio delivery contract (stereo frames/batch): ${AV:-tests/hostview printed no census}"
 				;;
 		esac
-		# plan.md §12 **OD-11** (ratified 2026-11-26): the LOADER menu is exactly shim/off. A
-		# bios or require value back here means the removed loader modes are wired again. Checked on
-		# the printed line itself, because v2 lists "values=shim/off" and v1/v0 print the legacy
-		# string "LOADER vector ; shim|off".
-		LV="$(echo "$OUT" | grep -m1 '^  option gbuc_loader' || true)"
-		case "$LV" in
-			*bios*|*require*)
+		# plan.md §12 **OD-14** (2026-11-30): the DC-block, the audio pacing and the LOADER vector
+		# are NOT menu options any more. The gate is on the printed menu lines: a key back here
+		# means a removed switch is wired into the frontend again. The defaults they carried are
+		# checked where they live (src/board.h / src/audio.h + tests/board_test stages A12 and 20).
+		for K in gbuc_audio_dcblock gbuc_audio_pace gbuc_loader; do
+			if echo "$OUT" | grep -q "^  option $K"; then
 				rm -rf "$OPT_TMP"
-				fail "gbuc_loader menu carries a removed mode: ${LV} (plan.md §12 OD-11)"
-				;;
-		esac
-		if ! echo "$LV" | grep -q "shim" || ! echo "$LV" | grep -q "off"; then
+				fail "core options version $v registers the removed option $K (plan.md §12 OD-14)"
+			fi
+			done
+		# plan.md §12 **OD-11** (ratified 2026-11-26): GBUC ships and reads no bootloader, so no
+		# loader mode name (bios / require) may appear anywhere in the menu payload.
+		if echo "$OUT" | grep -q "^  option .*bios\|^  option .*require"; then
 			rm -rf "$OPT_TMP"
-			fail "gbuc_loader menu is not shim/off: '${LV:-option line not printed}'"
+			fail "core options version $v advertises a removed loader mode (plan.md §12 OD-11)"
 		fi
-		echo "  ok: version $v -> 9 options registered (gbuc_loader = shim/off), payload minarch-safe, audio wire stereo 735"
+		echo "  ok: version $v -> 6 options registered (no DC-block/pacing/LOADER switch), payload minarch-safe, audio wire stereo 735"
 	done
 	rm -rf "$OPT_TMP"
 else

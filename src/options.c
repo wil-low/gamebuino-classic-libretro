@@ -18,8 +18,16 @@ static struct retro_core_option_value vol_values[VOL_STEPS + 1];
 
 /* GBUC_NOPTS = the option count; every table below is sized GBUC_NOPTS + 1 so the
  * last entry is the terminator each wire format needs (v2/v1: a zeroed definition,
- * v0: a zeroed retro_variable). Adding an option = GBUC_NOPTS + 1 + one set_opt(). */
-#define GBUC_NOPTS 10
+ * v0: a zeroed retro_variable). Adding an option = GBUC_NOPTS + 1 + one set_opt().
+ *
+ * 6 = the §6.10 table as shipped. The three axes that used to sit here
+ * (gbuc_audio_dcblock, gbuc_audio_pace, gbuc_loader) are removed from the menu on the
+ * owner's ruling of 2026-11-30 (plan.md §12 **OD-14**) and live in the code as their
+ * measured defaults: GBUC_AUDIO_DCBLOCK=1 (src/audio.h), the pacing-less delivery
+ * contract (src/libretro.c, plan2-port D28 shipped `off`) and GBUC_LOADER_SHIM=1
+ * (src/board.h, plan.md §12 OD-10/OD-11). They stay build-time knobs
+ * (`make EXTRA_CFLAGS=-DGBUC_AUDIO_DCBLOCK=0`, `-DGBUC_LOADER_SHIM=0`), not menu items. */
+#define GBUC_NOPTS 6
 #define GBUC_NSTR(x) #x
 #define GBUC_N(x) GBUC_NSTR(x)
 
@@ -123,31 +131,6 @@ static void build_defs(void)
 		"Write verbose lines to the log file ($LOGS_PATH/GBUC.txt).",
 		"enabled", "disabled", NULL, NULL, NULL, "disabled");
 
-	set_opt(6, "gbuc_audio_dcblock", "Speaker DC-block",
-		"Remove the DC term of the drive signal (the piezo passes no steady "
-		"current). enabled = subtract the running mean of every level played; "
-		"disabled = play the mapped duty as-is, which is the golden engine's "
-		"own output (plan2-port D27, flaws ledger F11).",
-		"enabled", "disabled", NULL, NULL, NULL, "enabled");
-
-	set_opt(7, "gbuc_audio_pace", "Audio pacing",
-		"Deliver the frame's audio by wall time instead of by frame: a core that cannot "
-		"reach 60 fps starves the frontend's audio ring, and this spreads each frame's "
-		"samples over the time that frame really took. off = exactly 735 samples per "
-		"frame, the plan.md §5 contract (plan2-port §2 D28, flaws ledger F11).",
-		"off", "on", NULL, NULL, NULL, "off");
-
-	set_opt(8, "gbuc_loader", "LOADER vector",
-		"The Gamebuino library calls the console's LOADER at flash word 0x3FFE (the C key on "
-		"a title screen). GBUC ships and reads no bootloader, so game switching is the "
-		"frontend's job and the vector only needs to answer. shim = answer with our own ret, "
-		"which is the case the library's own \"No SD card or no LOADER.HEX\" message covers: "
-		"pressing C shows that screen and the game goes on. off = leave the vector erased, so "
-		"a loader call lands where the chip would land on an app-only image (the measuring "
-		"stick: blocks/a2k halt at PC=0x3FFE, lit 223 vs shim's 439). Self-programming, the "
-		"WDT reset and SD/FAT16 are out of scope (plan.md §12 OD-10 + OD-11).",
-		"shim", "off", NULL, NULL, NULL, "shim");
-
 	build_legacy_tables();
 }
 
@@ -193,13 +176,10 @@ void gbuc_options_set_defaults(void)
 {
 	gbuc_opt.audio_enabled = 1;
 	gbuc_opt.audio_volume  = 80;
-	gbuc_opt.audio_dcblock = 1;   /* GBUC_AUDIO_DCBLOCK's default */
-	gbuc_opt.audio_pace    = 0;   /* gbuc_audio_pace: off (plan2-port D28) */
 	gbuc_opt.gray_blend    = 3;
 	gbuc_opt.contrast_ramp = 1; /* normal */
 	gbuc_opt.rng_mode      = 0; /* fixed   */
 	gbuc_opt.logging       = 0;
-	gbuc_opt.loader_mode   = 0; /* gbuc_loader: shim (plan.md §12 OD-10 + OD-11) */
 	gbuc_log_set_verbose(0);
 }
 
@@ -287,8 +267,6 @@ bool gbuc_options_read(retro_environment_t env)
 	static const char *const blend[4]      = { "off", "2", "3", "4" };
 	static const char *const ramp[3]       = { "low", "normal", "high" };
 	static const char *const seed[3]       = { "fixed", "random", "per-game" };
-	static const char *const pace[2]       = { "off", "on" };
-	static const char *const loader[2]     = { "shim", "off" };
 	gbuc_options prev = gbuc_opt;
 	struct retro_variable v;
 	int n;
@@ -302,10 +280,6 @@ bool gbuc_options_read(retro_environment_t env)
 	gbuc_opt.rng_mode      = read_str(env, "gbuc_rng_seed", seed, 3, 0);
 	n = read_str(env, "gbuc_logging", on_off, 2, 1);
 	gbuc_opt.logging       = (n == 0) ? 1 : 0;
-	n = read_str(env, "gbuc_audio_dcblock", on_off, 2, 0);
-	gbuc_opt.audio_dcblock = (n == 0) ? 1 : 0;
-	gbuc_opt.audio_pace    = read_str(env, "gbuc_audio_pace", pace, 2, 0);
-	gbuc_opt.loader_mode   = read_str(env, "gbuc_loader", loader, 2, 0);
 
 	/* blend: off -> 1 frame (raw 1-bit), 2/3/4 frames */
 	n = read_str(env, "gbuc_lcd_gray_blend", blend, 4, 3);

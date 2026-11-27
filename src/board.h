@@ -148,7 +148,8 @@ void gbuc_board_reset(struct gbuc_board *b);
  * is erased: "no LOADER present", the case the library itself handles (its own string
  * "No SD card or no LOADER.HEX"). Measured 2026-11-28 at 600 frames
  * (tests/hostview build/gbuc_libretro.so tests/games/<rom> 600 /tmp/hvout 8
- * --opts gbuc_loader=shim|bios|off): shim lifts blocks and a2k from a halt (lit 223)
+ * --opts gbuc_loader=shim|bios|off, the menu-era build; the axis is now the GBUC_LOADER_SHIM
+ * build knob): shim lifts blocks and a2k from a halt (lit 223)
  * to 600 live frames (lit 439), moumou/braverats/sndfx run in every mode, 101STARS
  * stays lit=0 in all three (its path never reaches the vector in 600 frames).
  * The real bootloader image is GPL-2.0+ (Optiboot derived): GBUC embeds and ships none
@@ -157,8 +158,9 @@ void gbuc_board_reset(struct gbuc_board *b);
 
 /* The shim default (plan.md §12 OD-10): 1 = a board answers the vector with our own ret
  * whenever a loaded image leaves it erased; 0 = the pre-OD-10 behaviour (erased vector,
- * the app that calls it lands on 0xFFFF). gbuc_loader (the core option, §6.10) is the
- * device-visible side of the same switch. */
+ * the app that calls it lands on 0xFFFF). It is a BUILD knob, not a menu option since
+ * plan.md §12 **OD-14** (2026-11-30): the measuring stick is
+ * `make EXTRA_CFLAGS=-DGBUC_LOADER_SHIM=0` (wipe build/obj first). */
 #ifndef GBUC_LOADER_SHIM
 #define GBUC_LOADER_SHIM 1
 #endif
@@ -180,8 +182,8 @@ int gbuc_board_find_loader_call(const struct gbuc_board *b, uint16_t *at_byte);
  * The page is written by SETTINGS.HEX, an APP, and a plain game .hex leaves it erased. OD-12 shipped
  * the defaults page (the owner's "just put defaults into RAM"), so retro_load_game() calls this with
  * gbuc_settings_defaults; page == NULL is the erased page, which is what the dev probes and the
- * frame-hash harness run. Call it BEFORE gbuc_board_load_flash(), like gbuc_board_set_loader_shim() —
- * the flash load is what rebuilds the window. The apply rule is per byte (an app big enough to reach 0x7780 owns those
+ * frame-hash harness run. Call it BEFORE gbuc_board_load_flash() (the flash load is what rebuilds
+ * the window, the same rule the shim follows). The apply rule is per byte (an app big enough to reach 0x7780 owns those
  * bytes: settings.h). The page SURVIVES gbuc_board_reset() because it is flash
  * (gbuc_ctx_reset() does not touch flash[]) - a reset on real hardware keeps it too, which is
  * why a title's settings survive a reboot. */
@@ -196,10 +198,6 @@ int gbuc_board_find_settings_read(const struct gbuc_board *b, uint16_t *first_wo
 
 /* 1 = the vector was erased and now holds our `ret`; 0 = a loader image owns it. */
 int gbuc_board_loader_shim(struct gbuc_board *b);
-
-/* The board's policy (GBUC_LOADER_SHIM, default on): applied by gbuc_board_load_flash()
- * on every image. Turning it off restores an erased vector if our `ret` owns it. */
-void gbuc_board_set_loader_shim(struct gbuc_board *b, int enable);
 
 /* Publish this frame's key state (plan.md §6.9, one poll per frame) and
  * recompute every PIN byte. */

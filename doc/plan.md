@@ -532,13 +532,31 @@ in-game **Emulator → Options** menu. Persisted by minarch in
 |---|---|---|
 | `gbuc_audio_enabled` | enabled / disabled | enabled |
 | `gbuc_audio_volume` | 0…100 | 80 |
-| `gbuc_audio_dcblock` | enabled / disabled | enabled |
-| `gbuc_audio_pace` | off / on | off |
 | `gbuc_lcd_gray_blend` | off (1-bit) / 2 / 3 / 4 frames | 3 |
 | `gbuc_lcd_contrast_ramp` | low / normal / high (white level mapping) | normal |
 | `gbuc_rng_seed` | fixed / random / per-game deterministic | fixed 1 |
 | `gbuc_logging` | enabled / disabled | disabled |
-| `gbuc_loader` | **shim / off** (menu ratified 2026-11-26, §12 **OD-11**: `bios` and `require` removed) | shim |
+
+**Not menu options — the three axes whose default the measurements already settled (§12 OD-14,
+2026-11-30).** Each is a named constant in the code with its measurement cited at its definition, and
+each keeps its A/B as a build knob (`make EXTRA_CFLAGS=-D<KNOB>=0`, object tree wiped per the
+AGENTS.md rule):
+
+| Axis | The default is | Shipped | The A/B build |
+|---|---|---|---|
+| Speaker DC-block (§6.5, **D27**, §F11) | `GBUC_AUDIO_DCBLOCK` (`src/audio.h`), seeded into `a->dcblock` by `gbuc_audio_reset()` and carried by §6.11 state | 1 = enabled | `-DGBUC_AUDIO_DCBLOCK=0` = golden's unblocked output |
+| Audio pacing (**D28**, §F11) | the delivery contract itself (`src/libretro.c`): 735 **stereo** frames per frame, never a function of wall time | the `off` stream | none: the wall-time spread is removed with the option |
+| LOADER vector at word `0x3FFE` (§6.1, **OD-10/OD-11**) | `GBUC_LOADER_SHIM` (`src/board.h`), applied by `gbuc_board_load_flash()` to every image | 1 = shim (our own `ret`) | `-DGBUC_LOADER_SHIM=0` = the erased vector, the measuring stick |
+
+Why they left the menu, per axis: the DC-block device A/B came back a **NULL** (§F11 item 6, the buzz
+was on both sides), so it is a fidelity question for the code, not a taste question for the player;
+audio pacing shipped `off` because the owner's device verdict was that `off` sounds **more accurate**
+than `on` (§F11 item 11), so one delivery shape is the whole contract; and the LOADER vector has one
+shipped answer since OD-11 removed the loader feature, so the only live value of `off` is a
+measurement. The gates that watch this: `tests/run-tests.sh` stage 2b registers **6** options and
+fails if any of `gbuc_audio_dcblock` / `gbuc_audio_pace` / `gbuc_loader` reappears in the payload;
+`tests/board_test` stage 16 A12 witnesses the DC-block side this build is on and stage 20 the vector
+this build writes.
 
 Not shipped, with the evidence recorded (§2): an **LCD pin map** option — considered on
 2026-11-21 for the a2k title, measured against the schematics, both Gamebuino libraries and
@@ -558,23 +576,14 @@ board_test stage 21. There is **no contrast core option** in the §6.10 menu and
 `gbuc_lcd_contrast_ramp` is the white-level mapping, a different axis). The page's cycle cost and its measured effect on
 the frame hashes are recorded in §12 OD-12.
 
-`gbuc_audio_dcblock` (added 2026-11-26, §13) is the device-visible side of §6.5's DC-block step: the
-model's running mean is the shipped `enabled`, `disabled` plays the mapped duty as-is (= the golden
-engine's own output). Switching sides resets that mean (`src/audio.h`); the open ruling is plan2-port
-**D27** and it is being settled on device evidence, so the shipped default stays `enabled`.
-
-`gbuc_audio_pace` (added 2026-11-26, §13) is the delivery-axis switch (plan2-port **D28**): `off` hands the
-frontend exactly 735 stereo frames per frame, the §5 contract; `on` hands the number of samples the frame's
-measured wall time represents, so a core that cannot reach 60 fps stops starving the frontend's audio ring
-(measured at the reproduced tg5040 rate: 37 % → 95 % of the audio consumed, flaws §F11 item 10). It changes
-delivery only — the machine's 735 samples per frame and their order are untouched, so pitch is preserved and
-the tempo stretches. **Device verdict (2026-11-26): `off` sounds more accurate than `on`,** so the default is
-`off` and `on` is only for a title whose frame rate makes the gaps audible (§F11 item 11).
+`gbuc_audio_dcblock` and `gbuc_audio_pace` sat in this table from 2026-11-26 to 2026-11-30; their
+measurements, the F11 ladder and the device verdicts are §12 **OD-14** and §13, and the axes now live
+in the code (the table above names where).
 
 Explicitly **not** shipped (turns #38, #51): frameskip, and CPU % / turbo **unless** the
 M1 aarch64 perf spike shows tg5040 cannot sustain 16 MHz — turn #51 authorises adding
 `gbuc_cpu_speed` (10/25/50/75/100 %) and `gbuc_turbo` (bound to L2) in that case only.
-Until the spike says otherwise, the four options above are the whole menu. See risk **R1**.
+Until the spike says otherwise, the six options in the table above are the whole menu. See risk **R1**.
 
 **Frontend contract (measured on device, 2026-11-21):** minarch.elf (tg5040) requires
 `struct retro_core_options_v2.categories` to be **non-NULL**; `OptionList_v2_init`
@@ -689,7 +698,8 @@ Roms/Gamebuino Classic (GBUC)/braverats.ino.hex      not a working app, 2026-11-
 Roms/Gamebuino Classic (GBUC)/moumou.ino.hex
 Roms/Gamebuino Classic (GBUC)/sndfx.ino.hex
 Bios/GBUC/            (created by launch.sh; empty by default — **§12 OD-11, 2026-11-26: no file is expected
-                      here; `gbuc_loader = shim|off` and the core reads no bootloader)**
+                      here; the shim is the machine's own default `GBUC_LOADER_SHIM = 1` (§12 OD-14 removed the
+                      `gbuc_loader` menu entry) and the core reads no bootloader)**
 ```
 
 Install/verify:
@@ -1432,6 +1442,67 @@ all three readings, gate rc=0 with all ten golden frame hashes.
   `halts=0 fbhash=FDF98F9E`, panel `lit=929 data=86184 cmd=2228 ignored=0`. None of these four is in the frozen
   corpus; adding `101STARS.HEX` + the BUB pair to `GAMES` in `tests/run-tests.sh` and `tools/freeze-golden.sh`
   (§10.1 freeze + eyeball procedure) is the owner's call.
+
+**OD-14 — RATIFIED 2026-11-30 (owner: "Remove exposed emulator options, keep default values in code:
+Speaker DC block (default=enabled), Audio pacing (default=off), LOADER vector (default=shim)").**
+The **menu is 6 options** (`gbuc_audio_enabled`, `gbuc_audio_volume`, `gbuc_lcd_gray_blend`,
+`gbuc_lcd_contrast_ramp`, `gbuc_rng_seed`, `gbuc_logging`); the three axes named by the ruling are
+**defaults in the code**, each with its measurement cited at its definition and each keeping its A/B
+as a build knob (`make EXTRA_CFLAGS=-D<KNOB>=0`, object tree wiped per the AGENTS.md rule):
+
+| Axis | Where the default lives | Shipped | A/B build | History of the axis |
+|---|---|---|---|---|
+| Speaker DC-block | `GBUC_AUDIO_DCBLOCK` (`src/audio.h`), seeded into `a->dcblock` by `gbuc_audio_reset()`, carried across save/load by §6.11 state | 1 = enabled | `-DGBUC_AUDIO_DCBLOCK=0` = golden's unblocked output | §6.5, **D27**, §F11, menu `gbuc_audio_dcblock` 2026-11-26 → 2026-11-30 |
+| Audio pacing | the delivery contract itself (`src/libretro.c`): one batch of **735 stereo frames** per frame, never a function of wall time | the `off` stream | none (the wall-time spread is removed with the option) | **D28**, §F11 items 6-11, menu `gbuc_audio_pace` 2026-11-26 → 2026-11-30 |
+| LOADER vector at word `0x3FFE` | `GBUC_LOADER_SHIM` (`src/board.h`), applied by `gbuc_board_load_flash()` to every image | 1 = shim (our own `ret`) | `-DGBUC_LOADER_SHIM=0` = the erased vector (the measuring stick) | **OD-10**, **OD-11**, menu `gbuc_loader` 2026-11-28 → 2026-11-30 |
+
+What left the code with them: `gbuc_audio_set_dcblock()` (`src/audio.c/.h`, no caller) and
+`gbuc_board_set_loader_shim()` (`src/board.c/.h`, no caller) — an engine API with no caller is
+removed, not commented; the pacing path in `src/libretro.c` (`gbuc_audio_emit_frames()`,
+`GBUC_AUDIO_EMIT_MAX`, the `g_pace_*` census and the `mono_seconds()` clock it measured with) is
+gone, and the frame's wall-time EMA stays only as the perf line's `dt=` field. The `options:` log
+line now prints the menu values **plus** the code defaults (`dcblock=1 loader=shim pacing=off (735
+stereo frames/frame)`), so a device log still names the machine. **Log-format change for device-log
+readers:** the perf line loses its `stretch=` field (it counted the stretched batches) and reads
+`av=735 stereo frames/frame (1470 int16) dt=%.2fms`; `dt=` is measured on **every** frame now, where the
+paced era carried it only with the option on.
+
+**A stale constant measured on the way:** `GBUC_NOPTS` was **10** with only **9** `set_opt()` calls,
+so `defs[9]` / `defs_v1[9]` / `vars[9]` were zeroed and carried `key == NULL` in the middle of every
+wire payload — each frontend stops at the first NULL key, which is why `tests/hostview` counted 9 and
+nothing looked wrong. It is now 6 with 6 entries; the count is asserted in stage 2b.
+
+Measured on the shipped build (`make -j8` warning-free, objects wiped before and after each knob run):
+
+- Gate `tests/run-tests.sh` **rc=0, 54 ok lines, `halts=0` on all five titles, all ten golden frame
+  hashes match** (erased + page machines). Baseline unchanged, which is the point: the three removed
+  options' defaults **are** the shipped behaviour, so no hash moves.
+- Stage 2b: `6 options registered` for v2/v1/v0, and the stage now fails if
+  `gbuc_audio_dcblock`, `gbuc_audio_pace` or `gbuc_loader` reappears in the payload, or if a loader
+  mode name (`bios`/`require`) is advertised. Audio contract row unchanged (`min 735 max 735`,
+  `L!=R in 0 of 88200`).
+- Measuring stick (`-DGBUC_LOADER_SHIM=0`): `tests/board_test` **517 checks, 1 failure — a2k.hex HALTED
+  at frame 600 `PC=0x3FFE` opcode=0xFFFF `stalls=501`** (the shim build is 523/0). The core's own line
+  reads `GBUC: loader: off (GBUC_LOADER_SHIM=0), word 0x3FFE = erased flash and this ROM calls it`, and
+  stage 20 witnesses the erased vector. `tests/hostview … blocks.hex 600` (the A/UP/DOWN/LEFT/RIGHT/A/B/C
+  cycle) is **identical on both sides** (`lit=380 stalls=0 PC=0x8A9` at frame 600): on the OD-13 machine
+  this key cycle never reaches the vector, so the 2026-11-26 halt census (`lit=223`, `stalls=503`) is
+  **not** reproducible with that command any more; `board_test`'s own leg is, and stage 20 is the gate.
+- DC-block side (`-DGBUC_AUDIO_DCBLOCK=0`): `tests/board_test` **523 checks, 2 failures** — both are
+  stage 16/17 expectations written for the DC side (`a.peak == lvl200` at `board_test.c:2302`, the
+  filter-state check at `:2904`); the same command on `HEAD` (pre-OD-14) gives **4** failures, so
+  making stage 16 A12 side-aware strictly improved the knob build. Cleaning stages 16/17 for the raw
+  side is an open item, not a gate change (the gate runs the shipped side).
+- Host pacing twin (`tests/hostview blocks.hex 120 --dwell 41`): **37 %** of the audio the frontend
+  consumes at 22 fps wall, `735 frames/batch (min 735 max 735)` — the shipped side of the axis that
+  measured 95 % with pacing `on`; the owner's device verdict ("off sounds more accurate") is §F11.11.
+
+Consequences, said plainly: the player has **no** switch for an axis whose device answer is already
+measured, which is the same rule OD-12 applied to the `SETTINGS_PAGE`; the F11 ladder rows in
+`doc/device_runs.md` and the §F11 A/B commands in `doc/simulation-flaws.md` that flip a menu option are
+**historical** (the A/B is two builds now). The §F11 axis itself is unaffected: the DC-block's shape
+measurement (`chg`, `dc_n`, peak) and the delivery census (`av=735 stereo frames/frame`, `dt=`) are
+printed by the same log lines as before.
 
 ## 13. Appendix — evidence and references
 
@@ -2696,3 +2767,22 @@ Terms: *pak* = NextUI folder with `launch.sh`; *.pakz* = SD-root zip installed a
   1: normal=37; **2: blank=1 normal=39**; blocks 12 f — 0/2: 12/12 normal, 1: 12/12 BLANK; a2k 20 f — 0/2 normal, 1 blank.
   Reading 2 accepts Adafruit's 0x20/0x24/0x25/0x21 and the library's 0x08/0x0C/0x2C and ignores 101STARS' census
   (0x00/0x02/0x03/0x06/0x07 have neither bit). Default stays 0 (owner's call); gate rc=0, ten golden hashes.
+- 2026-11-30 (host, §12 **OD-14**): **the menu is 6 options** — `gbuc_audio_dcblock`, `gbuc_audio_pace`
+  and `gbuc_loader` are off the menu, their defaults are in the code (`GBUC_AUDIO_DCBLOCK=1`,
+  735 stereo frames per frame, `GBUC_LOADER_SHIM=1`). `GBUC_NOPTS` measured stale: **10 with 9 `set_opt()`
+  calls**, i.e. a `key == NULL` element at index 9 in all three wire payloads (a frontend stops at the
+  first NULL, so the 10th slot was invisible and stage 2b counted 9). Now 6 with 6 entries.
+  Removed with them: `gbuc_audio_set_dcblock()`, `gbuc_board_set_loader_shim()` (no callers), the whole
+  pacing path in `src/libretro.c` (`gbuc_audio_emit_frames`, `GBUC_AUDIO_EMIT_MAX`, `g_pace_*`,
+  `mono_seconds`); the frame wall-time EMA stays as the perf line's `dt=`.
+  Gate: **rc=0, 54 ok, `halts=0` × 5 titles, all ten golden hashes match** — no hash moves, which is
+  the proof that the three defaults are the shipped behaviour. Stage 2b now fails if any of the three
+  keys reappears in the payload.
+  Knob A/Bs (objects wiped each time): `-DGBUC_LOADER_SHIM=0` → `board_test` 517 checks/**1 failure =
+  a2k HALTED at frame 600, PC=0x3FFE, opcode 0xFFFF, stalls=501** (shim build: 523/0); hostview's
+  scripted key cycle is identical on both sides today (`lit=380 stalls=0` at frame 600), so the
+  2026-11-26 `lit=223/stalls=503` census is not reproducible with that command — `board_test` stage 20
+  is the gate for the vector. `-DGBUC_AUDIO_DCBLOCK=0` → `board_test` 523/**2** (stage 16 `:2302`
+  peak, stage 17 `:2904` filter state, both written for the DC side; `HEAD` gives **4** with the same
+  command, so side-aware A12 improved it — cleaning 16/17 for the raw side is open).
+  `tests/hostview blocks.hex 120 --dwell 41` → **37 %** consumed at 22 fps wall, `min 735 max 735`.

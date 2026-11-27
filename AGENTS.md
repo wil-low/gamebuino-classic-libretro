@@ -49,7 +49,7 @@ state.c` do not exist). The licence baseline is OD-1 Option A: MIT→MIT transla
 - **Gates:** `make -j8` (warning-free) then `tests/run-tests.sh`; `rc=0` all games full speed,
   `rc=1` halt lines + tally. Ratified 2026-11-26 (plan.md §12 OD-11): **`rc=0` with `halts=0` on all five gate
   titles and all golden frame hashes matching** — the old "three `PC=0x3FFE` halts (blocks/a2k/moumou)" expectation is
-  dead text (`gbuc_loader=shim` answers the vector). The frame-hash stage SKIPs
+  dead text (`GBUC_LOADER_SHIM=1` answers the vector). The frame-hash stage SKIPs
   (`tests/smoke` + `tools/freeze-golden.sh` land with plan2 P3). Baseline numbers: plan2 §0.
   Never weaken a gate to get green; changing what a gate accepts is the user's call.
 - **Measure, then design:** name the failing PC + opcode + registers first
@@ -73,9 +73,14 @@ state.c` do not exist). The licence baseline is OD-1 Option A: MIT→MIT transla
 - **Probes are not the library:** detach bus hooks before the measured section, keep probe APIs in
   the probe binary (`probe_*`); an engine API with no caller is removed, not commented.
 - **New features get a device-visible switch** (`RST low -> reset`, `Set VOP = 60`); wire only real
-  signals.
-- **No bootloader, no loader (plan.md §12 OD-11):** `gbuc_loader = shim|off` only — the core ships and reads **no**
-  `gamebuino_boot.hex`; word `0x3FFE` is answered by our own `ret`, so GBUC *is* a console with no card and no
+  signals. Narrowed by plan.md §12 **OD-14** (2026-11-30): an axis whose measurements already settled the answer
+  ships as a **code default** with its A/B as a build knob (`GBUC_AUDIO_DCBLOCK`, `GBUC_LOADER_SHIM`), not as a
+  menu entry — the shipped menu is **6 options**, and `tests/run-tests.sh` stage 2b fails if a settled axis's key
+  (`gbuc_audio_dcblock`, `gbuc_audio_pace`, `gbuc_loader`) reappears in the payload.
+- **No bootloader, no loader (plan.md §12 OD-11, menu closed by **OD-14**):** the core ships and reads **no**
+  `gamebuino_boot.hex`; word `0x3FFE` is answered by our own `ret` — `GBUC_LOADER_SHIM = 1` in `src/board.h` is the
+  machine's default (the erased-vector measuring stick is `-DGBUC_LOADER_SHIM=0`, gated by `tests/board_test`
+  stage 20), so GBUC *is* a console with no card and no
   `LOADER.HEX` (the library's own documented fallback: pressing C shows "No SD card or no LOADER.HEX"). SPM
   self-programming, the WDT reset, the `SP=RAMEND-9` repoint and SD/FAT16 are out of scope and stay named as such.
   SD work (OD-8/P4) is closed; do not restart it without the owner.
