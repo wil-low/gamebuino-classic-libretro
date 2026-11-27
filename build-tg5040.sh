@@ -26,6 +26,11 @@ SO="$OUT/gbuc_libretro.so"
 mkdir -p "$OUT"
 
 echo "== docker: $IMAGE"
+# Compile-time knobs (plan2-port §0): echoed so a build log says what it compiled.
+# GBUC_EXTRA_CFLAGS='a b' must survive the docker/bash -lc nesting: the inner assignment is quoted
+# ('$GBUC_EXTRA_CFLAGS' below), which is what a multi-flag value needs (2026-11-27: with "..." only the
+# first -D reached make, so -DGBUC_SEED_T1=1 -DGBUC_SEED_F1=1 compiled the first knob alone).
+echo "== GBUC_EXTRA_CFLAGS: ${GBUC_EXTRA_CFLAGS:-<none>}"
 docker image inspect "$IMAGE" >/dev/null 2>&1 \
 	|| echo "   image not local; docker pulls it (~2.4 GB)"
 
@@ -39,7 +44,7 @@ docker run --rm \
 		BUILDDIR=build/cross/$PLATFORM \
 		CC=aarch64-nextui-linux-gnu-gcc \
 		EXTRA_CFLAGS='-march=armv8-a+crc -mtune=cortex-a53 -fno-plt -fomit-frame-pointer' \
-		GBUC_EXTRA_CFLAGS="$GBUC_EXTRA_CFLAGS" \
+		GBUC_EXTRA_CFLAGS='$GBUC_EXTRA_CFLAGS' \
 		LDFLAGS='-shared -Wl,--no-undefined -Wl,-O1 -static-libgcc' \
 		libretro
 	aarch64-nextui-linux-gnu-strip /src/gbuc/build/cross/$PLATFORM/gbuc_libretro.so

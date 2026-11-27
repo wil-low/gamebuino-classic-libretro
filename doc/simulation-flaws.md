@@ -2280,14 +2280,23 @@ tests/probe_restart tests/games/101STARS.HEX 60 8=256 20=0 --pokeframe1=0x81=9 -
   experiment is to seed the **tick** (`TCCR1B = 0x09`) there and read the census: host predicts `cmd` grows by
   ~3 000/frame while `data` stays 504 (`lit=0`), i.e. the device should show the same white panel.
 
-**Device corroboration 2026-11-27 (`GBUC-2026-11-27-101stars-notitle-seedT1.txt`, 783 frames; `…-seedT1_F1.txt`, 781).**
-Both logs print `seedT1: TCCR1B=0x09 at frame 1 (now 0x09)`; the `_F1` log carries **no** `seed: 0x712=…` line, so that
-build compiled with `GBUC_SEED_T1` only (the two `-D` flags did not both reach the compile — build with
-`GBUC_EXTRA_CFLAGS='-DGBUC_SEED_T1=1 -DGBUC_SEED_F1=1'`, quoted). Census, last rows (cumulative):
+**Device corroboration 2026-11-27 (`GBUC-2026-11-27-101stars-notitle-seedT1.txt`, 783 frames; `…-seedT1_F1.txt`,
+re-run 06:48 with both knobs, 4 820 lines).** `seedT1` prints `seedT1: TCCR1B=0x09 at frame 1 (now 0x09)`; the `_F1`
+log prints **both** lines — `seedT1: …` at line 359 and `seed: 0x712=8A 0x713=04 at frame 1 (now 0x8A:04)` at line 360
+(an earlier reading of ours said the second line was missing: **false**, the log has been re-written by the owner's
+re-run; grep for the pattern `seed: 0x712` in a line that also carries an `[INFO]` prefix — the device interleaves the
+two log streams). Census, last rows (cumulative):
 ```
-seedT1     : 504 data bytes, 1 frames sent, ignored 502 048, CE-high 588 863   (783 frames → ~676/frame)
-seed+F1 keys: 1008 data bytes, 2 frames sent, ignored 426 386, CE-high 500 456  (668 frames → ~647/frame)
+seedT1          : 504 data bytes, 1 frames sent, ignored 502 048, CE-high 588 863   (783 frames → ~676/frame)
+seedT1 + seedF1 : 1008 data bytes, 2 frames sent, ignored …, CE-high …, 368 such rows, byte=0x0C, lit=0 (white)
+host, 60 frames : seedT1 data=504 cmd=43 446 frames=1 | seedF1 data=1008 cmd=41 913 frames=2
+                  seedT1+seedF1 data=1008 cmd=41 913 frames=2   ← IDENTICAL to seedF1, byte for byte
 ```
+So on the device the combined seed lands exactly on the host's combined numbers, and the host shows the tick seed is
+**inert once the base is seeded**: the app's own frame-1 `st Z,r22` (Z = base+0x7E = 0x0508) overwrites `TCCR1B` with
+the summed counter bytes, so the seeded 0x09 is replaced by the app's value (TCCR1B=0x04 → 120 Timer1 ticks/frame).
+These are also the **first device rows under the shipped rule-3 Display-Control** (OD-13): `mode=normal byte=0x0C`,
+`lit=0` — the panel is on (white) and the two streamed pages are zero-content, exactly as the host predicts.
 So the device reproduces the host: **the tick seed keeps ~2 pages/frame flowing, but as commands (D/C low), not
 picture** — `data` stays 504, `lit=0`, panel white, exactly as predicted. No `RST low -> reset` line appears in any
 of these logs (`rst_low=0`): the app never drives the panel's RST low, so it never resets the CPU (that breadcrumb is
