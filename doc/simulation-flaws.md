@@ -2229,6 +2229,28 @@ streams almost nothing, **but one of its pages carries the glyphs**, and the PCD
 (`pixels_changed=0` afterwards, the picture persists). **Axis, restated: order, not rate** — the page our app sends is
 written before the drawing, and no page is sent after it.
 
+**Addendum 7 2026-11-27 (host): the send window has a shape, and it closes in frame 4.** `tests/probe_restart` gained
+`--spdrstream=N` (log the first N `out SPDR` writes with PORTC/PC — the "who sends a page" census):
+```bash
+make -j8 tests/probe_restart
+tests/probe_restart tests/games/101STARS.HEX 60 8=256 20=0 --pokeframe1=0x712=8A,0x713=04 --spdrstream=1400   | awk '/spdr f=/{split($2,a,"f="); c[a[2]]++} END{for(k in c) print "frame", k, c[k]}'
+```
+**SPDR writes per frame (seeded): frame 0 = 522, frame 2 = 517, frame 3 = 361, frames 4..59 = 0.** The app's frame
+index is not the frame-boundary census: `sent=1008` (the device's number too) is frame 0's page + frame 2's page.
+Send sites (word addresses): `0x2ED0/0x2ED3` (control: 0x10, 0x50), `0x2089/0x208C/0x208F`, the SPI spin `0x1C00`;
+the LCD send routine is at word `0x2059` (byte `0x40B2`), entered through a `call Z` **dispatch at word `0x207F`**
+(the app's 163 computed-`ijmp/icall` idiom, §F14 addendum 4), reached from `0x2079..0x207F`.
+* The time gate is ruled out: the library's delay counter `0x0714:0x0715` (written at `pc=0x2A2F`) **keeps advancing**
+  in the frames with no send — `0x7C→0x82` during frame 7, `--watchaddr=0x714`.
+* The sent page is not the drawn buffer: 490 of frame 0's 522 bytes are `00` (`page nz=10`) and that byte string
+  matches **no** SRAM window at the frame-1 boundary (`python3` scan of the `--sramdump=1` image) — i.e. the source
+  buffer was written, sent, and cleared inside the frame.
+* So the open question is now narrow and named: **which predicate at/around the dispatch `0x207F` stops being true
+  from frame 4 on** (the counter moves, the tick runs, the drawing runs, the presses arrive — none of them opens it).
+**Correction to addendum 6's wording:** "the page is sent before the drawing" holds for frame 0 only; frame 2 sends
+*after* frame 1's drawing and still sends zeros, so the ordering claim is not the mechanism — the send window's
+closing is.
+
 ## F15. MEASURED 2026-11-30 (host): golden's `jmp` decode lands **past the target on every corpus ROM** — every golden comparison starts from a different app
 
 All six corpus ROMs begin with the same reset word `0C 94 <lo> <hi>` = `0x940C` = `jmp k`

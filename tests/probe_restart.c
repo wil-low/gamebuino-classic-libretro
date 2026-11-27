@@ -232,6 +232,25 @@ static void ring_push(const struct gbuc_ctx *ctx, int irq)
  * Counters + the first SP_LOG_MAX of them, printed with the PC and the X/Y/Z
  * registers, because the GCC alloca/trampoline pattern sizes the allocation from
  * a register pair. */
+/* --spdrstream=N: log the first N SPDR writes of the run, with PORTC (the LCD CE/RST/DC
+ * lines) — the "who sends a page" census of plan2-port §F14 addendum 6. Our core's page bytes
+ * come from a handful of `out SPDR` sites (words 0x2ED0/0x2ED3, 0x2089/0x208C/0x208F, the SPI
+ * spin at 0x1C00); the log shows which frame each page is sent in and from which PC. */
+static unsigned spdr_stream_max = 0u, spdr_stream_n;
+
+static void spdr_write(void *user, struct gbuc_ctx *ctx, unsigned addr,
+	uint8_t oldv, uint8_t newv)
+{
+	(void)user; (void)addr; (void)oldv;
+
+	if (spdr_stream_n < spdr_stream_max) {
+		spdr_stream_n++;
+		printf("   spdr f=%u PC=0x%04X byte=0x%02X PORTC=0x%02X SP=0x%04X Y=0x%04X Z=0x%04X\n",
+		       frame_now, (unsigned)(ctx->pc % GBUC_FLASH_WORDS), newv,
+		       ctx->io[GBUC_IO_PORTC], (unsigned)ctx->sp, GBUC_Y(ctx), GBUC_Z(ctx));
+	}
+}
+
 static void sp_write(void *user, struct gbuc_ctx *ctx, unsigned addr,
 	uint8_t oldv, uint8_t newv)
 {
@@ -440,6 +459,9 @@ int main(int argc, char **argv)
 			n_pokes++;
 			continue;
 		}
+
+		if (!strncmp(argv[i], "--spdrstream=", 13))
+			spdr_stream_max = (unsigned)atoi(argv[i] + 13);
 
 		if (!strncmp(argv[i], "--fbnz=", 7)) {
 			const char *p = argv[i] + 7;
@@ -657,6 +679,8 @@ int main(int argc, char **argv)
 		printf("poke: 0x%03X = %02X (now %02X)\n", pokes[i].addr, pokes[i].val,
 		       gbuc_mem_read(&b.ctx, pokes[i].addr));
 	}
+	if (spdr_stream_max)
+		gbuc_bus_attach_write(&b.ctx, GBUC_IO_SPDR, spdr_write, NULL);
 	gbuc_bus_attach_write(&b.ctx, GBUC_SPL, sp_write, NULL);
 	gbuc_bus_attach_write(&b.ctx, GBUC_SPH, sp_write, NULL);
 	gbuc_cpu_census_reset();   /* plan2-port §3 P0.5: the census covers the run below only */
