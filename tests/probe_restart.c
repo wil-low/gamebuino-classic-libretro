@@ -24,7 +24,7 @@
  *   pressbits = joypad bit id (B=0 A=8 UP=4 DOWN=5 LEFT=6 RIGHT=7 X=9, §6.9);
  *   "30=8" presses A from frame 30, "42=0" releases it. With no masks, the
  *   default script presses A at frame 30 (the reported case).
- * Flags: --watchpc=<word list> --watchframe=<n> --deep=<addr> --stream=from,to
+ * Flags: --watchpc=<word list> --watchframe=<n> --deep=<addr> --stream=from,to --pokeframe2=ADDR=VAL
  *   --watchaddr=<addr list> (per-instruction change census of SRAM words)
  *   --findptr=<16-bit value> (per frame, list the SRAM addresses that hold this
  *   value little-endian — locate a pointer variable you do not know the address of,
@@ -158,6 +158,14 @@ static unsigned n_pokes;
  * variable the app clears can only be tested behind the clear. Probe-only, nothing in src/ reads it. */
 static struct poke_req pokes2[POKE_MAX];
 static unsigned n_pokes2;
+
+/* --pokeframe2=ADDR=VAL[,...]: the same seed applied AFTER frame 1. §F17: the app's own
+ * `st Z,r22` at word 0x233A (Z = base+0x7E) writes TCCR1B with the low byte of its 32-bit
+ * uptime sum, and with base 0 that sum is 0 → the tick dies in frame 1. Seeding at the frame-1
+ * boundary is the loader-era shape (the LOADER ran TCCR1B=9 before the app's main() existed).
+ * Probe-only, nothing in src/ reads it. */
+static struct poke_req pokes3[POKE_MAX];
+static unsigned n_pokes3;
 
 /* --fbnz=LO,HI: non-zero census of an SRAM range at every frame END (the twin of
  * tests/probe_draw --fbnz=, §F14 addendum 5). It lives here too because the frame-1 seed
@@ -473,6 +481,23 @@ int main(int argc, char **argv)
 			fbnz_lo = (unsigned)strtoul(p, (char **)&p, 0);
 			if (*p == ',')
 				fbnz_hi = (unsigned)strtoul(p + 1, NULL, 0);
+			continue;
+		}
+
+		if (!strncmp(argv[i], "--pokeframe2=", 13)) {
+			char *p = argv[i] + 13;
+
+			while (*p && n_pokes3 < POKE_MAX) {
+				char *sep = strchr(p, '=');
+
+				if (!sep)
+					break;
+				pokes3[n_pokes3].addr = (uint16_t)strtoul(p, (char **)&p, 0);
+				pokes3[n_pokes3].val = (uint8_t)strtoul(sep + 1, (char **)&p, 16);
+				n_pokes3++;
+				if (*p == ',')
+					p++;
+			}
 			continue;
 		}
 
@@ -1181,6 +1206,13 @@ int main(int argc, char **argv)
 				gbuc_mem_write(&b.ctx, pokes2[i].addr, pokes2[i].val);
 				printf("pokeframe1: 0x%03X = %02X (now %02X)\n", pokes2[i].addr, pokes2[i].val,
 				       gbuc_mem_read(&b.ctx, pokes2[i].addr));
+			}
+		}
+		if (n_pokes3 && b.frames_ran == 2u) {
+			for (i = 0u; i < n_pokes3; i++) {
+				gbuc_mem_write(&b.ctx, pokes3[i].addr, pokes3[i].val);
+				printf("pokeframe2: 0x%03X = %02X (now %02X)\n", pokes3[i].addr, pokes3[i].val,
+				       gbuc_mem_read(&b.ctx, pokes3[i].addr));
 			}
 		}
 		(void)gbuc_eeprom_maybe_flush(gbuc_board_eeprom(&b), &b.ctx);   /* the ~10 s tick */

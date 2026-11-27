@@ -2308,6 +2308,43 @@ high** and stops after frame 3. Real hardware (owner: 101STARS plays and shows i
 frame-1 store writes the counter value, not 0, and drives D/C high for every page. **Open axis: the byte the app stores
 into TCCR1B (the 32-bit sum at `pc=0x4666..0x4674`, `st Z,r22` with `Z = base+0x7E`) and the D/C drive, together.**
 
+**Addendum 9 2026-11-27 (host, instruction level): the byte is named, the D/C drive is named, and the sender's own
+poll loop is named.** Tooling added for this: `tests/golden/golden_trace.js --watchregs=10,11,…` (extra registers on
+the golden `watch PC=` line; the probe's watch line already carries `r0:r31`), and `tests/probe_restart --pokeframe2=`
+(seed applied **after frame 1**, the twin of `--pokeframe1=`).
+```
+node tests/golden/golden_trace.js tests/games/101STARS.HEX -1 -1 4 0 3 \
+     2333,2334,2335,2336,2337,2338,2339,233A,233B,233C --watchregs=10,11,12,13,14,15,22,23,24,25
+  watch PC=0x2339 SP=08CF X=0000 Y=048A Z=0508 r18:r23=50:255:244:255:62:0 …
+  regs  PC=0x2339 r10=08 r11=05 r12=E1 r13=04 r14=09 r15=05 r22=3E r23=00 r24=00 r25=00
+tests/probe_restart tests/games/101STARS.HEX 4 --watchaddr=0x508      # the field the store writes
+  f=0 0x508 00000000->00000032 @pc=0x2579 st  Y=048A Z=0508           # both engines: 50
+  f=0 0x508 00000032->00003D32 @pc=0x233A st  Y=048A Z=0509           # ours -> 61
+node … -1 -1 4 0 3 --watchaddr=0x508
+  f=0 0x508 00000000->00000032 @pc=0x2BF4 st  Y=048A Z=04E3           # golden: 50
+  f=0 0x508 00000032->00003E32 @pc=0x2339 st  Y=048A Z=0500           # golden -> 62
+```
+1. **The stored byte is the app's own uptime field** `base+0x7E` = 0x0508 (a 32-bit ms counter, same units as
+   golden's `millis`): both engines write 50 there in frame 0, golden's frame-1 sum lands on **62**, ours on **61**.
+   The sum is `ld r18,Z / add r22,r18 / adc r23..r25 / st Z,r22` (words 0x2334..0x233A) — so `TCCR1B` is fed by a
+   *content* byte, not by a prescale constant, and a value ≥ 8 (bit3 = WGM12) is what the app asks for.
+2. **Ruled out (measured):** seeding that field changes nothing — `--pokeframe1=0x508=32`,
+   `0x508=32,0x81=9`, `0x508=32,0x509=0,0x81=9`, `0x508=62` and `--pokeframe2=0x81=9` all give the control census
+   `data=504 cmd=43446 frames=1`. Seeding `TCCR1B` **after frame 1** (`--pokeframe2=0x81=9`) is inert: the window
+   closes in frame 1, so only the frame-1 seed (`--pokeframe1=0x81=9`) keeps it open.
+3. **The sender's poll loop is named:** with the frame-1 tick seed, `TCCR1B` is toggled at words
+   `0x1F06/0x1F25/0x1F26/0x1F2B` (values 01↔09, 02, 03, 80, 81, 82, F6) in frame 1 — the `st SP=08C0 Y=08C2 Z=0040/0081`
+   pair that turns the timer on and off. Golden never writes `TCCR1B` in frames 0-3: its engine keeps the I/O registers
+   outside the SRAM window our `--watchaddr` reads, so golden's `TCCR1B=9` is an **engine-init fact**, not an
+   instruction we can copy (plan.md §12 OD-11: the loader era is not in our core).
+4. **The D/C drive, census (SPDR writes grouped by PORTC, frame-1 tick seed):**
+   frame 0: `PORTC=0x01 ×18` (init commands) + **`PORTC=0x05 ×504` (D/C high — the only page the app ever sends as data)**;
+   frames 2..7: `PORTC=0x03` only (517, 1034, 517, 1013, 538, 517) — **CE low, D/C low, RST high, no D/C rise at all**.
+   That is the whole §F17 remaining axis in one line: *the sender keeps working every frame, and raises D/C only once,
+   in frame 0.* Device rows agree (`data=504 dc_hi=504`, and `1008/2` with the base seed).
+**What is NOT the axis (measured):** the tick rate, the drawing, key presses, the Display-Control reading (rule 3 ships),
+the `0x00`-as-NOP reading, `PORTD` D/C sources, the LPM window, seeding `base+0x7E`, seeding after frame 1.
+
 ## F15. MEASURED 2026-11-30 (host): golden's `jmp` decode lands **past the target on every corpus ROM** — every golden comparison starts from a different app
 
 All six corpus ROMs begin with the same reset word `0C 94 <lo> <hi>` = `0x940C` = `jmp k`

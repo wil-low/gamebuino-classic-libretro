@@ -338,6 +338,8 @@ let lastSP = AtmelContext.SP.get(), nSpLog = 0;
 /* PC watch list (the golden twin of probe_restart --watchpc): registers that
  * drive the stack plus the top-of-stack bytes, at every execution of a word. */
 const watchPc = (ARG[6] || '').split(',').map(s => parseInt(s, 16)).filter(n => !isNaN(n));
+const watchRegs = String(FLAGS.watchregs || '').split(',').filter(s => s.length)
+	.map(s => parseInt(s, 10)).filter(n => !isNaN(n) && n >= 0 && n < 32);
 let nPcLog = 0;
 /* RAM is indexed by ADDRESS in the engine (AtmelContext.js:113 builds
  * R = range(0, NumRegs + NumIO + RAMSize); AtmelProcessor.js:174 reads
@@ -405,6 +407,14 @@ const watchAt = (pc) => {
 		`r18:r23=${reg(0x12)}:${reg(0x13)}:${reg(0x14)}:${reg(0x15)}:${reg(0x16)}:${reg(0x17)} ` +
 		`r24:r29=${reg(0x18)}:${reg(0x19)}:${reg(0x1A)}:${reg(0x1B)}:${reg(0x1C)}:${reg(0x1D)} ` +
 		`stack=${stack.join(' ')}`);
+	/* --watchregs=10,11,...: the extra registers a watch line should carry (2026-11-27, §F17:
+	 * the app computes the byte it stores into TCCR1B as a 32-bit sum at words 0x2333..0x233A,
+	 * `ld r18,Z / add r22,r18 / adc r23..r25 / st Z,r22` with Z = base+0x7E; the registers feeding
+	 * that sum — r10:r13 the addends, r14:r15 the store pointer, r22:r25 the sum — are not in the
+	 * fixed set above, so they are named on demand. The twin is tests/probe_restart --watchregs. */
+	if (watchRegs.length)
+		console.log(`   regs PC=0x${hexOf(pc).padStart(4, '0')} ` +
+			watchRegs.map((r) => `r${r}=${hexOf(reg(r)).padStart(2, '0')}`).join(' '));
 };
 
 /* --watchaddr=0x4b0,0x4bc...: the probe_restart twin (see tests/probe_restart.c).
