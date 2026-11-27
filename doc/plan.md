@@ -1389,6 +1389,20 @@ all three readings, gate rc=0 with all ten golden frame hashes.
   frame 1); golden: **944-953/frame**, re-streaming the title page every 4 frames. Remaining axis: the app's own "send
   the next page" gate — 120 ticks/frame do not satisfy it (sim-flaws §F14 addendum 6).
 
+- **2026-11-27 (n) [host] — §F14 addenda 7/8: the send window is tick-driven, and with the tick open the app streams
+  with D/C LOW.** New census `tests/probe_restart --spdrstream=N` (first N `out SPDR` writes with PORTC/PC). Seeded
+  101STARS, 60 frames: SPDR writes f0 522, f2 517, f3 361, **f4+ = 0**; with `--pokeframe1=0x81=9` (TCCR1B=0x09,
+  prescale 1, the loader-era value) the window stays open: f2 517, f3 1034, f4 517, f5 1013, f6 397 — ~3 000 bytes —
+  **but every one of those writes carries `PORTC=0x03`, i.e. D/C low**, so the panel counts them as commands
+  (`data=504 cmd=43446 ignored=36793`, `lit=0`); frame 0's page was sent with `PORTC=0x05` (D/C high, 504 bytes)
+  and its 18 commands with `0x01`. All 522 writes of frame 0 come from ONE site (word `0x1C00`, the SPI spin; page
+  = 6 groups of 84 bytes); the per-frame stream is reached through the dispatch `0x1C17/0x1C18 → 0x1C00` (the app's
+  computed-goto idiom), not through `0x2059` (that is the LCD init call). App frame-advance cluster `0x22C2..0x22C6`:
+  golden 37 landings/frame, ours (seeded) 18 landings in 8 frames; Timer1 ticks 120 vs 944-953/frame — §F17's
+  inherited-state axis again. Device lever: `-DGBUC_SEED_T1=1` (default 0, no code) seeds `TCCR1B=0x09` at the
+  frame-0/frame-1 boundary and logs `seedT1:`; host prediction for the device census: `cmd` grows by ~3 000/frame,
+  `data` stays 504, panel stays white. Gate rc=0, 54 ok lines, ten golden hashes.
+
 ## 13. Appendix — evidence and references
 
 Local material

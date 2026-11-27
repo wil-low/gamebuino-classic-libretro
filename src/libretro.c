@@ -980,6 +980,19 @@ void retro_run(void)
 #ifndef GBUC_SEED_F1
 #define GBUC_SEED_F1 0
 #endif
+/* plan2-port §F14 addendum 8 — the TICK seed, also OFF in the shipped build.
+ * With -DGBUC_SEED_T1=1 the core writes TCCR1B = 0x09 (CTC, prescale 1 = the loader-era value) at the
+ * frame-0/frame-1 boundary. Host measurement: the app keeps sending pages in frames 2..6 (3 000 SPDR
+ * bytes against 1 039 with the base seed alone), but with D/C low (PORTC=0x03), so the panel counts them
+ * as commands (data stays 504, lit=0) — the experiment asks the device the same question the host cannot
+ * settle alone: is the missing state the inherited Timer1 tick?
+ */
+#ifndef GBUC_SEED_T1
+#define GBUC_SEED_T1 0
+#endif
+#define GBUC_SEED_T1_REG 0x81u   /* TCCR1B */
+#define GBUC_SEED_T1_VAL 0x09u
+
 #define GBUC_SEED_F1_ADDR 0x712u   /* the app's base pair low byte; 0x713 = 0x048A>>8 */
 #define GBUC_SEED_F1_ADDR2 0x713u
 #define GBUC_SEED_F1_VAL 0x8Au
@@ -993,8 +1006,14 @@ void retro_run(void)
 		g_frame_cycle = g_board.ctx.cycles;   /* the plan.md §5 window start */
 		gbuc_board_run_frame(&g_board);
 
-#if GBUC_SEED_F1
+#if GBUC_SEED_F1 || GBUC_SEED_T1
 		if (g_board.frames_ran == 1u) {   /* the frame-0/frame-1 boundary, behind the app's .bss clear */
+#if GBUC_SEED_T1
+			gbuc_mem_write(&g_board.ctx, GBUC_SEED_T1_REG, GBUC_SEED_T1_VAL);
+			gbuc_log(RETRO_LOG_INFO, "seedT1: TCCR1B=0x%02X at frame 1 (now 0x%02X) — §F14 addendum 8",
+				GBUC_SEED_T1_VAL, gbuc_mem_read(&g_board.ctx, GBUC_SEED_T1_REG));
+#endif
+#if GBUC_SEED_F1
 			gbuc_mem_write(&g_board.ctx, GBUC_SEED_F1_ADDR, GBUC_SEED_F1_VAL);
 			gbuc_mem_write(&g_board.ctx, GBUC_SEED_F1_ADDR2, GBUC_SEED_F1_VAL2);
 			gbuc_log(RETRO_LOG_INFO, "seed: 0x%03X=%02X 0x%03X=%02X at frame 1 "
@@ -1002,6 +1021,7 @@ void retro_run(void)
 				   GBUC_SEED_F1_ADDR, GBUC_SEED_F1_VAL, GBUC_SEED_F1_ADDR2, GBUC_SEED_F1_VAL2,
 				   gbuc_mem_read(&g_board.ctx, GBUC_SEED_F1_ADDR),
 				   gbuc_mem_read(&g_board.ctx, GBUC_SEED_F1_ADDR2));
+#endif
 		}
 #endif
 
