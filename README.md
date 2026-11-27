@@ -164,8 +164,11 @@ keep defaults in code: enabled and 100") is on at full drive: the core emits the
 (`sample * 100 / 100`), and the mapping's ±8192 scale (plan.md §6.5) means no level can clip. The
 mute axis came back a **NULL** on the device — the tg5040 buzzed with the speaker off as with it on
 (flaws **F11** items 2-3) — so neither axis had a player-side answer left to give. `100` is 25 % louder
-than the `80` the menu shipped before, which is exactly what the frozen `audio_rms` column of
-`tests/golden/hashes.txt` records (plan.md §12 OD-15 has the ten measured rows).
+than the `80` the menu shipped before, and the plan.md §10.1 snapshot is **re-frozen on it**
+(2026-11-30): `tests/golden/hashes.txt` now reads `audio_rms` 2093 / 2041 / 2093 / 2081 / 7142 (erased)
+and 2093 / 2041 / 2093 / 2081 / 7235 (page), with every panel, EEPROM, cycles and halts value identical
+to the previous snapshot — 6010 of its 6020 rows moved, all of them in the audio column (plan.md §12
+OD-15 carries the measurement; the approval is the file's `# APPROVAL:` line).
 
 The DC-block (flaws **F11**, decision **D27**) subtracts the running mean of every level the model
 has played; `-DGBUC_AUDIO_DCBLOCK=0` plays the mapped duty as-is, which is what the golden engine's

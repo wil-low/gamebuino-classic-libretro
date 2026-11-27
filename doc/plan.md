@@ -848,7 +848,8 @@ two machines: four titles hash identically, and `sndfx.ino.hex` moves its summar
 reaches the **same picture one frame earlier** (its page site is inside the boot: `lit=465`,
 `fb=CC32F84F` at frame 3 erased, frame 2 with the page; every `fb=` after it is the same value, and
 the per-frame art is pixel-identical at frames 30 and 599 — the running hash folds frame order), its
-`audio_rms` moving 5713 → 5787. Nothing was weakened to get green: the erased rows are the 2026-11-24
+`audio_rms` moving 5713 → 5787 on the gain-80 rows, 7142 → 7235 on the unity-gain rows re-frozen
+2026-11-30 (§12 **OD-15**). Nothing was weakened to get green: the erased rows are the 2026-11-24
 snapshot and the page rows were **added**.
 
 **10.2 Performance gate (turns #38/#51: no speed knobs by default → measurement is load-bearing)**
@@ -1065,7 +1066,10 @@ call and it moves a gate (`doc/device_runs.md` carries the run record). **Measur
 price of that call:** `n = 8` and `n = 32` keep `halts=0` and the panel identical on 5/5 gate titles and are
 faster than golden JS on this host, but they break **all ten §10.1 hash rows** (cycle totals −26 … +42 per
 600 frames, panel `fbhash` moves on 3 rows, `audio_rms` on 2), so only `n = 1` is gate-clean and any default
-change costs re-freezing §10.1 + the stage-21 census (§13 2026-11-30). The owner's ruling of 2026-11-28 (D30 of plan2-port §2): the
+change costs re-freezing §10.1 + the stage-21 census (§13 2026-11-30). *(Re-measured on the OD-15 re-frozen
+snapshot of the same day, the gate at `n = 1` is again **10/10 green** — the re-freeze moved only the audio
+column, so the `n > 1` verdict stands unchanged: the cycle and panel deltas it measured are the batch's, not
+the gain's.)* The owner's ruling of 2026-11-28 (D30 of plan2-port §2): the
 step loop batches; the golden engine is the reference for the axis and for semantics, never for its timing.**
 Two halves.
 
@@ -1618,7 +1622,11 @@ Measured on the shipped build (`make -j8` warning-free after `rm -rf build/obj`)
 - Stage 4 (plan.md §10.1, the frozen hashes) is the stage this ruling **must** move, and it moved
   exactly one column: on all **10** rows (5 titles × {erased, page}) `fnv1a`, `fbhash`, `eeprom`,
   `cycles` and `halts` are **identical to the frozen values** and only `audio_rms` differs, by the
-  exact 100/80 gain:
+  exact 100/80 gain. **Every number in this ruling is measured on the frozen corpus census the
+  snapshot's `# L` lines record** (`GBUC_HEX_SRC=` pinning it); the owner is rebuilding
+  `braverats.ino.hex` in the corpus tree today, so the unpinned gate follows that work —
+  `dist/Roms/Gamebuino Classic (GBUC)/*.hex` reproduces the frozen census byte-for-byte
+  (`A3FB9B70` for braverats) and is the pin that makes this ruling reproducible:
 
   | Title | frozen (`vol 80`) | shipped (`vol 100`) | ratio |
   |---|---|---|---|
@@ -1633,10 +1641,15 @@ Measured on the shipped build (`make -j8` warning-free after `rm -rf build/obj`)
   no cycle moves. The knob side proves where the delta comes from: `make EXTRA_CFLAGS=-DGBUC_AUDIO_VOLUME=80`
   (objects wiped before and after, per the AGENTS.md rule) reproduces **10/10 frozen `audio_rms` values**
   (1674/1632/1674/1664/5713/5787), i.e. the whole delta is the 80 → 100 gain and nothing else moved.
+  **RE-FROZEN the same day on the owner's go-ahead** (`GBUC_FRAMES=600 tools/freeze-golden.sh --approve="…"`,
+  the approval recorded in the file): the regenerated snapshot is **6010 rows moved in the audio column and
+  0 in any other** (10 summary rows + 6000 per-frame rows, all 6020 rows compared column by column), the
+  eyeball art of every title/machine frame 1/30/last is in `/tmp/gbuc-eyeball/`, and the gate is back to
+  **rc=0, 56 ok lines, `halts=0` on all five titles, all ten rows matching**, with
+  `tools/freeze-golden.sh --check` green (600 frames compared per title per machine, no diff frame).
   Re-freezing `tests/golden/hashes.txt` is the owner's call per plan.md §10.1
-  (`tools/freeze-golden.sh --approve="…"`, eyeball approval recorded in the file); the approval is
-  cheap here because the pictures are measurably unchanged — the 10 panel hashes above are the
-  frozen ones. Until that lands, stage 4 is the gate's one red leg.
+  (`tools/freeze-golden.sh --approve="…"`, eyeball approval recorded in the file); it was cheap here
+  precisely because the pictures are measurably unchanged — the 10 panel hashes above are the frozen ones.
 
 Consequences, said plainly: the shipped console is louder by exactly 25 % than every number frozen
 before this ruling, and `doc/device_runs.md` / `doc/simulation-flaws.md` rows that flip a menu
@@ -3032,5 +3045,24 @@ Terms: *pak* = NextUI folder with `launch.sh`; *.pakz* = SD-root zip installed a
   construction — stage A5 passes its own `enabled`/`volume`), `lcd_test` green; stage 4 is **rc=1 on the
   `audio_rms` column only**, on all 10 rows, by exactly the 100/80 gain (1674→2093, 1632→2041,
   1674→2093, 1664→2081, 5713→7142, 5787→7235) with `fnv1a`, `fbhash`, `eeprom`, `cycles` and `halts=0`
-  identical to the frozen values. **Open: the §10.1 re-freeze (owner’s call, `tools/freeze-golden.sh
-  --approve=…`)** — the panel baselines are unchanged, so only the audio column moves.
+  identical to the frozen values.
+- 2026-11-30 (host, §12 **OD-15**, owner's go-ahead): **§10.1 re-frozen on the unity gain** —
+  `GBUC_FRAMES=600 ./tools/freeze-golden.sh --approve="…" > tests/golden/hashes.txt` with the approval
+  in the file's `# APPROVAL:` line. Column-by-column over all **6020** rows (10 summary + 6000 per-frame,
+  both machines): **6010 moved in the audio column, 0 in any other** (the 10 unchanged rows are the
+  `@<game>` block headers). New summary `audio_rms`: 2093 / 2041 / 2093 / 2081 / 7142 (erased) and
+  2093 / 2041 / 2093 / 2081 / 7235 (page). Gate back to **rc=0, 56 ok lines, halts=0 on all five titles,
+  all ten rows matching**; `./tools/freeze-golden.sh --check` green on 600 frames × 5 titles × 2 machines,
+  no diff frame. The knob twin still proves the direction: `-DGBUC_AUDIO_VOLUME=80` reproduces the
+  **previous** snapshot's 10 rows. Nothing was weakened: the gate's bar is unchanged, the snapshot moved.
+  **Corpus drift measured the same evening (the owner's ruling: ignore it):** the owner is rebuilding
+  `braverats.ino.hex` in `~/Arduino/Simbuino4Web-patched/hex/`, and `tests/run-tests.sh` copies the corpus
+  from that tree on every run, so an unpinned run follows their work: within four minutes the file read
+  `bytes=17270 crc32=A3FB9B70` (the frozen census), then `17268/2C79FEF1`, then `17296/8ABCEED8`, and the
+  unpinned gate answered `board_test 519 checks, 1 failure` = stage 21 B's pinned first page-site word for
+  braverats (`want=0x185E`, `got=0x1859`) — a different ROM build, not a core change. Pinning the corpus to
+  the frozen census (`GBUC_HEX_SRC` is the script's own knob; `dist/Roms/Gamebuino Classic (GBUC)/*.hex`
+  reproduces all five `# L` lines byte-for-byte) gives **rc=0, 56 ok, board_test 519/0, all ten rows
+  matching** on the same build. So: the OD-15 numbers above are measured on the frozen census, and a
+  corpus re-freeze (braverats rows + the stage-21 pinned word) is a separate owner decision that OD-15
+  neither causes nor settles.

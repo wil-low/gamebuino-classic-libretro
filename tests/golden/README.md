@@ -54,6 +54,15 @@ GBUC_FRAMES=600 ./tools/freeze-golden.sh --approve="<what was eyeballed>" > test
 The pictures the approval is made on are written next to the run
 (`/tmp/gbuc-eyeball/<game>.f<frame>.txt`, `GBUC_EYEBALL` to move them).
 
+**Re-freezes this file has had** (each one is the `# APPROVAL:` line of its day, and each is a gate
+change the owner made, never the test loop weakening itself): 2026-11-24 the first erased snapshot
+(§10.1, turns #40); 2026-11-26 the **page** machine added, nothing removed (§12 OD-12); 2026-11-27 the
+`GBUC_SP_NEXT_FREE = 1` promotion, which moved only `blocks.hex` (§12 OD-13); 2026-11-30 the audio
+**unity gain** — `GBUC_AUDIO_VOLUME = 100` replacing the menu's default 80 moved 6010 of the 6020 rows,
+**all of them in the audio column**, panel/EEPROM/cycles/halts byte-for-byte unchanged (§12 OD-15). The
+last two are why the erased rows are not the 2026-11-24 numbers any more; the history stays quoted in
+the file's header.
+
 The file's header also carries the knob census (`# K …`) the snapshot was made
 with; `tests/smoke --golden=` prints `WARN knobs differ` when the build being
 checked was built with different knobs.
