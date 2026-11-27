@@ -72,6 +72,10 @@ state.c` do not exist). The licence baseline is OD-1 Option A: MIT→MIT transla
   write, or the log order lies.
 - **Probes are not the library:** detach bus hooks before the measured section, keep probe APIs in
   the probe binary (`probe_*`); an engine API with no caller is removed, not commented.
+- **Clean dev binaries by exact name, never with a `tests/probe_*` glob.** Measured the cost on 2026-11-30:
+  `rm -f tests/probe_*` deletes the **tracked `tests/probe_*.c` sources** (the gate then reports 13 `D` entries;
+  they came back with `git checkout -- tests/probe_*.c`). Dev tools are rebuilt by name (`make tests/probe_restart`),
+  so delete them by name too, and check `git status --short` after any cleanup glob.
 - **New features get a device-visible switch** (`RST low -> reset`, `Set VOP = 60`); wire only real
   signals. Narrowed by plan.md §12 **OD-14** (2026-11-30): an axis whose measurements already settled the answer
   ships as a **code default** with its A/B as a build knob (`GBUC_AUDIO_DCBLOCK`, `GBUC_LOADER_SHIM`), not as a

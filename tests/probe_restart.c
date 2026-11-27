@@ -43,6 +43,27 @@
  *   does = the machine the device runs; `erased` is the probe's own default and the machine the
  *   pre-OD-12 numbers were measured on. Same switch as tests/smoke's; plan.md §12 OD-12 measured
  *   the two are NOT frame-identical, so a device symptom has to be reproduced on `defaults`.)
+ *   --batch=1|8|32|64 (plan.md §12 OD-9 (b) step batch: sets gbuc_cpu_set_step_batch() on this
+ *   machine. NOTE the measured limit of this instrument: the probe steps with gbuc_cpu_step() per
+ *   instruction, the batch lives in gbuc_cpu_run() (the board/frame path), so `batch:` census
+ *   reports batches=0 here at every value — see the census facts in plan.md §13 2026-11-30; the
+ *   batch's speed/A/V axis is measured with tests/hostview and tests/board_test, and the probe's
+ *   --batch value is its STATE A/B (halts, panel hash, per-frame IRQ census: identical 1/8/32/64).
+ *   --mask / --bits-stub are deliberately NOT flags here: plan.md §6.9 measures the input-shape
+ *   hedge with tests/hostview (`--mask on|off`, `--bits-stub=VAL`), which emulates the frontend's
+ *   input_state contract (MASK vs the per-id ids). This probe drives gbuc_keys_update() directly, so
+ *   the same flags here measure a different thing — measured 2026-11-30 on blocks.hex 120 f with
+ *   `--bits-stub=64`: the port bytes this probe prints move in BOTH mask modes, while plan.md §6.9's
+ *   hostview measurement has them move in one shape only. Run §6.9 in hostview.
+ *   --spwatch=LO,HI --spstats[=N] (the stack-pointer census: per frame, hits + min/max of SP inside
+ *   the window; and the top N SP values by steps over the run. Sampled per instruction only while a
+ *   flag is on. The instrument the §F12/§F14 send-window work needed, next to the existing
+ *   SPL/SPH-write log and the run's SP range.)
+ *   --loader=shim|off (plan.md §12 OD-10/OD-11: b->loader_shim, applied at the flash load — `off`
+ *   is the erased 0x3FFE vector, the measuring stick, `shim` is the shipped `ret`.)
+ *   --dcsource=c|d5|d0|d6 (plan2-port §F17: which line the panel reads D/C from, l->dc_source,
+ *   set immediately before the measured loop (a mid-run RST re-seeds it, like the census switches);
+ *   `c` = PC2 = shipped, the rest are the Adafruit-shaped experiments.)
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -145,7 +166,77 @@ static unsigned g_yset = 0u, g_yset_n = 0u;   /* --yset=<hex>: log every step th
 static uint16_t g_pmwin_lo = 0xFFFFu, g_pmwin_hi = 0u;   /* --pmwin=LO=HI (§F14 LPM window census) */
 static int g_settings_page;   /* --settings=defaults: the device machine (plan.md §12 OD-12) */
 static int g_batch;           /* --batch=1|8|32|64: gbuc_step_batch (plan.md §12 OD-9 (b)); 0 = compiled default */
+static int g_loader = -1;     /* --loader=shim|off: b->loader_shim, the §12 OD-10 measuring stick */
+static int g_dcsource = -1;   /* --dcsource=c|d5|d0|d6: l->dc_source, the §F17 D/C axis */
 
+/* --spwatch=LO,HI and --spstats[=N]: the stack-pointer census the §F12/§F14 work needed and
+ * the per-instruction SPL/SPH log (the only SP instrument here before) could not give: the frames
+ * where SP enters a window and how deep it goes there, and the SP values the run visits most.
+ * Sampled per instruction, only while a flag is on. */
+static uint16_t sp_watch_lo, sp_watch_hi;
+static unsigned sp_stats_n;   /* 0 = off */
+static unsigned sp_fr_hits, sp_fr_min, sp_fr_max;
+static int sp_fr_first = -1;
+#define SP_HIST_MAX 128u
+static struct { uint16_t v; uint64_t n; } sp_hist[SP_HIST_MAX];
+static unsigned sp_hist_n;
+
+static void sp_sample(uint16_t sp)
+{
+	unsigned i;
+
+	if (sp_watch_hi != 0u && sp >= sp_watch_lo && sp <= sp_watch_hi) {
+		sp_fr_hits++;
+		if (sp_fr_first < 0)
+			sp_fr_first = (int)sp_fr_hits;
+		if (sp < sp_fr_min)
+			sp_fr_min = sp;
+		if (sp > sp_fr_max)
+			sp_fr_max = sp;
+	}
+	if (sp_stats_n == 0u)
+		return;
+	for (i = 0u; i < sp_hist_n; i++) {
+		if (sp_hist[i].v == sp) {
+			sp_hist[i].n++;
+			return;
+		}
+	}
+	if (sp_hist_n < SP_HIST_MAX) {
+		sp_hist[sp_hist_n].v = sp;
+		sp_hist[sp_hist_n].n = 1u;
+		sp_hist_n++;
+	}
+}
+
+static void sp_stats_dump(void)
+{
+	unsigned i, k;
+
+	if (sp_stats_n == 0u || sp_hist_n == 0u)
+		return;
+	printf("spstats: %u distinct SP values, top %u (value = steps):\n", sp_hist_n, sp_stats_n);
+	for (k = 0u; k < sp_stats_n && k < sp_hist_n; k++) {
+		unsigned best = 0u;
+
+		for (i = 0u; i < sp_hist_n; i++)
+			if (sp_hist[i].n > sp_hist[best].n)
+				best = i;
+		printf("  SP=0x%04X = %llu steps\n", sp_hist[best].v,
+		       (unsigned long long)sp_hist[best].n);
+		sp_hist[best].n = 0u;   /* consumed: the next pass finds the next best */
+	}
+}
+
+/* plan.md §6.9's input experiment, in the probe.
+ * The engine's key state comes from the MASK — the keypad's footprint on ports B/C/D
+ * (src/input.c, upstream Buttons.cs:44-84 writes 1 released / 0 pressed); the per-id joypad loop is
+ * the other shape libretro.c can build. --bits-stub=VAL injects a joypad bit the MASK never reports
+ * (VAL = joypad bit id, 64 = LEFT), and --mask=off switches to the per-id shape, which takes it.
+ * Measured there (plan.md §6.9, 2026-11-27, blocks.hex 120 f, scripted key cycle): with the MASK
+ * authoritative `--mask on --bits-stub=64` shows NO line with two keys at once (the stub never
+ * becomes a key, the footprint fallbacks keep working); with `--mask off --bits-stub=64` the LEFT
+ * lands — that is the hedge. The keys: census line below prints the port bytes the app sees. */
 /* The menu's axis, from the command line. Two facts this probe measured, both recorded in
  * plan.md §13 2026-11-30:
  *   - this probe steps with gbuc_cpu_step() per instruction; the batch lives in gbuc_cpu_run()
@@ -656,6 +747,36 @@ int main(int argc, char **argv)
 		if (!strncmp(argv[i], "--stateframe=", 13)) { stateframe = (unsigned)atoi(argv[i] + 13); continue; }
 		if (!strcmp(argv[i], "--panelhash")) { panelhash = 1u; continue; }
 		if (!strncmp(argv[i], "--batch=", 8)) { g_batch = atoi(argv[i] + 8); continue; }
+		if (!strncmp(argv[i], "--loader=", 9)) {
+			g_loader = (strcmp(argv[i] + 9, "off") == 0) ? 0 : 1;
+			continue;
+		}
+		if (!strncmp(argv[i], "--dcsource=", 11)) {
+			const char *d = argv[i] + 11;
+
+			g_dcsource = (int)((d[0] == 'd' && d[1] == '5') ? GBUC_LCD_DC_PORTD5 :
+							(d[0] == 'd' && d[1] == '0') ? GBUC_LCD_DC_PORTD0 :
+							(d[0] == 'd' && d[1] == '6') ? GBUC_LCD_DC_PORTD6 :
+							GBUC_LCD_DC_PORTC);
+			continue;
+		}
+		if (!strncmp(argv[i], "--spwatch=", 10)) {
+			unsigned wlo = 0u, whi = 0u;
+
+			if (sscanf(argv[i] + 10, "%x,%x", &wlo, &whi) != 2) {
+				fprintf(stderr, "bad --spwatch (want LO,HI, hex)\n");
+				return 2;
+			}
+			sp_watch_lo = (uint16_t)wlo;
+			sp_watch_hi = (uint16_t)whi;
+			printf("(SP window 0x%03X..0x%03X, sampled per instruction)\n",
+			       sp_watch_lo, sp_watch_hi);
+			continue;
+		}
+		if (!strncmp(argv[i], "--spstats", 9)) {
+			sp_stats_n = argv[i][9] == '=' ? (unsigned)atoi(argv[i] + 10) : 10u;
+			continue;
+		}
 		if (!strcmp(argv[i], "--nohooksattach")) { no_hooks_attach = 1; continue; }
 		if (!strncmp(argv[i], "--dumpwild", 10)) { dump_wild = 1; continue; }
 		if (!strncmp(argv[i], "--stream=", 9)) {
@@ -740,7 +861,17 @@ int main(int argc, char **argv)
 	 * gbuc_board_reset() (it is flash-side), same as in tests/smoke.c:291-296. */
 	if (g_settings_page)
 		gbuc_board_set_settings_page(&b, gbuc_settings_defaults);
+	if (g_loader >= 0)   /* --loader=shim|off: the §12 OD-10 axis, applied per image at the load below */
+		b.loader_shim = g_loader;
 	gbuc_board_load_flash(&b, image, GBUC_FLASH_SIZE);
+	printf("knob: loader=%s (board field=%s, flash word 0x3FFE = 0x%04X) dc_source=%s batch=%d\n",
+	       g_loader < 0 ? "default" : (g_loader ? "shim" : "off"),
+	       b.loader_shim ? "shim" : "off",   /* the field only: gbuc_board_loader_shim() APPLIES the shim, it is not a getter */
+	       (unsigned)b.ctx.flash[0x3FFE],
+	       g_dcsource < 0 ? "default" : (g_dcsource == (int)GBUC_LCD_DC_PORTC ? "PC2" :
+		     (g_dcsource == (int)GBUC_LCD_DC_PORTD5 ? "PD5" :
+		      (g_dcsource == (int)GBUC_LCD_DC_PORTD0 ? "PD0" : "PD6"))),
+	       g_batch ? g_batch : (int)GBUC_STEP_BATCH);
 	/* GBUC_LPM_OVERFLASH=0|1|2 (sim-flaws §F16): what a program-memory read at Z >= 0x8000
 	 * answers — 0 wraps mod 32 KB (shipped default), 1 answers 0xFF (erased, golden's answer),
 	 * 2 answers 0x00 (hardware: above FLASHEND reads zero). Env-read here, not in the engine's
@@ -783,12 +914,16 @@ int main(int argc, char **argv)
 			b.ctx.lpm_overflash = (uint8_t)atoi(ov);
 		if (pm != NULL)
 			b.ctx.pm_census = (uint8_t)atoi(pm);
+		if (g_dcsource >= 0)   /* §F17: the panel's D/C line, set LAST (a mid-run RST re-seeds it, as it does the census switches) */
+			b.lcd.dc_source = (uint8_t)g_dcsource;
 		if (g_pmwin_hi >= g_pmwin_lo) {   /* implies the census on: a window with no census is meaningless */
 			b.ctx.pm_census = 1u;
 			b.ctx.pm_win_lo = g_pmwin_lo;
 			b.ctx.pm_win_hi = g_pmwin_hi;
 		}
 	}
+
+	sp_fr_min = 0xFFFFu, sp_fr_max = 0u;   /* --spwatch: the per-frame min/max seeds */
 
 	for (f = 0u; f < frames; f++) {
 		uint64_t budget = GBUC_CYCLES_PER_FRAME;
@@ -839,6 +974,9 @@ int main(int argc, char **argv)
 			uint16_t y_before = GBUC_Y(&b.ctx);
 			uint16_t x_before = GBUC_X(&b.ctx), z_before = GBUC_Z(&b.ctx);
 			int irq;
+
+			if (sp_watch_hi != 0u || sp_stats_n != 0u)
+				sp_sample((uint16_t)(b.ctx.sp & GBUC_SP_MASK));
 
 			ring_push(&b.ctx, 0);
 			if (dump_wild && n_pc_watch && pc_watched(before) && GBUC_Y(&b.ctx) > 0x8FFu
@@ -1364,6 +1502,13 @@ int main(int argc, char **argv)
 			memset(pcs_tab, 0, sizeof(pcs_tab));
 			pcs_n = 0u;
 		}
+		if (sp_fr_hits != 0u) {   /* --spwatch: this frame entered the window */
+			printf("spwatch: f=%u hits=%u first=%d SP 0x%03X..0x%03X (window 0x%03X..0x%03X)\n",
+			       f, sp_fr_hits, sp_fr_first, sp_fr_min, sp_fr_max, sp_watch_lo, sp_watch_hi);
+			sp_fr_hits = 0u;
+			sp_fr_first = -1;
+			sp_fr_min = 0xFFFFu, sp_fr_max = 0u;
+		}
 		if (f < 40u || (f % 30u) == 0u || panelhash) {
 			/* PC at the frame boundary: the twin of golden_trace.js'
 			 * per-frame line (`frame N: PC=.. SP=.. lit=..`), which is how the
@@ -1385,6 +1530,7 @@ int main(int argc, char **argv)
 	       (unsigned long long)b.lcd.bytes_data);
 	printf("reset-area landings=%u (first at frame %u, PC=0x%04X)\n", events, event_frame,
 	       (unsigned)event_pc);
+	sp_stats_dump();   /* --spstats: the SP values this run visited most */
 	printf("SP range over the run: 0x%03X .. 0x%03X (SRAM is 0x0100..0x08FF, RAMEND=0x8FF)"
 	       "%s\n", sp_min, sp_max,
 	       sp_out_events ? " - SP left SRAM, first in frame " : "");

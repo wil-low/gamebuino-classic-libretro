@@ -2876,3 +2876,27 @@ Terms: *pak* = NextUI folder with `launch.sh`; *.pakz* = SD-root zip installed a
   measures state only — it drives `gbuc_cpu_step()` per instruction, so `batches=0` there at every value.
   Open: the device A/B run recording `cycles/s` (`doc/device_runs.md`); the second lever (golden's per-PC
   `InstrTable`, `AtmelProcessor.js:85-95`) deliberately not implemented.
+- 2026-11-30 (host) — **`tests/probe_restart` instruments rebuilt after a cleanup accident, and one of them
+  measured as NOT-a-twin.** A cleanup glob (`rm -f tests/probe_*`) deleted the tracked probe sources; all 13
+  are restored from git (`git checkout -- tests/probe_*.c`, gate rc=0 after). Flags rebuilt in the probe,
+  each wired to a real engine field and each verified by measurement, not by name:
+  **`--batch=1|8|32|64`** (OD-9 (b); with `-DGBUC_EXEC_CENSUS=1` the probe prints the `batch:` census, and
+  measured `batches=0 instr=0 checks=4731091` in 30 frames of blocks at `--batch=8` — the probe steps with
+  `gbuc_cpu_step()` and the batch lives in `gbuc_cpu_run()`, so this probe is the batch's STATE A/B, never its
+  speed/A/V A/B); **`--loader=shim|off`** (OD-10/OD-11, self-verifying on the vector word:
+  `knob: loader=shim (board field=shim, flash word 0x3FFE = 0x9508)` vs
+  `loader=off (… 0x3FFE = 0xFFFF)`, a2k — the vector is *not executed* in these runs, as §13 already measured,
+  so the run is identical; the stick that moves it stays `tests/board_test` stage 20 / `-DGBUC_LOADER_SHIM=0`);
+  **`--dcsource=c|d5|d0|d6`** (§F17, `l->dc_source`, set immediately before the measured loop) measured on
+  blocks 60 f: `c` (PC2, shipped) `data=10584 cmd=278 ignored=0 mode=normal` vs `d5`/`d6`
+  `data=0 cmd=10862 ignored=3605 mode=blank` — the reading decides data-vs-command, exactly §F17's shape;
+  **`--spwatch=LO,HI`** and **`--spstats[=N]`** (SP sampled per instruction while a flag is on): 101STARS 60 f
+  window `0x400,0x8FF` → `spwatch: f=0 hits=181069 SP 0x8AD..0x8FF`, f=1 `0x8A3..0x8DB`, …; blocks 60 f
+  `--spstats=5` → `SP=0x08E2 = 3202941 steps`, `0x08EC = 1121198`, `0x08E0 = 995715`.
+  **Deliberately not rebuilt:** `--mask`/`--bits-stub` — plan.md §6.9 measures that hedge with
+  `tests/hostview` (which emulates the frontend's `input_state` contract). A probe-side version was written and
+  measured as a *different instrument*: on blocks 120 f with `--bits-stub=64` the port bytes move in BOTH mask
+  modes here (`B=03 C=08 D=C4` in 12 frames either way), while §6.9's hostview measurement has them move in one
+  shape only — so it was removed, and the probe header says so. Also not rebuilt: `--streambytes=N`/`--frange`
+  (their probe twins already exist: `--spdrstream=N`, `--ramwatch=LO,HI[,VAL]`) and a `pcstats: buckets=` summary
+  print (the engine API it read is not in this tree). AGENTS.md gains the hygiene rule this accident earned.
