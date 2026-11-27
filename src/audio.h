@@ -171,10 +171,15 @@
  *     against the 44 100/s the device consumes), and the DC-block's contribution is
  *     the hum in the frames that should be silent.
  *
- * Volume and enable are plan.md §6.10 core options (gbuc_audio_volume 0..100,
- * default 80; gbuc_audio_enabled 1), applied as `sample * volume / 100` and mute.
- * They are the device-visible switch of this feature. The mapping's full scale is
- * ±0.25, scaled to ±8192 of int16, so NO volume value can clip.
+ * Volume and enable are NOT menu options: the owner's ruling of 2026-11-30 (plan.md §12
+ * **OD-15**, the same rule OD-14 applied to the DC-block/pacing/LOADER axes) took
+ * `Audio` and `Audio Volume` out of the menu and kept their defaults in the code —
+ * `GBUC_AUDIO_ENABLED = 1` and `GBUC_AUDIO_VOLUME = 100` below, applied as
+ * `sample * volume / 100` and mute. The A/B stays reproducible as a build
+ * (`make EXTRA_CFLAGS=-DGBUC_AUDIO_VOLUME=80` / `-DGBUC_AUDIO_ENABLED=0`, object tree
+ * wiped per the AGENTS.md rule) and, for the harness, as `tests/smoke --vol=N --audio=0`.
+ * 100 is the UNITY gain: the mapping's full scale is ±0.25, scaled to ±8192 of int16, so
+ * NO volume value can clip and 100 is the model's own output, undiminished.
  *
  * The carrier is NOT modelled, and says so here: the decoded carrier is
  * 31.25 kHz on this corpus, far above 44 100/2, so the model emits the BASEBAND —
@@ -215,6 +220,19 @@ struct gbuc_diag;
 #endif
 #ifndef GBUC_AUDIO_DCBLOCK
 #define GBUC_AUDIO_DCBLOCK 1
+#endif
+/* plan.md §12 **OD-15** (owner's ruling 2026-11-30: "remove emulator options: Audio, Audio
+ * Volume, keep defaults in code: enabled and 100"). The two audio axes the player used to
+ * pick in the menu are machine defaults here; `src/options.c` seeds gbuc_opt from them and
+ * never asks the frontend for them again. ENABLED = 1 emits the frame's 735 samples, 0 mutes
+ * the whole frame (the `muted=` census counts it, tests/board_test stage A5). VOLUME = 100 is
+ * unity: the emitted sample is the model's own level, `sample * 100 / 100`. The frozen §10.1
+ * audio_rms column is measured on this pair. */
+#ifndef GBUC_AUDIO_ENABLED
+#define GBUC_AUDIO_ENABLED 1
+#endif
+#ifndef GBUC_AUDIO_VOLUME
+#define GBUC_AUDIO_VOLUME 100
 #endif
 #ifndef GBUC_AUDIO_MODE
 #define GBUC_AUDIO_MODE 1
@@ -306,7 +324,7 @@ struct gbuc_audio {
 	uint64_t events_lost;      /* writes that did not fit the frame buffer */
 	uint64_t clock_back;       /* pending streams dropped by a machine clock that moved back */
 	uint64_t samples;          /* samples emitted */
-	uint64_t muted;            /* samples emitted as silence (gbuc_audio_enabled = 0) */
+	uint64_t muted;            /* samples emitted as silence (GBUC_AUDIO_ENABLED = 0) */
 	uint64_t frames;
 	uint64_t dc_sum;           /* the running mean's numerator (DCBLOCK = 1) */
 	uint64_t dc_n;             /* samples in that mean */
@@ -361,8 +379,8 @@ void gbuc_audio_reset(struct gbuc_audio *a);
 
 /* Emit one frame of audio. `t0` is the machine cycle where this frame's budget
  * started and `span` its length in cycles (plan.md §5: 266 666), `n` the samples
- * to produce (735), `enabled` = gbuc_audio_enabled, `volume` = gbuc_audio_volume
- * (0..100). Consumes the write stream the hook recorded during the frame and
+ * to produce (735), `enabled` = GBUC_AUDIO_ENABLED (plan.md §12 OD-15), `volume` =
+ * GBUC_AUDIO_VOLUME (0..100, default 100 = unity). Consumes the write stream the hook recorded during the frame and
  * updates the census. `out` must hold n int16 samples. */
 void gbuc_audio_frame(struct gbuc_audio *a, uint64_t t0, uint64_t span,
 	int16_t *out, unsigned n, int enabled, unsigned volume);

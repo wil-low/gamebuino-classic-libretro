@@ -530,27 +530,28 @@ in-game **Emulator → Options** menu. Persisted by minarch in
 
 | Option | Values | Default |
 |---|---|---|
-| `gbuc_audio_enabled` | enabled / disabled | enabled |
-| `gbuc_audio_volume` | 0…100 | 80 |
 | `gbuc_lcd_gray_blend` | off (1-bit) / 2 / 3 / 4 frames | 3 |
 | `gbuc_lcd_contrast_ramp` | low / normal / high (white level mapping) | normal |
 | `gbuc_rng_seed` | fixed / random / per-game deterministic | fixed 1 |
 | `gbuc_logging` | enabled / disabled | disabled |
 | `gbuc_step_batch` | 1 / 8 / 32 / 64 (instructions per timer+interrupt service) | 1 |
 
-`gbuc_step_batch` is the **seventh** option and the only one whose answer the measurements have **not** settled:
+`gbuc_step_batch` is the **fifth** option (it joined the menu as its seventh member on 2026-11-30,
+before OD-15 took the two audio rows out) and the only one whose answer the measurements have **not** settled:
 it is §12 **OD-9 (b)**'s batch (plan2-port **D30**), shipped at `1` = the licence source's per-instruction loop
 because that is what every gate here is measured on, with the batch available to the player and to the device
 `cycles/s` A/B (`doc/device_runs.md`). Measured effect, the cost of the axis and the exactness of the frame budget
 are written at OD-9 and at `src/cpu.c`'s batch comment.
 
-**Not menu options — the three axes whose default the measurements already settled (§12 OD-14,
-2026-11-30).** Each is a named constant in the code with its measurement cited at its definition, and
-each keeps its A/B as a build knob (`make EXTRA_CFLAGS=-D<KNOB>=0`, object tree wiped per the
-AGENTS.md rule):
+**Not menu options — the axes whose default the owner and the measurements settled (§12 **OD-14**
+and **OD-15**, both 2026-11-30).** Each is a named constant in the code with its measurement cited at
+its definition, and each keeps its A/B as a build knob (`make EXTRA_CFLAGS=-D<KNOB>=0`, object tree
+wiped per the AGENTS.md rule):
 
 | Axis | The default is | Shipped | The A/B build |
 |---|---|---|---|
+| Speaker enable (§6.5, **OD-15**) | `GBUC_AUDIO_ENABLED` (`src/audio.h`), seeded into `gbuc_opt.audio_enabled` | 1 = the frame's 735 samples are emitted | `-DGBUC_AUDIO_ENABLED=0`, and the harness's `tests/smoke --audio=0` |
+| Speaker output level (§6.5, **OD-15**) | `GBUC_AUDIO_VOLUME` (`src/audio.h`), seeded into `gbuc_opt.audio_volume`, applied as `sample * volume / 100` | 100 = unity gain (the model's own level, undiminished; the mapping's ±8192 scale cannot clip) | `-DGBUC_AUDIO_VOLUME=80` (the old menu default), `--vol=0` for silence |
 | Speaker DC-block (§6.5, **D27**, §F11) | `GBUC_AUDIO_DCBLOCK` (`src/audio.h`), seeded into `a->dcblock` by `gbuc_audio_reset()` and carried by §6.11 state | 1 = enabled | `-DGBUC_AUDIO_DCBLOCK=0` = golden's unblocked output |
 | Audio pacing (**D28**, §F11) | the delivery contract itself (`src/libretro.c`): 735 **stereo** frames per frame, never a function of wall time | the `off` stream | none: the wall-time spread is removed with the option |
 | LOADER vector at word `0x3FFE` (§6.1, **OD-10/OD-11**) | `GBUC_LOADER_SHIM` (`src/board.h`), applied by `gbuc_board_load_flash()` to every image | 1 = shim (our own `ret`) | `-DGBUC_LOADER_SHIM=0` = the erased vector, the measuring stick |
@@ -558,13 +559,18 @@ AGENTS.md rule):
 Why they left the menu, per axis: the DC-block device A/B came back a **NULL** (§F11 item 6, the buzz
 was on both sides), so it is a fidelity question for the code, not a taste question for the player;
 audio pacing shipped `off` because the owner's device verdict was that `off` sounds **more accurate**
-than `on` (§F11 item 11), so one delivery shape is the whole contract; and the LOADER vector has one
+than `on` (§F11 item 11), so one delivery shape is the whole contract; the LOADER vector has one
 shipped answer since OD-11 removed the loader feature, so the only live value of `off` is a
-measurement. The gates that watch this: `tests/run-tests.sh` stage 2b registers **7** options (6 settled ones +
-`gbuc_step_batch`, the axis of the preceding paragraph) and
-fails if any of `gbuc_audio_dcblock` / `gbuc_audio_pace` / `gbuc_loader` reappears in the payload;
-`tests/board_test` stage 16 A12 witnesses the DC-block side this build is on and stage 20 the vector
-this build writes.
+measurement; and the two audio axes of **OD-15** left the menu on the owner's ruling of 2026-11-30
+with the mute axis measured NULL on the device (§F11 items 2-3) and the volume axis a plain gain —
+the shipped pair is `enabled` + `100`, i.e. the console's own speaker at full scale.
+The gates that watch this: `tests/run-tests.sh` stage 2b registers **5** options (the four settled
+ones + `gbuc_step_batch`, the axis of the preceding paragraph) and fails if any of
+`gbuc_audio_dcblock` / `gbuc_audio_pace` / `gbuc_loader` / `gbuc_audio_enabled` /
+`gbuc_audio_volume` reappears in the payload; `tests/board_test` stage 16 A12 witnesses the DC-block
+side this build is on and stage 20 the vector this build writes, and stage A5 measures the volume
+maths (`0` = silence, linear scaling, `>100` clamps) on explicit arguments, so it is the same on
+every build.
 
 Not shipped, with the evidence recorded (§2): an **LCD pin map** option — considered on
 2026-11-21 for the a2k title, measured against the schematics, both Gamebuino libraries and
@@ -584,14 +590,15 @@ board_test stage 21. There is **no contrast core option** in the §6.10 menu and
 `gbuc_lcd_contrast_ramp` is the white-level mapping, a different axis). The page's cycle cost and its measured effect on
 the frame hashes are recorded in §12 OD-12.
 
-`gbuc_audio_dcblock` and `gbuc_audio_pace` sat in this table from 2026-11-26 to 2026-11-30; their
-measurements, the F11 ladder and the device verdicts are §12 **OD-14** and §13, and the axes now live
-in the code (the table above names where).
+`gbuc_audio_dcblock` and `gbuc_audio_pace` sat in this table from 2026-11-26 to 2026-11-30, and
+`gbuc_audio_enabled` / `gbuc_audio_volume` from the first menu of turn #28 to the same day; their
+measurements, the F11 ladder and the device verdicts are §12 **OD-14** / **OD-15** and §13, and the axes
+now live in the code (the table above names where).
 
 Explicitly **not** shipped (turns #38, #51): frameskip, and CPU % / turbo **unless** the
 M1 aarch64 perf spike shows tg5040 cannot sustain 16 MHz — turn #51 authorises adding
 `gbuc_cpu_speed` (10/25/50/75/100 %) and `gbuc_turbo` (bound to L2) in that case only.
-Until the spike says otherwise, the **seven** options in the table above are the whole menu. See risk **R1**.
+Until the spike says otherwise, the **five** options in the table above are the whole menu. See risk **R1**.
 
 **Frontend contract (measured on device, 2026-11-21):** minarch.elf (tg5040) requires
 `struct retro_core_options_v2.categories` to be **non-NULL**; `OptionList_v2_init`
@@ -877,9 +884,12 @@ Secondary reference: run the same game in Simbuino4Web (browser) as the golden
 behaviour reference and compare the LCD page RAM state, not pixels.
 
 **10.5 Real-hardware calibration (turn #16)**
-Gray ramp, white level, audio timbre and volume curve, and frame pacing are
-photographed/recorded on the real Gamebuino and matched via the core options
-(`gbuc_lcd_contrast_ramp`, `gbuc_audio_volume`) — no hard-coded guessing.
+Gray ramp, audio timbre and volume curve, and frame pacing are
+photographed/recorded on the real Gamebuino and matched on the axis's own lever —
+the menu's `gbuc_lcd_contrast_ramp`, and for the audio axes the build-time constants
+`GBUC_AUDIO_VOLUME` / `GBUC_AUDIO_ENABLED` (plan.md §12 **OD-15**: the volume entry left
+the menu on 2026-11-30, so the calibration A/B is two builds, `--vol=N` on the host).
+No hard-coded guessing.
 
 ---
 
@@ -1569,6 +1579,71 @@ measured, which is the same rule OD-12 applied to the `SETTINGS_PAGE`; the F11 l
 **historical** (the A/B is two builds now). The §F11 axis itself is unaffected: the DC-block's shape
 measurement (`chg`, `dc_n`, peak) and the delivery census (`av=735 stereo frames/frame`, `dt=`) are
 printed by the same log lines as before.
+
+**OD-15 — RATIFIED 2026-11-30 (owner: "remove emulator options: Audio, Audio Volume, keep
+defaults in code: enabled and 100").** The **menu is 5 options** (`gbuc_lcd_gray_blend`,
+`gbuc_lcd_contrast_ramp`, `gbuc_rng_seed`, `gbuc_logging`, `gbuc_step_batch`); the two audio axes
+are **defaults in the code**, `GBUC_AUDIO_ENABLED = 1` and `GBUC_AUDIO_VOLUME = 100`
+(`src/audio.h`, with this ruling cited at the definitions), seeded into `gbuc_opt` by
+`gbuc_options_set_defaults()` and **never read from the frontend again** — `gbuc_options_read()`
+asks for no audio key, so a saved `minarch.cfg` that still carries `gbuc_audio_volume=0` cannot
+silence the console. Same shape as OD-14 one ruling earlier the same day, and the same reason:
+the player has no switch for an axis whose answer is already fixed. `100` is the **unity gain**
+(`sample * 100 / 100`), i.e. the model's own level, undiminished — the mapping's full scale is
+±8192 of int16 (plan.md §6.5), so 100 cannot clip and is the console's speaker at full drive.
+
+| Axis | Where the default lives | Shipped | A/B build | History of the axis |
+|---|---|---|---|---|
+| Speaker enable | `GBUC_AUDIO_ENABLED` (`src/audio.h`) → `gbuc_opt.audio_enabled` (`src/options.c`) | 1 = emit the frame's 735 samples | `-DGBUC_AUDIO_ENABLED=0`; host `tests/smoke --audio=0` | menu `gbuc_audio_enabled` turn #28 → 2026-11-30; device A/B NULL (§F11 items 2-3) |
+| Speaker level | `GBUC_AUDIO_VOLUME` (`src/audio.h`) → `gbuc_opt.audio_volume` | 100 = unity | `-DGBUC_AUDIO_VOLUME=80` (the old menu default); host `--vol=N` | menu `gbuc_audio_volume` (0…100, step 5, default 80) turn #28 → 2026-11-30; device A/B NULL (§F11 item 2) |
+
+What left the code with them: the 21-entry volume menu (`VOL_STEPS`, `vol_label[][]`,
+`vol_values[]` in `src/options.c`), the two `set_opt()` rows, the `GET_VARIABLE` legs for both keys,
+and `clampi()` (no caller — an engine API with no caller is removed, not commented).
+`GBUC_NOPTS` is **5** with **5** `set_opt()` calls, so no wire payload carries a `key == NULL`
+element in the middle (the OD-14 stale-count finding is not repeated). **Log-format change for
+device-log readers:** the `options:` line leads with the menu now —
+`options: gray=3 contrast=1 rng=0 logging=0 batch=1 | code defaults: audio=1 vol=100 dcblock=1
+loader=shim pacing=off (735 stereo frames/frame)` — so a device log still names the machine.
+
+Measured on the shipped build (`make -j8` warning-free after `rm -rf build/obj`):
+
+- `tests/run-tests.sh` stage 2b: **5 options registered** for v2/v1/v0, payload minarch-safe,
+  `min 735 max 735` + `L!=R in 0 of 88200` unchanged; the stage's removed-key loop now also fails on
+  `gbuc_audio_enabled` and `gbuc_audio_volume`.
+- `tests/ihex_test` **129/0**, `tests/cpu_test` **302/0**, `tests/board_test` **519/0**, `tests/lcd_test` green.
+  board_test is volume-independent by construction: every `gbuc_audio_frame()` call in it passes its
+  own `enabled`/`volume` arguments (stage A5 measures `0` = silence, linear scaling, `140` clamps to
+  `100`), so the menu removal moves no check there.
+- Stage 4 (plan.md §10.1, the frozen hashes) is the stage this ruling **must** move, and it moved
+  exactly one column: on all **10** rows (5 titles × {erased, page}) `fnv1a`, `fbhash`, `eeprom`,
+  `cycles` and `halts` are **identical to the frozen values** and only `audio_rms` differs, by the
+  exact 100/80 gain:
+
+  | Title | frozen (`vol 80`) | shipped (`vol 100`) | ratio |
+  |---|---|---|---|
+  | blocks (both machines) | 1674 | 2093 | 1.250 |
+  | a2k (both) | 1632 | 2041 | 1.251 |
+  | braverats (both) | 1674 | 2093 | 1.250 |
+  | moumou (both) | 1664 | 2081 | 1.251 |
+  | sndfx erased | 5713 | 7142 | 1.250 |
+  | sndfx page | 5787 | 7235 | 1.250 |
+
+  So the gate is **rc=1 on the audio column only, `halts=0` everywhere** — no picture, no EEPROM,
+  no cycle moves. The knob side proves where the delta comes from: `make EXTRA_CFLAGS=-DGBUC_AUDIO_VOLUME=80`
+  (objects wiped before and after, per the AGENTS.md rule) reproduces **10/10 frozen `audio_rms` values**
+  (1674/1632/1674/1664/5713/5787), i.e. the whole delta is the 80 → 100 gain and nothing else moved.
+  Re-freezing `tests/golden/hashes.txt` is the owner's call per plan.md §10.1
+  (`tools/freeze-golden.sh --approve="…"`, eyeball approval recorded in the file); the approval is
+  cheap here because the pictures are measurably unchanged — the 10 panel hashes above are the
+  frozen ones. Until that lands, stage 4 is the gate's one red leg.
+
+Consequences, said plainly: the shipped console is louder by exactly 25 % than every number frozen
+before this ruling, and `doc/device_runs.md` / `doc/simulation-flaws.md` rows that flip a menu
+`Audio`/`Audio volume` entry are **historical** (the A/B is two builds, or `tests/smoke --audio=0 /
+--vol=N` on the host, from now on). The in-game **Gamebuino settings** volume (`VOLUME_GLOBAL_MAX`,
+the SETTINGS_PAGE pair `1/1`, plan.md §12 OD-12) is untouched: that is the guest's own volume, it is
+applied at the OCR2B source, and board_test stage 21 G1-G3 keeps it measured.
 
 ## 13. Appendix — evidence and references
 
@@ -2946,3 +3021,16 @@ Terms: *pak* = NextUI folder with `launch.sh`; *.pakz* = SD-root zip installed a
   rows plus the stage-21 census**, which is the owner's call (the gate-ownership rule). The device gain that
   price buys is measured (moumou `n = 64` = 109 % of 16 MHz, 3.0×, entry above); the middle values are in
   between, and `n = 8` is already faster than the golden JS engine on this host.
+- 2026-11-30 (host, §12 **OD-15**): **the menu is 5 options** — `gbuc_audio_enabled` and
+  `gbuc_audio_volume` are off the menu, their defaults are in the code (`GBUC_AUDIO_ENABLED = 1`,
+  `GBUC_AUDIO_VOLUME = 100` in `src/audio.h`, seeded into `gbuc_opt` and never read from the frontend).
+  `GBUC_NOPTS` 7 → 5 with 5 `set_opt()` calls; the 21-entry volume menu (`VOL_STEPS`/`vol_label`/
+  `vol_values`) and `clampi()` (no caller) left with them. `options:` now prints the menu first, then
+  `code defaults: audio=1 vol=100 dcblock=1 loader=shim pacing=off (735 stereo frames/frame)`.
+  Gate (objects wiped): stage 2b **5 options registered** on v2/v1/v0 and now fails on either audio key
+  reappearing; `ihex_test` 129/0, `cpu_test` 302/0, `board_test` **519/0** (volume-independent by
+  construction — stage A5 passes its own `enabled`/`volume`), `lcd_test` green; stage 4 is **rc=1 on the
+  `audio_rms` column only**, on all 10 rows, by exactly the 100/80 gain (1674→2093, 1632→2041,
+  1674→2093, 1664→2081, 5713→7142, 5787→7235) with `fnv1a`, `fbhash`, `eeprom`, `cycles` and `halts=0`
+  identical to the frozen values. **Open: the §10.1 re-freeze (owner’s call, `tools/freeze-golden.sh
+  --approve=…`)** — the panel baselines are unchanged, so only the audio column moves.

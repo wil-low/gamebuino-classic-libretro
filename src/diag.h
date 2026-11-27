@@ -121,7 +121,8 @@ struct gbuc_diag {
 	 * saw, the value range it saw, how many sit BELOW the golden mapping's zero
 	 * point 128 (the phase census: on this corpus 128 is written by NOBODY and half
 	 * the writes are 0, the library's silence, so the mapping inverts their phase),
-	 * the samples emitted, the samples gbuc_audio_enabled = 0 muted, the writes that
+	 * the samples emitted, the samples muted when the audio model is off
+	 * (GBUC_AUDIO_ENABLED = 0, plan.md §12 OD-15), the writes that
 	 * did not fit the frame window, the last frame's RMS and the largest |sample| of
 	 * the run; and the plan2-port P3 unit-2 wave axis — the decoded WGM22..0 the model
 	 * last played, the duty it is playing now (Q16), the largest carrier it derived

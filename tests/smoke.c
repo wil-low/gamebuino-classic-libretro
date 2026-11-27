@@ -73,8 +73,10 @@
  *          --tag=<name>     name used in the golden file (default: basename of argv[1])
  *          --frames-out=0   suppress the per-frame F lines
  *          --artfile=<path> write the ASCII picture of --artframe=<n> (default: last frame)
- *          --vol=N          gbuc_audio_volume override (§6.10 default 80)
- *          --audio=0        gbuc_audio_enabled = 0 (the §6.10 mute switch, for A/B)
+ *          --vol=N          audio level override (code default GBUC_AUDIO_VOLUME = 100,
+ *                          plan.md §12 OD-15 — the menu has no volume entry any more)
+ *          --audio=0        audio off for this run (GBUC_AUDIO_ENABLED = 0, plan.md §12
+ *                          OD-15 — the harness's A/B of the mute axis)
  */
 #include <math.h>
 #include <stdio.h>
@@ -589,7 +591,7 @@ int main(int argc, char **argv)
 	int have_golden = 0, want_selftest = 0, frames_seen = 0;
 	int white;
 
-	gbuc_options_set_defaults();   /* plan.md §6.10 defaults: vol 80, audio on, ramp normal */
+	gbuc_options_set_defaults();   /* code defaults: audio on, vol 100 (§12 OD-15), ramp normal */
 	vol = (unsigned)gbuc_opt.audio_volume;
 	audio_on = (unsigned)gbuc_opt.audio_enabled;
 	tag[0] = 0;

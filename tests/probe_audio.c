@@ -35,7 +35,7 @@
  * Flags: --first=N (print N Timer2 writes with PC, default 6)
  *        --hist (print the 256-bin OCR2B value histogram)
  *        --frames=N (print the per-frame write count of every frame)
- *        --vol=N   (the model's volume, default 100 = gbuc_audio_volume's default)
+ *        --vol=N   (the model's volume, default 100 = GBUC_AUDIO_VOLUME, plan.md §12 OD-15)
  *        --audio=0 (do NOT fill the stream: the machine-side A/B of the model)
  *        --stream=N (print the first 120 samples of frame N)
  *        --scope=N (ASCII scope of frame N, 60 rows between min and max)

@@ -7,7 +7,7 @@
 #    libc+libm (DT_NEEDED whitelist + per-symbol check against libc/libm).
 # 2b. §6.10 core-options wire format, tested against a minarch-parity frontend: the
 #     core runs under tests/hostview with the frontend core-options version served as
-#     2, 1 and 0, and must register exactly the 7 §6.10 options every time (no LCD
+#     2, 1 and 0, and must register exactly the 5 §6.10 options every time (no LCD
 #     pin-map option: plan.md §2 has one wiring, measured 2026-11-21). hostview reproduces
 #     minarch.elf's SET_CORE_OPTIONS_V2 strictness (OptionList_v2_init dereferences
 #     `categories` unconditionally at +0x2c, so categories == NULL crashes the real
@@ -128,9 +128,12 @@ if [ -f "$HERE/tests/hostview.c" ] && [ -f "$CORE" ]; then
 			fail "SET_CORE_OPTIONS_V2 sent categories == NULL: minarch dereferences it and SEGFAULTS"
 		fi
 		N="$(echo "$OUT" | sed -n 's/^core options seen: //p' | head -1)"
-		# 7 = the §6.10 table as shipped: audio, volume, gray blend, contrast, RNG seed,
-		# logging, + gbuc_step_batch (the step batch, plan.md §12 OD-9 (b) / plan2-port §2
-		# D30, added 2026-11-30).
+		# 5 = the §6.10 table as shipped: gray blend, contrast, RNG seed, logging,
+		# gbuc_step_batch (the step batch, plan.md §12 OD-9 (b) / plan2-port §2 D30).
+		# 7 was the count up to 2026-11-30: the two audio keys (gbuc_audio_enabled,
+		# gbuc_audio_volume) left the menu on the owner's ruling of that day (plan.md §12
+		# **OD-15**); their defaults (enabled, 100 = unity) live in src/audio.h as
+		# GBUC_AUDIO_ENABLED / GBUC_AUDIO_VOLUME.
 		# 6 = the §6.10 table as shipped: audio, volume, gray blend, contrast, RNG seed, logging.
 		# The three axes that used to sit on top of it (gbuc_audio_dcblock, gbuc_audio_pace,
 		# gbuc_loader) are OFF the menu since the owner's ruling of 2026-11-30 (plan.md §12
@@ -140,9 +143,9 @@ if [ -f "$HERE/tests/hostview.c" ] && [ -f "$CORE" ]; then
 		# This constant is the option COUNT, not a behaviour: adding an option to the menu
 		# moves it, and the check's point is that all three wire formats register the SAME
 		# count the core table holds.
-		if [ "$N" != "7" ]; then
+		if [ "$N" != "5" ]; then
 			rm -rf "$OPT_TMP"
-			fail "frontend core options version $v registered ${N:-0} options (want 7)"
+			fail "frontend core options version $v registered ${N:-0} options (want 5)"
 		fi
 		if ! echo "$OUT" | grep -q "core options registered: "; then
 			rm -rf "$OPT_TMP"
@@ -162,13 +165,15 @@ if [ -f "$HERE/tests/hostview.c" ] && [ -f "$CORE" ]; then
 				;;
 		esac
 		# plan.md §12 **OD-14** (2026-11-30): the DC-block, the audio pacing and the LOADER vector
-		# are NOT menu options any more. The gate is on the printed menu lines: a key back here
+		# are NOT menu options any more; plan.md §12 **OD-15** (same day) adds the audio enable and
+		# the audio volume to that list. The gate is on the printed menu lines: a key back here
 		# means a removed switch is wired into the frontend again. The defaults they carried are
-		# checked where they live (src/board.h / src/audio.h + tests/board_test stages A12 and 20).
-		for K in gbuc_audio_dcblock gbuc_audio_pace gbuc_loader; do
+		# checked where they live (src/board.h / src/audio.h + tests/board_test stages A12 and 20;
+		# the volume/mute maths itself is stage A5).
+		for K in gbuc_audio_dcblock gbuc_audio_pace gbuc_loader gbuc_audio_enabled gbuc_audio_volume; do
 			if echo "$OUT" | grep -q "^  option $K"; then
 				rm -rf "$OPT_TMP"
-				fail "core options version $v registers the removed option $K (plan.md §12 OD-14)"
+				fail "core options version $v registers the removed option $K (plan.md §12 OD-14/OD-15)"
 			fi
 			done
 		# plan.md §12 **OD-11** (ratified 2026-11-26): GBUC ships and reads no bootloader, so no
@@ -177,7 +182,7 @@ if [ -f "$HERE/tests/hostview.c" ] && [ -f "$CORE" ]; then
 			rm -rf "$OPT_TMP"
 			fail "core options version $v advertises a removed loader mode (plan.md §12 OD-11)"
 		fi
-		echo "  ok: version $v -> 7 options registered (no DC-block/pacing/LOADER switch), payload minarch-safe, audio wire stereo 735"
+		echo "  ok: version $v -> 5 options registered (no DC-block/pacing/LOADER/audio switch), payload minarch-safe, audio wire stereo 735"
 	done
 	rm -rf "$OPT_TMP"
 else

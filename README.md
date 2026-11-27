@@ -129,8 +129,6 @@ minarch shows these under **Emulator → Options** (persisted in
 
 | Option | Values | Default |
 |---|---|---|
-| `gbuc_audio_enabled` | enabled / disabled | enabled |
-| `gbuc_audio_volume` | 0…100 (steps of 5) | 80 |
 | `gbuc_lcd_gray_blend` | off / 2 / 3 / 4 | 3 |
 | `gbuc_lcd_contrast_ramp` | low / normal / high | normal |
 | `gbuc_rng_seed` | fixed / random / per-game | fixed |
@@ -150,14 +148,24 @@ budget stays exact at every n (the batch is capped inside the slice, overshoot �
 `tests/cpu_test` stage 11). `64` is not gate-clean (`tests/board_test` stage 21 census), so the default stays 1
 and the batch is opt-in; the build knob is `-DGBUC_STEP_BATCH=<n>`.
 
-**Three switches left the menu on 2026-11-30 (plan.md §12 OD-14); their measured defaults are in
+**Five switches left the menu on 2026-11-30 (plan.md §12 **OD-14** and **OD-15**); their defaults are in
 the code and the menu carries no axis whose answer the machine has already settled:**
 
 | Axis | Where the default lives | Shipped value | The A/B is a build |
 |---|---|---|---|
+| Speaker enable | `GBUC_AUDIO_ENABLED`, `src/audio.h` | 1 = the frame's 735 samples are emitted | `-DGBUC_AUDIO_ENABLED=0` (host: `tests/smoke --audio=0`) |
+| Speaker level | `GBUC_AUDIO_VOLUME`, `src/audio.h` | 100 = unity gain | `-DGBUC_AUDIO_VOLUME=80` (host: `--vol=N`) |
 | Speaker DC-block | `GBUC_AUDIO_DCBLOCK`, `src/audio.h` | 1 = enabled | `-DGBUC_AUDIO_DCBLOCK=0` |
 | Audio pacing | the delivery contract itself, `src/libretro.c` | 735 stereo frames per frame | removed (one shape) |
 | LOADER vector at word `0x3FFE` | `GBUC_LOADER_SHIM`, `src/board.h` | 1 = shim (our own `ret`) | `-DGBUC_LOADER_SHIM=0` |
+
+The speaker pair (**OD-15**, owner's ruling 2026-11-30: "remove emulator options: Audio, Audio Volume,
+keep defaults in code: enabled and 100") is on at full drive: the core emits the model's own level
+(`sample * 100 / 100`), and the mapping's ±8192 scale (plan.md §6.5) means no level can clip. The
+mute axis came back a **NULL** on the device — the tg5040 buzzed with the speaker off as with it on
+(flaws **F11** items 2-3) — so neither axis had a player-side answer left to give. `100` is 25 % louder
+than the `80` the menu shipped before, which is exactly what the frozen `audio_rms` column of
+`tests/golden/hashes.txt` records (plan.md §12 OD-15 has the ten measured rows).
 
 The DC-block (flaws **F11**, decision **D27**) subtracts the running mean of every level the model
 has played; `-DGBUC_AUDIO_DCBLOCK=0` plays the mapped duty as-is, which is what the golden engine's

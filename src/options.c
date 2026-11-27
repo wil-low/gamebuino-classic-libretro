@@ -4,6 +4,7 @@
  * See LICENSE, NOTICE, THIRD-PARTY.md.
  */
 #include "options.h"
+#include "audio.h"   /* GBUC_AUDIO_ENABLED / GBUC_AUDIO_VOLUME, plan.md §12 OD-15 */
 #include "ctx.h"      /* GBUC_STEP_BATCH, the compiled default of gbuc_step_batch */
 #include "log.h"
 
@@ -12,28 +13,28 @@
 
 gbuc_options gbuc_opt;
 
-/* Volume menu: 0..100 in steps of 5 (21 values, default 80). */
-#define VOL_STEPS 21
-static char vol_label[VOL_STEPS][4];
-static struct retro_core_option_value vol_values[VOL_STEPS + 1];
-
 /* GBUC_NOPTS = the option count; every table below is sized GBUC_NOPTS + 1 so the
  * last entry is the terminator each wire format needs (v2/v1: a zeroed definition,
  * v0: a zeroed retro_variable). Adding an option = GBUC_NOPTS + 1 + one set_opt().
  *
- * 6 = the §6.10 table as shipped. The three axes that used to sit here
- * (gbuc_audio_dcblock, gbuc_audio_pace, gbuc_loader) are removed from the menu on the
- * owner's ruling of 2026-11-30 (plan.md §12 **OD-14**) and live in the code as their
- * measured defaults: GBUC_AUDIO_DCBLOCK=1 (src/audio.h), the pacing-less delivery
- * contract (src/libretro.c, plan2-port D28 shipped `off`) and GBUC_LOADER_SHIM=1
- * (src/board.h, plan.md §12 OD-10/OD-11). They stay build-time knobs
- * (`make EXTRA_CFLAGS=-DGBUC_AUDIO_DCBLOCK=0`, `-DGBUC_LOADER_SHIM=0`), not menu items.
+ * 5 = the §6.10 table as shipped. The axes that used to sit here were taken out of the
+ * menu by the owner's rulings of 2026-11-30 and live in the code as their measured
+ * defaults:
+ *   - gbuc_audio_dcblock, gbuc_audio_pace, gbuc_loader (plan.md §12 **OD-14**):
+ *     GBUC_AUDIO_DCBLOCK=1 (src/audio.h), the pacing-less delivery contract
+ *     (src/libretro.c, plan2-port D28 shipped `off`) and GBUC_LOADER_SHIM=1
+ *     (src/board.h, plan.md §12 OD-10/OD-11);
+ *   - gbuc_audio_enabled, gbuc_audio_volume (plan.md §12 **OD-15**): GBUC_AUDIO_ENABLED=1
+ *     and GBUC_AUDIO_VOLUME=100 (src/audio.h), seeded into gbuc_opt by set_defaults() and
+ *     never read from the frontend again.
+ * Each stays a build-time knob (`make EXTRA_CFLAGS=-DGBUC_AUDIO_DCBLOCK=0`,
+ * `-DGBUC_LOADER_SHIM=0`, `-DGBUC_AUDIO_VOLUME=80`), not a menu item.
  *
- * 7 = + gbuc_step_batch, the §6.10 core option plan.md §12 OD-9 (b) names (the step
+ * 6 = + gbuc_step_batch, the §6.10 core option plan.md §12 OD-9 (b) names (the step
  * batch, plan2-port §2 D30): the menu default 1 is today's per-instruction gate, and the
  * tests/run-tests.sh option-count constant moves with this number by design (its own
  * comment says so). */
-#define GBUC_NOPTS 7
+#define GBUC_NOPTS 5
 #define GBUC_NSTR(x) #x
 #define GBUC_N(x) GBUC_NSTR(x)
 
@@ -57,7 +58,7 @@ static struct retro_core_option_v2_definition defs[GBUC_NOPTS + 1];
 static struct retro_core_option_v2_category cats[1];
 static struct retro_core_options_v2 options_v2;
 
-/* The same seven options in the two older wire formats, so the register handshake
+/* The same five options in the two older wire formats, so the register handshake
  * works on every frontend. The API-version call decides which one is sent:
  *   version >= 2 -> RETRO_ENVIRONMENT_SET_CORE_OPTIONS_V2 (67) with options_v2
  *   version == 1 -> RETRO_ENVIRONMENT_SET_CORE_OPTIONS    (53) with defs_v1[]
@@ -100,40 +101,23 @@ static void set_opt(int idx, const char *key, const char *desc, const char *info
 
 static void build_defs(void)
 {
-	unsigned i;
-
-	for (i = 0; i < VOL_STEPS; i++) {
-		snprintf(vol_label[i], sizeof(vol_label[i]), "%u", i * 5);
-		vol_values[i].value = vol_label[i];
-	}
-	memset(&vol_values[VOL_STEPS], 0, sizeof(vol_values[VOL_STEPS]));
-
 	memset(defs, 0, sizeof(defs));
 
-	set_opt(0, "gbuc_audio_enabled", "Audio",
-		"Emulate the Gamebuino's magnetic speaker (Timer2 / OC2B PWM).",
-		"enabled", "disabled", NULL, NULL, NULL, "enabled");
-
-	set_opt(1, "gbuc_audio_volume", "Audio volume",
-		"Output level of the emulated speaker.",
-		NULL, NULL, NULL, NULL, NULL, "80");
-	memcpy(defs[1].values, vol_values, sizeof(vol_values));
-
-	set_opt(2, "gbuc_lcd_gray_blend", "LCD gray blend",
+	set_opt(0, "gbuc_lcd_gray_blend", "LCD gray blend",
 		"Blend the last frames per pixel to imitate the panel's persistence and "
 		"turn the library's dithering into 4 shades. off = raw 1-bit panel.",
 		"off", "2", "3", "4", NULL, "3");
 
-	set_opt(3, "gbuc_lcd_contrast_ramp", "LCD contrast",
+	set_opt(1, "gbuc_lcd_contrast_ramp", "LCD contrast",
 		"White level of lit pixels, matching the panel's VOP contrast.",
 		"low", "normal", "high", NULL, NULL, "normal");
 
-	set_opt(4, "gbuc_rng_seed", "RNG seed",
+	set_opt(2, "gbuc_rng_seed", "RNG seed",
 		"The real console seeds its RNG from ADC noise; with ADC stubbed, fixed "
 		"replays the same sequence every run.",
 		"fixed", "random", "per-game", NULL, NULL, "fixed");
 
-	set_opt(5, "gbuc_logging", "Debug logging",
+	set_opt(3, "gbuc_logging", "Debug logging",
 		"Write verbose lines to the log file ($LOGS_PATH/GBUC.txt).",
 		"enabled", "disabled", NULL, NULL, NULL, "disabled");
 
@@ -145,7 +129,7 @@ static void build_defs(void)
 	 * (AtmelProcessor.js:179-193), measured 87.3 M AVR cycles/s against our 33.8 M on
 	 * 200 frames of 101STARS.HEX. The frame budget is not sacrificed at any value:
 	 * gbuc_cpu_run() caps every batch by the cycles the frame slice still has. */
-	set_opt(6, "gbuc_step_batch", "Step batch",
+	set_opt(4, "gbuc_step_batch", "Step batch",
 		"How many instructions run between two services of the timer + interrupt work. "
 		"1 = every instruction (the shipped model, the exact gate). 8/32/64 amortize that "
 		"work over a batch, which is how the reference engine reaches 2.6x our speed: an "
@@ -197,8 +181,10 @@ static void build_legacy_tables(void)
 
 void gbuc_options_set_defaults(void)
 {
-	gbuc_opt.audio_enabled = 1;
-	gbuc_opt.audio_volume  = 80;
+	/* Not menu options any more (plan.md §12 OD-15): the audio pair IS a code default,
+	 * seeded from src/audio.h so a knobbed build shows its knob. */
+	gbuc_opt.audio_enabled = GBUC_AUDIO_ENABLED;
+	gbuc_opt.audio_volume  = GBUC_AUDIO_VOLUME;
 	gbuc_opt.gray_blend    = 3;
 	gbuc_opt.contrast_ramp = 1; /* normal */
 	gbuc_opt.rng_mode      = 0; /* fixed   */
@@ -280,11 +266,6 @@ static int read_str(retro_environment_t env, const char *key, const char *const 
 	return fallback;
 }
 
-static int clampi(int x, int lo, int hi)
-{
-	return x < lo ? lo : (x > hi ? hi : x);
-}
-
 bool gbuc_options_read(retro_environment_t env)
 {
 	static const char *const on_off[2] = { "enabled", "disabled" };
@@ -294,14 +275,16 @@ bool gbuc_options_read(retro_environment_t env)
 	static const char *const batch[4]      = { "1", "8", "32", "64" };
 	static const int batch_n[4]            = { 1, 8, 32, 64 };
 	gbuc_options prev = gbuc_opt;
-	struct retro_variable v;
 	int n;
 
+	/* plan.md §12 **OD-15**: no audio GET_VARIABLE here. gbuc_opt.audio_enabled /
+	 * audio_volume keep whatever gbuc_options_set_defaults() seeded from
+	 * GBUC_AUDIO_ENABLED / GBUC_AUDIO_VOLUME, so a menu change never touches them and
+	 * gbuc_options_read() never reports a spurious change on the audio axis. */
+
 	/* "enabled" is index 0 and "disabled" index 1: the boolean is the INVERSE of
-	 * the menu index, so map it (audio default = enabled = 1, logging default =
-	 * disabled = 0). The host preview harness (tests/hostview) caught this. */
-	n = read_str(env, "gbuc_audio_enabled", on_off, 2, 0);
-	gbuc_opt.audio_enabled = (n == 0) ? 1 : 0;
+	 * the menu index, so map it (logging default = disabled = 0). The host preview
+	 * harness (tests/hostview) caught this. */
 	gbuc_opt.contrast_ramp = read_str(env, "gbuc_lcd_contrast_ramp", ramp, 3, 1);
 	gbuc_opt.rng_mode      = read_str(env, "gbuc_rng_seed", seed, 3, 0);
 	n = read_str(env, "gbuc_logging", on_off, 2, 1);
@@ -310,14 +293,6 @@ bool gbuc_options_read(retro_environment_t env)
 	/* blend: off -> 1 frame (raw 1-bit), 2/3/4 frames */
 	n = read_str(env, "gbuc_lcd_gray_blend", blend, 4, 3);
 	gbuc_opt.gray_blend = (n == 0) ? 1 : (n + 1);
-
-	v.key = "gbuc_audio_volume";
-	v.value = NULL;
-	gbuc_opt.audio_volume = 80;
-	if (env && env(RETRO_ENVIRONMENT_GET_VARIABLE, &v) && v.value) {
-		if (sscanf(v.value, "%d", &n) == 1)
-			gbuc_opt.audio_volume = clampi(n, 0, 100);
-	}
 
 	/* plan.md §12 OD-9 (b): the menu index is not the value, so map it (the values are
 	 * powers of two by design, and 1 = the shipped gate is index 0). A frontend that has

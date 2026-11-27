@@ -110,6 +110,13 @@ its cause and the ladder ends at R1 (the core is ~3x too slow, the audio FIFO st
 temporary mitigation is R1's `gbuc_cpu_speed` menu). If the buzz dies at step 2, it is our stream, and the ladder
 continues inside the model (`GBUC_AUDIO_GOLDEN`, `GBUC_AUDIO_RC`, the mapping).
 
+**Re-running this ladder today (2026-11-30):** steps 1-3 are no longer menu entries — plan.md §12 **OD-14**
+took `gbuc_audio_dcblock` out and **OD-15** took `gbuc_audio_enabled` / `gbuc_audio_volume` out, with their
+defaults in the code (`GBUC_AUDIO_DCBLOCK=1`, `GBUC_AUDIO_ENABLED=1`, `GBUC_AUDIO_VOLUME=100`, `src/audio.h`).
+The same three switches are `-DGBUC_AUDIO_DCBLOCK=0`, `-DGBUC_AUDIO_ENABLED=0`, `-DGBUC_AUDIO_VOLUME=0`
+on a wiped object tree (AGENTS.md knob rule), and the host twin of 2+3 is `tests/smoke <rom> 600 --vol=0` /
+`--audio=0`. The ladder's **measurements** are unchanged — this is a note about where the switches live now.
+
 Step 4 was meant to sweep the frame rate, and it did not: logging off left the buzz rate where it was, and it
 barely moved `cycles/s`, so the step is recorded as inconclusive, not as a falsification.
 

@@ -357,11 +357,11 @@ void retro_set_environment(retro_environment_t cb)
 	gbuc_options_read(cb);
 	TRACE("retro_set_environment: gbuc_options_read done");
 	apply_step_batch();
-	LOGI("options: audio=%d vol=%d gray=%d contrast=%d rng=%d logging=%d batch=%d | code defaults: "
-		"dcblock=%d loader=%s pacing=off (%d stereo frames/frame)",
-		gbuc_opt.audio_enabled, gbuc_opt.audio_volume,
+	LOGI("options: gray=%d contrast=%d rng=%d logging=%d batch=%d | code defaults: "
+		"audio=%d vol=%d dcblock=%d loader=%s pacing=off (%d stereo frames/frame)",
 		gbuc_opt.gray_blend, gbuc_opt.contrast_ramp, gbuc_opt.rng_mode, gbuc_opt.logging,
 		(int)gbuc_cpu_step_batch(&g_board.ctx),
+		GBUC_AUDIO_ENABLED, GBUC_AUDIO_VOLUME,
 		GBUC_AUDIO_DCBLOCK, GBUC_LOADER_SHIM ? "shim" : "off",
 		(int)GBUC_SAMPLES_PER_FRAME);
 }
@@ -631,7 +631,8 @@ bool retro_load_game(const struct retro_game_info *game)
 	 * out of flash instead of its compiled fallbacks - and every one of those values IS its
 	 * fallback (the else-branch at Gamebuino.cpp:551-566 assigns the same constants, volume 1/1
 	 * included), which is why this shape needs no knob: the levers stay where they were
-	 * (gbuc_lcd_contrast_ramp, gbuc_audio_volume). Set BEFORE the pack, like the shim, so the dev
+	 * (gbuc_lcd_contrast_ramp, and the audio pair that left the menu on 2026-11-30: the
+	 * code defaults GBUC_AUDIO_ENABLED / GBUC_AUDIO_VOLUME, plan.md §12 OD-15). Set BEFORE the pack, like the shim, so the dev
 	 * probes measure the device's machine; the apply is per byte and never overwrites a byte the
 	 * app owns. Measured cost: readSettings() costs cycles, so the page machine is not
 	 * frame-identical to the erased one - panel stream identical on 4 of the 5 gate titles, sndfx
@@ -955,11 +956,11 @@ void retro_run(void)
 	if (g_env(RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE, &updated) && updated) {
 		if (gbuc_options_read(g_env)) {
 			apply_step_batch();   /* plan.md §12 OD-9 (b): the machine follows the menu */
-			LOGI("options: audio=%d vol=%d gray=%d contrast=%d rng=%d logging=%d batch=%d | code defaults: "
-				"dcblock=%d loader=%s pacing=off (%d stereo frames/frame)",
-				gbuc_opt.audio_enabled, gbuc_opt.audio_volume,
+			LOGI("options: gray=%d contrast=%d rng=%d logging=%d batch=%d | code defaults: "
+				"audio=%d vol=%d dcblock=%d loader=%s pacing=off (%d stereo frames/frame)",
 				gbuc_opt.gray_blend, gbuc_opt.contrast_ramp, gbuc_opt.rng_mode,
 				gbuc_opt.logging, (int)gbuc_cpu_step_batch(&g_board.ctx),
+				GBUC_AUDIO_ENABLED, GBUC_AUDIO_VOLUME,
 				GBUC_AUDIO_DCBLOCK, GBUC_LOADER_SHIM ? "shim" : "off",
 				(int)GBUC_SAMPLES_PER_FRAME);
 		}
@@ -1049,8 +1050,10 @@ void retro_run(void)
 		 * -> 735 samples. The window is the frame BUDGET (266 666 cycles), not the
 		 * cycles the CPU ran: a halted machine (plan.md §9 M4 — a halted core keeps
 		 * producing frames) is silent, never a click, and every frame costs exactly 735
-		 * samples at the declared 44 100 Hz. Volume/mute are the §6.10 options; the DC-block
-		 * side is the machine's build default (GBUC_AUDIO_DCBLOCK, plan.md §12 OD-14). */
+		 * samples at the declared 44 100 Hz. Volume/mute are the plan.md §12 **OD-15** code
+		 * defaults (GBUC_AUDIO_VOLUME = 100 = unity, GBUC_AUDIO_ENABLED = 1, src/audio.h, no
+		 * menu entry); the DC-block side is the machine's build default (GBUC_AUDIO_DCBLOCK,
+		 * plan.md §12 OD-14). */
 		gbuc_audio_frame(gbuc_board_audio(&g_board), g_frame_cycle, GBUC_CYCLES_PER_FRAME,
 			g_audio, GBUC_SAMPLES_PER_FRAME, gbuc_opt.audio_enabled,
 			(unsigned)gbuc_opt.audio_volume);

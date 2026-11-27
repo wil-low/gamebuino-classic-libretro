@@ -169,7 +169,8 @@ run is the open leg).
 **Step 4 — `src/audio.c` (JS `AudioPlayer` + plan.md §6.5). CLOSED 2026-11-25 (P3 units 1-3).**
 Unit 1 shipped the golden mapping `y = (OCR2B-128)/512`, one sample per 362 cycles, held between
 writes, volume from `gbuc_audio_volume`, mute when disabled (`GBUC_AUDIO_GOLDEN`,
-`GBUC_AUDIO_DCBLOCK`). Unit 2 shipped §6.5's own reconstruction: the duty decoded from
+`GBUC_AUDIO_DCBLOCK`) — the volume/mute pair left the menu on 2026-11-30 (plan.md §12 **OD-15**): the
+model takes `GBUC_AUDIO_VOLUME = 100` / `GBUC_AUDIO_ENABLED = 1` from `src/audio.h`. Unit 2 shipped §6.5's own reconstruction: the duty decoded from
 `WGM22..0` + `COM2B1:0` + `CS22..0` (+ `OCR2A` as TOP) with the carrier derived (31 250 Hz on this
 corpus), `COM2B1:0 = 0` reading the PD3 port pin, `CS = 0` freezing the level, the reserved WGM rows
 frozen and counted, and the §6.5 RC low-pass behind `GBUC_AUDIO_RC` (0 shipped, 14 490 measured;

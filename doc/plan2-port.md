@@ -337,7 +337,8 @@ Same per-phase ship list as P0. Upstream source named per phase; MIT headers + p
   "high score survives reboot" run (§9 M2, device hand-off) and the §6.11 array block in P5.
 * **P3 `src/audio.c`** (JS `AudioPlayer.js`, 72 lines) plan.md §6.5: `y = (OCR2B-128)/512` held
   from each write, one sample per `16 000 000/44 100 ≈ 362` cycles, 735 samples/frame,
-  `gbuc_audio_volume`/`gbuc_audio_enabled`; second cut = mode-aware duty from `TCCR2A/B` +
+  `gbuc_audio_volume`/`gbuc_audio_enabled` (menu items until plan.md §12 **OD-15**, 2026-11-30 —
+  they ship as `GBUC_AUDIO_ENABLED = 1` / `GBUC_AUDIO_VOLUME = 100` in `src/audio.h`); second cut = mode-aware duty from `TCCR2A/B` +
   `COM2B1` + first-order RC + DC block, calibrated per §10.5. Ships with the missing
   `tests/smoke.c` + `tools/freeze-golden.sh` (§10.1) and an RMS column; acceptance = `sndfx`
   recognisable on tg5040 and perf ≥ baseline.
