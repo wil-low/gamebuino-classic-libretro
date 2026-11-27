@@ -1051,7 +1051,11 @@ matching). (b) is measured below and `tests/cpu_test` **stage 11** pins it; `n =
 the menu while running): **17.00-18.30 M AVR cycles/s, median 17.47 = 106-114 % of 16 MHz** against the
 pre-batch device baseline **6.00/5.81/5.68 M = 37/36/35 %** - a **3.0x** rise, and the first device run over
 §10.2's 16 M gate, with `halted=0 stalls=0` in all 30 `perf:` samples. Moving the default is the owner's
-call and it moves a gate (`doc/device_runs.md` carries the run record). The owner's ruling of 2026-11-28 (D30 of plan2-port §2): the
+call and it moves a gate (`doc/device_runs.md` carries the run record). **Measured 2026-11-30, the
+price of that call:** `n = 8` and `n = 32` keep `halts=0` and the panel identical on 5/5 gate titles and are
+faster than golden JS on this host, but they break **all ten §10.1 hash rows** (cycle totals −26 … +42 per
+600 frames, panel `fbhash` moves on 3 rows, `audio_rms` on 2), so only `n = 1` is gate-clean and any default
+change costs re-freezing §10.1 + the stage-21 census (§13 2026-11-30). The owner's ruling of 2026-11-28 (D30 of plan2-port §2): the
 step loop batches; the golden engine is the reference for the axis and for semantics, never for its timing.**
 Two halves.
 
@@ -2917,3 +2921,28 @@ Terms: *pak* = NextUI folder with `launch.sh`; *.pakz* = SD-root zip installed a
   gate-clean — `board_test` stage 21 — and the host A/V cost is measured on 101STARS at `n = 8`); moving the
   default is the owner's call. The clean paired A/B (one session, `1` then `64`, logging off) and the A/V-cost
   title (101STARS) stay as the next device asks in `doc/device_runs.md`.
+- 2026-11-30 (host) — **the datum the default decision needs: every `n > 1` breaks the frozen §10.1 hashes,
+  and the gate's only clean value is `n = 1`.** Measured with the gate's own frame-hash stage run standalone
+  (`/tmp/hashcheck.sh`, the stage-4 loop of `tests/run-tests.sh`: 5 titles × {erased, page} machines,
+  600 frames, objects wiped per knob build — the AGENTS.md rule), because the knob builds abort at
+  `board_test` stage 21 **before** the hash stage, so the gate log alone never shows the hashes:
+
+  | `GBUC_STEP_BATCH` | gate | §10.1 hash rows | stage 21 census (panel / audio, 5 titles) |
+  |---|---|---|---|
+  | **1** (shipped) | **rc=0** | **10/10 match** | 4 identical / 4 moved (the pinned census) |
+  | 8 | rc=1 | **0/10 match** | 5 identical / 5 moved |
+  | 32 | rc=1 | **0/10 match** | 5 identical / 5 moved |
+  | 64 | rc=1 | not run (stage 21 already fails) | 5 moved / 5 moved |
+
+  The deltas at `n = 8` (600 frames, `halts=0` on every row): the **cycle total moves on all ten rows**, by
+  −26 … +42 cycles (`blocks` erased 159 999 894 → 159 999 936 = +42; `moumou` erased +9; `braverats` page −26)
+  — that is the frame-slice tail overshoot (≤ 3 cycles/frame, `cpu_test` stage 11) accumulating, exactly what
+  §5's contract permits and what a frozen hash does not forgive; and the **panel `fbhash` moves on 3 rows**
+  (`blocks` page A879BF66 → DC3D6A6A, `a2k` erased 97A3D24C → 3922BB6C, `sndfx` page 1543BF09 → 31FBC756) with
+  `audio_rms` moving on 2 (1674 → 1675, 5787 → 5713). At `n = 8`/`32` the stage-21 census reports panel
+  identical on 5/5 (one *more* than the pinned 4/5) and audio moved on 5/5 — so the census fails on its exact
+  counts, not on a panel break; at `n = 64` the panel itself moves on 5/5.
+  Consequence stated plainly: **raising the shipped default to any `n > 1` costs a re-freeze of §10.1's ten
+  rows plus the stage-21 census**, which is the owner's call (the gate-ownership rule). The device gain that
+  price buys is measured (moumou `n = 64` = 109 % of 16 MHz, 3.0×, entry above); the middle values are in
+  between, and `n = 8` is already faster than the golden JS engine on this host.
