@@ -437,6 +437,7 @@ function addrWatchAt(f, pcBefore, sp) {
  * printed keeps one PC per frame (the frame-end PC), which is why the 2026-11-26 F14
  * comparison could only compare frame-end clusters; this is the whole executed set. */
 const PCSTATS = FLAGS.pcstats !== undefined;
+const PCSTATS_N_ARG = FLAGS.pcstats === undefined ? '1' : String(FLAGS.pcstats);
 /* --flashdump=word[,word] (dev): print golden's own flash words, word-addressed, so a ROM
  * decode difference between the two engines becomes visible directly (§F14/§F17: golden never
  * executes words 0x6E1/0x6E6/0x6E7/0x2573/0x1B9C/0x233C that our core runs). */
@@ -620,8 +621,12 @@ for (let f = 0; f < frames; f++) {
 	}
 	if (PCSTATS) {
 		const nsteps = [...pcSeen.values()].reduce((a, b) => a + b, 0);
+		/* --pcstats=N (default 10): how many hot words per frame to print. §F14 addendum 7 needs
+		 * the whole histogram to DIFF two frames as word sets (the 0x1C00/0x1C2C stream sites are
+		 * not in the top 10 of a 3 600-step frame). */
+		const PCSTATS_N = PCSTATS_N_ARG === '1' ? 10 : +PCSTATS_N_ARG;
 		console.log(`pcstats f=${f} steps=${nsteps} distinct=${pcSeen.size} ` +
-			[...pcSeen.entries()].sort((a, b) => b[1] - a[1]).slice(0, 10)
+			[...pcSeen.entries()].sort((a, b) => b[1] - a[1]).slice(0, PCSTATS_N)
 				.map(([pc, c]) => `0x${hexOf(pc)}=${c}`).join(' '));
 		pcSeen = new Map();
 	}

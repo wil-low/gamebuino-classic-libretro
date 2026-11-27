@@ -2251,6 +2251,35 @@ the LCD send routine is at word `0x2059` (byte `0x40B2`), entered through a `cal
 *after* frame 1's drawing and still sends zeros, so the ordering claim is not the mechanism — the send window's
 closing is.
 
+**Addendum 8 2026-11-27 (host): the window is kept open by the TICK, and when it is open the app streams with
+D/C LOW — the bytes arrive as commands.** Seeding `TCCR1B = 0x09` at the frame-0/frame-1 boundary (prescale 1, the
+loader's value; `base = 0`, i.e. the app's own `st Z,r22` at `0x233C` zeroes it later in frame 1):
+```bash
+tests/probe_irq     tests/games/101STARS.HEX 5  --take=6000 --pokeframe1=0x81=9   # vec=0x16: 755 in f1, 0 later (app kills it)
+tests/probe_restart tests/games/101STARS.HEX 60 8=256 20=0 --pokeframe1=0x81=9 --spdrstream=4000 \
+  | awk '/spdr f=/{split($2,a,"f="); c[a[2]]++} END{for(k in c) print "frame", k, c[k]}'
+#   frame 0: 522 · 2: 517 · 3: 1034 · 4: 517 · 5: 1013 · 6: 397   (base-seed run stopped after frame 3)
+```
+* **The send window is tick-driven**: with the extra tick the app keeps sending in frames 2..6 (3 000 SPDR bytes),
+  where the base-seeded run fell silent after frame 3.
+* **The gate is the D/C line, not the send**: the frame-3..6 writes all carry `PORTC=0x03` (RST high, CE low,
+  **D/C low**) → every byte decodes as a command: `data=504 cmd=43446 ignored=36793`, `frames=1`, `lit=0`.
+  Frame 0's page was sent with `PORTC=0x05` (D/C high) for its 504 bytes and `0x01` for the 18 commands. This is
+  §F17's axis, seen from the sender's side: **the app stops driving D/C high after its first page.**
+* All 522 `out SPDR` writes of frame 0 come from ONE site, word `0x1C00` (the SPI spin); the page is
+  **6 groups of 84 bytes** (`byte=0x00` × 6 × 84 = 504). `0x2059` (word reached by the `call Z` at `0x207F`) is the
+  LCD **init** call, not the per-frame stream — addendum 7's gate site narrows to the dispatch chain
+  `0x1C17/0x1C18 → 0x1C00` (reachable only through the app's 163 computed-goto sites, addendum 4).
+* Rate comparison of the app's frame-advance cluster (`0x22C2..0x22C6`, the hot cluster of golden's frame 5, the
+  frame whose page carries the glyphs): golden **37 landings/frame**, our core (seeded) **18 landings in 8 frames**
+  (`--watchpc=0x22c2`); Timer1 ticks 120/frame vs golden's 944-953/frame. The app's cluster runs at ~1/15 of
+  golden's rate — the tick drives it, and the tick rate is inherited state (plan2-port §F17: loader-era TCCR1B).
+* Tooling added: `tests/probe_restart --pcall=N` (histogram dump, top 10), `tests/golden/golden_trace.js
+  --pcstats=N` (was hard-capped at 10 words), `tests/probe_irq --pokeframe1=`.
+* Device lever: `GBUC_SEED_F1` in `src/libretro.c` seeds at the frame-0/frame-1 boundary — the natural next
+  experiment is to seed the **tick** (`TCCR1B = 0x09`) there and read the census: host predicts `cmd` grows by
+  ~3 000/frame while `data` stays 504 (`lit=0`), i.e. the device should show the same white panel.
+
 ## F15. MEASURED 2026-11-30 (host): golden's `jmp` decode lands **past the target on every corpus ROM** — every golden comparison starts from a different app
 
 All six corpus ROMs begin with the same reset word `0C 94 <lo> <hi>` = `0x940C` = `jmp k`

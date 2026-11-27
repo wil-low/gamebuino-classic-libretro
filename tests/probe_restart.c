@@ -236,6 +236,7 @@ static void ring_push(const struct gbuc_ctx *ctx, int irq)
  * lines) — the "who sends a page" census of plan2-port §F14 addendum 6. Our core's page bytes
  * come from a handful of `out SPDR` sites (words 0x2ED0/0x2ED3, 0x2089/0x208C/0x208F, the SPI
  * spin at 0x1C00); the log shows which frame each page is sent in and from which PC. */
+static unsigned pcall;   /* --pcall=N: per-frame histogram dump, see --pcstats= */
 static unsigned spdr_stream_max = 0u, spdr_stream_n;
 
 static void spdr_write(void *user, struct gbuc_ctx *ctx, unsigned addr,
@@ -459,6 +460,9 @@ int main(int argc, char **argv)
 			n_pokes++;
 			continue;
 		}
+
+		if (!strncmp(argv[i], "--pcall=", 8))
+			pcall = (unsigned)atoi(argv[i] + 8);
 
 		if (!strncmp(argv[i], "--spdrstream=", 13))
 			spdr_stream_max = (unsigned)atoi(argv[i] + 13);
@@ -1262,6 +1266,13 @@ int main(int argc, char **argv)
 				if (topn[pi])
 					printf(" 0x%X=%u", top[pi], topn[pi]);
 			printf("\n");
+			/* --pcall=N (used with --pcstats=FROM,TO): dump the whole per-frame histogram
+			 * (top N words by executions), so two frames can be DIFFED as word sets — the
+			 * §F14 addendum 7 gate hunt needs "which word stops executing", not the top 10. */
+			if (pcall) {
+				for (unsigned q = 0u; q < pcall && q < 10u; q++)
+					printf("ALL f=%u 0x%X=%u\n", f, top[q], topn[q]);
+			}
 			memset(pcs_tab, 0, sizeof(pcs_tab));
 			pcs_n = 0u;
 		}
