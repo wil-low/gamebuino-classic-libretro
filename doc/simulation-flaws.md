@@ -2280,6 +2280,25 @@ tests/probe_restart tests/games/101STARS.HEX 60 8=256 20=0 --pokeframe1=0x81=9 -
   experiment is to seed the **tick** (`TCCR1B = 0x09`) there and read the census: host predicts `cmd` grows by
   ~3 000/frame while `data` stays 504 (`lit=0`), i.e. the device should show the same white panel.
 
+**Device corroboration 2026-11-27 (`GBUC-2026-11-27-101stars-notitle-seedT1.txt`, 783 frames; `…-seedT1_F1.txt`, 781).**
+Both logs print `seedT1: TCCR1B=0x09 at frame 1 (now 0x09)`; the `_F1` log carries **no** `seed: 0x712=…` line, so that
+build compiled with `GBUC_SEED_T1` only (the two `-D` flags did not both reach the compile — build with
+`GBUC_EXTRA_CFLAGS='-DGBUC_SEED_T1=1 -DGBUC_SEED_F1=1'`, quoted). Census, last rows (cumulative):
+```
+seedT1     : 504 data bytes, 1 frames sent, ignored 502 048, CE-high 588 863   (783 frames → ~676/frame)
+seed+F1 keys: 1008 data bytes, 2 frames sent, ignored 426 386, CE-high 500 456  (668 frames → ~647/frame)
+```
+So the device reproduces the host: **the tick seed keeps ~2 pages/frame flowing, but as commands (D/C low), not
+picture** — `data` stays 504, `lit=0`, panel white, exactly as predicted. No `RST low -> reset` line appears in any
+of these logs (`rst_low=0`): the app never drives the panel's RST low, so it never resets the CPU (that breadcrumb is
+the core's own, `src/log.c`, plan2-port §6.4 — it is not a key press, so Run 3 needs no action).
+**The paradox, stated plainly (host + device, same two seeds):** `TCCR1B=0x09` seeded → the app's own `st Z,r22` in
+frame 1 writes **0** (base 0 → register file) → tick dies, yet the stream keeps flowing to frames 2..6 **with D/C low**;
+`base=0x048A` seeded → the same store writes **0x04** → tick lives (120/frame), the stream sends 2 pages **with D/C
+high** and stops after frame 3. Real hardware (owner: 101STARS plays and shows its title) has the counter live, so the
+frame-1 store writes the counter value, not 0, and drives D/C high for every page. **Open axis: the byte the app stores
+into TCCR1B (the 32-bit sum at `pc=0x4666..0x4674`, `st Z,r22` with `Z = base+0x7E`) and the D/C drive, together.**
+
 ## F15. MEASURED 2026-11-30 (host): golden's `jmp` decode lands **past the target on every corpus ROM** — every golden comparison starts from a different app
 
 All six corpus ROMs begin with the same reset word `0C 94 <lo> <hi>` = `0x940C` = `jmp k`
