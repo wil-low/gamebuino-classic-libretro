@@ -128,6 +128,16 @@ void gbuc_io_write(struct gbuc_ctx *ctx, uint8_t addr, uint8_t value)
 	uint8_t oldv;
 	unsigned i;
 
+	/* plan.md §12 OD-9 (b): the step batch ends on this write. An address WITH a
+	 * write hook is, by construction, the set of registers whose write has a
+	 * synchronous side effect in this core today (SPDR → the SPI transfer and the
+	 * panel byte, EECR → the EEPROM strobe, UDR0, ADCSRA, the timer registers, the
+	 * pins, OCR2B — see the ctx.h field note), and SREG is named with them because
+	 * its write moves SREG.I, i.e. what the dispatcher accepts. Tested once per I/O
+	 * write, on a value this function already reads. */
+	if (ctx->io_hook_w_n[addr] != 0u || addr == GBUC_SREG_ADDR)
+		ctx->io_sync = 1u;
+
 	if (addr == GBUC_SPL) {
 		oldv = (uint8_t)(ctx->sp & 0xFFu);
 		/* Keep every SPH bit the model implements: the width is a knob (GBUC_SPH_MASK),
@@ -366,6 +376,11 @@ void gbuc_ctx_reset(struct gbuc_ctx *ctx)
 	ctx->t1_ovf = 0u;
 	ctx->clock_prescale = 0u;
 	ctx->lockbits = 0u;
+	/* plan.md §12 OD-9 (b): the step batch is re-seeded to its compiled default on
+	 * every reset; the §6.10 gbuc_step_batch option overwrites it afterwards (the
+	 * glue re-applies it after gbuc_board_reset/retro_load_game). */
+	ctx->step_batch = (uint16_t)GBUC_STEP_BATCH;
+	ctx->io_sync = 0u;
 	memset(ctx->io, 0, sizeof(ctx->io));
 	memset(ctx->regfile, 0, sizeof(ctx->regfile));   /* was shared with io[0..31] */
 	memset(ctx->sram, 0, sizeof(ctx->sram));

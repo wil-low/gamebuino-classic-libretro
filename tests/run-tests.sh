@@ -7,7 +7,7 @@
 #    libc+libm (DT_NEEDED whitelist + per-symbol check against libc/libm).
 # 2b. §6.10 core-options wire format, tested against a minarch-parity frontend: the
 #     core runs under tests/hostview with the frontend core-options version served as
-#     2, 1 and 0, and must register exactly the 6 §6.10 options every time (no LCD
+#     2, 1 and 0, and must register exactly the 7 §6.10 options every time (no LCD
 #     pin-map option: plan.md §2 has one wiring, measured 2026-11-21). hostview reproduces
 #     minarch.elf's SET_CORE_OPTIONS_V2 strictness (OptionList_v2_init dereferences
 #     `categories` unconditionally at +0x2c, so categories == NULL crashes the real
@@ -128,6 +128,9 @@ if [ -f "$HERE/tests/hostview.c" ] && [ -f "$CORE" ]; then
 			fail "SET_CORE_OPTIONS_V2 sent categories == NULL: minarch dereferences it and SEGFAULTS"
 		fi
 		N="$(echo "$OUT" | sed -n 's/^core options seen: //p' | head -1)"
+		# 7 = the §6.10 table as shipped: audio, volume, gray blend, contrast, RNG seed,
+		# logging, + gbuc_step_batch (the step batch, plan.md §12 OD-9 (b) / plan2-port §2
+		# D30, added 2026-11-30).
 		# 6 = the §6.10 table as shipped: audio, volume, gray blend, contrast, RNG seed, logging.
 		# The three axes that used to sit on top of it (gbuc_audio_dcblock, gbuc_audio_pace,
 		# gbuc_loader) are OFF the menu since the owner's ruling of 2026-11-30 (plan.md §12
@@ -137,9 +140,9 @@ if [ -f "$HERE/tests/hostview.c" ] && [ -f "$CORE" ]; then
 		# This constant is the option COUNT, not a behaviour: adding an option to the menu
 		# moves it, and the check's point is that all three wire formats register the SAME
 		# count the core table holds.
-		if [ "$N" != "6" ]; then
+		if [ "$N" != "7" ]; then
 			rm -rf "$OPT_TMP"
-			fail "frontend core options version $v registered ${N:-0} options (want 6)"
+			fail "frontend core options version $v registered ${N:-0} options (want 7)"
 		fi
 		if ! echo "$OUT" | grep -q "core options registered: "; then
 			rm -rf "$OPT_TMP"
@@ -174,7 +177,7 @@ if [ -f "$HERE/tests/hostview.c" ] && [ -f "$CORE" ]; then
 			rm -rf "$OPT_TMP"
 			fail "core options version $v advertises a removed loader mode (plan.md §12 OD-11)"
 		fi
-		echo "  ok: version $v -> 6 options registered (no DC-block/pacing/LOADER switch), payload minarch-safe, audio wire stereo 735"
+		echo "  ok: version $v -> 7 options registered (no DC-block/pacing/LOADER switch), payload minarch-safe, audio wire stereo 735"
 	done
 	rm -rf "$OPT_TMP"
 else

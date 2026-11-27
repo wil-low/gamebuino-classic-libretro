@@ -144,6 +144,26 @@ static unsigned g_ytrace = 0u, g_ytrace_n = 0u;   /* --ytrace[=N]: log every ste
 static unsigned g_yset = 0u, g_yset_n = 0u;   /* --yset=<hex>: log every step that SETS Y to this value (§F14) */
 static uint16_t g_pmwin_lo = 0xFFFFu, g_pmwin_hi = 0u;   /* --pmwin=LO=HI (§F14 LPM window census) */
 static int g_settings_page;   /* --settings=defaults: the device machine (plan.md §12 OD-12) */
+static int g_batch;           /* --batch=1|8|32|64: gbuc_step_batch (plan.md §12 OD-9 (b)); 0 = compiled default */
+
+/* The menu's axis, from the command line. Two facts this probe measured, both recorded in
+ * plan.md §13 2026-11-30:
+ *   - this probe steps with gbuc_cpu_step() per instruction; the batch lives in gbuc_cpu_run()
+ *     (the board/frame path), so the batch census reads batches=0 here at every --batch= value and
+ *     `checks` stays one per instruction (4 731 091 in 30 frames of blocks at batch=8). The batch's
+ *     A/B (speed, per-frame panel/audio, the batch census) is measured with tests/hostview on the
+ *     libretro path and with tests/board_test; the probe's value is the STATE A/B (halts, panel hash,
+ *     per-frame IRQ census), which is identical at 1/8/32/64 on all five gate titles.
+ *   - changing the knob by rebuilding is the AGENTS.md stale-object trap, so it is a flag here. */
+
+/* The menu's axis, from the command line: this probe drives the machine directly, so the core option
+ * gbuc_step_batch never reaches it and the knob has to be set here. Rebuilding to change it is the
+ * AGENTS.md stale-object trap, so the A/B is a flag on one binary. */
+static void set_batch(struct gbuc_ctx *ctx, const char *who)
+{
+	gbuc_cpu_set_step_batch(ctx, g_batch ? g_batch : GBUC_STEP_BATCH);
+	(void)who;
+}
 
 /* --poke=ADDR=VAL[,...]: probe-only seeding of guest RAM, applied after gbuc_board_load_flash()
  * and before the first frame. It exists to test a pointer hypothesis (plan2-port §F14 C-B: the app's
@@ -450,7 +470,7 @@ int main(int argc, char **argv)
 	                          * re-attach from the payload restore (progress.txt,
 	                          * the blocks.hex frame-106 divergence) */
 
-	if (argc < 2) { fprintf(stderr, "usage: probe_restart game.hex [frames] [frame=bits...]\n"); return 2; }
+	if (argc < 2) { fprintf(stderr, "usage: probe_restart game.hex [frames] [frame=bits...] [--batch=1|8|32|64]\n"); return 2; }
 	text = read_file(argv[1], &len);
 	if (!text) { fprintf(stderr, "cannot read %s\n", argv[1]); return 2; }
 	image = malloc(GBUC_FLASH_SIZE);
@@ -635,6 +655,7 @@ int main(int argc, char **argv)
 		if (!strncmp(argv[i], "--restore=", 10)) { restore_file = argv[i] + 10; continue; }
 		if (!strncmp(argv[i], "--stateframe=", 13)) { stateframe = (unsigned)atoi(argv[i] + 13); continue; }
 		if (!strcmp(argv[i], "--panelhash")) { panelhash = 1u; continue; }
+		if (!strncmp(argv[i], "--batch=", 8)) { g_batch = atoi(argv[i] + 8); continue; }
 		if (!strcmp(argv[i], "--nohooksattach")) { no_hooks_attach = 1; continue; }
 		if (!strncmp(argv[i], "--dumpwild", 10)) { dump_wild = 1; continue; }
 		if (!strncmp(argv[i], "--stream=", 9)) {
@@ -714,6 +735,7 @@ int main(int argc, char **argv)
 	}
 
 	gbuc_board_init(&b);
+	set_batch(&b.ctx, "boot");
 	/* The page written at load = the machine retro_load_game() builds on tg5040; it survives
 	 * gbuc_board_reset() (it is flash-side), same as in tests/smoke.c:291-296. */
 	if (g_settings_page)
@@ -1536,6 +1558,23 @@ int main(int argc, char **argv)
 		       (unsigned long long)gbuc_cpu_illegal_census((unsigned)gbuc_cpu_family_rows()),
 		       (unsigned long long)illegal_total);
 	}
+#endif
+#if GBUC_EXEC_CENSUS
+	/* The batch's counters, read out of the core. The point of the A/B: `checks` is how many
+	 * timer+interrupt services the loop performed, and `instr / batches` how many instructions one
+	 * service covers. Counted per batch, never per instruction (plan2-port D29). */
+	fprintf(stderr, "batch: batches=%llu instr=%llu checks=%llu ends vector=%llu halt=%llu sleep=%llu sync=%llu budget=%llu (batch=%d)\n",
+		(unsigned long long)gbuc_cpu_batches(),
+		(unsigned long long)gbuc_cpu_batch_instructions(),
+		(unsigned long long)gbuc_cpu_irq_checks(),
+		(unsigned long long)gbuc_cpu_batch_end(GBUC_BATCH_END_VECTOR),
+		(unsigned long long)gbuc_cpu_batch_end(GBUC_BATCH_END_HALT),
+		(unsigned long long)gbuc_cpu_batch_end(GBUC_BATCH_END_SLEEP),
+		(unsigned long long)gbuc_cpu_batch_end(GBUC_BATCH_END_SYNC),
+		(unsigned long long)gbuc_cpu_batch_end(GBUC_BATCH_END_BUDGET),
+		g_batch ? g_batch : (int)GBUC_STEP_BATCH);
+#else
+	fprintf(stderr, "batch: census not compiled (build with -DGBUC_EXEC_CENSUS=1)\n");
 #endif
 	printf("\ndisassemble: avr-objcopy -I ihex -O binary <hex> flash.bin && avr-objdump "
 	       "-b binary -m avr5 -D --start-address=0x<2*PCword> flash.bin\n");

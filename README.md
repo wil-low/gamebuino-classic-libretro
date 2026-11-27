@@ -135,8 +135,20 @@ minarch shows these under **Emulator → Options** (persisted in
 | `gbuc_lcd_contrast_ramp` | low / normal / high | normal |
 | `gbuc_rng_seed` | fixed / random / per-game | fixed |
 | `gbuc_logging` | enabled / disabled | disabled |
+| `gbuc_step_batch` | 1 / 8 / 32 / 64 | 1 |
 
 No frameskip, and no CPU % / turbo option in the shipped menu.
+
+**`gbuc_step_batch` is the step batch (plan.md §12 OD-9 (b), plan2-port §2 D30, added 2026-11-30).**
+`1` is the licence source's own loop — the timer + interrupt work once per instruction (`AtmelProcessor.cs:125-153`
+`Step()`) — and it is what every gate here is measured on. `8/32/64` amortize that pair over a batch, which is
+Simbuino4Web's performance decision (`AtmelProcessor.js:179-193`, 64 instructions): on this host 120 frames of
+blocks.hex go **44 → 151 M AVR cycles/s** and the interrupt services drop **18.4 M → 573 k**, i.e. one pair per
+batch. What it costs, measured: an interrupt is taken up to n-1 instructions late, so the picture/audio stream
+diverges — 101STARS on 43 of 120 frames **already at n = 8**, blocks and a2k at 32/64; the 266 666-cycle frame
+budget stays exact at every n (the batch is capped inside the slice, overshoot ≤ 3 cycles,
+`tests/cpu_test` stage 11). `64` is not gate-clean (`tests/board_test` stage 21 census), so the default stays 1
+and the batch is opt-in; the build knob is `-DGBUC_STEP_BATCH=<n>`.
 
 **Three switches left the menu on 2026-11-30 (plan.md §12 OD-14); their measured defaults are in
 the code and the menu carries no axis whose answer the machine has already settled:**

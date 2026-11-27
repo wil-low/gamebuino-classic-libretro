@@ -4,6 +4,7 @@
  * See LICENSE, NOTICE, THIRD-PARTY.md.
  */
 #include "options.h"
+#include "ctx.h"      /* GBUC_STEP_BATCH, the compiled default of gbuc_step_batch */
 #include "log.h"
 
 #include <stdio.h>
@@ -26,8 +27,13 @@ static struct retro_core_option_value vol_values[VOL_STEPS + 1];
  * measured defaults: GBUC_AUDIO_DCBLOCK=1 (src/audio.h), the pacing-less delivery
  * contract (src/libretro.c, plan2-port D28 shipped `off`) and GBUC_LOADER_SHIM=1
  * (src/board.h, plan.md §12 OD-10/OD-11). They stay build-time knobs
- * (`make EXTRA_CFLAGS=-DGBUC_AUDIO_DCBLOCK=0`, `-DGBUC_LOADER_SHIM=0`), not menu items. */
-#define GBUC_NOPTS 6
+ * (`make EXTRA_CFLAGS=-DGBUC_AUDIO_DCBLOCK=0`, `-DGBUC_LOADER_SHIM=0`), not menu items.
+ *
+ * 7 = + gbuc_step_batch, the §6.10 core option plan.md §12 OD-9 (b) names (the step
+ * batch, plan2-port §2 D30): the menu default 1 is today's per-instruction gate, and the
+ * tests/run-tests.sh option-count constant moves with this number by design (its own
+ * comment says so). */
+#define GBUC_NOPTS 7
 #define GBUC_NSTR(x) #x
 #define GBUC_N(x) GBUC_NSTR(x)
 
@@ -51,7 +57,7 @@ static struct retro_core_option_v2_definition defs[GBUC_NOPTS + 1];
 static struct retro_core_option_v2_category cats[1];
 static struct retro_core_options_v2 options_v2;
 
-/* The same six options in the two older wire formats, so the register handshake
+/* The same seven options in the two older wire formats, so the register handshake
  * works on every frontend. The API-version call decides which one is sent:
  *   version >= 2 -> RETRO_ENVIRONMENT_SET_CORE_OPTIONS_V2 (67) with options_v2
  *   version == 1 -> RETRO_ENVIRONMENT_SET_CORE_OPTIONS    (53) with defs_v1[]
@@ -131,6 +137,23 @@ static void build_defs(void)
 		"Write verbose lines to the log file ($LOGS_PATH/GBUC.txt).",
 		"enabled", "disabled", NULL, NULL, NULL, "disabled");
 
+	/* plan.md §12 OD-9 (b) / plan2-port §2 D30 — the step batch, the device-visible
+	 * switch the owner's ruling of 2026-11-28 asks for ("the batch is tried BEFORE
+	 * gbuc_cpu_speed/gbuc_turbo, which sacrifice the clock"). Default 1 = one timer +
+	 * interrupt service per instruction, i.e. the shipped gate and the licence source's
+	 * own loop (AtmelProcessor.cs:125-153 Step()); 64 = Simbuino4Web's RunTo batch
+	 * (AtmelProcessor.js:179-193), measured 87.3 M AVR cycles/s against our 33.8 M on
+	 * 200 frames of 101STARS.HEX. The frame budget is not sacrificed at any value:
+	 * gbuc_cpu_run() caps every batch by the cycles the frame slice still has. */
+	set_opt(6, "gbuc_step_batch", "Step batch",
+		"How many instructions run between two services of the timer + interrupt work. "
+		"1 = every instruction (the shipped model, the exact gate). 8/32/64 amortize that "
+		"work over a batch, which is how the reference engine reaches 2.6x our speed: an "
+		"interrupt is then taken up to n-1 instructions late (64 = ~90 cycles = 0.034 % of "
+		"a frame) and the 266 666-cycle frame budget stays exact. Raise it if the console "
+		"runs slower than real time.",
+		"1", "8", "32", "64", NULL, "1");
+
 	build_legacy_tables();
 }
 
@@ -180,6 +203,7 @@ void gbuc_options_set_defaults(void)
 	gbuc_opt.contrast_ramp = 1; /* normal */
 	gbuc_opt.rng_mode      = 0; /* fixed   */
 	gbuc_opt.logging       = 0;
+	gbuc_opt.step_batch    = GBUC_STEP_BATCH;   /* 1 = the gate; src/ctx.h's knob */
 	gbuc_log_set_verbose(0);
 }
 
@@ -267,6 +291,8 @@ bool gbuc_options_read(retro_environment_t env)
 	static const char *const blend[4]      = { "off", "2", "3", "4" };
 	static const char *const ramp[3]       = { "low", "normal", "high" };
 	static const char *const seed[3]       = { "fixed", "random", "per-game" };
+	static const char *const batch[4]      = { "1", "8", "32", "64" };
+	static const int batch_n[4]            = { 1, 8, 32, 64 };
 	gbuc_options prev = gbuc_opt;
 	struct retro_variable v;
 	int n;
@@ -291,6 +317,20 @@ bool gbuc_options_read(retro_environment_t env)
 	if (env && env(RETRO_ENVIRONMENT_GET_VARIABLE, &v) && v.value) {
 		if (sscanf(v.value, "%d", &n) == 1)
 			gbuc_opt.audio_volume = clampi(n, 0, 100);
+	}
+
+	/* plan.md §12 OD-9 (b): the menu index is not the value, so map it (the values are
+	 * powers of two by design, and 1 = the shipped gate is index 0). A frontend that has
+	 * no saved value for the key gets the COMPILED default (GBUC_STEP_BATCH), not index 0:
+	 * a knobbed build must show its knob. */
+	{
+		int dflt = 0;
+
+		for (n = 0; n < 4; n++)
+			if (batch_n[n] == GBUC_STEP_BATCH)
+				dflt = n;
+		n = read_str(env, "gbuc_step_batch", batch, 4, dflt);
+		gbuc_opt.step_batch = batch_n[n];
 	}
 
 	gbuc_log_set_verbose(gbuc_opt.logging);

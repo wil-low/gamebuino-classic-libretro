@@ -30,6 +30,7 @@
 #include <unistd.h>
 
 #include "../src/libretro.h"
+#include "../src/cpu.h"   /* the plan.md §12 OD-9 (b) batch census: row ids + accessors */
 
 #define MAXOPT 8
 #define FRAMES_MAX 4096
@@ -648,6 +649,45 @@ int main(int argc, char **argv)
 
 	printf("ran %u frames in %.3f s (%.1f fps wall, target %.0f fps)\n", frames,
 		t1 - t0, (double)frames / (t1 - t0 > 0 ? t1 - t0 : 1.0), av.timing.fps);
+
+	/* plan.md §12 OD-9 (b) / plan2-port §2 D30: read the batch census out of the loaded
+	 * core. The shipped build compiles it out, so this prints the census only for
+	 *   make BUILDDIR=build/census EXTRA_CFLAGS=-DGBUC_EXEC_CENSUS=1
+	 * and then hostview against build/census/gbuc_libretro.so. This is the instrument
+	 * that measures the axis at all: tests/probe_restart steps with gbuc_cpu_step() per
+	 * instruction and therefore never enters gbuc_cpu_run()'s batched path (measured
+	 * 2026-11-30: batches=0 at every --batch= value there). */
+	{
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wpedantic"   /* dlsym returns void*, the sym() convention here */
+		int (*f_on)(void) = (int (*)(void))sym(core.handle, "gbuc_cpu_batch_census_on", false);
+		uint64_t (*f_b)(void) = (uint64_t (*)(void))sym(core.handle, "gbuc_cpu_batches", false);
+		uint64_t (*f_i)(void) = (uint64_t (*)(void))sym(core.handle, "gbuc_cpu_batch_instructions", false);
+		uint64_t (*f_c)(void) = (uint64_t (*)(void))sym(core.handle, "gbuc_cpu_irq_checks", false);
+		uint64_t (*f_e)(unsigned) = (uint64_t (*)(unsigned))sym(core.handle, "gbuc_cpu_batch_end", false);
+
+		if (f_on && f_b && f_i && f_c && f_e && f_on()) {
+			const uint64_t b = f_b(), in = f_i(), ck = f_c();
+
+			printf("batch census: batches=%llu instr=%llu mean=%.2f instr/batch "
+			       "checks=%llu (=%.2f per 1000 instr) | ends vector=%llu halt=%llu "
+			       "sleep=%llu sync=%llu budget=%llu\n",
+			       (unsigned long long)b, (unsigned long long)in,
+			       b ? (double)in / (double)b : 0.0,
+			       (unsigned long long)ck,
+			       in ? 1000.0 * (double)ck / (double)in : 0.0,
+			       (unsigned long long)f_e(GBUC_BATCH_END_VECTOR),
+			       (unsigned long long)f_e(GBUC_BATCH_END_HALT),
+			       (unsigned long long)f_e(GBUC_BATCH_END_SLEEP),
+			       (unsigned long long)f_e(GBUC_BATCH_END_SYNC),
+			       (unsigned long long)f_e(GBUC_BATCH_END_BUDGET));
+		} else {
+			printf("batch census: not compiled in (this core is the shipped "
+			       "GBUC_EXEC_CENSUS=0 build)\n");
+		}
+#pragma GCC diagnostic pop
+	}
+
 	printf("audio: %.0f batches, mean RMS %.1f\n", audio_frames,
 		audio_frames > 0 ? audio_rms / audio_frames : 0.0);
 	printf("audio deficit: %.1f ms of audio for %.1f ms of wall time = %.0f%% of the audio "

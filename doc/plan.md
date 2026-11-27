@@ -536,6 +536,13 @@ in-game **Emulator → Options** menu. Persisted by minarch in
 | `gbuc_lcd_contrast_ramp` | low / normal / high (white level mapping) | normal |
 | `gbuc_rng_seed` | fixed / random / per-game deterministic | fixed 1 |
 | `gbuc_logging` | enabled / disabled | disabled |
+| `gbuc_step_batch` | 1 / 8 / 32 / 64 (instructions per timer+interrupt service) | 1 |
+
+`gbuc_step_batch` is the **seventh** option and the only one whose answer the measurements have **not** settled:
+it is §12 **OD-9 (b)**'s batch (plan2-port **D30**), shipped at `1` = the licence source's per-instruction loop
+because that is what every gate here is measured on, with the batch available to the player and to the device
+`cycles/s` A/B (`doc/device_runs.md`). Measured effect, the cost of the axis and the exactness of the frame budget
+are written at OD-9 and at `src/cpu.c`'s batch comment.
 
 **Not menu options — the three axes whose default the measurements already settled (§12 OD-14,
 2026-11-30).** Each is a named constant in the code with its measurement cited at its definition, and
@@ -553,7 +560,8 @@ was on both sides), so it is a fidelity question for the code, not a taste quest
 audio pacing shipped `off` because the owner's device verdict was that `off` sounds **more accurate**
 than `on` (§F11 item 11), so one delivery shape is the whole contract; and the LOADER vector has one
 shipped answer since OD-11 removed the loader feature, so the only live value of `off` is a
-measurement. The gates that watch this: `tests/run-tests.sh` stage 2b registers **6** options and
+measurement. The gates that watch this: `tests/run-tests.sh` stage 2b registers **7** options (6 settled ones +
+`gbuc_step_batch`, the axis of the preceding paragraph) and
 fails if any of `gbuc_audio_dcblock` / `gbuc_audio_pace` / `gbuc_loader` reappears in the payload;
 `tests/board_test` stage 16 A12 witnesses the DC-block side this build is on and stage 20 the vector
 this build writes.
@@ -583,7 +591,7 @@ in the code (the table above names where).
 Explicitly **not** shipped (turns #38, #51): frameskip, and CPU % / turbo **unless** the
 M1 aarch64 perf spike shows tg5040 cannot sustain 16 MHz — turn #51 authorises adding
 `gbuc_cpu_speed` (10/25/50/75/100 %) and `gbuc_turbo` (bound to L2) in that case only.
-Until the spike says otherwise, the six options in the table above are the whole menu. See risk **R1**.
+Until the spike says otherwise, the **seven** options in the table above are the whole menu. See risk **R1**.
 
 **Frontend contract (measured on device, 2026-11-21):** minarch.elf (tg5040) requires
 `struct retro_core_options_v2.categories` to be **non-NULL**; `OptionList_v2_init`
@@ -1035,8 +1043,13 @@ folder, not a per-ROM file. Reopen triggers: a corpus title that drives CS **act
 contains no SD code (`grep -n "sd\." Gamebuino.cpp` = the two printed strings at `:136` and `:516`), so a card has no
 in-game consumer; the accepted `Saves/GBUC/sdcard.img` shape and the trigger list stay as the reopen record only.
 
-**OD-9 — OPEN, owner's ruling recorded 2026-11-28 (D30 of plan2-port §2): the step loop batches; the golden
-engine is the reference for the axis and for semantics, never for its timing.** Two halves.
+**OD-9 — IMPLEMENTED 2026-11-30, shipped default `GBUC_STEP_BATCH = 1` (the per-instruction gate; host gates
+`make -j8` warning-free + `tests/run-tests.sh` **rc=0**, `halts=0` on all five titles, all golden frame hashes
+matching). (b) is measured below and `tests/cpu_test` **stage 11** pins it; `n = 64` is NOT gate-clean (it fails
+`tests/board_test` stage 21's pinned page-vs-erased census), so no default moves. The device A/B run recording
+`cycles/s` is the open item (`doc/device_runs.md`). The owner's ruling of 2026-11-28 (D30 of plan2-port §2): the
+step loop batches; the golden engine is the reference for the axis and for semantics, never for its timing.**
+Two halves.
 
 **(a) What is ported from where — the axis statement.** The machine side (CPU/ctx/bus/timer/ioport/opcode
 legality) is **translation-complete and frozen**: plan.md §6.2 + `doc/HANDOFF-M1b.md` §1-§8, and the flaws the
@@ -1085,6 +1098,48 @@ Bar before any default changes: five titles × 120 frames at `8=256 20=0` with `
 byte stream (`--panelhash`), audio rms/peak, halts, the `probe_irq` vector census; then `make -j8` +
 `tests/run-tests.sh` on both values; then a device A/B run recording `cycles/s`. The axis is a **divergence from
 the licence source's loop** and is recorded as such (`THIRD-PARTY.md` §6 **D30**).
+
+**Measured 2026-11-30 — the bar, run on the libretro path.** `tests/hostview build/gbuc_libretro.so
+tests/games/<t>.hex 120 <out> 4 --opts gbuc_logging=disabled;gbuc_step_batch=N`; AVR cycles/s =
+120 · 266 666 / wall; "panel differ" = frames of 120 whose PPM differs from the `n = 1` run:
+
+| title | n=1 | n=8 | n=32 | n=64 M cycles/s | panel differ 8 / 32 / 64 | mean RMS 1 / 8 / 32 / 64 |
+|---|---|---|---|---|---|---|
+| blocks.hex | 44.0 | 115.9 | 141.0 | 150.9 | 0 / 0 / **25** | 3246 / 3241 / 3246 / **3937** |
+| a2k.hex | 46.0 | 113.1 | 122.1 | 173.0 | 0 / **24** / **24** | 2836 / 2836 / 2980 / 2980 |
+| 101STARS.HEX | 49.5 | 127.0 | 153.1 | 161.6 | **43 / 43 / 43** | 3743 / 3742 / 3567 / **3069** |
+| braverats.ino.hex | 47.9 | 132.2 | 166.7 | 128.0 | 0 / 0 / 0 | 3541 / 3539 / 3526 / 3526 |
+| moumou.ino.hex | 50.2 | 122.6 | 117.6 | 163.3 | 0 / 0 / 0 | 3514 / 3512 / 3509 / 3509 |
+
+Five facts this measurement fixes:
+
+1. **The speed is real and the check-call is what buys it.** Census build (`-DGBUC_EXEC_CENSUS=1`,
+   `build/census/gbuc_libretro.so`), blocks × 120 frames: interrupt services **18 399 155 at n = 1** (one per
+   instruction) → **2 558 525 at n = 8** → **573 089 at n = 64** (32×), and at every n>1 `checks == batches`,
+   i.e. exactly one timer+interrupt pair per batch. 44 M → 151 M cycles/s on this title (3.4×).
+2. **The early ends, not `n`, set the batch length.** On every gate title the `budget` row is **0**: no batch ever
+   uses its cap. blocks at n = 64: 573 089 batches, mean **31.9** instructions = 466 480 sync ends + 115 319
+   vector ends. The synchronous model writes are the binding constraint, so the effective granularity on a panel
+   game is ~32 instructions ≈ 55 cycles, not 64.
+3. **The batch is not free of timing cost.** The panel is unchanged on blocks/a2k/braverats/moumou at n = 8, and
+   101STARS diverges at 43 of 120 frames **already at n = 8**; its mean RMS moves 3743 → 3069 by n = 64. That is
+   the axis doing what it says (an interrupt 0..n-1 instructions late), stated in `src/cpu.h`.
+4. **The frame budget stays exact, and only because of the cap's divisor.** `gbuc_cpu_run()` clamps a batch by
+   `remaining_cycles / 4` (the table's largest charge, `GBUC_BATCH_MAX_CYCLES`, pinned by `tests/cpu_test`
+   stage 11), so a batch consumes at most what the slice has and the slice overshoots by ≤ 3 cycles at every n,
+   exactly as the n = 1 path does. Clamping by `min(n, remaining_cycles)` instructions instead — the first
+   version — overshoots up to 192 cycles at n = 64 (0.07 % of the frame).
+5. **`tests/probe_restart` cannot measure this axis**: it drives `gbuc_cpu_step()` per instruction and never enters
+   `gbuc_cpu_run()`'s batched path (census says `batches=0` at every `--batch=` value). Its `--batch=N` flag and
+   `batch:` census line are for the *state* A/B (halts, panel hash, IRQ census), which stayed identical on all
+   five titles; the speed/A/V numbers above come from the libretro path only.
+
+Gates: default (`GBUC_STEP_BATCH=1`) — `tests/run-tests.sh` **rc=0**, five titles 600 frames `halts=0`, all
+golden hashes match, `cpu_test` 302 checks 0 failures (313 on the census build, incl. the census legs).
+`-DGBUC_STEP_BATCH=64` on a wiped object tree — rc=1: `tests/board_test` **stage 21** fails, the page-vs-erased
+census moves the **panel** stream on all five titles where the pinned census says 4 of 5 identical (audio moves on
+4, cycles -66/-2/-36/-30/+38). The shipped default stays **1**; the batch is available as the §6.10 core option
+`gbuc_step_batch` (1/8/32/64) and as `-DGBUC_STEP_BATCH=<n>`.
 
 **OD-10 — IMPLEMENTED 2026-11-28, host gates green (`make -j8` warning-free, `tests/run-tests.sh` **rc=0**:
 481/481 board checks with **0 failures**, golden hashes of all five corpus titles match — the first rc=0 this
@@ -1448,7 +1503,10 @@ Speaker DC block (default=enabled), Audio pacing (default=off), LOADER vector (d
 The **menu is 6 options** (`gbuc_audio_enabled`, `gbuc_audio_volume`, `gbuc_lcd_gray_blend`,
 `gbuc_lcd_contrast_ramp`, `gbuc_rng_seed`, `gbuc_logging`); the three axes named by the ruling are
 **defaults in the code**, each with its measurement cited at its definition and each keeping its A/B
-as a build knob (`make EXTRA_CFLAGS=-D<KNOB>=0`, object tree wiped per the AGENTS.md rule):
+as a build knob (`make EXTRA_CFLAGS=-D<KNOB>=0`, object tree wiped per the AGENTS.md rule). *(The count is 7
+since the same day's OD-9 (b): `gbuc_step_batch` joins it as the one axis whose measurements have **not**
+settled an answer, which is exactly the ruling's own test; §6.10 carries the row and
+`tests/run-tests.sh` stage 2b's constant moved 6 → 7 as its comment requires.)*
 
 | Axis | Where the default lives | Shipped | A/B build | History of the axis |
 |---|---|---|---|---|
@@ -2786,3 +2844,35 @@ Terms: *pak* = NextUI folder with `launch.sh`; *.pakz* = SD-root zip installed a
   peak, stage 17 `:2904` filter state, both written for the DC side; `HEAD` gives **4** with the same
   command, so side-aware A12 improved it — cleaning 16/17 for the raw side is open).
   `tests/hostview blocks.hex 120 --dwell 41` → **37 %** consumed at 22 fps wall, `min 735 max 735`.
+- 2026-11-30 (host) — **§12 OD-9 (b) implemented: the step batch `GBUC_STEP_BATCH` / core option
+  `gbuc_step_batch`.** Shipped default **1** = the licence source's per-instruction loop
+  (`AtmelProcessor.cs:125-153 Step()`); the batch body is Simbuino4Web's `RunTo` shape
+  (`AtmelProcessor.js:179-193`) with our frame contract kept. `src/cpu.c`: `gbuc_cpu_exec()` = ONE instruction,
+  no timer/interrupt work; `gbuc_cpu_run()` runs the n = 1 path as `gbuc_cpu_step()` (the gate path, byte-identical
+  code) and the batched path as *n instructions + one `gbuc_timer_update()` + one `gbuc_cpu_check_interrupts()`*,
+  ending a batch early on a taken vector, a halt, a SLEEP entry or a synchronous model write (`ctx->io_sync`,
+  set by `gbuc_io_write()` on any hook-attached address plus SREG, and by `gbuc_irq_rearm()`); `ctx->step_batch`
+  is per machine and is a configuration, not state (`src/state.c` does not serialize it).
+  Speed, measured on the libretro path (`tests/hostview build/gbuc_libretro.so <rom> 120 <out> 4
+  --opts gbuc_logging=disabled;gbuc_step_batch=N`, AVR cycles/s = 120·266 666/wall):
+  blocks **44.0 → 115.9 → 141.0 → 150.9** (n = 1/8/32/64), a2k 46.0 → 173.0, 101STARS 49.5 → 161.6,
+  braverats 47.9 → 128.0, moumou 50.2 → 163.3 — golden JS is 87.3 M on this host, so **n = 8 already passes it**.
+  Census (`-DGBUC_EXEC_CENSUS=1`, counted per batch, `tests/hostview` reads it out of the core): blocks 120 f,
+  interrupt services **18 399 155 (n=1, one per instruction) → 2 558 525 (n=8) → 573 089 (n=64)**, and
+  `checks == batches` at every n>1. The batch length is set by the early ends, not by n: `budget` ends = **0** on
+  every title; blocks at n = 64 averages **31.9** instructions (466 480 sync + 115 319 vector ends).
+  Cost, measured (per-frame PPM vs the n = 1 run, 120 frames): panel identical at n = 8 on blocks/a2k/braverats/
+  moumou, **101STARS diverges on 43 frames already at n = 8**; a2k at 32/64 on 24; blocks at 64 on 25; mean RMS
+  101STARS 3743 → 3069, blocks 3246 → 3937 (n = 64). Frame budget exact at every n — `gbuc_cpu_run()` clamps a
+  batch by `room / GBUC_BATCH_MAX_CYCLES(4)`, so the slice overshoots by ≤ 3 cycles as at n = 1; the first version
+  (clamping by `min(n, room)` instructions) overshoots up to **192** cycles at n = 64, which the divisor pins out.
+  Gates: default build `tests/run-tests.sh` **rc=0**, five titles 600 f `halts=0`, all golden hashes match,
+  `cpu_test` **302/0** (313 on the census build) incl. new **stage 11** (knob shape, n = 1 parity, the exact
+  budget, the sync/SREG/vector early ends observed through an armed Timer0 vector, and — census only — one pair
+  per batch). `-DGBUC_STEP_BATCH=64` on a wiped object tree is **rc=1**: `board_test` **stage 21** (the
+  page-vs-erased census) fails because the panel stream moves on all five titles where the pinned census says 4
+  of 5 identical → **no default moves**. Menu: 7 options now (`GBUC_NOPTS`, `tests/run-tests.sh` stage 2b
+  constant 6 → 7 by design); `tests/probe_restart --batch=N` + its `batch:` census line exist, and the probe
+  measures state only — it drives `gbuc_cpu_step()` per instruction, so `batches=0` there at every value.
+  Open: the device A/B run recording `cycles/s` (`doc/device_runs.md`); the second lever (golden's per-PC
+  `InstrTable`, `AtmelProcessor.js:85-95`) deliberately not implemented.

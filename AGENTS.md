@@ -75,8 +75,10 @@ state.c` do not exist). The licence baseline is OD-1 Option A: MIT→MIT transla
 - **New features get a device-visible switch** (`RST low -> reset`, `Set VOP = 60`); wire only real
   signals. Narrowed by plan.md §12 **OD-14** (2026-11-30): an axis whose measurements already settled the answer
   ships as a **code default** with its A/B as a build knob (`GBUC_AUDIO_DCBLOCK`, `GBUC_LOADER_SHIM`), not as a
-  menu entry — the shipped menu is **6 options**, and `tests/run-tests.sh` stage 2b fails if a settled axis's key
-  (`gbuc_audio_dcblock`, `gbuc_audio_pace`, `gbuc_loader`) reappears in the payload.
+  menu entry — the shipped menu is **7 options**, and `tests/run-tests.sh` stage 2b fails if a settled axis's key
+  (`gbuc_audio_dcblock`, `gbuc_audio_pace`, `gbuc_loader`) reappears in the payload. The 7th (`gbuc_step_batch`,
+  plan.md §12 OD-9 (b) / plan2-port D30, 2026-11-30) is on the menu precisely because its measurement is **open**
+  (device `cycles/s` A/B); adding an option moves stage 2b's count constant.
 - **No bootloader, no loader (plan.md §12 OD-11, menu closed by **OD-14**):** the core ships and reads **no**
   `gamebuino_boot.hex`; word `0x3FFE` is answered by our own `ret` — `GBUC_LOADER_SHIM = 1` in `src/board.h` is the
   machine's default (the erased-vector measuring stick is `-DGBUC_LOADER_SHIM=0`, gated by `tests/board_test`

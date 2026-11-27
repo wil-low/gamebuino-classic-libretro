@@ -370,6 +370,25 @@ struct gbuc_ctx {
 	 * gbuc_ctx_reset() leaves this field alone; gbuc_ctx_init() seeds it. */
 	uint8_t active;
 
+	/* plan.md §12 OD-9 (b) / plan2-port §2 D30 — the step batch, in force for this
+	 * machine. gbuc_ctx_reset() seeds it from GBUC_STEP_BATCH, the §6.10 core option
+	 * gbuc_step_batch writes it (src/options.c -> gbuc_cpu_set_step_batch), and
+	 * src/state.c deliberately does NOT serialize it: it is a configuration, like
+	 * ctx->active and ctx->lpm_overflash, not machine state.
+	 *
+	 * io_sync is the sticky "a synchronous model write just happened" flag the batch's
+	 * early end reads. gbuc_io_write() sets it when the written address has a write
+	 * hook attached — that IS the set of writes with a synchronous side effect today
+	 * (SPDR completes the SPI transfer and the panel byte, src/spi.c; EECR strobes the
+	 * EEPROM access, src/eeprom.c; UDR0 the USART, src/usart.c; ADCSRA starts the
+	 * conversion, src/adc.c; the TCCR/TCNT/CLKPR writes re-arm the scheduler,
+	 * src/timer.c; PIN/DDR/PORT writes publish the pins, src/board.c, and OCR2B moves
+	 * the speaker, src/audio.c) — plus SREG, whose write moves SREG.I and therefore
+	 * what the dispatcher accepts. Served (cleared) at every batch boundary in
+	 * src/cpu.c, and by gbuc_cpu_step() at n = 1. */
+	uint16_t step_batch;
+	uint8_t io_sync;
+
 	/* I/O bus hooks: a bounded CHAIN per data address 0x00..0xFF and direction
 	 * (handoff §7.1, plan.md §6.2, plan2-port P0.2: upstream's ObservableRegister
 	 * event lists, MemoryMappedRegister.cs:71-72, fired in subscription order).
@@ -405,6 +424,37 @@ struct gbuc_ctx {
  *   progress.txt 2026-11-24. */
 #ifndef GBUC_ACTIVE
 #define GBUC_ACTIVE 1
+#endif
+
+/* GBUC_STEP_BATCH — the compiled default of the step batch (plan.md §12 **OD-9 (b)**,
+ * plan2-port §2 **D30**, owner's ruling 2026-11-28: "we'll need that batching, our
+ * performance is low compared to JS").
+ *
+ * It is the number of instructions gbuc_cpu_run() executes between two services of
+ * the timer + interrupt pair. The licence source has none: AtmelProcessor.cs:125-153
+ * Step() does the timer check, the interrupt check and ONE instruction per call, and
+ * that is what this core shipped with. Simbuino4Web's own performance decision is the
+ * 64-batch (Index_files/AtmelProcessor.js:179-193 RunTo), measured 2026-11-28 as
+ * 87.3 M AVR cycles/s against our 33.8 M on 200 frames of 101STARS.HEX.
+ *
+ *   1 (default) = today's exact gate, one check per instruction, every measurement
+ *                 in plan.md/progress.txt unchanged (the gate keeps this value);
+ *   64          = the reference engine's batch.
+ *
+ * Cost, in the machine's own units (plan.md §12 OD-9 (b)): at n an interrupt is taken
+ * 0..n-1 instructions late and a timer flag lands up to ~(n-1)*1.4 cycles late
+ * (1.43 cycles/instruction measured 2026-11-28), so n = 64 is <= ~90 cycles = 0.034 %
+ * of a 266 666-cycle frame. A batch ends EARLY — before its instruction count is used
+ * up — on a taken vector, on a halt, on a SLEEP entry and on any I/O write whose side
+ * effect is synchronous today (see ctx->io_sync below), and gbuc_cpu_run() caps it by
+ * the frame slice's cycle budget, so the batch runs *inside* the frame: golden's own
+ * batch overshoots the budget by 21/78/100 cycles (measured), ours never does.
+ *
+ * The value is per machine (ctx->step_batch) and is a *configuration*, not state: the
+ * §6.10 core option gbuc_step_batch writes it, gbuc_ctx_reset() re-seeds it to this
+ * compiled default, and state.c does not serialize it. */
+#ifndef GBUC_STEP_BATCH
+#define GBUC_STEP_BATCH 1
 #endif
 
 /* Register file (plan.md §2: R0..R31, X = R26:R27, Y = R28:R29, Z = R30:R31,

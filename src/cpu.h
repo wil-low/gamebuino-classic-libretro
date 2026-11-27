@@ -69,8 +69,7 @@ struct gbuc_ctx;
 
 /* Instruction ids. Public: gbuc_cpu_table_get() returns them, the tests and
  * the T13 decode probe compare against them, and the generator
- * (tools/enc/table_scan.py) emits these names into the family table. */
-enum gbuc_op {
+ * (tools/enc/table_scan.py) emits these names into the family table. */enum gbuc_op {
 	GBUC_OP_ILLEGAL = 0,
 	GBUC_OP_ADC, GBUC_OP_ADD, GBUC_OP_ADIW, GBUC_OP_AND, GBUC_OP_ANDI,
 	GBUC_OP_ASR, GBUC_OP_BCLR, GBUC_OP_BLD, GBUC_OP_BRBC, GBUC_OP_BRBS,
@@ -114,6 +113,51 @@ uint64_t gbuc_cpu_run(struct gbuc_ctx *ctx, uint64_t cycles);
  * the modelled flag bits; gbuc_cpu_step() takes the vector. Exported for tests
  * and for the models that raise an interrupt (plan.md §6.5's OCR2B path). */
 int gbuc_cpu_check_interrupts(struct gbuc_ctx *ctx);
+
+/* ---- plan.md §12 OD-9 (b) / plan2-port §2 D30: the step batch ----------------
+ *
+ * The licence source has no batch: AtmelProcessor.cs:125-153 Step() does the timer
+ * check, the interrupt check and ONE instruction. Simbuino4Web's RunTo
+ * (Index_files/AtmelProcessor.js:179-193) amortizes the pair over 64 instructions
+ * (AtmelContext.InterruptPending && CheckInterrupts() per batch, UpdateTimers() when
+ * Clock >= NextTimerEvent, then `for (i=0;i<64;i++) InstrTable[PC]()`), and that is the
+ * 2.6x the owner's ruling of 2026-11-28 asks us to recover. We take the batch, not the
+ * JS engine's frame behaviour: gbuc_cpu_run() caps every batch by the frame slice's
+ * cycle budget (golden overshoots 21/78/100 cycles per frame, measured 2026-11-28; we
+ * keep plan.md §5's budget exact), and a batch ends EARLY on a taken vector, on a halt,
+ * on a SLEEP entry and on any I/O write with a synchronous side effect today
+ * (ctx->io_sync, src/ctx.h): the SPI transfer that carries a panel byte, the EEPROM
+ * strobe, the USART/ADC event, the pin publish, the timer re-arm, the SREG write that
+ * moves I. At n an interrupt is taken 0..n-1 instructions late and a timer flag lands
+ * up to ~(n-1)*1.4 cycles late (n = 64 → <= ~90 cycles = 0.034 % of a frame), while the
+ * check calls drop from one per instruction to one per batch.
+ *
+ * GBUC_STEP_BATCH (src/ctx.h) is the compiled default, 1 = the shipped gate. The §6.10
+ * core option gbuc_step_batch is the device-visible switch; it calls
+ * gbuc_cpu_set_step_batch() on the running machine. Batch census (GBUC_EXEC_CENSUS = 1,
+ * probes + tests only): batches, the instruction count they covered, and WHY each ended. */
+void gbuc_cpu_set_step_batch(struct gbuc_ctx *ctx, int n);   /* clamped to 1..256 */
+int gbuc_cpu_step_batch(const struct gbuc_ctx *ctx);
+
+/* Census row ids (plan.md §12 OD-9 (b)); row 4 is the batch's own instruction/cycle cap. */
+#define GBUC_BATCH_END_VECTOR  0u   /* the pair took a vector: the slice ends, as today */
+#define GBUC_BATCH_END_HALT    1u   /* illegal opcode / erase-flash tail / handler land */
+#define GBUC_BATCH_END_SLEEP   2u   /* a SLEEP entry */
+#define GBUC_BATCH_END_SYNC    3u   /* a synchronous model write (SPI/EEPROM/SREG/…) */
+#define GBUC_BATCH_END_BUDGET  4u   /* the batch's instruction/cycle cap was used up */
+#define GBUC_BATCH_END_ROWS    5u
+
+/* The cap's divisor: the largest charge the opcode table gives one instruction (4 cycles,
+ * RET/RETI). tests/cpu_test stage 11 pins that the table never exceeds it, because the
+ * frame-budget proof in gbuc_cpu_run() rests on that number. */
+#define GBUC_BATCH_MAX_CYCLES  4u
+
+int gbuc_cpu_batch_census_on(void);
+uint64_t gbuc_cpu_batches(void);                 /* batches run */
+uint64_t gbuc_cpu_batch_instructions(void);      /* instructions inside batches */
+uint64_t gbuc_cpu_batch_end(unsigned reason);    /* GBUC_BATCH_END_* */
+uint64_t gbuc_cpu_irq_checks(void);              /* timer+interrupt pairs (both paths) */
+void gbuc_cpu_batch_census_reset(void);
 
 /* plan2-port §3 P0.7: upstream's UpdateInterruptFlags() (AtmelContext.cs:
  * 118-141) — recompute ctx->interrupt_pending + the two upstream pending bits

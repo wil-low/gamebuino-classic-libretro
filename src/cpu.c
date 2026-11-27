@@ -1725,14 +1725,103 @@ static unsigned gbuc_execute(struct gbuc_ctx *ctx, uint16_t w, uint8_t id, int *
 	return 1;
 }
 
+/* plan.md §12 OD-9 (b): the batch census, counted ONCE PER BATCH (not per instruction),
+ * so it stays ~1/64 of the step rate and needs no extra knob of its own. Rows are the
+ * GBUC_BATCH_END_* ids from cpu.h; GBUC_EXEC_CENSUS = 1 (probes + tests) compiles them,
+ * the shipped build compiles the helpers to `(void)` no-ops. */
+#define GBUC_BATCH_RUN 255
+#define GBUC_BATCH_MAX_CYCLES 4u   /* the table's largest charge (RET/RETI): the cap's divisor */
+
+#if GBUC_EXEC_CENSUS
+static uint64_t gbuc_batches;
+static uint64_t gbuc_batch_instr;
+static uint64_t gbuc_batch_ends[GBUC_BATCH_END_ROWS];
+static uint64_t gbuc_irq_checks_n;
+
+static void gbuc_batch_census(unsigned instr, int end)
+{
+	gbuc_batches++;
+	gbuc_batch_instr += instr;
+	if (end >= 0 && (unsigned)end < GBUC_BATCH_END_ROWS)
+		gbuc_batch_ends[end]++;
+}
+
+static void gbuc_batch_census_vector(void)
+{
+	gbuc_batch_ends[GBUC_BATCH_END_VECTOR]++;
+}
+
+static void gbuc_irq_check_census(void)
+{
+	gbuc_irq_checks_n++;
+}
+#else
+#define gbuc_batch_census(i, e)   do { (void)(i); (void)(e); } while (0)
+#define gbuc_batch_census_vector() ((void)0)
+#define gbuc_irq_check_census()    ((void)0)
+#endif
+
+int gbuc_cpu_batch_census_on(void)
+{
+	return GBUC_EXEC_CENSUS ? 1 : 0;
+}
+
+uint64_t gbuc_cpu_batches(void)
+{
+#if GBUC_EXEC_CENSUS
+	return gbuc_batches;
+#else
+	return 0u;
+#endif
+}
+
+uint64_t gbuc_cpu_batch_instructions(void)
+{
+#if GBUC_EXEC_CENSUS
+	return gbuc_batch_instr;
+#else
+	return 0u;
+#endif
+}
+
+uint64_t gbuc_cpu_batch_end(unsigned reason)
+{
+#if GBUC_EXEC_CENSUS
+	return reason < GBUC_BATCH_END_ROWS ? gbuc_batch_ends[reason] : 0u;
+#else
+	(void)reason;
+	return 0u;
+#endif
+}
+
+uint64_t gbuc_cpu_irq_checks(void)
+{
+#if GBUC_EXEC_CENSUS
+	return gbuc_irq_checks_n;
+#else
+	return 0u;
+#endif
+}
+
+void gbuc_cpu_batch_census_reset(void)
+{
+#if GBUC_EXEC_CENSUS
+	gbuc_batches = 0u;
+	gbuc_batch_instr = 0u;
+	gbuc_irq_checks_n = 0u;
+	for (unsigned i = 0u; i < GBUC_BATCH_END_ROWS; i++)
+		gbuc_batch_ends[i] = 0u;
+#endif
+}
+
+static unsigned gbuc_cpu_exec(struct gbuc_ctx *ctx, int *end);   /* the batch's body */
+
 int gbuc_cpu_step(struct gbuc_ctx *ctx)
 {
-	uint16_t w;
-	uint8_t id, size, cycles;
-	int mod;
 	uint64_t taken;
+	int end;
 
-	if (!ctx || ctx->halted)
+	if (!ctx)
 		return 0;
 
 	if (!gbuc_built)
@@ -1751,6 +1840,27 @@ int gbuc_cpu_step(struct gbuc_ctx *ctx)
 		gbuc_irq_rearm(ctx);
 		ctx->cycles += taken;
 		return 0;
+	}
+
+	return (int)gbuc_cpu_exec(ctx, &end);
+}
+
+/* ---- plan.md §12 OD-9 (b) / plan2-port §2 D30: the step batch -----------------
+ *
+ * ONE instruction, no timer service and no interrupt check: the pair at the top of
+ * gbuc_cpu_step() is exactly what the batch amortizes. *end says why the batch stops
+ * here (GBUC_BATCH_RUN = keep going). Returns the cycles charged, 0 when the machine
+ * was already halted. gbuc_cpu_step() is the n = 1 case of the same body, so the
+ * shipped gate runs the identical code path. */
+static unsigned gbuc_cpu_exec(struct gbuc_ctx *ctx, int *end)
+{
+	uint16_t w;
+	uint8_t id, size, cycles;
+	int mod;
+
+	if (ctx->halted) {
+		*end = GBUC_BATCH_END_HALT;
+		return 0u;
 	}
 
 	w = ctx->flash[ctx->pc % GBUC_FLASH_WORDS];
@@ -1774,7 +1884,8 @@ int gbuc_cpu_step(struct gbuc_ctx *ctx)
 		LOGE("%s opcode 0x%04x at PC=0x%04x (step %d)",
 			ctx->illegal_tag ? "golden-throw" : "illegal", w,
 			ctx->pc % GBUC_FLASH_WORDS, ctx->illegal_count);
-		return (int)cycles;
+		*end = GBUC_BATCH_END_HALT;
+		return (unsigned)cycles;
 	}
 
 	mod = 0;
@@ -1786,23 +1897,115 @@ int gbuc_cpu_step(struct gbuc_ctx *ctx)
 		ctx->pc = (ctx->pc + size) % GBUC_FLASH_WORDS;
 
 	ctx->cycles += cycles;
-	return (int)cycles;
+
+	/* the batch's early ends (plan.md §12 OD-9 (b)): a halt (the -1 handler path in
+	 * gbuc_execute()), a SLEEP entry, and a write with a synchronous side effect today
+	 * (ctx->io_sync, set by gbuc_io_write()). io_sync is served HERE on the n = 1 path
+	 * and at the batch boundary on the batched one, so the flag never goes stale. */
+	if (ctx->halted)
+		*end = GBUC_BATCH_END_HALT;
+	else if (id == GBUC_OP_SLEEP)
+		*end = GBUC_BATCH_END_SLEEP;
+	else if (ctx->io_sync) {
+		ctx->io_sync = 0u;
+		*end = GBUC_BATCH_END_SYNC;
+	} else
+		*end = GBUC_BATCH_RUN;
+
+	return (unsigned)cycles;
+}
+
+void gbuc_cpu_set_step_batch(struct gbuc_ctx *ctx, int n)
+{
+	if (!ctx)
+		return;
+	if (n < 1)
+		n = 1;
+	if (n > 256)
+		n = 256;
+	ctx->step_batch = (uint16_t)n;
+}
+
+int gbuc_cpu_step_batch(const struct gbuc_ctx *ctx)
+{
+	return ctx ? (int)ctx->step_batch : (int)GBUC_STEP_BATCH;
 }
 
 uint64_t gbuc_cpu_run(struct gbuc_ctx *ctx, uint64_t cycles)
 {
 	uint64_t used = 0;
+	unsigned n;
 
 	if (!ctx)
 		return 0;
 	if (!gbuc_built)
 		gbuc_cpu_init();
 
+	n = ctx->step_batch;
+	if (n <= 1u) {
+		/* GBUC_STEP_BATCH = 1, the shipped gate: upstream's Step() loop, one
+		 * timer + interrupt service per instruction. */
+		while (used < cycles) {
+			int s = gbuc_cpu_step(ctx);
+			if (s <= 0)
+				break;          /* halted, interrupt-serviced, or no ctx */
+			used += (uint64_t)s;
+		}
+		return used;
+	}
+
 	while (used < cycles) {
-		int s = gbuc_cpu_step(ctx);
-		if (s <= 0)
-			break;          /* halted, interrupt-serviced, or no ctx */
-		used += (uint64_t)s;
+		/* The frame-slice cap (plan.md §12 OD-9 (b)): a batch covers at most n instructions
+		 * AND at most the cycles the slice still has. Dividing the remaining cycles by
+		 * GBUC_BATCH_MAX_CYCLES — the table's largest charge, 4 (RET/RETI), pinned by
+		 * tests/cpu_test stage 11 — is what keeps plan.md §5's budget exact: a batch of
+		 * floor(room/4) instructions can consume at most room cycles, so the slice still
+		 * overshoots by only the tail of the instruction that crossed the boundary (<= 3),
+		 * exactly as the n = 1 path does. Clamping n by `room` instructions instead would
+		 * let a batch overshoot by up to 3*room (measured 2026-11-30: 192 cycles at
+		 * n = 64 = 0.07 % of the frame). `lim >= 1` keeps the loop making progress. */
+		uint64_t room = cycles - used;
+		uint64_t cap = room / GBUC_BATCH_MAX_CYCLES;
+		unsigned lim = (cap < (uint64_t)n) ? (unsigned)cap : (unsigned)n;
+		unsigned i;
+		int end = GBUC_BATCH_END_BUDGET;
+
+		if (lim < 1u)
+			lim = 1u;
+
+		for (i = 0u; i < lim; i++) {
+			used += (uint64_t)gbuc_cpu_exec(ctx, &end);
+			if (end != GBUC_BATCH_RUN)
+				break;
+		}
+		/* `i` is the index of the LAST instruction when the batch ended early, so the batch
+		 * ran i + 1 of them; when it ran to the cap, gbuc_cpu_exec() left end == RUN and the
+		 * row to record is BUDGET. Counting this straight is the whole point of the census. */
+		gbuc_batch_census(end == GBUC_BATCH_RUN ? i : i + 1u,
+		                  end == GBUC_BATCH_RUN ? (int)GBUC_BATCH_END_BUDGET : end);
+
+		if (ctx->halted)
+			break;
+
+		/* one timer service + one interrupt check per batch, in upstream's order
+		 * (RunTo: UpdateTimers, then CheckInterrupts, then the instruction run) */
+		if (ctx->cycles >= ctx->next_timer_event)
+			gbuc_timer_update(ctx);
+		{
+			uint64_t taken = gbuc_cpu_check_interrupts(ctx);
+
+			ctx->io_sync = 0u;   /* the boundary serves the flag */
+			if (taken) {
+				gbuc_irq_rearm(ctx);
+				ctx->cycles += taken;
+				gbuc_batch_census_vector();
+				/* Upstream's convention, kept exactly: a serviced vector ends the
+				 * slice, the 4-cycle latency is charged into ctx->cycles (the
+				 * authoritative clock, src/board.c) and NOT into the return value —
+				 * src/board.h names that contract. */
+				break;
+			}
+		}
 	}
 	return used;
 }
@@ -1989,6 +2192,13 @@ void gbuc_irq_rearm(struct gbuc_ctx *ctx)
 	if (!ctx)
 		return;
 
+	/* plan.md §12 OD-9 (b): every upstream call site of UpdateInterruptFlags() is a
+	 * MODEL reacting to a guest access (SPI.cs:58/:73, USART.cs:87/:100), i.e. a
+	 * synchronous side effect that just raised (or cleared) a source. A re-arm is
+	 * therefore a batch-ending event on the same axis as the SPDR/EECR/SREG writes,
+	 * and it costs this one byte store. */
+	ctx->io_sync = 1u;
+
 	ctx->interrupt_pending = 0u;
 	ctx->irq_pending_udre = 0u;
 	ctx->irq_pending_spi = 0u;
@@ -2071,6 +2281,10 @@ int gbuc_cpu_check_interrupts(struct gbuc_ctx *ctx)
 
 	if (!ctx)
 		return 0;
+
+	gbuc_irq_check_census();   /* plan.md §12 OD-9 (b): 37 212 504 calls in 200 frames at
+	                            * n = 1 (gprof, 31.9 % of self time) is the number the
+	                            * batch exists to amortize; probe_restart prints the pair. */
 
 	/* global gate, upstream's first line */
 	if ((ctx->sreg & GBUC_FLAG_I) == 0)

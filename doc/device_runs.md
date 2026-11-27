@@ -164,3 +164,27 @@ Practical rules for the recording itself:
 - Decide logging **before** starting (last run it went on at line 351, so frames 1-35 had no census and the first press was located by luck).
 - For pure-perf runs (braverats/sndfx/blocks): logging **off** — the `perf:` line carries cycles/s, PC, stalls, `lit`, sent bytes on its own.
 - Name it `GBUC-<date>-<title>-<what>.txt` and I'll compress + index it in `doc/simulation-flaws.md` / plan.md §13.
+## High-value run: the step-batch A/B, recording `cycles/s` (plan.md §12 OD-9 (b), 2026-11-27)
+
+The core now has a 7th core option, **`gbuc_step_batch`** (values `1 / 8 / 32 / 64`, menu default `1` =
+the per-instruction gate, i.e. the shipped model). It is the batch the owner's ruling of 2026-11-28 asked for,
+and it is the lever tried **before** `gbuc_cpu_speed`/`gbuc_turbo`, which sacrifice the clock. The host measured
+44 → 151 M AVR cycles/s on blocks (120 frames) and **18 399 155 → 573 089** interrupt services in the same run;
+the device is at 35-37 % of real time (`6.00/5.81/5.68` M cycles/s), so this is the number the run has to move.
+
+Protocol, one title, two runs, nothing else changed:
+1. **logging = off** (the `perf:` line alone is the instrument: one line per 60 frames, ~10 KB per 60 s).
+2. Emulator → Options → **Step batch = 1**. Play **blocks.hex ~60 s**, then exit. Keep the log.
+3. Same title, same play, **Step batch = 64**. Keep the log.
+4. Repeat 2-3 with **101STARS** — that is the title where the host already sees the timing cost at n = 8
+   (43 of 120 frames' picture differs, mean RMS 3743 → 3069 at n = 64), so it is the title on which a visible
+   A/V change is expected, not a surprise.
+
+What the log must show, per line: `perf: <M> AVR cycles/s = <%%> of 16 MHz | ... batch=<n> ...`. The pair of
+numbers per title is the whole result (`batch=` is printed on the perf line since 2026-11-27).
+
+Interpretation, fixed in advance: cycles/s rises and `batch=64` is what the option is for; the frame contract
+does not change (the batch is capped inside the slice, overshoot ≤ 3 cycles at every n —
+`tests/cpu_test` stage 11), and an interrupt is taken up to n-1 instructions late, which is what 101STARS'
+divergence measures. If the panel or audio visibly changes on a title the host says is panel-identical at that
+n, that is a **new finding** and the log is the evidence.

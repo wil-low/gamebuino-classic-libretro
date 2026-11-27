@@ -37,6 +37,7 @@
 
 #include "libretro.h"
 #include "board.h"
+#include "cpu.h"      /* the step batch: gbuc_cpu_set_step_batch (plan.md §12 OD-9 (b)) */
 #include "ctx.h"
 #include "eeprom.h"
 #include "ihex.h"
@@ -171,6 +172,11 @@ static struct gbuc_keys g_keys;
 static struct retro_perf_callback g_perf;
 static double g_perf_t_base;
 static uint64_t g_perf_c_base;
+
+/* plan.md §12 OD-9 (b): the §6.10 gbuc_step_batch value, pushed onto the machine. Its
+ * definition sits with the reset/load paths; the prototype is here because
+ * retro_set_environment is the first caller. */
+static void apply_step_batch(void);
 
 static double wall_seconds(void)
 {
@@ -350,12 +356,24 @@ void retro_set_environment(retro_environment_t cb)
 
 	gbuc_options_read(cb);
 	TRACE("retro_set_environment: gbuc_options_read done");
-	LOGI("options: audio=%d vol=%d gray=%d contrast=%d rng=%d logging=%d | code defaults: "
+	apply_step_batch();
+	LOGI("options: audio=%d vol=%d gray=%d contrast=%d rng=%d logging=%d batch=%d | code defaults: "
 		"dcblock=%d loader=%s pacing=off (%d stereo frames/frame)",
 		gbuc_opt.audio_enabled, gbuc_opt.audio_volume,
 		gbuc_opt.gray_blend, gbuc_opt.contrast_ramp, gbuc_opt.rng_mode, gbuc_opt.logging,
+		(int)gbuc_cpu_step_batch(&g_board.ctx),
 		GBUC_AUDIO_DCBLOCK, GBUC_LOADER_SHIM ? "shim" : "off",
 		(int)GBUC_SAMPLES_PER_FRAME);
+}
+
+/* plan.md §12 OD-9 (b) / plan2-port §2 D30 — apply the §6.10 gbuc_step_batch option to
+ * the machine. It is a setting, not state (src/state.c does not serialize it), and
+ * gbuc_ctx_reset() re-seeds the compiled GBUC_STEP_BATCH default, so EVERY path that
+ * (re)builds the machine re-applies the user's value: set_environment, reset,
+ * load_game and the option-change branch of retro_run. */
+static void apply_step_batch(void)
+{
+	gbuc_cpu_set_step_batch(&g_board.ctx, gbuc_opt.step_batch);
 }
 
 /* -------------------------------------------------- EEPROM file (plan.md §6.6) */
@@ -514,6 +532,7 @@ void retro_reset(void)
 	 * and read back after it. That is the core's own "high score survives reboot". */
 	eeprom_file_flush("reset");
 	gbuc_board_reset(&g_board);
+	apply_step_batch();   /* the reset re-seeded GBUC_STEP_BATCH (plan.md §12 OD-9 (b)) */
 	eeprom_file_open();
 	g_frame = 0;
 	g_audio_warn = 0;
@@ -631,6 +650,7 @@ bool retro_load_game(const struct retro_game_info *game)
 	/* handoff §7.5: pack the 32 KB image into ctx->flash (low byte at the even
 	 * word, tail padded 0xFFFF = erased flash) and reset the machine. */
 	gbuc_board_load_flash(&g_board, g_flash, GBUC_FLASH_SIZE);
+	apply_step_batch();   /* the flash load resets the machine (plan.md §12 OD-9 (b)) */
 	TRACE("retro_load_game: gbuc_board_load_flash done (pc=0x%X sp=0x%X halted=%d)",
 		(unsigned)g_board.ctx.pc, (unsigned)g_board.ctx.sp, (int)g_board.ctx.halted);
 
@@ -933,13 +953,16 @@ void retro_run(void)
 	gbuc_board_set_keys(&g_board, &g_keys);
 
 	if (g_env(RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE, &updated) && updated) {
-		if (gbuc_options_read(g_env))
-			LOGI("options: audio=%d vol=%d gray=%d contrast=%d rng=%d logging=%d | code defaults: "
+		if (gbuc_options_read(g_env)) {
+			apply_step_batch();   /* plan.md §12 OD-9 (b): the machine follows the menu */
+			LOGI("options: audio=%d vol=%d gray=%d contrast=%d rng=%d logging=%d batch=%d | code defaults: "
 				"dcblock=%d loader=%s pacing=off (%d stereo frames/frame)",
 				gbuc_opt.audio_enabled, gbuc_opt.audio_volume,
 				gbuc_opt.gray_blend, gbuc_opt.contrast_ramp, gbuc_opt.rng_mode,
-				gbuc_opt.logging, GBUC_AUDIO_DCBLOCK, GBUC_LOADER_SHIM ? "shim" : "off",
+				gbuc_opt.logging, (int)gbuc_cpu_step_batch(&g_board.ctx),
+				GBUC_AUDIO_DCBLOCK, GBUC_LOADER_SHIM ? "shim" : "off",
 				(int)GBUC_SAMPLES_PER_FRAME);
+		}
 	}
 
 	/* plan2-port §F14 addendum 6 — the RAM-seed switch, OFF in the shipped build.
@@ -1106,12 +1129,13 @@ void retro_run(void)
 		gbuc_diag_summary(d, sum, sizeof(sum));
 		gbuc_bus_summary(&g_board.ctx, bus, sizeof(bus));
 		LOGI("perf: %.2f M AVR cycles/s = %.0f%% of 16 MHz | frame %llu PC=0x%X "
-			"halted=%d stalls=%llu pad=0x%04X | lcd %s lit=%u sent=%llu dc_hi=%llu byte=0x%02X | "
+			"halted=%d stalls=%llu pad=0x%04X batch=%d | lcd %s lit=%u sent=%llu dc_hi=%llu byte=0x%02X | "
 			"audio w=%llu chg=%u ac=%d tone=%u.%02uHz rms=%d peak=%d gaps=%llu/%llu/%llu "
 			"| av=%u stereo frames/frame (%u int16) dt=%.2fms | %s | %s",
 			mcs, mcs * 6.25, (unsigned long long)g_board.frames_ran,
 			(unsigned)g_board.ctx.pc, (int)g_board.ctx.halted,
 			(unsigned long long)g_board.stalls, g_pad,
+			(int)gbuc_cpu_step_batch(&g_board.ctx),   /* plan.md §12 OD-9 (b) */
 			gbuc_lcd_mode_name(l), (unsigned)gbuc_lcd_lit_pixels(l),
 			(unsigned long long)l->bytes_data,
 			(unsigned long long)l->bytes_dc_high, (unsigned)l->mode_byte,

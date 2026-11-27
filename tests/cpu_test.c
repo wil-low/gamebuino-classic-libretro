@@ -49,6 +49,14 @@
  *          CBI and STS, and on the interrupt the rule protects (TOV2 + TOIE2 ->
  *          __vector_9, once, never armed by a guest write).
  *
+ * stage 11 the step batch (plan.md §12 OD-9 (b) / plan2-port §2 D30): the knob's shape, the
+ *          n = 1 parity (batched path == per-instruction path on the same program and
+ *          budget), the exact frame-slice budget (overshoot <= 3 at every n, with the
+ *          table's 4-cycle maximum pinned as the cap's divisor), the batch's early ends
+ *          observed through an armed vector (a hook-attached PORTC write and an SREG write
+ *          end the batch, so the vector is taken AT that instruction), and - on the census
+ *          build - that the timer+interrupt pair runs once per batch.
+ *
  * NOT in this test: frame hashes / smoke (plan.md §10.1) — that is M1-c and
  * tests/run-tests.sh stage 4 stays SKIP until then.
  *
@@ -1246,6 +1254,241 @@ static void test_flag_writes(void)
 	      "gbuc_mem_write(0x3C, 1) clears INTF0 (the guest's EIFR ack)");
 }
 
+/* ---- stage 11: the step batch (plan.md §12 OD-9 (b) / plan2-port §2 D30) ----------
+ *
+ * What the axis promises, pinned as a machine test:
+ *   A  the knob's shape (the reset value is the compiled GBUC_STEP_BATCH, clamped 1..256);
+ *   B  n = 1 parity: the shipped per-instruction path and a batched path run the SAME
+ *      program over the SAME cycle budget to the SAME machine state;
+ *   C  the frame-slice budget stays exact at every n: the overshoot is at most the tail of
+ *      the instruction that crossed the boundary (3 cycles = GBUC_BATCH_MAX_CYCLES - 1).
+ *      That is why the cap divides the remaining cycles by the table's largest charge
+ *      (pinned below); clamping by instruction count instead overshoots 192 cycles at
+ *      n = 64 (measured 2026-11-30);
+ *   D  the batch's early ends, observed by their effect: a write to a hook-attached
+ *      register (PORTC) and a write of SREG end the batch, so an armed vector is taken AT
+ *      that instruction and not up to n-1 instructions later;
+ *   E  the vector end: PC lands on the vector word at n = 1 and at n = 64;
+ *   F  the point of the axis: the timer+interrupt pair runs once per batch, not once per
+ *      instruction (census build only, GBUC_EXEC_CENSUS = 1).
+ *
+ * Program words are avr-as encodings read back with avr-objdump (tools/enc/asmwords.py);
+ * 0xCFFF is `rjmp .-1`, the self loop the run spins in.
+ */
+static unsigned g_bh;
+static void bh(void *u, struct gbuc_ctx *c, unsigned a, uint8_t o, uint8_t n)
+{
+	(void)u; (void)c; (void)a; (void)o; (void)n;
+	g_bh++;
+}
+
+struct batch_snap {
+	uint64_t cycles;
+	uint32_t pc;
+	uint32_t sp;
+	uint8_t sreg;
+	uint8_t r24;
+	uint32_t sram;
+};
+
+static uint32_t batch_sram(const struct gbuc_ctx *ctx)
+{
+	uint32_t h = 0u;
+	unsigned a;
+
+	for (a = 0x0100u; a < 0x0200u; a++)
+		h = h * 33u + ctx->sram[a - GBUC_SRAM_BASE];
+	return h;
+}
+
+/* One machine, one program, one budget: the snapshot the parity checks compare. */
+static struct batch_snap batch_run(const uint16_t *words, unsigned nwords, int n,
+                                   uint64_t budget, int hook, int armed)
+{
+	static struct gbuc_ctx ctx;
+	struct batch_snap s;
+	unsigned i;
+
+	gbuc_ctx_init(&ctx);
+	gbuc_ctx_reset(&ctx);
+	for (i = 0u; i < nwords; i++)
+		ctx.flash[i] = words[i];
+	ctx.pc = 0u;
+	ctx.sreg = 0u;
+	ctx.next_timer_event = UINT64_MAX;   /* no timer event inside the window */
+	g_bh = 0u;
+	if (hook)
+		gbuc_bus_attach_write(&ctx, GBUC_IO_PORTC, bh, NULL);
+	if (armed) {   /* the Timer0 overflow source, armed the way the engine gates it: the
+			 * upstream flag field (ctx->t0_ocf, AtmelContext.Timer0OutputCompareFlag) plus
+			 * its TIFR0/TIMSK0 bits, and SREG.I — stage 9's case G, word for word. */
+		ctx.sreg = GBUC_FLAG_I;
+		ctx.t0_ocf = 1u;
+		ctx.io[GBUC_IO_TIFR0] = (uint8_t)(1u << 0);
+		ctx.io[GBUC_IO_TIMSK0] = (uint8_t)(1u << 0);
+		gbuc_irq_rearm(&ctx);
+		ctx.io_sync = 0u;   /* the setup's re-arm is not part of the program under test */
+	}
+	gbuc_cpu_set_step_batch(&ctx, n);
+	(void)gbuc_cpu_run(&ctx, budget);
+	s.cycles = ctx.cycles;
+	s.pc = ctx.pc;
+	s.sp = ctx.sp;
+	s.sreg = ctx.sreg;
+	s.r24 = GBUC_R(&ctx, 24);
+	s.sram = batch_sram(&ctx);
+	return s;
+}
+
+static void test_batch(void)
+{
+	static const uint16_t loop_words[] = {
+		0xE082,            /* ldi  r24, 0x02 */
+		0x9380, 0x0128,    /* sts  0x0128, r24 : plain SRAM, no hook, no early end */
+		0x9380, 0x0129,    /* sts  0x0129, r24 */
+		0x0F89,            /* add  r24, r25 */
+		0xCFFF             /* rjmp .-1 : self loop, 2 cycles */
+	};
+	static const uint16_t sync_words[] = {
+		0xE082,            /* ldi  r24, 0x02 */
+		0x9380, 0x0128,    /* sts  0x0128, r24 */
+		0xB988,            /* out  0x08, r24 : PORTC - the hook-attached write */
+		0x9380, 0x0129,    /* sts  0x0129, r24 : reached only if the batch runs past it */
+		0xCFFF             /* rjmp .-1 */
+	};
+	static const uint16_t sreg_words[] = {
+		0xE088,            /* ldi  r24, 0x08 */
+		0x9380, 0x012C,    /* sts  0x012C, r24 */
+		0xBF8F,            /* out  0x3F, r24 : SREG (data 0x5F) */
+		0x9380, 0x012D,    /* sts  0x012D, r24 */
+		0xCFFF             /* rjmp .-1 */
+	};
+	const unsigned nl = sizeof(loop_words) / sizeof(loop_words[0]);
+	const unsigned ns = sizeof(sync_words) / sizeof(sync_words[0]);
+	const unsigned nr = sizeof(sreg_words) / sizeof(sreg_words[0]);
+	static struct gbuc_ctx ctx;
+	struct batch_snap a1, b1;
+	uint64_t max_cycles = 0u;
+	unsigned w;
+	int n;
+
+	printf("stage 11: the step batch (plan.md §12 OD-9 (b), GBUC_STEP_BATCH=%d, "
+	       "GBUC_EXEC_CENSUS=%d)\n", GBUC_STEP_BATCH, GBUC_EXEC_CENSUS);
+
+	/* A. the knob is a machine setting with the compiled default, clamped. */
+	gbuc_ctx_init(&ctx);
+	gbuc_ctx_reset(&ctx);
+	CHECK(gbuc_cpu_step_batch(&ctx) == GBUC_STEP_BATCH,
+	      "a reset machine runs the compiled GBUC_STEP_BATCH");
+	gbuc_cpu_set_step_batch(&ctx, 0);
+	CHECK(gbuc_cpu_step_batch(&ctx) == 1, "n = 0 clamps to 1 (never zero instructions per service)");
+	gbuc_cpu_set_step_batch(&ctx, 64);
+	CHECK(gbuc_cpu_step_batch(&ctx) == 64, "the setter reaches the machine");
+	gbuc_cpu_set_step_batch(&ctx, 5000);
+	CHECK(gbuc_cpu_step_batch(&ctx) == 256, "n is clamped to 256");
+	gbuc_ctx_reset(&ctx);
+	CHECK(gbuc_cpu_step_batch(&ctx) == GBUC_STEP_BATCH,
+	      "the option is a configuration, not state: gbuc_ctx_reset() re-seeds the knob");
+
+	/* The cap's divisor is the table's own largest charge: 4 (RET/RETI). If a handler ever
+	 * charges more, the cap in gbuc_cpu_run() stops keeping the budget exact and this says
+	 * so. */
+	gbuc_cpu_init();
+	for (w = 0u; w < 0x10000u; w++) {
+		uint8_t id, size, cyc;
+
+		if (gbuc_cpu_table_get((uint16_t)w, &id, &size, &cyc) && cyc > max_cycles)
+			max_cycles = cyc;
+	}
+	CHECK(max_cycles == GBUC_BATCH_MAX_CYCLES,
+	      "the cap divides by the table's largest charge (4 cycles = RET/RETI)");
+
+	/* B + C. n = 1 parity and the exact budget, on a program with no hook-attached write,
+	 * no SREG write and no armed interrupt: the batch changes the SERVICE granularity
+	 * only, never the instruction stream. */
+	for (n = 2; n <= 4; n++) {
+		const int nn = (n == 2) ? 8 : ((n == 3) ? 32 : 64);
+		const uint64_t budget = 20000u;
+
+		a1 = batch_run(loop_words, nl, 1, budget, 0, 0);
+		b1 = batch_run(loop_words, nl, nn, budget, 0, 0);
+		CHECK(a1.cycles == b1.cycles && a1.pc == b1.pc && a1.sp == b1.sp &&
+		      a1.sreg == b1.sreg && a1.r24 == b1.r24 && a1.sram == b1.sram,
+		      "n = 1 parity: the batched run ends in the identical machine state");
+		CHECK(a1.cycles >= budget && a1.cycles - budget <= GBUC_BATCH_MAX_CYCLES - 1u,
+		      "the n = 1 slice overshoots by at most the tail instruction (3 cycles)");
+		CHECK(b1.cycles >= budget && b1.cycles - budget <= GBUC_BATCH_MAX_CYCLES - 1u,
+		      "and the same at n = 8/32/64: plan.md §5's frame budget stays exact");
+	}
+
+	/* The tail of the slice is the cap's worst case: 3 remaining cycles at n = 64 must
+	 * still run exactly one instruction. */
+	a1 = batch_run(loop_words, nl, 1, 3u, 0, 0);
+	b1 = batch_run(loop_words, nl, 64, 3u, 0, 0);
+	CHECK(a1.cycles >= 3u && a1.cycles - 3u <= GBUC_BATCH_MAX_CYCLES - 1u,
+	      "a 3-cycle slice at n = 1 keeps making progress");
+	CHECK(b1.cycles >= 3u && b1.cycles - 3u <= GBUC_BATCH_MAX_CYCLES - 1u,
+	      "and a 3-cycle slice at n = 64 runs one instruction, not 64");
+
+	/* D + E. the sync early end, measured by the vector's landing point. TOV0 is armed from
+	 * the first instruction: at n = 1 the vector is taken before the PORTC write is ever
+	 * executed (the hook never fires); at n = 64 the batch runs to the hook-attached write
+	 * and ends THERE, so the hook fires exactly once and the vector is taken at that
+	 * boundary. Both land on __vector_16 = word 0x20. */
+	a1 = batch_run(sync_words, ns, 1, 400u, 1, 1);
+	CHECK(a1.pc == 0x0020u, "n = 1: TOV0 + TOIE0 + I takes __vector_16 = word 0x20");
+	CHECK(g_bh == 0u, "n = 1: the vector precedes the PORTC write, the hook never fires");
+	b1 = batch_run(sync_words, ns, 64, 400u, 1, 1);
+	CHECK(b1.pc == 0x0020u, "n = 64: the same vector is taken");
+	CHECK(g_bh == 1u,
+	      "n = 64: the batch ends ON the hook-attached write, so the armed vector is taken "
+	      "there and not up to n-1 instructions later");
+	CHECK((b1.sreg & GBUC_FLAG_I) == 0u, "the taken vector cleared SREG.I (as at n = 1)");
+
+	/* SREG is in the sync set for the same reason: its write moves SREG.I. Parity across
+	 * that early end is the pin. */
+	a1 = batch_run(sreg_words, nr, 1, 400u, 0, 0);
+	b1 = batch_run(sreg_words, nr, 64, 400u, 0, 0);
+	CHECK(a1.sreg == 0x08u && b1.sreg == 0x08u, "the SREG write lands at both n");
+	CHECK(a1.cycles == b1.cycles && a1.pc == b1.pc && a1.sram == b1.sram,
+	      "parity holds across the SREG early ends too");
+
+#if GBUC_EXEC_CENSUS
+	/* F. the point of the axis, census build only: one pair per batch, and the call count
+	 * of the amortized work down by more than 8x. */
+	{
+		uint64_t ck1, ck64, b64, in64;
+
+		gbuc_cpu_batch_census_reset();
+		(void)batch_run(loop_words, nl, 1, 20000u, 0, 0);
+		ck1 = gbuc_cpu_irq_checks();
+		CHECK(gbuc_cpu_batches() == 0u,
+		      "n = 1 takes the shipped per-instruction path (no batch is counted)");
+
+		gbuc_cpu_batch_census_reset();
+		(void)batch_run(loop_words, nl, 64, 20000u, 0, 0);
+		ck64 = gbuc_cpu_irq_checks();
+		b64 = gbuc_cpu_batches();
+		in64 = gbuc_cpu_batch_instructions();
+		CHECK(ck64 == b64, "one timer + interrupt service per batch, none per instruction");
+		CHECK(ck64 * 8u < ck1, "the service calls dropped by more than 8x on this program");
+		CHECK(in64 > 0u && b64 > 0u && in64 / b64 >= 2u,
+		      "the batches are real: at least 2 instructions per service here");
+		CHECK(gbuc_cpu_batch_end(GBUC_BATCH_END_BUDGET) > 0u &&
+		      gbuc_cpu_batch_end(GBUC_BATCH_END_VECTOR) == 0u &&
+		      gbuc_cpu_batch_end(GBUC_BATCH_END_SYNC) == 0u,
+		      "this program's batches end on the cap: no vector, no sync write");
+
+		/* The SYNC row as a count: every batch of sync_words ends on the PORTC write, so
+		 * the row equals the number of hook hits. */
+		gbuc_cpu_batch_census_reset();
+		(void)batch_run(sync_words, ns, 64, 2000u, 1, 0);
+		CHECK(gbuc_cpu_batch_end(GBUC_BATCH_END_SYNC) == (uint64_t)g_bh,
+		      "every batch ended on the hook-attached write (the SYNC row counts them)");
+	}
+#endif
+}
+
 int main(int argc, char **argv)
 {
 	printf("GBUC cpu_test\n");
@@ -1259,6 +1502,7 @@ int main(int argc, char **argv)
 	test_legality(argc > 1 ? argv[1] : "tests/games");
 	test_irq_rearm();
 	test_flag_writes();
+	test_batch();
 
 	printf("cpu_test: %d checks, %d failures\n", g_checks, g_fails);
 	return g_fails ? 1 : 0;

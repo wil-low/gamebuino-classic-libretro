@@ -40,6 +40,7 @@ typedef struct {
 	int contrast_ramp;     /* gbuc_lcd_contrast_ramp        0/1/2    */
 	int rng_mode;          /* gbuc_rng_seed                 0/1/2    */
 	int logging;           /* gbuc_logging                  1 = on   */
+	int step_batch;        /* gbuc_step_batch             1..64   plan.md §12 OD-9 (b) */
 } gbuc_options;
 
 extern gbuc_options gbuc_opt;
