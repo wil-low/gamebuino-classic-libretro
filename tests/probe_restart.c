@@ -180,6 +180,13 @@ static unsigned irq_deep;
  * normalized to one line each - the twin of tests/golden/golden_trace.js. */
 static unsigned stream_from = 0xFFFFFFFFu, stream_to = 0xFFFFFFFFu;
 
+/* --pcset=FILE,from,to: every executed PC of every step in the frame range, one word
+ * address per line - the set-comparison half of §F14 add.17 (golden's PCs are app word
+ * + 15, so the compare tool shifts them; set comparison is order-free, which is what
+ * a 4-cycles-per-instruction engine and a cycle-exact one can both support). */
+static FILE *pcset_fp;
+static unsigned pcset_from, pcset_to;
+
 /* Optional PC watch list: print every execution of these word addresses with the
  * registers that drive the stack (X = the size a trampoline allocates, Z = its
  * target / the size it frees). */
@@ -638,6 +645,30 @@ int main(int argc, char **argv)
 			printf("(event stream for frames %u..%u)\n", stream_from, stream_to);
 			continue;
 		}
+		if (!strncmp(argv[i], "--pcset=", 8)) {
+			const char *p = argv[i] + 8;
+			const char *c1 = strchr(p, ','), *c2 = c1 ? strchr(c1 + 1, ',') : NULL;
+			char name[512];
+			size_t n;
+			if (!c1 || !c2) {
+				fprintf(stderr, "bad --pcset (want FILE,from,to)\n");
+				return 2;
+			}
+			n = (size_t)(c1 - p);
+			if (n >= sizeof name)
+				n = sizeof name - 1;
+			memcpy(name, p, n);
+			name[n] = '\0';
+			pcset_from = (unsigned)atoi(c1 + 1);
+			pcset_to = (unsigned)atoi(c2 + 1);
+			pcset_fp = fopen(name, "w");
+			if (!pcset_fp) {
+				perror(name);
+				return 2;
+			}
+			printf("(pc set -> %s, frames %u..%u)\n", name, pcset_from, pcset_to);
+			continue;
+		}
 		if (!strncmp(argv[i], "--deep=", 7)) {
 			deep_watch = (unsigned)strtoul(argv[i] + 7, NULL, 0);
 			printf("(deep-stack watch below 0x%X)\n", deep_watch);
@@ -973,6 +1004,9 @@ int main(int argc, char **argv)
 				}
 				if ((unsigned)b.ctx.sp < 0x700u) irq_deep++;
 			}
+			if (pcset_fp && f >= pcset_from && f <= pcset_to)
+				fprintf(pcset_fp, "%04X\n",
+				        (unsigned)(b.ctx.pc % GBUC_FLASH_WORDS));
 			if (f >= stream_from && f <= stream_to) {
 				uint16_t ev = (uint16_t)(b.ctx.pc % GBUC_FLASH_WORDS);
 

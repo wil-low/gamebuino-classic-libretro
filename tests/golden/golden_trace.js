@@ -459,6 +459,11 @@ if (FLAGS.flashdump !== undefined) {
 }
 const PCFIRST = new Set(FLAGS.pcfirst === undefined ? [] : String(FLAGS.pcfirst).split(',').map((x) => parseInt(x, 16)));
 let pcSeen = new Map();
+/* --pcset=FILE (dev): every executed PC of every step inside the traced frames, one word
+ * address per line. Set comparison is the order-free way to compare a 4-cycles-per-instruction
+ * engine with a cycle-exact one (§F14 add.17); golden's PCs are app word + 15, the compare
+ * tool shifts them. */
+const PCSET = [];
 
 /* --frange=LO,HI (the golden twin of a bus-write hook): every SRAM change in the range,
  * attributed to the instruction that made it. RAM cells are plain values (AtmelContext.js:113),
@@ -528,6 +533,7 @@ for (let f = 0; f < frames; f++) {
 			watchAt(AtmelContext.PC);
 			if (PCSTATS) pcSeen.set(AtmelContext.PC, (pcSeen.get(AtmelContext.PC) || 0) + 1);
 			const pcBefore = AtmelContext.PC;
+			if (FLAGS.pcset !== undefined) PCSET.push(pcBefore);
 			frSample(f, pcBefore);
 			const op = AtmelContext.Flash[pcBefore];
 			AtmelProcessor.RunTo(AtmelContext.Clock + 1);
@@ -662,3 +668,6 @@ if (ap) {
 console.log('landing PC histogram: ' +
 	[...vecSeen.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8)
 		.map(([pc, n]) => `0x${hexOf(pc)}=${n}`).join(' '));
+if (FLAGS.pcset !== undefined)
+	require('fs').writeFileSync(String(FLAGS.pcset),
+		PCSET.map((p) => p.toString(16).padStart(4, '0')).join('\n') + '\n');

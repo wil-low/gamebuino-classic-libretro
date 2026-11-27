@@ -811,7 +811,7 @@ Open: the D27 ruling (fix the time constant vs ship `GBUC_AUDIO_DCBLOCK = 0` —
 now a fidelity call, not a buzz fix), the §10.5 RC calibration (the same device leg as D20), and the exclusion ladder
 in `doc/device_runs.md` (steps 2+3 decide: delivery axis or our samples).
 
-## F12. OPEN (device log 2026-11-24 + host 2026-11-27): the freeze IS reproducible on host — our core goes picture-stale at frame 668 while golden keeps animating to 1199
+## F12. CLOSED 2026-11-27 by the SP-convention promotion (§12 OD-13) — the frame-668 picture-stall was the `SP` = last-written layout; with `SP` = next free the game keeps animating (device log 2026-11-24 + host 2026-11-27)
 
 Log: `doc/device-logs/GBUC-2026-11-24-braverats-freeze.txt` (owner, recorded 2026-11-24, in the
 tree from 2026-11-27). The device sequence is the SAME every time (owner, 2026-11-27):
@@ -904,6 +904,21 @@ frozen window, then check our `micros()` (the Timer0 → `System::micros` path) 
 store `Gamebuino.cpp:185` — that is the prime suspect for the permanently-closed tick; (b) the
 golden divergence at the third press: golden enters a new animation (754↔755) where our core goes
 stale at 956; (c) the phantom presses of §5; (d) our one-loop-iteration lead over golden (§4).
+
+**Closure (2026-11-27, §12 OD-13, owner's device confirmation).** The same axis as §F14 add. 19-20, run on
+this repro (`rm -rf build/obj tests/probe_restart && make -j8 EXTRA_CFLAGS=-DGBUC_SP_NEXT_FREE=<k>` then
+`tests/probe_restart tests/games/braverats.ino.hex 1100 60=256 63=0 360=256 363=0 660=256 663=0 --panelhash`):
+
+| `GBUC_SP_NEXT_FREE` | frames 668-1100 | panel summary |
+|---|---|---|
+| 0 (the old layout) | **1** distinct `fbhash` — `0x5C3FFF94` on all 433 frames (`0x22ED4AD5` at 664-666, the §2 stall) | `frames=266 lit=955 data=111888 cmd=2891` |
+| 1 (shipped) | **7** distinct `fbhash` — `0x5C3FFF94` (667-669) → `0x3C64C842` (670-672) → … | `frames=436 lit=754 data=183456 cmd=4737` |
+
+Owner on the device, 2026-11-27 (no log recorded, evidence level = owner report): **"braverats freeze is gone"**.
+What is measured is that the axis is the convention: same image, same key schedule, same build flags, and the
+frame tick survives. The app-internal causal path (which gate variable the low frame pointer corrupted) is
+**not bisected** — the §10 bisect and open items (a)-(d) are not carried further, because there is nothing left
+to bisect: the shipped default no longer produces the stall.
 
 ## F13. RESOLVED 2026-11-27 (host): flag registers were stored verbatim, so a guest write could arm a vector
 
@@ -2737,3 +2752,470 @@ changes: the `0x00`-as-NOP reading is **not** sufficient for the title (measured
 - Gates stay as they are until the user changes them (F2's acceptance is under review).
 - Dev tools are not the library: probes attach bus hooks and detach them; new probe APIs stay
   `probe_*` in the probe binary.
+
+**Addendum 10 (2026-07-31, same title, same probe kit) — the root cause is in
+`Display::begin()`'s ENTRY, and it is measured instruction by instruction.**
+
+Facts, in the order they were measured (every one reproducible):
+
+1. `--adc=1` on golden is **irrelevant** here: `--adc=0` and `--adc=1` give the same frame-51
+   `0x22C4 SP=8DF`. F13's ADC hypothesis is out for this title. `--keys=4@50,4@51` moves golden
+   to frame 60 (`0x22C4 SP=8E0`); the UP-key pressure (the tg5040 log's key) is not the trigger.
+2. `Gamebuino::begin()` **is** called, by both engines: `main` at byte 0x25E4 =
+   `ldi r24,0x8A; ldi r25,0x04; call 0x4adc` (`--watchy=0x48a` first sets Y in frame 0 with
+   SP=0x08F1, prev = `12F1 12F2 12F3 2580 2581 … 256E` = main → the call → the callee's
+   `movw r28,r24`). The routine at word 0x256E is reached in our core's frame 0
+   (`--watchpc=0x256e` answers, `Y=0D96` before, `r24:r25=8A:04`).
+3. `Display::begin()` **is** called in our core's frame 0: call site word 0x25A7 (byte 0x4B4E,
+   `0e 94 6d 20`), our landing PC = **word 0x206D** (byte 0x40DA), measured SP 0x08F0. Golden's
+   first execution is at **word 0x206A** (byte 0x40D4) with SP 0x08EB, entered from PC **0x8EA**
+   (the trampoline's `ijmp`), and golden **never executes word 0x25A7, nor 0x206B, nor 0x206D, in
+   frame 0** (`--pcfirst=25a7,25a4,25a0,206a,206d,206b` answers only 0x206A).
+   => **we enter the routine three words (six bytes) into its prologue and skip three `push`es**
+   (`936E/937F/938F` at 0x40D4..0x40D9 = push r14, r15, r16). Its epilogue pops those three, so
+   each such entry eats 6 bytes of the caller's frame.
+4. Frame-0 SRAM proves the damage: the Display object's fields are **filled in golden and empty in
+   us** — golden has, at 0x4E4..0x4E8, `0D 0B 10 0F 0E` = sclk 13, din 11, dc 16, cs 15, rst 14
+   (`movw r24,r28; subi r24,0xB2; sbci r25,0xFF` = `this = Y + 0x4E` at byte 0x4B48), at
+   0x4E9..0x4F0 the four port registers `25 00 25 00 28 00 28 00` (PORTB, PORTB, PORTC, PORTC) and
+   at 0x4F1..0x4F4 the bit masks `08 20 02 04`. **We have 0x00 in all of 0x4E4..0x4F8**, and in the
+   whole frame-0 SRAM `25 00`/`28 00` appear only at 0x1ED/0x1EF (inside the initialised .data
+   blob, not a port pointer). With `dcpinmask = 0` and `dcport = 0` the D/C line can never go high
+   — which is exactly the panel census's `data` group (addendum 9) and the device's blank screen.
+5. The stack arithmetic is closed: `--ramwatch=0x8ed,0x8f0` writes the *saved* registers as
+   `push`es, and the pair `pop r29` (word 0x2BC6) / `pop r28` (0x2BC7) of the `digitalWrite`
+   epilogue (byte 0x578C/0x578E) restores **`0x01 0x8A`** where the matching pushes at word
+   0x2AD5/0x2AD6 (byte 0x55AA/0x55AC) wrote **`0x8A 0x04`**: `--watchy=0x18a` answers
+   `Y SET to 0x018A (was 0x01EC) by PC=0x2BC7 pop SP=0x08EF`. The slot at 0x8ED was rewritten in
+   between by `cell=0x8ED 04->01 PC=0x2BAE 8369 st` = byte 0x575C `std Y+1, r22` with `Y = SP`
+   (the avr-libc spill slot of `digitalWrite`'s atomic block) — legitimate, and the reason a
+   6-byte frame skew turns into a *register* skew: the low byte survives, the high byte becomes
+   0x01. Y (= the caller's `&gb`) becomes 0x018A, and every `this = Y + 0x4E` from then on points
+   at 0x01D8 — inside the initialised .data blob — not at 0x04D7.
+6. Corollary that explains addendum 9's "frames 50-51 divergence at the callee": the callee's base
+   register is the damaged Y. Golden's `--frange` reconstruction and our `--watchy=0x48a` agree on
+   Y = 0x048A in frames 0-50; the object writes land in .data in ours (the "block 0x00 / block 0x01"
+   writes of addendum 9) and in .bss in golden.
+
+What is NOT the cause, with the command that shows it: not the ADC (`--adc=0` ≡ `--adc=1`); not the
+key (`--keys=4@50,4@51`); not `Display::begin` being skipped (call site 0x25A7 executed, landing
+0x206D); not the panel model (`cmd=18 data=504 groups data=1+4` in both); not SPI (the ledger's
+byte-for-byte comparison at words 0x6D6..0x6E4); not the vtable (the .data copy is byte-identical).
+
+Falsified by the same census, so it cannot be the cause: our core executes words 0x256E, 0x25A7,
+0x206D, 0x1BAA-0x1BAC, 0x1C07-0x1C09 and 0x2B95-0x2BCA in frame 0; golden executes 0x206A, 0x1BD3,
+0x1BB7, 0x1BC0, 0x2BCD, 0x2BDA, 0x2B71, 0x2553, 0x2BF4.
+
+The next measurement is the one that decides the fix: **decode the 4 bytes at byte 0x4B4E
+(`0e 94 6d 20`) with the 14-bit `call k` the ATmega328P uses, and compare with what golden's
+decoder computes** — our engine and objdump land at word 0x206D, golden's only executed entry to
+this routine is word 0x206A. Repro:
+`node tests/golden/golden_trace.js tests/games/101STARS.HEX -1 -1 1 0 0 --pcfirst=25a7,206a,206d`
+vs `tests/probe_restart tests/games/101STARS.HEX 3 8=256 20=0 --watchpc=0x25a7,0x206d`.
+
+**Addendum 11 (2026-07-31) — corrected reading of addendum 10 item 3: the two engines run the
+`Display` init in *different call chains* inside frame 0, and the SRAM outcome is the thing to fix.**
+
+1. Word 0x206A (byte 0x40D4) is **not** `Display::begin`'s prologue: the bytes there are
+   `6e 93 5d 97 08 95` = `push r14 / sbiw r26,0x1D / ret` — a 3-instruction routine. The function our
+   call at word 0x25A7 lands on (word 0x206D, byte 0x40DA) starts `ef 92 0f 93 cf 93 df 93 ec 01
+   4d 87` = `push r14 / push r16 / push r28 / push r29 / movw r28,r24 / std Y+13, r20`, i.e. the
+   **`Display` constructor**, and it is entered at its own first byte. Addendum 10 item 3's
+   "three words into the prologue" is therefore **withdrawn**: `call 0x40da` is a normal entry.
+2. What the `--pcfirst` census really says (frame 0, golden): golden executes 0x6DB (the reset
+   `jmp`), 0x2BF4, 0x2553, 0x2B71, 0x2BD9, 0x2BCD, 0x2BDA, 0x2BC4, 0x2B62, 0x1BB7, 0x1BC0, 0x1BD3,
+   0x206A — and **never** 0x12F2 (main's call to `Gamebuino::begin`), 0x256E, 0x2587, 0x258A,
+   0x258E, 0x2595, 0x259C, 0x25A0, 0x25A7, 0x24FF, 0x2AD4, 0x2B95. Our core executes exactly that
+   second set in frame 0 (`--watchpc=0x256e,0x2587,0x258e,0x2595,0x259c,0x25a7` all answer).
+   So in frame 0 golden is still in the **init/constructor chain** (SP 0x8E4..0x8FB) and reaches
+   `main` later (its panel lights in **frame 1**, `lit=1032`); our core is already in
+   `main` → `Gamebuino::begin` → `pinMode`/`digitalWrite` in frame 0 (SP 0x8ED..0x8F3).
+3. The load-bearing fact, independent of which chain runs, is the frame-0 SRAM: golden's Display
+   object (base 0x04D7, `this = Y + 0x4E` with Y = `&gb` = 0x048A) has sclk/din/dc/cs/rst =
+   `0D 0B 10 0F 0E` at 0x4E4..0x4E8, the four port registers `25 00 25 00 28 00 28 00` at
+   0x4E9..0x4F0 and the bit masks `08 20 02 04` at 0x4F1..0x4F4. **In our core 0x4E4..0x4F8 is all
+   zero**, and no `25 00`/`28 00` port pair exists anywhere in our frame-0 SRAM. With
+   `dcport = 0`/`dcpinmask = 0` the D/C line can never go high — the panel census's `data` group
+   (addendum 9) and the tg5040 blank screen.
+4. Our Y (the `&gb` frame pointer) is measured as 0x048A at word 0x258E and 0x018A at word 0x2595
+   in frame 0 (`--watchpc` list); `--watchy=0x18a` names the setter: `PC=0x2BC7 pop, SP=0x08EF`
+   = `digitalWrite`'s `pop r28` (byte 0x578E), whose matching `push r28` at word 0x2AD5 wrote 0x8A
+   at cell 0x8EF and `push r29` (word 0x2AD6) wrote **0x04** at cell 0x8EE, and
+   `--ramwatch=0x8ed,0x8f0` shows the intervening rewrite
+   `cell=0x8ED 04->01 PC=0x2BAE 8369 st` = byte 0x575C `std Y+1, r22` with `Y = SP` (the avr-libc
+   spill slot inside `digitalWrite`'s atomic block, whose epilogue at byte 0x578A..0x5792 pops
+   r0/r29/r28/r17/r16). So a `std` into the frame *below* the saved r29, followed by the epilogue,
+   yields r29 = 0x01 → Y = 0x018A, and every `this = Y + 0x4E` after it = 0x01D8 (inside .data).
+   The open question is the **stack slot addressing of `std Y+1` vs the `push`ed registers**: on
+   real hardware the frame pointer is SP *after* the pushes, so Y+1 is the slot the pushes occupy.
+   Compare our engine's `in r28,0x3d / in r29,0x3e` (byte 0x5734/0x5736 — the value it serves as
+   SP) with golden's SP at the same instruction; a 2-byte difference there explains 0x04 -> 0x01.
+   Repro: `tests/probe_restart tests/games/101STARS.HEX 2 8=256 20=0 --ramwatch=0x8ed,0x8f0` and
+   `node tests/golden/golden_trace.js tests/games/101STARS.HEX -1 -1 1 0 0 --pcfirst=2b95,2bae,2bc7`
+   (golden answers none of those three words in frame 0 — so this code path is *ours only* in
+   frame 0, which is why addendum 9's twin census could not compare it).
+
+**Addendum 12 (2026-07-31) — the slot arithmetic of `digitalWrite`'s spill, measured in our core,
+plus the fact that golden runs a *different init chain*, so frame-local comparison is void here.**
+
+1. Our core, `digitalWrite` (byte 0x572A) prologue: `--watchpc=0x2b9a,0x2b9b,0x2bae` answers
+   `SP=08EC`, Y = 0x048A → `in r28,0x3d` → Y = 0x04**EC** → `in r29,0x3e` → Y = 0x**08**EC (so the
+   11-bit SPH path serves 0x08 correctly), and `std Y+1, r22` at byte 0x575C stores to **0x08ED**.
+   The five prologue pushes (`push r16/r17/r28/r29/r1`, bytes 0x572A..0x5732) wrote cells
+   0x8F0, 0x8EF, 0x8EE, **0x8ED (r29 = 0x04)**, 0x8EC, so `Y+1` = the slot holding the saved r29;
+   the epilogue (`pop r0/r29/r28/r17/r16`, bytes 0x578A..0x5792) then hands that byte to r29 →
+   the caller's `&gb` high byte becomes 0x01 (`--watchy=0x18a` → PC 0x2BC7). With Y = 0x018A every
+   `this = Y + 0x4E` is 0x01D8, and the Display object fields land in .data instead of 0x04D7.
+   => **the open question is now exactly this: on real hardware the compiler's spill slot at `Y+1`
+   is free, so the frame pointer at that instruction must be 2 bytes below ours (SP = 0x08EA, whose
+   `Y+1` = 0x08EB = an untouched slot). Nothing in the app can be right with SP = 0x08EC there.**
+2. Golden comparison is void for this routine: `--pcfirst=2bae,2b9a,2bc6,2ad5,2ad6,2b95` over traced
+   frames 0..11 answers **none** of them — golden never executes `pinMode` (word 0x2AD4 = byte
+   0x55A8) nor `digitalWrite` (word 0x2B95 = byte 0x572A) in 12 frames. What golden executes in
+   frame 0 is the *inlined* copy of the same logic: words 0x2B62/0x2B71 (bytes 0x56C4/0x56E2, inside
+   the routine at byte 0x56B8) and 0x2BCD/0x2BD9/0x2BDA (bytes 0x579A/0x57B2/0x57B4, inside the
+   routine at byte 0x5796 = `push r28 / push r29 / mov r18,r24 / lpm r24,Z / lpm r29,Z / lpm r28,Z /
+   and r28,r28 / breq / cpse r24,r1 / call 0x5666`), reached through the trampoline pair
+   (words 0x1BB7..0x1BD3, bytes 0x376E..0x37A6) at SP 0x8E6, plus the 3-instruction routine at word
+   0x206A. Both copies exist in the ROM; the engines take different ones in the same frames because
+   golden advances ~4 cycles per instruction and we are cycle-exact (plan.md §"per frame, never per
+   instruction") — golden's panel lights in **frame 1**, ours in frame 0 (frame 0: `w22=261`
+   SPDR writes, 504 panel bytes, `SP=08AD..0x8FF`).
+3. So the defect list for 101STARS is now, in order: (a) the `std Y+1` frame-slot question in (1)
+   — a *calling-convention-level* engine bug candidate, the only one that explains the zeroed
+   Display object; (b) consequence: dcpinmask/dcport = 0 ⇒ the D/C line never rises ⇒ the panel
+   census `data` group ⇒ blank screen on the device; (c) the `push`/`pop` ledger imbalance
+   (1365 net pops per 120 frames) is the same mechanism, so fixing (a) should close it too.
+   Repro set: `tests/probe_restart tests/games/101STARS.HEX 2 8=256 20=0
+   --watchpc=0x2b9a,0x2b9b,0x2bae`, `--ramwatch=0x8ed,0x8f0`, `--watchy=0x18a`, and
+   `node tests/golden/golden_trace.js tests/games/101STARS.HEX -1 -1 12 0 11
+   --pcfirst=2bae,2b95,2ad5,206a`.
+
+**Addendum 13 (2026-07-31) — the causal chain to the blank screen is closed at SRAM level, and the
+`Y` damage predates `main` in our core.**
+
+1. Located the field byte-sequence `0D 0B 10 0F 0E 25 00 25 00 28 00 28 00 08 20 02 04` (sclk, din,
+   dc, cs, rst, PORTB, PORTB, PORTC, PORTC, MOSI/SCK/CS/DC masks) in both frame-0 dumps:
+   **ours at 0x01E4, golden's at 0x04E4** — the same 17 bytes, offset by exactly 0x0300, i.e. by the
+   high byte of Y (0x01 vs 0x04). Our core's 0x04E4..0x04F8 is zero, so the object the display path
+   reads later (`lds 0x4ef` = dcport, `lds 0x4f4` = dcpinmask) is **empty in us** and the D/C line can
+   never go high. That is the mechanism of the device's blank screen, at byte level.
+2. `--watchy=0x18a` in frame 0 shows our Y already high-half 0x01 *before* the `digitalWrite` epilogue
+   (the first hit reads "was 0x01EC"), and golden executes **none** of `pinMode` (word 0x2AD4),
+   `digitalWrite` (0x2B95), its `std Y+1` spill (0x2BAE), its epilogue (0x2BC6), the Display ctor entry
+   (0x206D) nor main's call site (0x25A7) **in 60 frames**; golden never executes main's word 0x12F2
+   in 60 frames at all, and its per-frame landing repeats `PC=0x22C4/0x22DB SP=0x8DF` — golden is
+   looping in the init/constructor chain, panel lit in frame 1, while our core runs `main` inside
+   frame 0. Frame-local engine comparison is therefore void for this region (golden ~4 cycles per
+   instruction, we are cycle-exact); the SRAM *content* comparison above is the valid one.
+3. Consequence for the plan: the fix target is the **Y/register-restore chain in our core during the
+   pre-`main` init** (the value 0x04 that golden keeps in the saved-r29 slot and we turn into 0x01),
+   not `Display::begin`, not the panel, not the ADC, not SPI. Every downstream symptom (fields at
+   0x01E4, `dcpinmask = 0`, `data=504 cmd=18` panel census, no title on the device) follows from it.
+4. Repro set for the next session (all host-only, all deterministic):
+   `tests/probe_restart tests/games/101STARS.HEX 2 8=256 20=0 --watchy=0x18a`
+   `--ramwatch=0x8ed,0x8f0` `--watchpc=0x2b9a,0x2b9b,0x2bae` `--stackshadow` (misses=0,
+   guest-SP-moves=1, final shadow = engine SP), the SRAM dumps in `/tmp/s101/dump0.txt` (ours) and
+   `/tmp/s101/gdump0.txt` (golden), and
+   `node tests/golden/golden_trace.js tests/games/101STARS.HEX -1 -1 60 0 59
+   --pcfirst=2bae,2b95,2ad4,2bc6,206d,25a7,12f2`.
+
+**Addendum 14 (2026-07-31) — RETRACTION + corrected golden facts. Addenda 11 item 2, 12 item 2 and
+13 item 2 are withdrawn: they were read from the harness's *SP-change log* (`watch f=… PC=… SP=…
+prev=…`), which `golden_trace.js` prints on every SP move, capped at 4000 lines. `--pcfirst` prints
+lines starting with `FIRST 0x… f=… op=… X= Y= Z= SP= r24:r25=` — that is the census. Re-run with
+`grep FIRST`:**
+
+1. Golden **does** execute `digitalWrite` in frame 0:
+   `FIRST 0x2B95 f=0 op=930F X=28 Y=4D8 Z=C06 SP=8E8 r24:r25=D8:4` (the prologue, **Y = 0x04D8 =
+   &display**, SP 0x8E8), `FIRST 0x2B9A f=0 Y=4D8 SP=8DE` (the `in r28,0x3d`),
+   `FIRST 0x2BC6 f=0 op=91DF Y=4D8 SP=8E3` (the `pop r29`), and again in frame 5.
+   So "golden never runs `pinMode`/`digitalWrite`/the `std Y+1` spill" is **false**.
+2. Golden **does not** execute main's call site (word 0x12F2), `Gamebuino::begin` (0x256E) nor its
+   call sites (0x2587, 0x258E, 0x2595, 0x259C, 0x25A7) in frames 0-7: no `FIRST` line for them.
+   Our core executes all of them in frame 0.
+3. The base-register divergence, measured on both sides at the same word — the Display init loop
+   (bytes 0x3754..0x37C0 = `push r13..r29 / movw r14,r24 / movw r28,r24 / ld r24,Y / call 0x56b8 /
+   call 0x5796 / … / adiw r28,1 / cpi r16,0x07 / brne`):
+   - golden `FIRST 0x1BB7 f=0 op=E062 X=2A Y=499 Z=E3 SP=8E6`, `FIRST 0x1BD3 f=0 op=5F0F X=4F6 Y=4D8
+     Z=C06 SP=8EB`;
+   - ours `PC=0x1BB7 X=002B Y=0194 Z=0194 SP=08EA ret2=8A01`, then Y = 0x0195, 0x0196, 0x0197 …
+   **Same loop, same words; our base = 0x01xx, golden's = 0x04xx, difference exactly 0x300, and the
+   loop walks the same 7-entry table.** The loop writes with `ld r24,Y` + the helpers, which is why
+   the frame-0 SRAM diff is exactly the two mirrored regions (ours 0x194..0x1F8 ↔ golden's
+   0x494..0x4F6 — 163 divergent bytes, 43 regions, listed in addendum 13).
+4. Both engines show the same push/pop *structure* in `digitalWrite` (5 pushes, 5 pops, the
+   `std Y+1` spill landing on a push slot), so the spill is **not** the engine divergence; it is
+   app code both engines run. Addendum 12 item 1's "on real hardware the frame pointer must be 2
+   bytes lower" is therefore withdrawn as an explanation: the byte-level divergence is the *base
+   register* in item 3, which our core carries **into** the Display init loop.
+5. Remaining question, stated tightly: **who hands our core the base 0x018A/0x0194 where golden has
+   0x048A/0x0499?** Both engines get the base as `r24:r25` at the loop's entry (`movw r14,r24`), so
+   the next measurement is golden's `FIRST` line at the loop's *caller* (words 0x1BA2..0x1BAA and
+   0x259C = the call site at byte 0x4B30, plus the trampoline dispatch at word 0x8EA) and our
+   `--watchpc` on the same words, comparing r24:r25 and SP.
+   Repro: `node tests/golden/golden_trace.js tests/games/101STARS.HEX -1 -1 8 0 7
+   --pcfirst=1ba2,1baa,1bb7,1bd3,8ea,259c,25a7,12f2 | grep FIRST` vs
+   `tests/probe_restart tests/games/101STARS.HEX 1 8=256 20=0 --watchpc=0x1ba2,0x1baa,0x1bb7,0x1bd3,0x259c`.
+
+**Addendum 15 (2026-07-31) — the chain has a head, and it is one instruction; the remaining open
+question is an avr-gcc frame-layout question, not an SRAM/SPI/panel question.**
+
+Chronology in our core, frame 0, all measured with `--watchpc=0x256e,0x2574,0x258e,0x2bc6,0x2bd6`:
+1. `PC=0x256E SP=08F9 prev=… 12F2 12F3 12F4 256E` — `main` calls `Gamebuino::begin` (word 0x12F2),
+   and main is reached **after** pinMode-era code (words 0x2AD1/0x2AD3 in the same prev chain) = the
+   constructor chain runs first ✓.
+2. `PC=0x2574 movw` → Y = 0x048A = `&gb` ✓ (the `this` immediate `ldi r24,0x8A; ldi r25,0x04`).
+3. `PC=0x258E call SP=08F3 Y=048A` → `call 0x5dba` = the `ldi r23,0; ldi r24,5; jmp 0x55a8` thunk →
+   `pinMode` (byte 0x55A8) → its epilogue pops and tail-`jmp 0x572a` → `digitalWrite`.
+4. `PC=0x2BC6 pop r29 SP=08ED Y=08EC` — with the slot history from `--ramwatch=0x8ed,0x8f0`:
+   pushes wrote 0x8F0←r16, 0x8EF←r17(0x0D), 0x8EE←r28(0x8A), **0x8ED←r29(0x04)**, 0x8EC←r1;
+   then `cell=0x8ED 04->01 PC=0x2BAE 8369 st` = `std Y+1, r22` with `Y = SP = 0x08EC` (from
+   `in r28,0x3d / in r29,0x3e` at bytes 0x5734/0x5736) overwrote the saved r29, and the epilogue's
+   `pop r29` restored **0x01** → Y = 0x01EC → 0x018A.
+5. `PC=0x2BD6 lpm Z=0x0BD5…0xBCF Y=0194,0195,0196…` — the seven-iteration Display init loop (bytes
+   0x376E..0x37B0) now runs on the damaged base; its pin argument comes from `ld r24,Y` = a byte of
+   the .data string blob, so the helper at 0x5796 reads `pin - 0xF447/0xF433/0xF41F` = 0x0BCD-ish
+   garbage and the Display fields land at 0x01E4 (golden: 0x04E4). Symptom: `dcport = 0`,
+   `dcpinmask = 0` ⇒ D/C can never go high ⇒ panel census `data` group ⇒ device blank screen.
+
+Golden side, same instructions, `--pcfirst` over 120 traced frames:
+`FIRST 0x2BC6 f=0 op=91DF Y=4D8 SP=8E3` (and f=1 with Y=8BA), `FIRST 0x2BD6 f=9 op=91D4 Y=49A
+Z=BDE SP=8C0` — golden's base stays in the 0x04xx band and its pin index for the same helper is
+**17** (Z = 0x0BDE ⇒ pin 17) where ours is **5** (Z = 0x0BCD ⇒ pin 5). Golden executes **no** word of
+`Gamebuino::begin` (0x256E, 0x258E, 0x2595, 0x259C, 0x25A7) and not main's call site 0x12F2 **in 120
+frames**, so golden cannot serve as the reference for that routine's body; the frame-0 SRAM
+comparison is only valid for the constructor chain (which both engines run).
+
+Open question, stated as a question about the app's frame layout (not about our SRAM/SPI/panel):
+`avr-gcc`'s prologue here is `push r16 / push r17 / push r28 / push r29 / push r1 / in r28,0x3d /
+in r29,0x3e`, i.e. 5 slots at `Y+0..Y+4` with `Y = SP`, and the function's spill slot is `Y+1` =
+**the slot holding the saved r29**, which the epilogue pops into r29. Both engines execute that
+pair faithfully and both therefore return r29 = the spilled byte. The app must not depend on r29
+across that call — yet `Gamebuino::begin` uses Y at bytes 0x4B20 (`movw r12,r28`), 0x4B34 and 0x4B48
+(`this = Y + 0x4E`). **Settling this needs an authority: an avr-gcc-built reference function of the
+same shape (known-good frame layout with one `push r1` and a `std Y+1` spill), and/or the app's own
+`.hex` disassembly of every prologue that uses `std Y+q` with `Y = SP`, to see which `q` avr-gcc
+emits and where it puts the spill. That is the next measurement; it decides whether the fix is in
+our engine's slot addressing or in how we model this call chain at all.**
+
+**Addendum 16 (2026-07-31) — the last thread, named: the guard at bytes 0x5752..0x5756.**
+
+`--pcfirst=2bae,2b99,2b9a,2b9b,2bc5 --flashdump=2bae,2b99,2b9a` over 120 traced frames:
+`FLASH 0x2BAE: 8369` (golden's ROM word = ours, so no ROM/decode divergence at the spill), and
+golden executes 0x2B99 (f=5), 0x2B9A (f=0, f=5), 0x2B9B (f=5), 0x2BC5 (f=1) — the `digitalWrite`
+prologue and epilogue — **but never 0x2BAE in 120 frames**, i.e. golden always takes the branch
+`lpm r16, Z` (byte 0x5752, Z = pin − 0xF41F) → `and r16,r16` (0x5754) → `breq 0x578a` (0x5756) that
+*skips* the whole port-write block, including the `std Y+1, r22` spill. Our core takes the spill
+path (it executed 0x2BAE in frame 0), because in our core the LPM'd pin→timer table byte is nonzero.
+
+So the open question is now exactly one value: **which pin number makes `lpm r16, Z` (Z = pin − 0xF41F)
+nonzero in our core and zero in golden?** In golden the pin reaching this helper is 17 (its Z at
+word 0x2BD6 = 0x0BDE ⇒ pin = 0x11); in ours it is 5 (Z = 0x0BCD ⇒ pin = 5) — and our pin comes from
+`ld r24, Y` with the damaged base 0x0194, i.e. from a byte of the app's string blob.
+Consequence chain, once written down: damaged Y → pin from .data → guard passes → the port-write
+block runs → `std Y+1, r22` overwrites the saved r29 → the epilogue returns r29 = 0x01 → Y = 0x018A
+→ every `this = Y + 0x4E` = 0x01D8 → Display fields at 0x01E4 → `dcport = dcpinmask = 0` at 0x04EF
+and 0x04F4 → D/C never high → panel census `data=504 cmd=18`, device shows nothing.
+
+- **Addendum 14 (2026-11-27, `tools/dev/hexdev.py`, the census that ends the chain).** The
+  addendum-9 mechanism was checked against the toolchain and the ROM class:
+  1. `avr-as -mmcu=atmega328p` emits `std Y+1, r22` = `69 83` = the word at 0x575C: the app's own
+     spill into `Y+1` is real, so addendum 9's mechanism is in the app, not in our decode.
+  2. **101STARS.HEX is not shaped like an ATmega328P image, and no other corpus title is that
+     shape** (census: `python3 tools/dev/hexdev.py`, one line per title, `<1 s` each):
+     33 jumps whose encoded target is past the 328P's 16K-word range, interrupt-vector entries
+     past word 0x32 (the 328P table ends at 0x32 = 26 vectors), `lds/sts` absolute addresses to
+     0xFFE0, and 24 + 21 non-empty vector words in 0x33..0x60. Gate titles: 0-4 such sites
+     (blocks 0, snake 0, moumou 1, sndfx 4, braverats 2, a2k 1, 101STARS 33).
+  3. Jump encodings (ATmega328P, three legal forms): `rcall/rjmp` 1-word; **16-bit-k
+     `call`/`jmp` = word `0x940E`/`0x940F` with the word address in the next word**; 22-bit-k
+     long form = bits 15..4 = `1001 0100 111s` (`0x94E0..0x94FF`) with the target word = k+1.
+     binutils' decoder is looser (bits 15..8 = 0x94 + bits 11..8 = 0100) and prints
+     `call 0x40da` for `0e 94 6d 20` — the site at word 0x25A7 that our core executes.
+     Its k field (0x206D0) is beyond the 328P's 14-bit reach; binutils truncates to 16 bits and
+     so does our core (both land at word 0x206D), golden lands at word 0x206A.
+     **So `word 0x25A7` is a jump our engine takes on binutils' reading; a 328P cannot fetch
+     there, which is why the Display constructor chain starts at a place no engine agrees on**
+     (ours 0x206D, golden 0x206A) and why the bases downstream are garbage (addenda 11-13:
+     0x0194 vs 0x0499 = exactly -0x300).
+  4. Consequence for the "empty screen" report: the ROM is the suspect, not our display/SPI/ADC
+     models. On tg5040 a 328P-shaped `.hex` is the supported input; 101STARS.HEX as archived is a
+     foreign-device image (its vector table and jump encodings say a bigger AVR).
+  Tool note: my first census used the mask `(w & 0xF40F) in (0x940E, 0x940F)`, which matches
+  non-jump words and reported 575 sites — retracted; `tools/dev/hexdev.py` carries the strict
+  masks. The tool caps analysis at 128 KB because `tests/games/overflash.hex` carries an extended
+  linear-address record that makes an uncapped image array explode (that is what hung the census).
+
+- **Addendum 15 (2026-11-27, decoder audit, `src/cpu.c:230-233`).** Addendum 14 item 3 is answered:
+  our decoder is datasheet-faithful on jumps — `{0xfe0f,0x940c,"jmp"}`, `{0xfe0f,0x940d,"jmp"}`
+  (22-bit form, k bit 16 in the low nibble), `{0xfe0f,0x940e,"call"}`, `{0xfe0f,0x940f,"call"}`
+  (16-bit-k form, the word address in the following word). So **word 0x25A7 is a legal `call` to
+  word 0x206D, which is inside the 27476-byte app image**: our engine takes an in-range jump, and
+  binutils prints the same target. No decode defect, no out-of-range fetch.
+  Golden's landing word 0x206A is the target encoded at the **preceding word** 0x25A6
+  (bytes 0x4B4C = `0e 94 6a 20` = `call 0x40d4`). **The two engines are one word out of phase at
+  this call pair**, i.e. the divergence is upstream control flow (an instruction executed with the
+  wrong size, or one instruction executed by one engine and not the other), not the jump decode.
+  Next measurement, named: align the *ordered* call/return event streams of both engines over
+  frames 0-1 and report the first index where the streams are offset by one word — ours from
+  `tests/probe_restart tests/games/101STARS.HEX 1 8=256 20=0 --stream=0,1`. **On the golden side
+  there is no `--pcstream` flag** (the harness's flags are `pcfirst pcstats lcdstream sramdump
+  sramdiff ttrace streambytes frange frmatch n peek script watchaddr audio audio-frames fbdump
+  flashdump keys vtregs t0`), so an ordered golden stream must come from `--ttrace` (semantics to
+  be checked) or by adding a stream flag to the harness. Tool: `tools/dev/callstream.py`
+  (not written yet).
+
+- **Addendum 16 (2026-11-27, borrowing golden's memory model — three hypotheses die here).**
+  `AtmelContext.js` + `AtmelProcessor.js` read in full, against `src/ctx.c`/`src/cpu.c`:
+  1. **RAM architecture is identical, not wider**: `FirstReg 0x00/NumRegs 32`, `FirstIO 0x20/NumIO 224`
+     ("regular I/O 0x20-0x5f and extended I/O 0x60-0xff"), `FirstSRAM 0x100/RAMSize 2048`, one flat
+     `RAM[addr]` array; `SP = MemoryMappedWordRegister.create(0x5d)` = SPL/SPH as a word register at
+     data 0x5D. Same window, same 2 KB. Nothing to borrow.
+  2. **LPM is identical**: `Flash[Z >> 1]`, byte selected by Z bit 0 — for *any* Z, so golden reads
+     flash at the app's `lpm r24/17/16, Z` with Z = 0x0BCA/0x0BDE/0x0BE6 too. ELPM1/2/3 are
+     `// not implemented` (Clock++ / PC++ only). So the pin-indexed guard tables are read the same
+     way by both engines, and the guard byte differs only because the pin (r18) differs: 17 in
+     golden, 5 in our core. Not a divergence.
+  3. **`target = k + 1` is refuted for these ROMs.** The 16-bit-k `call` forms at 0x940E/0x940F (our
+     `src/cpu.c:232-233`) are what 101STARS uses 33 times; the datasheet's k+1 offset would move
+     every such target one word up. moumou/a2k carry 1 of these sites, braverats 2, sndfx 4 — all
+     four run on real hardware and in our core with `target = k`. So our reading matches hardware
+     here; k+1 belongs to the 22-bit form on >64 KB devices.
+  Surviving facts, unchanged: at the same PC (word 0x2B95 = the app's `digitalWrite` prologue) golden
+  runs with **SP = 0x8E8** and our core with **SP = 0x8EC** — four bytes of stack depth that golden
+  has and we do not — and the two engines are one word out of phase at the call pair at words
+  0x25A6/0x25A7 (golden lands on 0x206A = the target encoded at 0x25A6, ours on 0x206D = the target
+  at 0x25A7). With golden's Y = 0x8E8 its `std Y+1, r22` writes 0x8E9, above its frame, so its
+  saved r29 survives and the Display base stays 0x048A; ours writes 0x8ED, inside the frame, and
+  pops 0x01 back into r29. That four-byte stack depth is now the head of the chain.
+  Next measurement, named: ordered call/return stream alignment over frames 0-1 to find the first
+  index where the engines are one word out of phase. Needs an ordered PC stream on the golden side:
+  `golden_trace.js` has no `--pcstream` (flags: pcfirst pcstats lcdstream sramdump sramdiff ttrace
+  streambytes frange frmatch n peek script watchaddr audio audio-frames fbdump flashdump keys vtregs t0),
+  so add one to our driver, then `tools/dev/callstream.py` to align. 101STARS stays in the gate set
+  (owner's ruling 2026-11-27: it runs on golden and on DIY hardware, so we must support it).
+
+- **Addendum 17 (2026-11-27, `tools/dev/callstream.py`, MEASUREMENT-PLATFORM FINDING that
+  invalidates §F14's golden-side PC citations).** Aligning the two engines' ordered `E CALL/RET/
+  JMP/VT` event streams (both sides print the same format: golden via `golden_trace.js <hex> -1 -1
+  <frames> <traceFrom> <traceTo>`, ours via `probe_restart <hex> <frames> 8=256 20=0 --stream=a,b`)
+  shows event #0 already differs, on every title:
+      blocks    golden lands 0x0282, ours 0x0273      moumou  golden 0x02A4, ours 0x0295
+      101STARS  golden lands 0x06DB, ours 0x06CC
+  **The offset is a constant +15 flash words (30 bytes), on all three.** Applying `-15` to every
+  golden PC makes event #0 agree exactly: `E JMP 06CC` on both sides (SP=08FF both).
+  The image is NOT shifted: golden's own `--flashdump` prints the app's words verbatim
+  (`FLASH 0x2B95: 930F 931F` = the app's word 0x2B95; 0x2B84, 0x2B85, 0x206A, 0x206D likewise all
+  equal), and the `.hex` has zero overlapping records (1719 records, 0 addresses written twice,
+  0 conflicting bytes), so both engines load identical bytes. The +15 is in golden's execution
+  space from the very first wide-k jump, not in its decoder table output.
+  Consequences, and they are the reason §F14 kept circling:
+  1. **Every golden PC quoted in §F14/§F17 is golden-space, i.e. app word + 15.** Golden's
+     0x206A is app word 0x205B; golden's 0x2B95/0x2B9A/0x2BC6 are app words 0x2B84/0x2B89/0x2BB1.
+     Addendum 16's "golden runs the app's digitalWrite prologue at SP 0x8E8 while we run it at
+     0x8EC" compared golden's 0x2B95 (which holds `930F` = `pop r15`) with our 0x2B95 — two
+     different instructions. That conclusion is void.
+  2. With the shift applied, the Display-chain entries are app words: golden 0x205B, ours 0x206D —
+     18 words apart, a real engine divergence, not an encoding artifact.
+  3. **Index-wise stream alignment is not valid beyond event 0**: golden yields ~2 600 events per
+     2 frames against our ~19 300 for the same window, because golden advances 4 cycles per
+     instruction while we are cycle-exact. Align per frame (or normalize by instruction count),
+     never by event index. `callstream.py` prints the first mismatching index and the first
+     SP-only difference, with `GOLDEN_OFFSET` (default 15) applied to golden's PCs.
+
+- **Addendum 18 (2026-11-27, the comparison platform calibrated — three claims of addendum 17
+  narrowed).** New instrument, symmetric by construction:
+  `tests/probe_restart <hex> <frames> 8=256 20=0 --pcset=FILE,from,to` and
+  `node tests/golden/golden_trace.js <hex> -1 -1 <goldframes> <from> <to> --pcset=FILE`
+  (both added this turn), diffed by `tools/dev/pcsetdiff.py`, driven by `tools/dev/run-pcset.sh`.
+  Cycle-fair run (our 1 frame = 181 028 steps vs golden's 101 frames = 346 905 steps):
+      101STARS  shared 484, ours-only 1085, golden-only 544
+      blocks    shared 586, ours-only 1102, golden-only 298
+  1. **A global -15-word shift of golden's PCs is WRONG.** With it applied, golden's interrupt
+     landings became app words 0x0007/0x0011 while our core lands at words 0x0016/0x0020 — the
+     same vectors, so golden's vector landings are *not* shifted. Only golden's wide-k **jmp**
+     targets are: for the reset word 0x940C with word1 = 0x06CB golden lands 0x06DB (= word1+16)
+     while its **call** decode is unshifted (the call at word 0x25A6, word1 = 0x206A, lands
+     0x206A = word1 exactly). Our core: both forms = word1+1 (the datasheet's k+1 reading,
+     0x06CC and 0x206D). So addendum 17's "+15 word PC space" is really "golden's 16-bit-k JMP
+     target = word1 + 16, its CALL target = word1": a golden-side jump defect, not a layout.
+     `callstream.py`/`pcsetdiff.py` apply the shift wholesale, so their shared/only counts mix
+     two PC spaces and must be read with that caveat.
+  2. **The set metric does not discriminate the broken title from the working one** at this
+     granularity: blocks (gate-green) and 101STARS (blank panel) give the same shape, with the
+     same ours-only vectors (0x0016 Timer1 COMPA, 0x0020 Timer0 OVF) and the same golden-only
+     words just below each title's reset landing. So "we execute much more code early" is not
+     the defect's signature.
+  3. **The prologue hypothesis is dead.** `avr-objdump` at 0x572A: the app's function prologue is
+     `push r16; push r17; push r28; push r29; push r1; in r28,0x3d; in r29,0x3e` — five pushes and
+     Y = SP, with **no `sbiw r28,N` + `out SPL/SPH` frame allocation**, so there is no allocation
+     our core could be skipping. Our `out` path routes ports 0x1D/0x1E to SPL/SPH
+     (`src/cpu.c:1388` -> `gbuc_io_write_guest` -> `src/ctx.c:131/138`), and the SP width is a
+     named knob (`GBUC_SP_MASK`, today 0xFFF).
+  What is left standing from addendum 16: the app's own `std Y+1, r22` + `pop r29` sequence, the
+  -0x300 base shift and the 0x01E4-vs-0x04E4 field placement. What is void: every golden-side PC
+  claim in §F14/§F17 until re-measured with golden's jump-target defect taken into account.
+
+- **Addendum 19 (2026-11-27, bootloader-residual question answered + the "foreign AVR" reading
+  WITHDRAWN).**
+  1. **101STARS is a plain, self-contained ATmega328P app; no bootloader residual state is
+     involved.** Its image (bytes 0x0000..0x6B53, 27476 of 32768) carries its own complete
+     vector table — words 0x00..0x32 = the 328P's 26: reset `jmp 0x06CC`, every other vector
+     `jmp 0x06F4`, Timer1 COMPA (word 0x16) `jmp 0x2985`, Timer0 OVF (word 0x20) `jmp 0x29F8` —
+     then its own crt0: `_start` at byte 0x0D98 = `eor r1,r1; out 0x3f,r1; ldi r28,0xFF;
+     ldi r29,0x08; out 0x3e,r29; out 0x3d,r28` (SP = 0x08FF), `__do_copy_data` at 0x0DA4
+     (X = 0x0100, Z = 0x6A30 = the .data LMA, stops at 0x0224), `__do_clear_bss` at 0x0DBA
+     (X = 0x0224, stops at 0x071C), then `main`. Nothing in that chain reads state a bootloader
+     would leave, which is exactly plan.md §12 OD-11's premise (the core ships no bootloader).
+     Layout consequence, worth quoting: `.data` = SRAM 0x0100..0x0223, `.bss` = 0x0224..0x071B.
+     **The Display object's correct home 0x04E4 is in the .bss; our core writes those fields at
+     0x01E4, i.e. into the app's initialized .data.** That is the -0x300 base shift in one line.
+  2. **Addendum 14 item 2's device-class reading is withdrawn.** The census number that suggested
+     a bigger device — "45 non-empty vector words past 0x32" — is the app's own code starting at
+     word 0x33 (06F4 1415 1417 141D ...), not a vector table: the 328P's table is exactly
+     0x00..0x32 and 101STARS fills it exactly. The 33 wide-k jumps are the legal 16-bit-k
+     `call`/`jmp` forms (0x940E/0x940F), which the 328P has; they are simply the form this
+     link used. So 101STARS is a 328P image of the same shape as the gate titles, which agrees
+     with the owner's ruling that it must be supported.
+  3. Reset landing, settled: `_start` = word 0x06CC = byte 0x0D98 = **our** core's landing
+     (`avr-objdump`: `jmp 0xd98`, and the bytes there are the crt0 prologue). Golden's reset
+     lands 6 bytes lower, inside vector-table *data* (words 0x06C9..0x06CB = `and r19,r15`,
+     `.word 0x003f`, `sub r24,r24`) — golden's 16-bit-k JMP target defect (add.18). So golden
+     runs 101STARS by a path no 328P takes, and golden's init-side PCs are not a reference for
+     this title. Our init is the hardware-faithful one.
+  Consequence for the open defect: the app's own `std Y+1, r22` + `pop r29` sequence (add.9,
+  confirmed by avr-as) corrupts Y in our frame layout. With our convention (PUSH = "decrement,
+  then write", so SP = the last written byte) Y+1 = the saved-r29 slot; with golden's
+  (write at SP, then decrement, so SP = the next free byte — the datasheet's wording "the stack
+  pointer points to the least recently used location") Y+1 = the `push r1` reserved slot, i.e.
+  free, r29 survives, base stays 0x048A. That axis is `src/cpu.c`'s `gbuc_push8`/`gbuc_pop8`
+  (lines 963-972) and is the next A/B: the knob is the push/pop order, not the jump decode.
+
+- **Addendum 20 (2026-11-27, THE FIX, measured A/B): the stack-pointer convention. New knob
+  `GBUC_SP_NEXT_FREE` in `src/cpu.c` (the `gbuc_push8`/`gbuc_pop8` pair + the 3-byte PC-frame
+  read offsets); default 0 = today's layout, = 1 selects the datasheet wording.**
+  The axis: we implement PUSH as the micro-op reads it ("SP <- SP-1; (SP) <- Rd", so SP = the
+  last written byte); golden's context writes at SP and then decrements (SP = the NEXT FREE
+  byte), which is the datasheet's wording of what SP points at. Every `in r28,0x3d / in
+  r29,0x3e` frame pointer is therefore 1 byte lower in the next-free reading, and the app's own
+  `std Y+1, r22` + `pop r29` (add.9, avr-as-confirmed as real app code) decides between:
+  SP = last written  -> Y+1 = the frame's saved r29  -> r29 = 0x01 -> Y = 0x018A -> fields 0x01E4
+  SP = next free     -> Y+1 = the frame's reserved `push r1` slot (free) -> r29 survives -> Y = 0x048A -> fields 0x04E4
+  Measurements (`make -j8 EXTRA_CFLAGS=-DGBUC_SP_NEXT_FREE=1` with `rm -rf build/obj` first, per
+  the knob rule; `tests/probe_restart tests/games/101STARS.HEX 2 8=256 20=0 --watchaddr=0x4e4`):
+      knob=0: 0x04E4 written 0 times, 0x01E4 written 9 times.
+      knob=1: 0x04E4 written by the Display init at PC 0x2072..0x2074 with **Y=0x04D8, SP=0x08ED**;
+              0x01E4 receives only the `__do_copy_data` writes (PC 0x06D9) = its proper .data content.
+  Device-visible, `tests/smoke tests/games/101STARS.HEX 600`:
+      knob=0: frames 0,1,2,599 all `lit=0` and fb=CB600A45 unchanged for the whole run = the
+              reported empty screen, reproduced exactly. halts=0, speed 266 %.
+      knob=1: frame 1 `lit=1032` (the whole panel), frame 2 lit=1032, frame 599 lit=325, per-frame
+              hashes move (fb=74AD4F25 -> 7962D8A7, fbhash 4F1A5091), audio_rms 456 -> 2645
+              (the game loop runs), halts=0, speed 408 %.
+  Gate consequence: with knob=1 every title still finishes `frames=600 halts=0`, and
+  `tests/run-tests.sh` ends **FAIL: frame-hash mismatches** - the frozen hashes in
+  `tests/golden/hashes.txt` were recorded under knob=0 (moumou fbhash=E56275F1, sndfx page
+  fbhash=1543BF09 ...). Per plan.md §10.1's note "frame hashes move with engine fixes", and
+  AGENTS.md's rule that changing what a gate accepts is the owner's call, re-baselining the
+  golden hashes is a decision for the owner, not for this file.

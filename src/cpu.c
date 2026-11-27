@@ -959,17 +959,53 @@ static void gbuc_pair_set(struct gbuc_ctx *ctx, uint8_t lo, int v)
  * and sndfx (tests/board_test.c stage 5) read a global that aliased a
  * saved return address and returned into the .data, where the next word is a
  * .word 0x003A (T15, plan.md §10.1 hash note: frame hashes move with engine fixes). */
+/* Stack-pointer convention (plan2 §F14 add.19): the datasheet words the SP as pointing to
+ * the *least recently used* location, i.e. the NEXT FREE byte, so a PUSH writes at SP and
+ * then decrements it, and a POP increments first and then reads at SP. The port's first cut
+ * implemented the PUSH micro-op reading ("SP <- SP-1; (SP) <- Rd"), which makes SP the last
+ * written byte - one byte above, in every SP read, than the datasheet wording. That single
+ * byte decides where an app's frame pointer Y (= SP after `in r28,0x3d / in r29,0x3e`)
+ * points: with SP = last written, an avr-gcc `std Y+1, r22` spill lands on the frame's saved
+ * r29; with SP = next free it lands on the frame's reserved `push r1` slot, free by design.
+ * Both readings are self-consistent (return addresses round-trip in either), so this axis is
+ * measured, not assumed.
+ *   GBUC_SP_NEXT_FREE = 1 (DEFAULT since 2026-11-27, owner's promotion, plan.md §12 OD-13): the
+ *     next-free reading - the datasheet wording, golden's context, and the reading that makes
+ *     101STARS draw (Display object at 0x04E4 = its .bss home, panel lit=1032 from frame 1;
+ *     plan2 §F14 add.20).
+ *   GBUC_SP_NEXT_FREE = 0: the port's first-cut layout (SP = the last written byte), which is
+ *     what every frame hash in tests/golden/hashes.txt before 2026-11-27 was measured on. It
+ *     places avr-gcc frame locals one slot low, so an app that spills through `std Y+1` in a
+ *     5-push prologue overwrites its own saved r29 - the 101STARS blank panel (plan2 §F14).
+ * Needs a wiped object tree on both sides: the flag is not in the .d files. */
+#ifndef GBUC_SP_NEXT_FREE
+#define GBUC_SP_NEXT_FREE 1
+#endif
+
 static void gbuc_push8(struct gbuc_ctx *ctx, uint8_t v)
 {
+#if GBUC_SP_NEXT_FREE
+	gbuc_mem_write(ctx, (uint16_t)(ctx->sp & GBUC_SP_MASK), v);
+	gbuc_sp_set(ctx, (ctx->sp - 1u) & GBUC_SP_MASK);
+#else
 	uint32_t sp = (ctx->sp - 1u) & GBUC_SP_MASK;
 	gbuc_mem_write(ctx, (uint16_t)sp, v);
 	gbuc_sp_set(ctx, sp);
+#endif
 }
 static uint8_t gbuc_pop8(struct gbuc_ctx *ctx)
 {
+#if GBUC_SP_NEXT_FREE
+	uint32_t sp = (ctx->sp + 1u) & GBUC_SP_MASK;
+	uint8_t v = gbuc_mem_read(ctx, (uint16_t)sp);
+
+	gbuc_sp_set(ctx, sp);
+	return v;
+#else
 	uint8_t v = gbuc_mem_read(ctx, (uint16_t)(ctx->sp & GBUC_SP_MASK));
 	gbuc_sp_set(ctx, (ctx->sp + 1u) & GBUC_SP_MASK);
 	return v;
+#endif
 }
 
 /* The PC frame (F14 candidate C-D).
@@ -1000,8 +1036,8 @@ static void gbuc_push_pc(struct gbuc_ctx *ctx, uint16_t pcw)
 }
 static uint16_t gbuc_pop_pc(struct gbuc_ctx *ctx)
 {
-	uint16_t lo = (uint16_t)gbuc_mem_read(ctx, (uint16_t)((ctx->sp + 2u) & GBUC_SP_MASK));
-	uint16_t hi = (uint16_t)gbuc_mem_read(ctx, (uint16_t)((ctx->sp + 1u) & GBUC_SP_MASK));
+	uint16_t lo = (uint16_t)gbuc_mem_read(ctx, (uint16_t)((ctx->sp + (GBUC_SP_NEXT_FREE ? 3u : 2u)) & GBUC_SP_MASK));
+	uint16_t hi = (uint16_t)gbuc_mem_read(ctx, (uint16_t)((ctx->sp + (GBUC_SP_NEXT_FREE ? 2u : 1u)) & GBUC_SP_MASK));
 	uint16_t pcw = (uint16_t)(lo | (hi << 8));
 
 	gbuc_sp_set(ctx, (ctx->sp + 3u) & GBUC_SP_MASK);
@@ -1573,8 +1609,8 @@ mul_done:
 	case GBUC_OP_RETI:
 		{
 #if defined(GBUC_IRQ_PC3) && GBUC_IRQ_PC3
-			uint16_t lo = (uint16_t)gbuc_mem_read(ctx, (uint16_t)((ctx->sp + 2u) & GBUC_SP_MASK));
-			uint16_t hi = (uint16_t)gbuc_mem_read(ctx, (uint16_t)((ctx->sp + 1u) & GBUC_SP_MASK));
+			uint16_t lo = (uint16_t)gbuc_mem_read(ctx, (uint16_t)((ctx->sp + (GBUC_SP_NEXT_FREE ? 3u : 2u)) & GBUC_SP_MASK));
+			uint16_t hi = (uint16_t)gbuc_mem_read(ctx, (uint16_t)((ctx->sp + (GBUC_SP_NEXT_FREE ? 2u : 1u)) & GBUC_SP_MASK));
 
 			gbuc_sp_set(ctx, (ctx->sp + 3u) & GBUC_SP_MASK);
 			ctx->pc = (uint32_t)(lo | (hi << 8)) % GBUC_FLASH_WORDS;

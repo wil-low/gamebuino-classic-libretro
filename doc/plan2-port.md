@@ -592,3 +592,23 @@ before its content was verifiably present elsewhere.
 
 Not done on purpose: the §12 decision ledger of plan.md is **not** renumbered (code cites
 `plan.md §N`); D1-D9 are listed there as open, awaiting ratification as OD-2…OD-10.
+
+**Addendum 21 (2026-11-27, owner ruling — PROMOTED): `GBUC_SP_NEXT_FREE = 1` is the shipped default**
+(ratified as plan.md §12 **OD-13**). `src/cpu.c` `gbuc_push_u16/gbuc_pop_u16` write SP then decrement (SP = next free),
+`SP_INIT = 0x08FF` and `gbuc_sp_get()` unchanged; `-DGBUC_SP_NEXT_FREE=0` reproduces the pre-2026-11-27 engine.
+Gate: `rc=0`, `halts=0`, ten golden hashes green. Baseline regenerated (`tools/freeze-golden.sh --approve=...`):
+**only `blocks.hex` moved** (fbhash `6E9BD7DC→A879BF66`, fnv `8908F7E9→04313651`); `a2k`, `braverats`, `moumou`,
+`sndfx` identical on both machines. 101STARS: frame 1 `fb=74AD4F25 lit=1032`, frame 599 `lit=325`, `halts=0`
+(`tests/smoke tests/games/101STARS.HEX 600`); at `=0` the same command gives `fb=CB600A45 lit=0` on every frame.
+Display fields at `0x04E4` = its `.bss` home, `DCPin=11`.
+
+**Addendum 22 (2026-11-27): the same promotion closes §F12 (braverats), host-measured; owner confirms on device.**
+Same repro as §F12 §2 (`tests/probe_restart tests/games/braverats.ino.hex 1100 60=256 63=0 360=256 363=0 660=256
+663=0 --panelhash`, tree wiped per rule per side): `GBUC_SP_NEXT_FREE=0` → panel hash constant `0x5C3FFF94` over
+frames 668-1100 (**1** distinct picture in 433 frames, `lit=955`); `=1` → **7** distinct pictures in frames 668-1100
+(`0x5C3FFF94` → `0x3C64C842` → …), panel `frames=436 lit=754 data=183456`. The app-internal causal path is not
+bisected (nothing left to bisect: the shipped default does not stall). Owner's device report, 2026-11-27: 101STARS
+works, braverats freeze gone, **BUB and BUB-2023 work** (no log recorded). Host twin: `~/Arduino/hex/BUB.HEX` ≡
+`~/Arduino/gb/bub/bub-2023/BUB-2023.HEX` (md5 `9e504bb9…`, 600 f `halts=0 fbhash=811C6379 lit=903`); 2014
+`~/Arduino/gb/bub/BUB.HEX` (md5 `e1f05063…`) 600 f `halts=0 fbhash=FDF98F9E lit=929`. Corpus membership of these
+four titles = owner's call (§10.1).
