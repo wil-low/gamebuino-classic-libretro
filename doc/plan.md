@@ -1046,8 +1046,12 @@ in-game consumer; the accepted `Saves/GBUC/sdcard.img` shape and the trigger lis
 **OD-9 — IMPLEMENTED 2026-11-30, shipped default `GBUC_STEP_BATCH = 1` (the per-instruction gate; host gates
 `make -j8` warning-free + `tests/run-tests.sh` **rc=0**, `halts=0` on all five titles, all golden frame hashes
 matching). (b) is measured below and `tests/cpu_test` **stage 11** pins it; `n = 64` is NOT gate-clean (it fails
-`tests/board_test` stage 21's pinned page-vs-erased census), so no default moves. The device A/B run recording
-`cycles/s` is the open item (`doc/device_runs.md`). The owner's ruling of 2026-11-28 (D30 of plan2-port §2): the
+`tests/board_test` stage 21's pinned page-vs-erased census), so no default moves. **The device leg landed
+2026-11-27** (`doc/device-logs/GBUC-2026-11-27-moumou-batch64.txt`, moumou, 1800 f, `batch=64` applied from
+the menu while running): **17.00-18.30 M AVR cycles/s, median 17.47 = 106-114 % of 16 MHz** against the
+pre-batch device baseline **6.00/5.81/5.68 M = 37/36/35 %** - a **3.0x** rise, and the first device run over
+§10.2's 16 M gate, with `halted=0 stalls=0` in all 30 `perf:` samples. Moving the default is the owner's
+call and it moves a gate (`doc/device_runs.md` carries the run record). The owner's ruling of 2026-11-28 (D30 of plan2-port §2): the
 step loop batches; the golden engine is the reference for the axis and for semantics, never for its timing.**
 Two halves.
 
@@ -2900,3 +2904,16 @@ Terms: *pak* = NextUI folder with `launch.sh`; *.pakz* = SD-root zip installed a
   shape only — so it was removed, and the probe header says so. Also not rebuilt: `--streambytes=N`/`--frange`
   (their probe twins already exist: `--spdrstream=N`, `--ramwatch=LO,HI[,VAL]`) and a `pcstats: buckets=` summary
   print (the engine API it read is not in this tree). AGENTS.md gains the hygiene rule this accident earned.
+- 2026-11-27 (owner, device) — **OD-9 (b)'s device leg lands: the batch triples the device rate and crosses
+  §10.2's 16 M gate.** `doc/device-logs/GBUC-2026-11-27-moumou-batch64.txt` (moumou, 1800 frames, 30 `perf:`
+  samples, `batch=64` applied from the menu *while running*, logging on from that change): **17.00 … 18.30 M
+  AVR cycles/s, median 17.47 = 106 … 114 % of 16 MHz** (median `dt` 15.31 ms/frame), against the pre-batch
+  device baseline **6.00 / 5.81 / 5.68 M = 37 / 36 / 35 %** — **3.0×**, `halted=0` and `stalls=0` in every
+  sample, `lit` 259…988 with `sent` 10 584 → 20 160 → …, `rms` 508…7565, presses `D=40` ×18 and `D=10` ×17
+  frames, `eeprom: loaded 1024 B … fnv1a 0x4E1644B3`. Side evidence: `core options registered:
+  SET_CORE_OPTIONS_V2 (version 2), **7 options**` — the 7-option menu (the 2026-11-30 OD-9 (b) addition) on
+  hardware, and the option-change branch of `retro_run()` applying a menu change to a live machine.
+  This closes the last leg of OD-9 (b)'s bar; it does **not** move the shipped default (host `n = 64` is not
+  gate-clean — `board_test` stage 21 — and the host A/V cost is measured on 101STARS at `n = 8`); moving the
+  default is the owner's call. The clean paired A/B (one session, `1` then `64`, logging off) and the A/V-cost
+  title (101STARS) stay as the next device asks in `doc/device_runs.md`.

@@ -188,3 +188,33 @@ does not change (the batch is capped inside the slice, overshoot ≤ 3 cycles at
 `tests/cpu_test` stage 11), and an interrupt is taken up to n-1 instructions late, which is what 101STARS'
 divergence measures. If the panel or audio visibly changes on a title the host says is panel-identical at that
 n, that is a **new finding** and the log is the evidence.
+
+### Run landed: 2026-11-27, moumou, `gbuc_step_batch = 64` — `doc/device-logs/GBUC-2026-11-27-moumou-batch64.txt`
+
+**The OD-9 (b) device leg: the batch triples the device's emulation rate and puts it over plan.md §10.2's
+16 M gate for the first time.** 1800 frames, 30 `perf:` samples (frames 60…1800), logging on from the
+option change at log line 352 (`options: … contrast=0 rng=1 logging=1 batch=64`, i.e. the menu change
+*while running* — the `retro_run` option-change branch is what applied it).
+
+| number | this run | the pre-batch device baseline (this file's §"High-value run: the step-batch A/B") |
+|---|---|---|
+| `M AVR cycles/s` | **17.00 … 18.30, median 17.47** | 6.00 / 5.81 / 5.68 |
+| `% of 16 MHz` | **106 … 114, median 109** | 37 / 36 / 35 % |
+| `dt` per frame | median **15.31 ms** (max 15.95) = 65.3 fps | frame periods ran 22 fps wall |
+| `halted=`, `stalls=` | **0 and 0 in all 30 samples** | 0 / 0 |
+
+Supporting rows from the same log: `core options registered: SET_CORE_OPTIONS_V2 (version 2), **7 options**`
+(the 7-option menu on hardware, first sighting); `eeprom: loaded 1024 B from /mnt/SDCARD/Saves/GBUC/MOUMOU.eeprom
+(fnv1a 0x4E1644B3)`; presses recorded `D=40` ×18 frames and `D=10` ×17 (LEFT, UP); panel `lit` 259…988,
+`sent` grows 10 584 → 20 160 → …; audio `rms` 508…7565. No `HALT`, no illegal-opcode line, no stall row.
+
+What this **closes**: the "then a device A/B run recording `cycles/s`" leg of plan.md §12 OD-9 (b)'s bar,
+and plan2-port §2 **D30**'s open item. What it does **not** decide: the shipped default. `n = 64` is not
+gate-clean on host (`tests/board_test` stage 21's page-vs-erased census: the panel stream moves on 5 of 5
+titles where the census pins 4 of 5 identical), and the per-frame host cost is measured (101STARS diverges
+on 43 of 120 frames already at `n = 8`). Moving the default is the owner's call and it moves a gate.
+
+The clean form of the next leg (cheap, same title, one session): `batch=1` for ~60 s, then `batch=64` for
+~60 s, **logging off**, so both sides of the A/B come from one build and one title in one log — this log's
+`batch=1` side is only the pre-change frames, and its comparison is against the recorded baseline above.
+For the A/V cost the host points at **101STARS** (the title whose panel diverges at `n = 8`), not moumou.
