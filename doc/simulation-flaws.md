@@ -2217,6 +2217,18 @@ So after the seed our app ticks at ~1/8 of golden's rate and streams 2 pages in 
 (126 non-zero at 0x513..0x5B4) stay in the buffer, never streamed. **Open axis: the app's own "send the next page"
 gate** — which counter/tick it needs, at which PC, and why 120 ticks/frame do not satisfy it.
 
+**Device run WITH presses 2026-11-27 (`GBUC-2026-11-27-101stars-notitle-seed-keys.txt`, owner: seeded build, 668 frames,
+`contrast=1 logging=0 loader=0`).** The presses reached the app this time: `keys: B=00 C=00 D=10 -> PINB=DF PINC=FB
+PIND=E7` in 33 of 668 rows (frames ~480-600). The panel result is unchanged: every perf row from frame 60 to 660 reads
+`lcd normal lit=0 sent=1008 dc_hi=1008 byte=0x0C`, and no census row has lit>0 — **presses alone do not open the gate.**
+Frame-level shape (host, same seed): `tests/probe_panelstream` reports frame 0 `data+=504 sent+=1`, frame 1 `data+=504
+sent+=1` (second page, all zeros), frames 2+ `data+=0 sent+=0` — our app streams **two empty pages** and never a third.
+Golden's twin (`--lcdstream=1`) prints frame 0 `data=504 data_nz=0`, frame 1 `data=502 data_nz=329 pixels_changed=1032`
+(the title, in the SAME frame it draws), frame 5 `data=504 data_nz=329`, then `data=0` in frames 6-7: golden also
+streams almost nothing, **but one of its pages carries the glyphs**, and the PCD8544 keeps what it was given
+(`pixels_changed=0` afterwards, the picture persists). **Axis, restated: order, not rate** — the page our app sends is
+written before the drawing, and no page is sent after it.
+
 ## F15. MEASURED 2026-11-30 (host): golden's `jmp` decode lands **past the target on every corpus ROM** — every golden comparison starts from a different app
 
 All six corpus ROMs begin with the same reset word `0C 94 <lo> <hi>` = `0x940C` = `jmp k`
