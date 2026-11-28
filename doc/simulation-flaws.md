@@ -3620,3 +3620,41 @@ braverats title, then the same title at `batch = 1` in the same session.** If th
 rule off at batch 64, OD-16 is implicated in F19 (the hypothesis holds, and the fix has a rate cost to
 account for); if it persists, OD-16 is exonerated for F19 and the field narrows to the batch/frontend coupling
 (C-C is the only mechanism left standing in the addendum above).
+
+### F19 addendum 4 (2026-11-28): the owner's "ruleOFF behaves equal to ruleON, this is strange" is **explained — the ruleOFF `.pakz` I shipped contained the same `.so` as ruleON**
+
+Both `.pakz` of the 2026-11-28 pair carried the **identical** `gbuc_libretro.so`:
+`md5 412f51a566a027480836489aa603be6e` (verified by unpacking each `.pakz` and hashing
+`Emus/tg5040/GBUC.pak/gbuc_libretro.so`). The `.pakz` md5s differed (`1ade3391…` vs `cdcf2274…`) only
+because of zip metadata, which is what let the pair pass as two sides.
+
+Cause, and it is the AGENTS.md knob rule with its cross-build half missing: `./build-tg5040.sh` compiles
+into **`build/cross/tg5040/obj`**, while my documented protocol wiped `build/obj` (the host tree). `make`
+has no flag dependency in the `.d` files, so `GBUC_EXTRA_CFLAGS=-DGBUC_IRQ_EARLY_ENABLE=0` recompiled
+nothing. **The device A/B the owner ran compared one machine against itself** — so it is evidence for
+nothing, and F19's rule question (addendum 3's decisive run) has still not been answered.
+
+**Fixed at the source:** `build-tg5040.sh` now wipes `build/cross/tg5040/obj` (and the `.so`) when
+`GBUC_EXTRA_CFLAGS` is set **or** `GBUC_WIPE=1`; AGENTS.md gained the cross-tree half of the knob rule,
+including the verification command (hash the inner `.so`, never the `.pakz`).
+
+**The rebuilt, genuinely different pair** (`.text` sizes differ by 64 bytes = the `#if GBUC_IRQ_EARLY_ENABLE`
+block):
+
+| side | `.pakz` md5 | inner `.so` md5 | `.text` |
+|---|---|---|---|
+| rule ON (shipped) | `81346fa8531e0388499c360914fd7222` | `412f51a566a027480836489aa603be6e` | 0xe204 |
+| rule OFF (`-DGBUC_IRQ_EARLY_ENABLE=0`) | `dcf737aa84193054b2fc7498217ea394` | `3f213b2715284ab724db384fab18316e` | 0xe1c4 |
+
+**About the owner's other expectation** ("ruleOFF should behave like the commit before `b418b77`"): on this
+title that is only true in a narrow window. Host, per-instruction path: rule OFF visits the invalid-card NOP
+marker (words 0x1F06..0x1F0A) 119 times, first at frame 1441, rule ON visits it 0 times — that is F18's
+split. At the **step-batch path** (`--runframe`) and on the current hex, both sides reach the marker at
+frame 333 (turn 6's measurement), i.e. the marker is *not* a rule discriminator there; and the shipped n=1
+machine was measured byte-identical on the four gate titles (panelhash), so for the gate corpus rule ON and
+rule OFF are the same machine. So on device, "ruleOFF behaves equal to ruleON" is *also* the expected result
+on the gate titles — the visible split is braverats' '?' path only.
+
+**Open, unchanged:** the real ruleOFF (`3f213b27…` / `dcf737aa…`) at `batch = 64` for 60 s, then `batch = 1`
+in the same session. That run is the one addendum 3 asked for, and it has never been run against a genuine
+ruleOFF machine.

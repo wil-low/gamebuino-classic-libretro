@@ -103,7 +103,14 @@ state.c` do not exist). The licence baseline is OD-1 Option A: MIT→MIT transla
 - **Host disassembly:** plain `objcopy` has no `-I ihex` here — use `avr-objcopy`, then
   `avr-objdump -b binary -m avr5 -D --start-address=…`; objdump is **word-addressed**; vector words
   0x00–0x32 say which ISR a reset lands in (0x16 = Timer1 COMPA, 0x20 = Timer0 OVF, 0x2A = ADC).
-- **Compile-time knobs need a wiped object tree.** `CFLAGS ?= ... ; CFLAGS += $(EXTRA_CFLAGS)` means
+- **Compile-time knobs need a wiped object tree — and the cross build has its OWN tree.** Measured
+  2026-11-28: `./build-tg5040.sh` writes `build/cross/tg5040/obj`, so `rm -rf build/obj` does **not**
+  wipe it; a knobbed cross build over those objects produced a `.so` with the shipped side's md5, and
+  the device rule A/B compared one machine against itself. `build-tg5040.sh` now wipes
+  `build/cross/tg5040/obj` itself when `GBUC_EXTRA_CFLAGS` is set **or** `GBUC_WIPE=1`; always verify a
+  knobbed device side by the inner `.so` md5 (`unzip -o -d /tmp/x out/<side>.pakz && md5sum
+  /tmp/x/Emus/tg5040/GBUC.pak/gbuc_libretro.so`), never by the `.pakz` md5 alone.
+- **…the host half of that rule.** `CFLAGS ?= ... ; CFLAGS += $(EXTRA_CFLAGS)` means
   `make EXTRA_CFLAGS=-D<KNOB>=1` reuses `build/obj/*.o` (no flag in the `.d` files) and probe rules write to
   `tests/`, not `BUILDDIR`. `rm -rf build/obj` (plus the probe binaries) **before and after** any flag
   experiment; a "knobbed" measurement identical to the default means stale objects, not an inert knob.

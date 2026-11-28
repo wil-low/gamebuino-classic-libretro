@@ -242,15 +242,26 @@ batch-safe, so one session can answer both the rule (builds) and the batch (menu
 # A = shipped (rule ON)
 ./build-tg5040.sh && ./make-pakz.sh                       # keep a copy: gbuc-ruleON.pakz
 # B = measuring stick
-rm -rf build/obj && GBUC_EXTRA_CFLAGS=-DGBUC_IRQ_EARLY_ENABLE=0 ./build-tg5040.sh \
-    && ./make-pakz.sh                                     # keep a copy: gbuc-ruleOFF.pakz
-rm -rf build/obj                                          # leave the tree on the default
+# The cross tree is build/cross/tg5040/obj, NOT build/obj: the knob side must wipe it, and the
+# knob-free side must wipe it too, or the second build reuses the first side's objects.
+# build-tg5040.sh now wipes it itself (knob set, or GBUC_WIPE=1). Measured 2026-11-28: with the
+# old recipe both .pakz held the SAME .so (md5 412f51a566a027480836489aa603be6e).
+GBUC_EXTRA_CFLAGS=-DGBUC_IRQ_EARLY_ENABLE=0 ./build-tg5040.sh && ./make-pakz.sh
+cp out/nextui.gbuc.tg5040.pakz out/gbuc-ruleOFF.pakz
+GBUC_WIPE=1 ./build-tg5040.sh && ./make-pakz.sh            # the shipped side, wiped and rebuilt
+cp out/nextui.gbuc.tg5040.pakz out/gbuc-ruleON.pakz
 ```
 The log does **not** print the rule's value, so identify the side by the installed file and note its
 `md5sum` in the run notes. **Both sides are built and audit-passed already (2026-11-28, HEAD `eb45853`):**
-`out/gbuc-ruleON.pakz` = `1ade33919469aa893499914fab35d407`, `out/gbuc-ruleOFF.pakz` =
-`cdcf2274aa85f2f5f82b49237b1e2d90` (the tree was wiped back to the default after the knob side, per the
-AGENTS.md knob rule).
+**Measured 2026-11-28, the first pair was inert:** both `.pakz` contained the *same*
+`gbuc_libretro.so` (md5 `412f51a566a027480836489aa603be6e`), because `rm -rf build/obj` wipes the host
+tree and the cross build writes `build/cross/tg5040/obj` — so the device A/B the owner ran compared one
+machine against itself, which is exactly why "ruleOFF behaves equal to ruleON".
+**The rebuilt pair (inner `.so` md5 / `.text` size):** `out/gbuc-ruleON.pakz` =
+`81346fa8531e0388499c360914fd7222` (`.so` `412f51a566a0`, `.text` 0xe204) and `out/gbuc-ruleOFF.pakz` =
+`dcf737aa84193054b2fc7498217ea394` (`.so` `3f213b271528`, `.text` 0xe1c4 — 64 bytes smaller, the
+`GBUC_IRQ_EARLY_ENABLE` block). Verify with: `unzip -o -d /tmp/x out/gbuc-ruleON.pakz && md5sum
+/tmp/x/Emus/tg5040/GBUC.pak/gbuc_libretro.so`.
 
 **The repro (the owner's pattern, and it is frame-exact on host).** Start braverats, press **A once ~1 s
 after start**, then touch nothing: L2 vs L1 bots play. Logging **on** (the `frame N:` census is what lets

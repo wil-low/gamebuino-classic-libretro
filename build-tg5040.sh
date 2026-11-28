@@ -31,6 +31,18 @@ echo "== docker: $IMAGE"
 # ('$GBUC_EXTRA_CFLAGS' below), which is what a multi-flag value needs (2026-11-27: with "..." only the
 # first -D reached make, so -DGBUC_SEED_T1=1 -DGBUC_SEED_F1=1 compiled the first knob alone).
 echo "== GBUC_EXTRA_CFLAGS: ${GBUC_EXTRA_CFLAGS:-<none>}"
+# A compile-time knob is not a knob if the objects survive it (AGENTS.md: "compile-time knobs
+# need a wiped object tree"). The cross tree is build/cross/$PLATFORM/obj - NOT build/obj, which
+# is the host tree, so `rm -rf build/obj` does not touch it. Measured 2026-11-28: the
+# -DGBUC_IRQ_EARLY_ENABLE=0 build reused the shipped objects and produced a .so with the same
+# md5 (412f51a566a027480836489aa603be6e) as the rule-ON side, so the device A/B compared one
+# machine against itself. Wipe whenever a knob is set, and with GBUC_WIPE=1 for a knob-free rebuild
+# that must reproduce a known side (2026-11-28: the rule-ON rebuild after a knobbed build reused
+# the knobbed objects and came out byte-identical to the rule-OFF .so).
+if [ -n "${GBUC_EXTRA_CFLAGS:-}" ] || [ "${GBUC_WIPE:-0}" = 1 ]; then
+	echo "== knob/wipe: wiping $OUT/obj"
+	rm -rf "$OUT/obj"; rm -f "$SO"
+fi
 docker image inspect "$IMAGE" >/dev/null 2>&1 \
 	|| echo "   image not local; docker pulls it (~2.4 GB)"
 
