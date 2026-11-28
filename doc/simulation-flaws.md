@@ -3736,3 +3736,42 @@ the steady-state dispatch loop, which the mid-game switch measures as clean.
 (a) `batch = 64` from start (the collapsing configuration), (b) `batch = 1` from start, switched to 64
 mid-game (the clean configuration). `isr=` per frame in (a) versus (b) is the number that separates
 "interrupts starved" from "cadence intact, the app burns its budget inside `Display::write`".
+
+### F19 addendum 6 (2026-11-28): the ISR cadence **collapses with the panel** — `isr/frame 968.7 → 78.8` at batch 64, and the bytes-per-vector stay the same order, so the panel loss is downstream of the missing interrupts
+
+`doc/device-logs/GBUC-2026-11-28-isrprobe-batch_1_64.txt.xz` (the `isr=` build, rule ON, option 1 → 64 at
+frame 1140, one session). Instrument validated against the host: **device batch = 1 gives 968.7 vectors per
+core frame, the host baseline is 968** (3 486 513 vectors in 3600 frames, identical for both rule sides at
+n = 1…64), so the column is trustworthy.
+
+| segment | frames | **`isr`/frame** | `sent`/frame | `spi w`/frame | audio `w`/frame | **panel bytes per vector** |
+|---|---|---|---|---|---|---|
+| `batch = 1` | 60 … 1080 | **968.7** | 164.05 | 168.28 | 0.537 | **0.1694** |
+| `batch = 64` | 1140 … 7260 | **78.8** | 9.47 | 9.71 | 0.036 | **0.1202** |
+
+**What the numbers say.**
+1. **The interrupts are the primary loss:** 968.7 → 78.8 is **12.3×**, and the supply per frame is unchanged
+   (18.64 M cycles/s × 14.28 ms = 266 300 cycles per frame). The app burns a full frame's cycles and takes 12×
+   fewer vectors — i.e. it spends that time in regions where no vector is taken.
+2. **The panel loss is downstream, not independent:** the app delivers 0.1694 panel bytes per vector at
+   batch 1 and 0.1202 at batch 64 — the same order — and the SPI transfer count follows the panel byte-for-byte
+   (168.28 → 9.71 per frame). The audio write count falls 0.537 → 0.036 per frame, 15×, like the ISR count.
+   So everything the app gates on its ISR-driven counters (screen, sound) falls together with `isr/frame`,
+   exactly the C-A/missing-interrupts shape the owner predicted.
+3. **With the rule OFF the same batch 64 keeps 1645 cycles/LCD-byte (addendum 5) — so the starvation is a
+   rule × batch interaction, not a property of batching.**
+
+**Host tooling gap this exposes (named, not fixed).** The host probe's `--runframe` path calls
+`gbuc_board_run_frame()`; the device runs `retro_run()`, which per frame also polls input, consumes the audio
+(735 stereo frames = 1470 int16) and refreshes the video. Every host measurement in this file — including the
+968-vectors baseline and the "identical at every n" result — is from the board path, so it cannot see anything
+that the frame's audio/video consumption couples to. F19 is precisely such an effect, which is why the device
+is the only place it shows. **Next host step: a probe mode that mirrors `retro_run` per frame** (board frame +
+audio consumption + video refresh) so the ISR cadence and panel rate become host-measurable; then the fix can
+be gated on host again.
+
+**Decisive device run with this build:** braverats at `batch = 64` on the **ruleOFF** side, 60 s, logging on
+(then `batch = 1` in the same session for the control): it must show `isr/frame` ≈ 968 with the fast panel. If
+it does, the starved-cadence statement is complete and the fix is to make OD-16's defer batch-safe (or refuse
+`batch > 1` while the rule is on — owner's call). If it shows ≈78 with a fast panel, the cadence column is
+measuring something other than what the app needs and the next probe is cycles per SPI write.
