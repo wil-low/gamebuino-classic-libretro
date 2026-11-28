@@ -357,8 +357,8 @@ void retro_set_environment(retro_environment_t cb)
 	gbuc_options_read(cb);
 	TRACE("retro_set_environment: gbuc_options_read done");
 	apply_step_batch();
-	LOGI("options: contrast=%d logging=%d batch=%d | code defaults: "
-		"gray=%d rng=random audio=%d vol=%d dcblock=%d loader=%s pacing=off (%d stereo frames/frame)",
+	LOGI("options: contrast=%d logging=%d | code defaults: "
+		"batch=%d gray=%d rng=random audio=%d vol=%d dcblock=%d loader=%s pacing=off (%d stereo frames/frame)",
 		gbuc_opt.contrast_ramp, gbuc_opt.logging,
 		(int)gbuc_cpu_step_batch(&g_board.ctx),
 		gbuc_opt.gray_blend, GBUC_AUDIO_ENABLED, GBUC_AUDIO_VOLUME,
@@ -366,11 +366,13 @@ void retro_set_environment(retro_environment_t cb)
 		(int)GBUC_SAMPLES_PER_FRAME);
 }
 
-/* plan.md §12 OD-9 (b) / plan2-port §2 D30 — apply the §6.10 gbuc_step_batch option to
- * the machine. It is a setting, not state (src/state.c does not serialize it), and
- * gbuc_ctx_reset() re-seeds the compiled GBUC_STEP_BATCH default, so EVERY path that
- * (re)builds the machine re-applies the user's value: set_environment, reset,
- * load_game and the option-change branch of retro_run. */
+/* plan.md §12 OD-9 (b) / **OD-18** / plan2-port §2 D30 — push the step batch onto the
+ * machine. Its value is gbuc_opt.step_batch, seeded by gbuc_options_set_defaults() from
+ * GBUC_STEP_BATCH (src/ctx.h) and NEVER read from the frontend: the §6.10 menu row was removed
+ * by the owner's ruling of 2026-11-28, so the only knob is the build (-DGBUC_STEP_BATCH=<n>).
+ * It is a setting, not state (src/state.c does not serialize it), and gbuc_ctx_reset() re-seeds
+ * the compiled default, so EVERY path that (re)builds the machine re-applies it:
+ * set_environment, reset, load_game and the option-change branch of retro_run. */
 static void apply_step_batch(void)
 {
 	gbuc_cpu_set_step_batch(&g_board.ctx, gbuc_opt.step_batch);
@@ -955,9 +957,9 @@ void retro_run(void)
 
 	if (g_env(RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE, &updated) && updated) {
 		if (gbuc_options_read(g_env)) {
-			apply_step_batch();   /* plan.md §12 OD-9 (b): the machine follows the menu */
-			LOGI("options: contrast=%d logging=%d batch=%d | code defaults: "
-				"gray=%d rng=random audio=%d vol=%d dcblock=%d loader=%s pacing=off (%d stereo frames/frame)",
+			apply_step_batch();   /* plan.md §12 OD-9 (b): the machine follows the code default */
+			LOGI("options: contrast=%d logging=%d | code defaults: "
+				"batch=%d gray=%d rng=random audio=%d vol=%d dcblock=%d loader=%s pacing=off (%d stereo frames/frame)",
 				gbuc_opt.contrast_ramp, gbuc_opt.logging,
 				(int)gbuc_cpu_step_batch(&g_board.ctx),
 				gbuc_opt.gray_blend,

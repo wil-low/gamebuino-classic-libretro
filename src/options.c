@@ -17,8 +17,8 @@ gbuc_options gbuc_opt;
  * last entry is the terminator each wire format needs (v2/v1: a zeroed definition,
  * v0: a zeroed retro_variable). Adding an option = GBUC_NOPTS + 1 + one set_opt().
  *
- * 3 = the §6.10 table as shipped. The axes that used to sit here were taken out of the
- * menu by the owner's rulings (OD-14/OD-15 on 2026-11-30, OD-17 on the host's 2026-11-28)
+ * 2 = the §6.10 table as shipped. The axes that used to sit here were taken out of the
+ * menu by the owner's rulings (OD-14/OD-15 on 2026-11-30, OD-17/OD-18 on the host's 2026-11-28)
  * and live in the code as their measured defaults:
  *   - gbuc_lcd_gray_blend, gbuc_rng_seed (plan.md §12 **OD-17**, owner's ruling of
  *     2026-11-28): a 1-bit panel has no gray to blend — the library already makes its
@@ -35,13 +35,16 @@ gbuc_options gbuc_opt;
  * Each stays a build-time knob (`make EXTRA_CFLAGS=-DGBUC_AUDIO_DCBLOCK=0`,
  * `-DGBUC_LOADER_SHIM=0`, `-DGBUC_AUDIO_VOLUME=80`), not a menu item.
  *
- * gbuc_step_batch stays on the menu (plan.md §12 OD-9 (b), plan2-port §2 D30): the step
- * batch is the one axis whose measurement is still OPEN (the device cycles/s A/B), which is
- * exactly the test OD-14's ruling uses to decide what stays visible. Its menu default 1 is
- * today's per-instruction gate, and tests/run-tests.sh's option-count constant moves with
- * GBUC_NOPTS by design (its own comment says so). History of the count: 8 (2026-11-26) ->
- * 7 (OD-14, 2026-11-30) -> 5 (OD-15, same day) -> 3 (OD-17, 2026-11-28). */
-#define GBUC_NOPTS 3
+ * gbuc_step_batch left the menu on the owner's ruling of 2026-11-28 (plan.md §12 **OD-18**,
+ * after the curve of §12 OD-9 (b) was measured): the machine now runs **GBUC_STEP_BATCH = 16**
+ * (src/ctx.h) — the smallest value the measured device anchors put over plan.md §10.2's
+ * 16 M cycles/s — so there is nothing left for the player to pick, and the speed axis is
+ * monotone in n with its measured plateau at 32/64. gbuc_opt.step_batch keeps its field, is
+ * seeded from GBUC_STEP_BATCH and is never read from the frontend; the A/B stays
+ * `make EXTRA_CFLAGS=-DGBUC_STEP_BATCH=<n>` (object tree wiped) and tests/probe_batchspeed.
+ * History of the count: 8 (2026-11-26) -> 7 (OD-14, 2026-11-30) -> 5 (OD-15, same day) ->
+ * 3 (OD-17, 2026-11-28) -> 2 (OD-18, same host day). */
+#define GBUC_NOPTS 2
 #define GBUC_NSTR(x) #x
 #define GBUC_N(x) GBUC_NSTR(x)
 
@@ -118,32 +121,10 @@ static void build_defs(void)
 		"Write verbose lines to the log file ($LOGS_PATH/GBUC.txt).",
 		"enabled", "disabled", NULL, NULL, NULL, "disabled");
 
-	/* plan.md §12 OD-9 (b) / plan2-port §2 D30 — the step batch, the device-visible
-	 * switch the owner's ruling of 2026-11-28 asks for ("the batch is tried BEFORE
-	 * gbuc_cpu_speed/gbuc_turbo, which sacrifice the clock"). Default 1 = one timer +
-	 * interrupt service per instruction, i.e. the shipped gate and the licence source's
-	 * own loop (AtmelProcessor.cs:125-153 Step()); 64 = Simbuino4Web's RunTo batch
-	 * (AtmelProcessor.js:179-193), measured 87.3 M AVR cycles/s against our 33.8 M on
-	 * 200 frames of 101STARS.HEX. The frame budget is not sacrificed at any value:
-	 * gbuc_cpu_run() caps every batch by the cycles the frame slice still has.
-	 *
-	 * The value list is the measured curve (plan.md §12 OD-9 (b), measured 2026-11-28 with
-	 * tests/probe_batchspeed, five titles, median-of-3): 1 -> 8 is x2.72 of the speed, 8 -> 16
-	 * x1.18, 16 -> 32 x1.07, 32 -> 64 x1.05, 64 -> 128 x1.02, 128 -> 256 x1.00 — the early ends
-	 * cap the mean batch at ~24 instructions, so **64 is the ceiling and 128/256 earn no row**.
-	 * 16 is here because the audio axis (the engine's per-frame RMS) is identical to n = 1 up to
-	 * n = 8 on every gate title and first moves at n = 16 on three of five, while 16 is the
-	 * smallest value the measured device anchors put over plan.md §10.2's 16 M cycles/s (~103 %
-	 * of real time). Values are 1..5 in v2's values[]; the v0/v1 tables are derived. */
-	set_opt(2, "gbuc_step_batch", "Step batch",
-		"How many instructions run between two services of the timer + interrupt work. "
-		"1 = every instruction (the shipped model, the exact gate). 8/16/32/64 amortize that "
-		"work over a batch, which is how the reference engine reaches 2.6x our speed: an "
-		"interrupt is then taken up to n-1 instructions late (64 = ~90 cycles = 0.034 % of "
-		"a frame) and the 266 666-cycle frame budget stays exact. Measured: 8 ~92 % of real "
-		"time on tg5040, 16 ~103 %, 64 ~109 % (the games then run ~9 % fast), and the speed "
-		"gain past 32 is <= 5 % per step — raise it only as far as the console needs.",
-		"1", "8", "16", "32", "64", "1");
+	/* No third row: gbuc_step_batch left the menu on the owner's ruling of 2026-11-28
+	 * (plan.md §12 **OD-18**). The machine runs GBUC_STEP_BATCH = 16 (src/ctx.h), the A/B is a
+	 * build knob, and gbuc_options_read() never asks for the key — see the GBUC_NOPTS comment
+	 * at the top of this file. */
 
 	build_legacy_tables();
 }
@@ -202,7 +183,10 @@ void gbuc_options_set_defaults(void)
 	gbuc_opt.contrast_ramp = 1; /* normal */
 	gbuc_opt.rng_mode      = 1; /* random  */
 	gbuc_opt.logging       = 0;
-	gbuc_opt.step_batch    = GBUC_STEP_BATCH;   /* 1 = the gate; src/ctx.h's knob */
+	/* Not a menu option any more (plan.md §12 **OD-18**, owner's ruling 2026-11-28: "make 16
+	 * as define in code, remove Step batch emulator option"): seeded from src/ctx.h so a
+	 * knobbed build (-DGBUC_STEP_BATCH=<n>) shows its knob, and never read from the frontend. */
+	gbuc_opt.step_batch    = GBUC_STEP_BATCH;
 	gbuc_log_set_verbose(0);
 }
 
@@ -283,8 +267,6 @@ bool gbuc_options_read(retro_environment_t env)
 {
 	static const char *const on_off[2] = { "enabled", "disabled" };
 	static const char *const ramp[3]       = { "low", "normal", "high" };
-	static const char *const batch[5]      = { "1", "8", "16", "32", "64" };
-	static const int batch_n[5]            = { 1, 8, 16, 32, 64 };
 	gbuc_options prev = gbuc_opt;
 	int n;
 
@@ -298,7 +280,12 @@ bool gbuc_options_read(retro_environment_t env)
 	 * for the player to pick; the RNG seed line goes with it, `random` stays in code):
 	 * no GET_VARIABLE for gbuc_lcd_gray_blend or gbuc_rng_seed either. gbuc_opt.gray_blend
 	 * and gbuc_opt.rng_mode keep what gbuc_options_set_defaults() seeded, so a stale
-	 * minarch.cfg entry for a removed key cannot move the machine. */
+	 * minarch.cfg entry for a removed key cannot move the machine.
+	 *
+	 * plan.md §12 **OD-18** (owner, 2026-11-28: "make 16 as define in code, remove Step batch
+	 * emulator option"): no GET_VARIABLE for gbuc_step_batch either. gbuc_opt.step_batch keeps
+	 * the value gbuc_options_set_defaults() seeded from GBUC_STEP_BATCH (= 16), the same rule as
+	 * the two axes above, so a stale minarch.cfg "Step batch" line cannot move the machine. */
 
 	/* "enabled" is index 0 and "disabled" index 1: the boolean is the INVERSE of
 	 * the menu index, so map it (logging default = disabled = 0). The host preview
@@ -306,20 +293,6 @@ bool gbuc_options_read(retro_environment_t env)
 	gbuc_opt.contrast_ramp = read_str(env, "gbuc_lcd_contrast_ramp", ramp, 3, 1);
 	n = read_str(env, "gbuc_logging", on_off, 2, 1);
 	gbuc_opt.logging       = (n == 0) ? 1 : 0;
-
-	/* plan.md §12 OD-9 (b): the menu index is not the value, so map it (the values are
-	 * powers of two by design, and 1 = the shipped gate is index 0). A frontend that has
-	 * no saved value for the key gets the COMPILED default (GBUC_STEP_BATCH), not index 0:
-	 * a knobbed build must show its knob. */
-	{
-		int dflt = 0;
-
-		for (n = 0; n < 5; n++)
-			if (batch_n[n] == GBUC_STEP_BATCH)
-				dflt = n;
-		n = read_str(env, "gbuc_step_batch", batch, 5, dflt);
-		gbuc_opt.step_batch = batch_n[n];
-	}
 
 	gbuc_log_set_verbose(gbuc_opt.logging);
 

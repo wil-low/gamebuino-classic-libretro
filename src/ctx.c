@@ -396,7 +396,7 @@ void gbuc_ctx_reset(struct gbuc_ctx *ctx)
 	ctx->clock_prescale = 0u;
 	ctx->lockbits = 0u;
 	/* plan.md §12 OD-9 (b): the step batch is re-seeded to its compiled default on
-	 * every reset; the §6.10 gbuc_step_batch option overwrites it afterwards (the
+	 * every reset; src/libretro.c's apply_step_batch() overwrites it afterwards (the
 	 * glue re-applies it after gbuc_board_reset/retro_load_game). */
 	ctx->step_batch = (uint16_t)GBUC_STEP_BATCH;
 	ctx->io_sync = 0u;

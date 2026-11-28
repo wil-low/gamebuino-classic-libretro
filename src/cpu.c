@@ -1946,7 +1946,7 @@ uint64_t gbuc_cpu_run(struct gbuc_ctx *ctx, uint64_t cycles)
 
 	n = ctx->step_batch;
 	if (n <= 1u) {
-		/* GBUC_STEP_BATCH = 1, the shipped gate: upstream's Step() loop, one
+		/* n = 1 (-DGBUC_STEP_BATCH=1 = the pre-OD-18 machine): upstream's Step() loop, one
 		 * timer + interrupt service per instruction. */
 		while (used < cycles) {
 			int s = gbuc_cpu_step(ctx);

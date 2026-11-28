@@ -427,10 +427,10 @@ struct gbuc_ctx {
 	uint8_t active;
 
 	/* plan.md §12 OD-9 (b) / plan2-port §2 D30 — the step batch, in force for this
-	 * machine. gbuc_ctx_reset() seeds it from GBUC_STEP_BATCH, the §6.10 core option
-	 * gbuc_step_batch writes it (src/options.c -> gbuc_cpu_set_step_batch), and
-	 * src/state.c deliberately does NOT serialize it: it is a configuration, like
-	 * ctx->active and ctx->lpm_overflash, not machine state.
+	 * machine. gbuc_ctx_reset() seeds it from GBUC_STEP_BATCH (= 16 since plan.md §12 **OD-18**),
+	 * gbuc_options_set_defaults() + src/libretro.c's apply_step_batch() write it, and src/state.c
+	 * deliberately does NOT serialize it: it is a configuration, like ctx->active and
+	 * ctx->lpm_overflash, not machine state. No frontend key writes it any more (OD-18).
 	 *
 	 * io_sync is the sticky "a synchronous model write just happened" flag the batch's
 	 * early end reads. gbuc_io_write() sets it when the written address has a write
@@ -482,35 +482,48 @@ struct gbuc_ctx {
 #define GBUC_ACTIVE 1
 #endif
 
-/* GBUC_STEP_BATCH — the compiled default of the step batch (plan.md §12 **OD-9 (b)**,
- * plan2-port §2 **D30**, owner's ruling 2026-11-28: "we'll need that batching, our
- * performance is low compared to JS").
+/* GBUC_STEP_BATCH — the step batch, the machine's default (plan.md §12 **OD-9 (b)** and
+ * **OD-18**, plan2-port §2 **D30**). Owner's ruling 2026-11-28: "we'll need that batching, our
+ * performance is low compared to JS"; owner's ruling the same day, after the curve was
+ * measured: "make 16 as define in code, remove Step batch emulator option".
  *
  * It is the number of instructions gbuc_cpu_run() executes between two services of
  * the timer + interrupt pair. The licence source has none: AtmelProcessor.cs:125-153
  * Step() does the timer check, the interrupt check and ONE instruction per call, and
- * that is what this core shipped with. Simbuino4Web's own performance decision is the
- * 64-batch (Index_files/AtmelProcessor.js:179-193 RunTo), measured 2026-11-28 as
+ * that is what this core shipped with until **OD-18**. Simbuino4Web's own performance decision
+ * is the 64-batch (Index_files/AtmelProcessor.js:179-193 RunTo), measured 2026-11-28 as
  * 87.3 M AVR cycles/s against our 33.8 M on 200 frames of 101STARS.HEX.
  *
- *   1 (default) = today's exact gate, one check per instruction, every measurement
- *                 in plan.md/progress.txt unchanged (the gate keeps this value);
- *   64          = the reference engine's batch.
+ * WHY 16 (measured 2026-11-28 with tests/probe_batchspeed, five titles x 3 runs, written at
+ * plan.md §12 OD-9 (b)): the curve saturates — marginals from n = 1 are x2.72 (8), x1.18 (16),
+ * x1.07 (32), x1.05 (64), x1.02 (128), x1.00 (256) — because the EARLY ENDS cap the batch (mean
+ * 23.7 instructions per batch at n = 64, 24.4 at 256: taken vectors, synchronous model writes
+ * and the slice-budget cap), and 16 is the smallest value the measured device anchors put over
+ * plan.md §10.2's 16 M cycles/s (8 ≈ 92 % of real time, 16 ≈ 103 %, 32 ≈ 106 %, 64 = 109 %).
+ * Above real time tg5040 does NOT throttle, so a surplus is gameplay tempo, not a saving: the
+ * rule is the SMALLEST n whose worst case clears the gate. The fidelity cost is at its first
+ * step here too: the engine's per-frame RMS is identical to n = 1 up to n = 8 on every gate
+ * title, moves at 16 on three of five (+3.9 %) and at 32 on the other two; the composed panel
+ * is identical 1..128 and moves at 256.
  *
  * Cost, in the machine's own units (plan.md §12 OD-9 (b)): at n an interrupt is taken
  * 0..n-1 instructions late and a timer flag lands up to ~(n-1)*1.4 cycles late
- * (1.43 cycles/instruction measured 2026-11-28), so n = 64 is <= ~90 cycles = 0.034 %
+ * (1.43 cycles/instruction measured 2026-11-28), so n = 16 is <= ~21 cycles = 0.008 %
  * of a 266 666-cycle frame. A batch ends EARLY — before its instruction count is used
  * up — on a taken vector, on a halt, on a SLEEP entry and on any I/O write whose side
  * effect is synchronous today (see ctx->io_sync below), and gbuc_cpu_run() caps it by
  * the frame slice's cycle budget, so the batch runs *inside* the frame: golden's own
  * batch overshoots the budget by 21/78/100 cycles (measured), ours never does.
  *
- * The value is per machine (ctx->step_batch) and is a *configuration*, not state: the
- * §6.10 core option gbuc_step_batch writes it, gbuc_ctx_reset() re-seeds it to this
- * compiled default, and state.c does not serialize it. */
+ * The value is per machine (ctx->step_batch) and is a *configuration*, not state:
+ * gbuc_options_set_defaults() seeds it from this constant, src/libretro.c's apply_step_batch()
+ * re-applies it after every reset/flash load/option read, gbuc_ctx_reset() re-seeds it, and
+ * state.c does not serialize it. It is **not a menu option** (plan.md §12 OD-18): the A/B stays
+ * a build knob (`make EXTRA_CFLAGS=-DGBUC_STEP_BATCH=8`, object tree wiped — host build/obj AND
+ * cross build/cross/tg5040/obj, AGENTS.md), and tests/probe_batchspeed measures any value
+ * 1..256 without a rebuild. */
 #ifndef GBUC_STEP_BATCH
-#define GBUC_STEP_BATCH 1
+#define GBUC_STEP_BATCH 16
 #endif
 
 /* Register file (plan.md §2: R0..R31, X = R26:R27, Y = R28:R29, Z = R30:R31,

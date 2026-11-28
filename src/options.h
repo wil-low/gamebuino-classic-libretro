@@ -53,7 +53,7 @@ typedef struct {
 	int contrast_ramp;     /* gbuc_lcd_contrast_ramp        0/1/2    */
 	int rng_mode;          /* NOT a menu option any more: code default 1 = random, §12 OD-17 */
 	int logging;           /* gbuc_logging                  1 = on   */
-	int step_batch;        /* gbuc_step_batch             1..64   plan.md §12 OD-9 (b) */
+	int step_batch;        /* NOT a menu option: GBUC_STEP_BATCH = 16, plan.md §12 OD-18 */
 } gbuc_options;
 
 extern gbuc_options gbuc_opt;

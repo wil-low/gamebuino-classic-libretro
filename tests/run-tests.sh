@@ -134,8 +134,12 @@ if [ -f "$HERE/tests/hostview.c" ] && [ -f "$CORE" ]; then
 			fail "SET_CORE_OPTIONS_V2 sent categories == NULL: minarch dereferences it and SEGFAULTS"
 		fi
 		N="$(echo "$OUT" | sed -n 's/^core options seen: //p' | head -1)"
-		# 3 = the §6.10 table as shipped: contrast, logging, gbuc_step_batch (the step batch,
-		# plan.md §12 OD-9 (b) / plan2-port §2 D30). The two LCD/RNG rows left the menu on the
+		# 2 = the §6.10 table as shipped: contrast, logging. gbuc_step_batch left on the owner's
+		# ruling of 2026-11-28 (plan.md §12 **OD-18**: "make 16 as define in code, remove Step batch
+		# emulator option") — the machine runs GBUC_STEP_BATCH = 16 and the curve of §12 OD-9 (b) is
+		# measured, so the axis has no player-facing answer left; it is a build knob
+		# (-DGBUC_STEP_BATCH=<n>) and its key is in the removed list below.
+		# 3 was the count up to OD-18: contrast, logging, gbuc_step_batch. The two LCD/RNG rows left the menu on the
 		# owner's ruling of 2026-11-28 (plan.md §12 **OD-17**): a 1-bit panel has nothing to blend
 		# (the library's 4-shade appearance IS fast black/white dithering) and the seed has no
 		# player-facing answer, so gbuc_opt.gray_blend (3, inert) and gbuc_opt.rng_mode
@@ -154,9 +158,9 @@ if [ -f "$HERE/tests/hostview.c" ] && [ -f "$CORE" ]; then
 		# This constant is the option COUNT, not a behaviour: adding an option to the menu
 		# moves it, and the check's point is that all three wire formats register the SAME
 		# count the core table holds.
-		if [ "$N" != "3" ]; then
+		if [ "$N" != "2" ]; then
 			rm -rf "$OPT_TMP"
-			fail "frontend core options version $v registered ${N:-0} options (want 3)"
+			fail "frontend core options version $v registered ${N:-0} options (want 2)"
 		fi
 		if ! echo "$OUT" | grep -q "core options registered: "; then
 			rm -rf "$OPT_TMP"
@@ -178,15 +182,16 @@ if [ -f "$HERE/tests/hostview.c" ] && [ -f "$CORE" ]; then
 		# plan.md §12 **OD-14** (2026-11-30): the DC-block, the audio pacing and the LOADER vector
 		# are NOT menu options any more; plan.md §12 **OD-15** (same day) adds the audio enable and
 		# the audio volume to that list; plan.md §12 **OD-17** (2026-11-28) adds the LCD gray blend
-		# and the RNG seed. The gate is on the printed menu lines: a key back here means a removed
-		# switch is wired into the frontend again. The defaults they carried are
-		# checked where they live (src/board.h / src/audio.h + tests/board_test stages A12 and 20;
-		# the volume/mute maths itself is stage A5).
+		# and the RNG seed; plan.md §12 **OD-18** (2026-11-28) adds gbuc_step_batch. The gate is on
+		# the printed menu lines: a key back here means a removed switch is wired into the frontend
+		# again. The defaults they carried are
+		# checked where they live (src/board.h / src/audio.h / src/ctx.h + tests/board_test stages
+		# A12 and 20, tests/cpu_test stage 11; the volume/mute maths itself is stage A5).
 		for K in gbuc_audio_dcblock gbuc_audio_pace gbuc_loader gbuc_audio_enabled gbuc_audio_volume \
-			gbuc_lcd_gray_blend gbuc_rng_seed; do
+			gbuc_lcd_gray_blend gbuc_rng_seed gbuc_step_batch; do
 			if echo "$OUT" | grep -q "^  option $K"; then
 				rm -rf "$OPT_TMP"
-				fail "core options version $v registers the removed option $K (plan.md §12 OD-14/OD-15/OD-17)"
+				fail "core options version $v registers the removed option $K (plan.md §12 OD-14/OD-15/OD-17/OD-18)"
 			fi
 			done
 		# plan.md §12 **OD-11** (ratified 2026-11-26): GBUC ships and reads no bootloader, so no
@@ -195,7 +200,7 @@ if [ -f "$HERE/tests/hostview.c" ] && [ -f "$CORE" ]; then
 			rm -rf "$OPT_TMP"
 			fail "core options version $v advertises a removed loader mode (plan.md §12 OD-11)"
 		fi
-		echo "  ok: version $v -> 3 options registered (no DC-block/pacing/LOADER/audio/gray/RNG switch), payload minarch-safe, audio wire stereo 735"
+		echo "  ok: version $v -> 2 options registered (no DC-block/pacing/LOADER/audio/gray/RNG/step-batch switch), payload minarch-safe, audio wire stereo 735"
 	done
 	rm -rf "$OPT_TMP"
 else

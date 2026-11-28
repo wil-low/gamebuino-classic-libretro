@@ -136,10 +136,11 @@ int gbuc_cpu_check_interrupts(struct gbuc_ctx *ctx);
  * up to ~(n-1)*1.4 cycles late (n = 64 → <= ~90 cycles = 0.034 % of a frame), while the
  * check calls drop from one per instruction to one per batch.
  *
- * GBUC_STEP_BATCH (src/ctx.h) is the compiled default, 1 = the shipped gate. The §6.10
- * core option gbuc_step_batch is the device-visible switch; it calls
- * gbuc_cpu_set_step_batch() on the running machine. Batch census (GBUC_EXEC_CENSUS = 1,
- * probes + tests only): batches, the instruction count they covered, and WHY each ended. */
+ * GBUC_STEP_BATCH (src/ctx.h) is the machine's default (16 since plan.md §12 **OD-18**, the
+ * owner's ruling of 2026-11-28 after the curve of OD-9 (b) was measured); it is NOT a menu
+ * option any more, so gbuc_cpu_set_step_batch() is called by src/options.c's code default via
+ * src/libretro.c and by the probes. Batch census (GBUC_EXEC_CENSUS = 1, probes + tests only):
+ * batches, the instruction count they covered, and WHY each ended. */
 void gbuc_cpu_set_step_batch(struct gbuc_ctx *ctx, int n);   /* clamped to 1..256 */
 int gbuc_cpu_step_batch(const struct gbuc_ctx *ctx);
 
