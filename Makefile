@@ -168,6 +168,17 @@ tests/probe_irq: tests/probe_irq.c $(filter-out $(OBJDIR)/libretro.o,$(OBJS)) | 
 	    $(filter-out $(OBJDIR)/libretro.o,$(OBJS)) $(LDLIBS)
 endif
 
+# Dev-only step-batch speed/fidelity probe (tests/probe_batchspeed.c): plan.md §12 OD-9 (b)
+# asks WHICH batch value to ship; the §6.10 menu carries only 1/8/32/64 (src/options.c's
+# batch_n[] rejects anything else) and tests/probe_restart never enters the batched path, so
+# this probe is the only instrument that measures the curve at 1..256 on the board path.
+# Outside `all`, never a gate.
+ifneq ($(wildcard tests/probe_batchspeed.c),)
+tests/probe_batchspeed: tests/probe_batchspeed.c $(filter-out $(OBJDIR)/libretro.o,$(OBJS)) | $(BUILDDIR)
+	$(CC) $(CFLAGS) -o $@ tests/probe_batchspeed.c \
+	    $(filter-out $(OBJDIR)/libretro.o,$(OBJS)) $(LDLIBS)
+endif
+
 # Dev-only reset-vector probe (tests/probe_restart.c): the blocks.hex symptom -
 # title shown, press A, blink, title again (doc/device-logs/GBUC-blocks.txt) - is
 # the boot sequence running twice, so the CPU reached PC 0. This probe names the
@@ -248,7 +259,7 @@ clean:
 	rm -rf $(BUILDDIR) tests/smoke tests/ihex_test tests/cpu_test tests/board_test \
 	       tests/lcd_test tests/hostview tests/probe_halt tests/probe_stall \
 	       tests/probe_draw tests/probe_lcdpins tests/probe_union tests/probe_lpm \
-	       tests/probe_restart tests/probe_audio
+	       tests/probe_restart tests/probe_audio tests/probe_batchspeed
 
 distclean: clean
 	rm -rf out tests/games

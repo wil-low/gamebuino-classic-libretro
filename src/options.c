@@ -125,15 +125,25 @@ static void build_defs(void)
 	 * own loop (AtmelProcessor.cs:125-153 Step()); 64 = Simbuino4Web's RunTo batch
 	 * (AtmelProcessor.js:179-193), measured 87.3 M AVR cycles/s against our 33.8 M on
 	 * 200 frames of 101STARS.HEX. The frame budget is not sacrificed at any value:
-	 * gbuc_cpu_run() caps every batch by the cycles the frame slice still has. */
+	 * gbuc_cpu_run() caps every batch by the cycles the frame slice still has.
+	 *
+	 * The value list is the measured curve (plan.md §12 OD-9 (b), measured 2026-11-28 with
+	 * tests/probe_batchspeed, five titles, median-of-3): 1 -> 8 is x2.72 of the speed, 8 -> 16
+	 * x1.18, 16 -> 32 x1.07, 32 -> 64 x1.05, 64 -> 128 x1.02, 128 -> 256 x1.00 — the early ends
+	 * cap the mean batch at ~24 instructions, so **64 is the ceiling and 128/256 earn no row**.
+	 * 16 is here because the audio axis (the engine's per-frame RMS) is identical to n = 1 up to
+	 * n = 8 on every gate title and first moves at n = 16 on three of five, while 16 is the
+	 * smallest value the measured device anchors put over plan.md §10.2's 16 M cycles/s (~103 %
+	 * of real time). Values are 1..5 in v2's values[]; the v0/v1 tables are derived. */
 	set_opt(2, "gbuc_step_batch", "Step batch",
 		"How many instructions run between two services of the timer + interrupt work. "
-		"1 = every instruction (the shipped model, the exact gate). 8/32/64 amortize that "
+		"1 = every instruction (the shipped model, the exact gate). 8/16/32/64 amortize that "
 		"work over a batch, which is how the reference engine reaches 2.6x our speed: an "
 		"interrupt is then taken up to n-1 instructions late (64 = ~90 cycles = 0.034 % of "
-		"a frame) and the 266 666-cycle frame budget stays exact. Raise it if the console "
-		"runs slower than real time.",
-		"1", "8", "32", "64", NULL, "1");
+		"a frame) and the 266 666-cycle frame budget stays exact. Measured: 8 ~92 % of real "
+		"time on tg5040, 16 ~103 %, 64 ~109 % (the games then run ~9 % fast), and the speed "
+		"gain past 32 is <= 5 % per step — raise it only as far as the console needs.",
+		"1", "8", "16", "32", "64", "1");
 
 	build_legacy_tables();
 }
@@ -273,8 +283,8 @@ bool gbuc_options_read(retro_environment_t env)
 {
 	static const char *const on_off[2] = { "enabled", "disabled" };
 	static const char *const ramp[3]       = { "low", "normal", "high" };
-	static const char *const batch[4]      = { "1", "8", "32", "64" };
-	static const int batch_n[4]            = { 1, 8, 32, 64 };
+	static const char *const batch[5]      = { "1", "8", "16", "32", "64" };
+	static const int batch_n[5]            = { 1, 8, 16, 32, 64 };
 	gbuc_options prev = gbuc_opt;
 	int n;
 
@@ -304,10 +314,10 @@ bool gbuc_options_read(retro_environment_t env)
 	{
 		int dflt = 0;
 
-		for (n = 0; n < 4; n++)
+		for (n = 0; n < 5; n++)
 			if (batch_n[n] == GBUC_STEP_BATCH)
 				dflt = n;
-		n = read_str(env, "gbuc_step_batch", batch, 4, dflt);
+		n = read_str(env, "gbuc_step_batch", batch, 5, dflt);
 		gbuc_opt.step_batch = batch_n[n];
 	}
 

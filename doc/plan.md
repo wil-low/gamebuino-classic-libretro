@@ -532,7 +532,7 @@ in-game **Emulator → Options** menu. Persisted by minarch in
 |---|---|---|
 | `gbuc_lcd_contrast_ramp` | low / normal / high (white level mapping) | normal |
 | `gbuc_logging` | enabled / disabled | disabled |
-| `gbuc_step_batch` | 1 / 8 / 32 / 64 (instructions per timer+interrupt service) | 1 |
+| `gbuc_step_batch` | 1 / 8 / 16 / 32 / 64 (instructions per timer+interrupt service) | 1 |
 
 **The menu is 3 options.** `gbuc_lcd_gray_blend` and `gbuc_rng_seed` left it on the owner's ruling of
 2026-11-28 (§12 **OD-17**), and both are code defaults in `src/options.c`: `gbuc_opt.gray_blend = 3`
@@ -546,8 +546,10 @@ seeds `random_register()` from ADC noise). Neither is read from the frontend any
 before OD-15 took the two audio rows out) and the only one whose answer the measurements have **not** settled:
 it is §12 **OD-9 (b)**'s batch (plan2-port **D30**), shipped at `1` = the licence source's per-instruction loop
 because that is what every gate here is measured on, with the batch available to the player and to the device
-`cycles/s` A/B (`doc/device_runs.md`). Measured effect, the cost of the axis and the exactness of the frame budget
-are written at OD-9 and at `src/cpu.c`'s batch comment.
+`cycles/s` A/B (`doc/device_runs.md`). Its value list gained **16** on 2026-11-28 by the curve measured at OD-9 (b):
+the knee sits there (8 ≈ 92 % of real time on tg5040, 16 ≈ 103 %, 32 ≈ 106 %, 64 ≈ 109 %; 128/256 buy ≤ 2 %, so no
+row for them). Measured effect, the cost of the axis and the exactness of the frame budget are written at OD-9 and
+at `src/cpu.c`'s batch comment.
 
 **Not menu options — the axes whose default the owner and the measurements settled (§12 **OD-14**,
 **OD-15** — both 2026-11-30 — and **OD-17**, 2026-11-28).** Each is a named constant in the code with
@@ -1178,6 +1180,58 @@ golden hashes match, `cpu_test` 302 checks 0 failures (313 on the census build, 
 census moves the **panel** stream on all five titles where the pinned census says 4 of 5 identical (audio moves on
 4, cycles -66/-2/-36/-30/+38). The shipped default stays **1**; the batch is available as the §6.10 core option
 `gbuc_step_batch` (1/8/32/64) and as `-DGBUC_STEP_BATCH=<n>`.
+
+**Measured 2026-11-28 — the curve has a knee at 16 and a ceiling at 64, so the choice is not a CPU choice.**
+The instrument is the new dev probe `tests/probe_batchspeed.c` (board path, outside `all`, never a gate:
+`run_frame` + `compose` + `audio_frame` per frame with the 4096-cycle slices, `--sweep=… --repeats=N --panelhash`,
+median reported). It exists because the §6.10 menu **cannot carry any other value**: `src/options.c`'s `batch_n[]`
+maps the four menu strings, so `--opts gbuc_step_batch=2|4|16|128` are **rejected and the machine silently runs
+n = 1** (measured: `batches=0` in the census at every such value — a sweep must check `checks == batches` before
+believing a number). 120 frames, shipped build, median-of-3, no key presses, AVR cycles/s:
+
+| title | n=1 | 8 | 16 | 32 | 64 | 128 | 256 |
+|---|---|---|---|---|---|---|---|
+| blocks.hex | 47.8 | 135.0 | 158.1 | 172.7 | 180.5 | 182.2 | 182.2 |
+| a2k.hex | 48.8 | 133.0 | 156.9 | 163.2 | 177.3 | 177.9 | 179.7 |
+| 101STARS.HEX | 48.8 | 123.2 | 147.3 | 157.5 | 169.0 | 176.3 | 178.1 |
+| braverats.ino.hex | 51.3 | 142.4 | 170.7 | 180.2 | 190.5 | 192.1 | 192.9 |
+| moumou.ino.hex | 53.4 | 144.3 | 165.4 | 174.1 | 183.9 | 186.3 | 181.5 |
+
+1. **The CPU axis saturates.** Marginal gain over the five titles: 1→8 **×2.72**, 8→16 ×1.18, 16→32 ×1.07,
+   32→64 ×1.05, 64→128 ×1.02, 128→256 ×1.00. Core CPU per frame (blocks): 5.59 → 1.98 → 1.69 → 1.54 → 1.48 →
+   1.46 ms — 65 % of the n = 1 cost is gone **at n = 8**, and from 32 on every doubling buys ≤ 5 %. Why: the
+   early ends, not `n`, set the batch length — census mean instructions/batch 6.3 (n=8) → 11.0 (16) → 17.7 (32)
+   → **23.7 (64) → 24.1 (128) → 24.4 (256)**, ends at n = 64 = 115 386 vector + 477 318 sync + 285 375 budget,
+   and interrupt services per 1000 instructions 1005 → 158 → 91 → 57 → 42 → 42 → 41. 101STARS is the one title
+   with long sync-free runs, and the only one whose mean batch keeps growing (27.4 / 34.7 / 36.0 at 64/128/256)
+   and whose speed keeps growing with it. **Conclusion: 64 is the ceiling; 128/256 are not worth a menu row.**
+2. **The fidelity axis is where the values differ, and its first step is at 16.** Panel (FNV-1a of the composed
+   84×48 frame, summed): identical for n = 1…128 on all five titles, moves at 256 on all five (lit pixels are
+   identical at every n — too coarse to see it). Audio, mean per-frame RMS: within 0.1 % of the n = 1 value up to
+   n = 8 on every title; the first move is at **n = 16** on a2k/braverats/moumou (3132.5→3253.3, 3132.9→3251.0,
+   3135.3→3254.7, +3.9 %) and at **n = 32** on blocks/101STARS (3135→3253, 3966→3836); n = 256 moves it on all
+   five (blocks 3932.9, moumou 4111.6). The with-input panel divergences stay §13's rows (43 of 120 on 101STARS
+   already at n = 8, flat to 64): this probe presses no keys, so its panel axis is the title screen.
+3. **Device mapping (anchored, not guessed).** The two measured moumou device points are 45.5 ms/frame at n = 1
+   (6.00 M = 37 % of real time) and 15.31 ms/frame at n = 64 (17.47 M = 109 %); host ms/frame is 4.99 → 1.45,
+   so the host/device factor is 9.12 at n = 1 and 10.56 at n = 64. Interpolating log-linearly reproduces the
+   n = 64 anchor exactly (15.3 ms) and predicts **8 ≈ 18.1 ms = 92 % (under §10.2's gate), 16 ≈ 16.2 ms = 103 %,
+   32 ≈ 15.8 ms = 106 %**, 64 = 109 % (measured).
+4. **The decision rule this yields: the smallest `n` whose worst-case device sample clears 16 M cycles/s, not the
+   largest `n`.** Above real time tg5040 does **not** throttle (measured 65.3 fps at n = 64), so a surplus is
+   gameplay tempo — 109 % = the games run ~9 % fast, the mirror image of the 37 % deficit at n = 1 — and it is
+   *not* a lower CPU bill: the core is saturated either way. So "keeps up with least CPU" is answered by the
+   plateau (any n ≥ 32 costs the same within ≤ 5 % per doubling, and above real time the surplus is throttled
+   away, not saved), and the values are separated by the fidelity axis of fact 2. Candidate default: **16** —
+   the first value predicted over the gate, RMS-identical to n = 1 on 2 of 5 titles, panel-identical on all 5;
+   **32/64** buy 3-6 % more cycles/s at the audio cost above. Adding `16` to the menu is a **value** in the
+   existing row, not a new option: `GBUC_NOPTS` and stage 2b's constant 3 do not move.
+   Next: the device 8/16/32 A/B on moumou + 101STARS recording **min** cycles/s per 30 `perf:` samples
+   (`doc/device_runs.md`), because §10.2's gate is a floor and the measured n = 64 spread is 17.00-18.30.
+
+Gates of this measurement: `make -j8` warning-free; `tests/run-tests.sh` = `board_test` **519 checks / 1 failure**
+= parity with `HEAD` (the pre-existing stage-21 owner's-call row), `ihex_test`/`cpu_test`/`lcd_test` green; the
+probe is outside `all` and links no engine API that the shipped build does not already export.
 
 **OD-10 — IMPLEMENTED 2026-11-28, host gates green (`make -j8` warning-free, `tests/run-tests.sh` **rc=0**:
 481/481 board checks with **0 failures**, golden hashes of all five corpus titles match — the first rc=0 this
@@ -3365,3 +3419,34 @@ F18 stays gated content-independently by `tests/cpu_test` stages 13/14/15.
   Inertness leg (the reason no `minarch.cfg` cleanup is needed): `tests/hostview … --opts
   "gbuc_logging=enabled;gbuc_lcd_gray_blend=off;gbuc_rng_seed=fixed"` prints
   `code defaults: gray=3 rng=random` — the frontend's stale values for the dead keys move nothing.
+
+- **2026-11-28 (host) — the step batch measured end-to-end: the knee is `16`, the ceiling is `64`, and the choice
+  is not a CPU choice (plan.md §12 OD-9 (b)).** New dev probe `tests/probe_batchspeed.c` (board path:
+  `run_frame` + `compose` + `audio_frame`, the 4096-cycle slices; `--sweep=1,8,16,32,64,128,256 --repeats=N
+  --panelhash`; outside `all`, never a gate) because the §6.10 row could not carry a value outside its list:
+  `src/options.c`'s `batch_n[]`/`batch[]` map the menu strings, and `--opts gbuc_step_batch=2|4|16|128` were
+  **silently rejected → the machine ran n = 1** (measured: `batches=0` in the census; every batch measurement
+  must first prove `checks == batches`).
+  Speed, 120 frames × 5 titles × 3 runs, median (AVR cycles/s): blocks 47.8/135.0/158.1/172.7/180.5/182.2/182.2
+  at n = 1/8/16/32/64/128/256; moumou 53.4/144.3/165.4/174.1/183.9/186.3/181.5; 101STARS 48.8/123.2/147.3/157.5/
+  169.0/176.3/178.1. Marginals ×2.72 / ×1.18 / ×1.07 / ×1.05 / ×1.02 / ×1.00 — 65 % of the n = 1 CPU cost is gone
+  **at n = 8**, ≤ 5 % per doubling from 32. Census why (census build, blocks): mean instructions/batch 6.3/11.0/
+  17.7/**23.7**/24.1/24.4 at 8/16/32/64/128/256 (the early ends, not `n`: 115 386 vector + 477 318 sync + 285 375
+  budget ends at n = 64) and interrupt services per 1000 instructions 1005→158→91→57→42→42→41. 101STARS is the
+  only title whose mean batch keeps growing (27.4/34.7/36.0) and the only one where 128/256 buy speed.
+  Cost, same runs (no key presses, so the panel axis is the title screen): panel FNV identical n = 1…128 on all
+  five titles, moves at 256 on all five; mean per-frame RMS within 0.1 % of n = 1 up to n = 8 everywhere, first
+  moves at **16** (a2k 3132.5→3253.3, braverats 3132.9→3251.0, moumou 3135.3→3254.7) and at **32** on
+  blocks/101STARS, and 256 moves it on all five.
+  Device mapping, anchored on the two measured moumou points (45.5 ms/frame at n = 1 = 37 %; 15.31 ms = 17.47 M =
+  109 % at n = 64, host 4.99 → 1.45 ms → factor 9.12 → 10.56): log-linear interpolation reproduces n = 64 exactly
+  and predicts **8 ≈ 18.1 ms = 92 % (under §10.2's gate), 16 ≈ 16.2 ms = 103 %, 32 ≈ 15.8 ms = 106 %**.
+  Rule written at OD-9 (b): take the **smallest** `n` whose worst-case device sample clears 16 M cycles/s — above
+  real time tg5040 does not throttle (65.3 fps measured at n = 64), so a surplus is gameplay tempo (~9 % fast),
+  not a lower CPU bill; 109 % is a cost, not a win.
+  Menu: `16` added to the row (5 values now; `GBUC_NOPTS` stays 3, so stage 2b's constant is untouched — proven:
+  v2/v1/v0 all "3 options registered"). Gate: `make -j8` warning-free; `tests/run-tests.sh` = `board_test`
+  **519/1** = parity with `HEAD` (the pre-existing stage-21 owner's-call row), `ihex_test`/`cpu_test`/`lcd_test`
+  green. Verified the value applies: hostview on the census core at `16` → `batches=816 725 mean=11.10 instr/batch
+  checks=816 725`. Open: the device 8/16/32 A/B (min cycles/s per 30 `perf:` samples, moumou + 101STARS) and the
+  shipped-default ruling.

@@ -329,3 +329,26 @@ ratios: if they fall together (≈17×) the app's interrupts are starved; if `is
 `efc1979b4a559967f2e6d3cb9c4626e8` (§8 audit PASS, carries the `isr=` column). Repro as in the protocol
 above: braverats, logging on, 60 s at `batch = 1`, then `batch = 64` in the same session. Accept:
 `isr/frame` ≈ 968, `sent/frame` ≈ 164 at batch 64, and no '?' on braverats.
+
+## Next high-value run 2026-11-28: which step batch to ship — `1` / `8` / `16` / `32` (plan.md §12 OD-9 (b))
+
+Host side is done and is in plan.md §12 OD-9 (b) + §13 2026-11-28: the speed curve is measured 1…256
+(new `tests/probe_batchspeed`, board path), it saturates (8 = ×2.72, 16 = ×1.18 more, 32 = ×1.07, 64 = ×1.05,
+128/256 ≈ nothing), and the fidelity cost (per-frame audio RMS, panel FNV) starts at 16-32, not at 64. The
+device prediction from the two measured moumou anchors (37 % at n = 1, 109 % at n = 64) is
+**8 ≈ 92 %, 16 ≈ 103 %, 32 ≈ 106 %, 64 = 109 % of real time**, so the decision is which of 16/32 to ship —
+and the answer is the **smallest value whose worst-case sample clears plan.md §10.2's 16 M cycles/s**, because
+above real time tg5040 does not throttle: at 109 % the games run ~9 % fast, which is a cost of the same family
+as the 37 % deficit.
+
+Repro (one session per value, no restart needed between them — the in-session switch is proven clean, F19
+addendum 2; logging on):
+1. `Emulator → Options → gbuc_step_batch = 1`, play **moumou** 60 s.
+2. `= 8`, 60 s. 3. `= 16`, 60 s. 4. `= 32`, 60 s. Exit, keep the log.
+5. Same ladder on **101STARS** (the title whose panel diverges at 8/32/64 in the host A/B, 43 of 120 frames).
+
+Read per line: `perf: <M> AVR cycles/s = < %> of 16 MHz | ... batch=<n> ...`. Report per (title, n):
+**min** and median of the 30 `perf:` samples (the gate is a floor; the measured n = 64 spread is 17.00-18.30),
+plus `isr/frame`, `sent/frame`, `rms` and any `stalls`/`halted`. Accept for a shipped default: min ≥ 16 M with
+the smallest `n` that achieves it; a median > 18 M (≈ 113 %) counts as **too fast** and is reported as such,
+not as a win.
