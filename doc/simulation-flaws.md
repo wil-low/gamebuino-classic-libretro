@@ -3398,6 +3398,26 @@ knob 0 on the pinned corpus — the owner's rebuilt hex), and (b) its shipped-vs
 frame (stage 5 `halts=0`, all five titles, ~160 M cycles, both corpora); `tests/golden/hashes.txt` is
 untouched, because re-freezing §10.1 is the owner's call per §10.1.
 
+**Addendum (host 2026-11-28, §12 OD-16a): the rule was not batch-safe, and the current hex reaches the
+marker with the rule ON.** Two measurements, both on `tests/probe_restart` / `tests/cpu_test`.
+1. *The rule x the step batch.* The shipped defer counted **checks**, and a batch boundary is not an
+   instruction: a boundary that finds `I` clear returns at the global gate above the defer block and spends
+   nothing, so the boundary that lands inside `cli; out SPH; out SREG; out SPL` arrives undefended.
+   Repro: `./tests/cpu_test` **stage 16** — the idiom publishes its position to SRAM `0x0200` and pre-loads
+   `SPL = 0xAB`, so the gap entry pushes its PC frame at SP = **0x08A9** (the value F18 named, 0x08CA, is
+   the same shape with `SPL = 0xCC`) and a legal entry at **0x085D**. Count-based form: n = 1..4 clean,
+   **n = 5..64 → 240 of 240 vectors in the gap**. Instruction-anchored form (`ctx->instr_seq` bumped once
+   per `gbuc_cpu_exec()`, `irq_arm_seq` recorded by `gbuc_sreg_set()`, dispatcher blocks while
+   `instr_seq <= irq_arm_seq`): **0 gap entries at every n = 1..64**. Shipped n = 1 machine identical
+   (`--panelhash` 600 frames byte-identical on blocks/a2k/moumou/sndfx), so this closes a *latent* defect
+   in our own fix, not a new device symptom.
+2. *The owner's current hex, rule ON.* `./tests/probe_restart
+   ~/prj/braverats/gamebuino/build/braverats.ino.hex 1800 60=256 62=0 --watchpc=0x1f04 --settings=defaults`
+   hits the invalid-card NOPs from **f=333** with the rule ON **and** with `-DGBUC_IRQ_EARLY_ENABLE=0`, the
+   watch lines byte-identical. So on this build the '?' path is not the gap at n = 1: some other mechanism
+   puts a card byte ≥ 8 into the round table, and it fires on the first game (matching the device). The
+   f=1441 onset measured on 2026-11-28 was on the earlier hex. **Chase next.**
+
 **Open.**
 1. The device showed the '?' at the **1st** game, the host showed it at the 4th with the rule off. The
    rule moves the onset later on the host (no visits in 1800 frames at press 60); the **device A/B of this

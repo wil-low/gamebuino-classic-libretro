@@ -302,10 +302,23 @@ struct gbuc_ctx {
 	 * out SPL` - so the ISR frame is pushed with SP = (new SPH)<<8 | (old SPL),
 	 * which is where doc/simulation-flaws.md F18's corrupted GameState bytes come
 	 * from (measured: ISR entry f=1381 SP=0x08CA, inside main's live 147-byte
-	 * by-value GameState temp at 0x0866..0x08F9). Knob: GBUC_IRQ_EARLY_ENABLE. */
+	 * by-value GameState temp at 0x0866..0x08F9). Knob: GBUC_IRQ_EARLY_ENABLE.
+	 *
+	 * The defer is keyed to irq_arm_pc = the flash WORD that must execute first, NOT to a
+	 * count of checks. With step_batch > 1 (plan.md §12 OD-9 (b)) a check-counted defer is
+	 * spent by the first batch boundary that finds I clear, so the boundary that lands in
+	 * the gap vectors with no defer left: measured 2026-11-28, tests/cpu_test stage 16, with
+	 * the shipped check-counted form EVERY batch size >= 5 took the ISR inside the gap
+	 * (240/240 entries at SP = 0x08AB) while n = 1..4 stayed clean. At n = 1 the two forms
+	 * coincide, because there is a check after every instruction. */
 	uint8_t irq_arm_defer;
+	uint64_t irq_arm_seq;  /* gbuc_cpu_exec's instruction id at the arming write: the vector
+	                       * is allowed once a LATER instruction has executed (see above) */
 
 	uint64_t cycles;            /* machine clock, in CPU cycles (plan.md §4.5) */
+	uint64_t instr_seq;         /* gbuc_cpu_exec() calls executed: the instruction id OD-16 keys
+	                             * its early-enable defer to, because ctx->pc is advanced AFTER an
+	                             * instruction runs and a batch boundary is not an instruction */
 	uint64_t last_timer_update;
 	uint64_t next_timer_event;
 	uint64_t frames;

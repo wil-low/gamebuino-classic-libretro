@@ -1667,7 +1667,26 @@ then the `cli` undone, then SPL), i.e. with a **half-updated SP** = `(new SPH)<<
 
 | Axis | Where the default lives | Shipped | Measuring stick |
 |---|---|---|---|
-| Early enable of I (interrupt arming) | `GBUC_IRQ_EARLY_ENABLE` (`src/ctx.h`, next to the `ctx->irq_arm_defer` field it drives) | 1 = a write that takes SREG.I 0→1 spends ONE interrupt check | `-DGBUC_IRQ_EARLY_ENABLE=0` = the pre-OD-16 dispatcher |
+| Early enable of I (interrupt arming) | `GBUC_IRQ_EARLY_ENABLE` (`src/ctx.h`, next to the `ctx->irq_arm_defer` + `ctx->irq_arm_seq` fields it drives) | 1 = a write that takes SREG.I 0→1 delays the vector until **one instruction has executed** | `-DGBUC_IRQ_EARLY_ENABLE=0` = the pre-OD-16 dispatcher |
+| Executed-instruction clock | `ctx->instr_seq` (`src/ctx.h`, bumped once in `gbuc_cpu_exec`) | the anchor OD-16's defer keys to | `-DGBUC_IRQ_EARLY_ENABLE=0` compiles the anchor out of the dispatcher (the counter keeps running) |
+
+**OD-16a — AMENDED 2026-11-28 (owner: "step batch > 1 doesn't work correctly with GBUC_IRQ_EARLY_ENABLE").**
+The first form of the defer **counted checks**: `if (ctx->irq_arm_defer) { ctx->irq_arm_defer = 0; return 0; }`.
+That is the rule at `step_batch = 1` (there is a check after every instruction, so "one check" and "one
+instruction" are the same thing), and it is **not** the rule at any larger batch. A batch boundary is not
+an instruction: the check at a boundary where `I == 0` returns at the global gate *above* the defer block
+and therefore **spends nothing**, so the boundary that lands inside the avr-libc window arrives with the
+defer already consumed. Measured on `tests/cpu_test` **stage 16** (the idiom publishes its own position
+to SRAM `0x0200` and each pass pre-loads `SPL = 0xAB`, so a vector entered in the gap pushes its PC frame
+at `SP = 0x08A9` and one entered after the SPL write at `0x085D`): with the count-based form **every
+batch size ≥ 5 vectorised inside the gap — 240 of 240 entries at SP = 0x08A9**, n = 1..4 clean. The anchor
+is now an executed instruction: `ctx->instr_seq` is bumped once per `gbuc_cpu_exec()`, `gbuc_sreg_set()`
+records `irq_arm_seq`, and the dispatcher blocks while `instr_seq <= irq_arm_seq`. Same sweep with the
+anchor: **gap entries = 0 at every n = 1..64**, `tests/cpu_test` **418/0** (rule ON) and **330/0** (rule
+OFF). The shipped machine (`GBUC_STEP_BATCH = 1`, plan.md §12 OD-9 (b)) is **unchanged**: `--panelhash`
+over 600 frames of blocks / a2k / moumou / sndfx is byte-identical between the two forms, so no §10.1
+hash moves and nothing needs re-freezing. The batch's own phase (a boundary can land *before* the window,
+where the SP is the value the app left) is OD-9 (b)'s coarseness, not an OD-16 violation.
 
 Armed in `gbuc_sreg_set()` (`src/ctx.c`) — the single funnel every SREG write goes through
 (`out`/`sbi`/`cbi` via `gbuc_io_write`, `sei`/`bset`/`cli` via `gbuc_sreg_flags`, `reti`'s exit, and the
@@ -3147,6 +3166,18 @@ Terms: *pak* = NextUI folder with `launch.sh`; *.pakz* = SD-root zip installed a
     evidence about our CPU, and hardware's silence is the fact the rule explains.
   - `tests/cpu_test` **316/0** at both knob values, incl. new **stage 12**; gate **rc=1** with the two
     stage-21 rows named in §12 OD-16 (one pre-existing corpus pin, one census constant this ruling moves).
+  **2026-11-28 (host, §12 OD-16a, the batch leg of the same axis).** The owner reported `step_batch > 1`
+  does not work correctly with the shipped rule, and stage 16 measured it: the count-based defer is spent
+  by a batch boundary that finds `I` clear, so at n ≥ 5 **all 240 vectors** of the sweep entered the ISR in
+  the `__pro_restores` gap at SP = 0x08A9. Re-anchored to `ctx->instr_seq` (one bump per
+  `gbuc_cpu_exec()`), the same sweep gives **0 gap entries at every n = 1..64**; `tests/cpu_test` 418/0
+  (rule ON, stages 12-16) and 330/0 (rule OFF), warning-free. Shipped-machine A/B: `tests/probe_restart
+  <hex> 600 60=256 62=0 --panelhash --settings=defaults` is **byte-identical** on blocks / a2k / moumou /
+  sndfx between the two forms (the n = 1 machine never moved), so §10.1 needs no re-freeze from this.
+  **New host finding on the owner's current hex** (`~/prj/braverats/gamebuino/build/braverats.ino.hex`,
+  single A at frame 60, `--watchpc=0x1f04`): the invalid-card NOP marker is reached from **f=333** on BOTH
+  knob values, with byte-identical watch lines — so on this build the '?' path is not gated by the gap rule
+  at n = 1, and F18's onset is earlier than the f=1441 the 2026-11-28 row above measured. Un-chased.
   **Not done here:** `tests/golden/hashes.txt` untouched (§10.1: re-freezing is the owner's call), the
   device A/B of this fix (the device showed '?' at game 1; this is measured to move the onset later on the
   host, and the device A/B is the next device run), and F18's remaining open items.

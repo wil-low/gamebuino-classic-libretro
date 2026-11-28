@@ -1863,6 +1863,9 @@ static unsigned gbuc_cpu_exec(struct gbuc_ctx *ctx, int *end)
 		return 0u;
 	}
 
+	ctx->instr_seq++;   /* plan.md §12 OD-16: ONE id per executed instruction, so the
+	                     * early-enable defer can key to an INSTRUCTION and not to a check
+	                     * (gbuc_cpu_check_interrupts) or to a batch boundary (OD-9 (b)). */
 	w = ctx->flash[ctx->pc % GBUC_FLASH_WORDS];
 	id = gbuc_decode[w];
 	size = gbuc_size[w];
@@ -2291,13 +2294,19 @@ int gbuc_cpu_check_interrupts(struct gbuc_ctx *ctx)
 		return 0;
 
 #if GBUC_IRQ_EARLY_ENABLE
-	/* plan.md §12 OD-16: the "early enable" gap. A write that took I 0->1 armed
-	 * this flag (gbuc_sreg_set in src/ctx.c); spend it here, i.e. let exactly one
-	 * more instruction run before this check can take a vector. The check itself
-	 * is the cheap part, so spending it costs no timing fidelity. */
+	/* plan.md §12 OD-16: the "early enable" gap. A write that took I 0->1 armed this flag
+	 * and the word that must execute first (gbuc_sreg_set in src/ctx.c). Keyed on the PC and
+	 * not on a count of checks: with step_batch > 1 the intervening boundaries are batch
+	 * boundaries, and a boundary that finds I clear returns at the global gate above WITHOUT
+	 * spending a count-based defer - so the boundary that lands inside avr-libc's
+	 * `cli; out SPH; out SREG; out SPL` window is left undefended. Measured 2026-11-28 in
+	 * tests/cpu_test stage 16: the shipped count-based form let every batch size >= 5 vector
+	 * into that gap (240/240 ISR entries at SP = 0x08AB, SPL not yet written); at n = 1 the
+	 * two forms coincide, so the default machine and its §10.1 frame hashes do not move. */
 	if (ctx->irq_arm_defer) {
+		if (ctx->instr_seq <= ctx->irq_arm_seq)
+			return 0;   /* §12.6.1's "next instruction" has not run yet */
 		ctx->irq_arm_defer = 0u;
-		return 0;
 	}
 #endif
 

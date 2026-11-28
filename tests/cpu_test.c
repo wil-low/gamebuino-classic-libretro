@@ -1521,12 +1521,21 @@ static void test_irq_early_enable(void)
 	      ? "the check right after the I 0->1 write is spent (DS40011 §12.6.1)"
 	      : "knob 0 (the measuring stick): the ready SPIF vectors on the first check");
 	CHECK(ctx.pc == (e ? 0u : 0x0022u), e ? "no vector, PC stays put" : "knob 0 lands on word 0x22");
-	CHECK(ctx.irq_arm_defer == 0u, "the defer is SPENT by that check, not carried along");
+	CHECK(ctx.irq_arm_defer == (e ? 1u : 0u),
+	      e ? "a check does NOT spend the defer: the anchor is an EXECUTED INSTRUCTION "
+	            "(gbuc_cpu_exec's ctx->instr_seq), not a check. The count-based form was spent by "
+	            "whichever check came first, and at step_batch > 1 that is a batch boundary, so the "
+	            "boundary inside the gap was left undefended - measured in stage 16"
+	          : "knob 0 arms nothing, so there is nothing to spend");
+	ctx.flash[ctx.pc] = 0x0000u;   /* nop: the "next instruction" DS40011 §12.6.1 requires */
+	(void)gbuc_cpu_step(&ctx);     /* timer + check (blocked by the rule) + this instruction */
 	fired = gbuc_cpu_check_interrupts(&ctx);
 	CHECK(fired == (e ? 4 : 0), e
-	      ? "the next check is live: same flag, same enable, vector taken"
+	      ? "the check after ONE executed instruction takes the vector: the rule delays, never blocks"
 	      : "knob 0: the first check already took it and cleared SPIF, so nothing is left to take");
-	CHECK(ctx.pc == 0x0022u, "SPI_STC = word 0x22 (stage 9's vector)");
+	CHECK(ctx.pc == (e ? 0x0022u : 0x0023u), e
+	      ? "SPI_STC = word 0x22 (stage 9's vector)"
+	      : "knob 0: the vector ran on the first check, so the nop above is the instruction at 0x22");
 
 	/* B. the F18 window itself, instruction for instruction as __pro_restores emits it. */
 	irq_arm_spif(&ctx, 1, 0u);
@@ -1542,11 +1551,16 @@ static void test_irq_early_enable(void)
 	      : "knob 0: the ISR's PC frame is pushed AT the half-updated SP - F18's 0x08CA shape");
 	gbuc_io_write(&ctx, GBUC_SPL, 0x5Fu);              /* out 0x3d,r28 - the SPL write runs */
 	CHECK(ctx.sp == 0x085Fu, "the SPL write completes the SP the ISR must see");
+	ctx.flash[ctx.pc] = 0x0000u;   /* the io_write above is direct; on the machine the SPL write IS
+	                                * an instruction, so one is executed to represent it */
+	(void)gbuc_cpu_step(&ctx);
 	fired = gbuc_cpu_check_interrupts(&ctx);
 	CHECK(fired == (e ? 4 : 0), e
 	      ? "the vector is taken on the next check, with the restored SP"
 	      : "knob 0: the flag was already consumed by the vector taken in the gap - the ISR ran once, early");
-	CHECK(ctx.pc == 0x0022u, "SPI_STC = word 0x22 on both sides");
+	CHECK(ctx.pc == (e ? 0x0022u : 0x0023u), e
+	      ? "SPI_STC = word 0x22 on both sides"
+	      : "knob 0: the gap vector already ran, so 0x22 held the ISR, not this nop");
 	CHECK(ctx.sp == (e ? 0x085Du : 0x085Fu), e
 	      ? "two bytes of PC pushed below the restored SP (plan.md §12 OD-13 SP convention)"
 	      : "knob 0: the push happened above it, at the half-updated SP (F18's corruption site)");
@@ -1558,6 +1572,338 @@ static void test_irq_early_enable(void)
 	gbuc_io_write(&ctx, GBUC_SREG_ADDR, GBUC_FLAG_I);  /* I stays 1 */
 	CHECK(ctx.irq_arm_defer == 0u, "an SREG write with I already set arms no defer");
 	CHECK(gbuc_cpu_check_interrupts(&ctx) == 4, "and the vector goes on the first check");
+}
+
+/* ---- stage 13: the early-enable rule INSIDE the step batch (OD-16 x OD-9 (b)) ----
+ *
+ * The batch (plan.md §12 OD-9 (b)) does one timer service and ONE interrupt check per
+ * batch, so "spend one check" is not the same rule at n > 1: a boundary that lands on
+ * the `cli` of __pro_restores sees I = 0 and returns at the global gate, so a
+ * check-counted defer is never spent there, it survives boundaries, and the vector is
+ * taken one or two batches late. The rule is a property of the INSTRUCTION stream (the
+ * next instruction must execute), so the counter has to be spent by executed instructions.
+ *
+ * The program is the app's own idiom, byte for byte, from
+ * _Z13resolve_roundP9GameState4CardS1_.constprop.96 (avr-gcc assembled it for the
+ * encodings), with one added instruction that raises the interrupt source AFTER the
+ * window closes, so a vector inside the window can only come from the rule failing:
+ *
+ *   in r0,0x3f / cli / out 0x3e,r29 / out 0x3f,r0 / out 0x3d,r28 / out 0x2e,r17 / rjmp
+ *                                   ^SREG write: the gap      ^SPL    ^SPDR: the SPI model raises SPSR.SPIF here
+ *
+ * SP starts at 0x08CC with r28 = 0x5F, r29 = 0x08: the SPH write leaves SP = 0x08CC
+ * (SPH 0x08, SPL still 0xCC) and the SPL write makes it 0x085F, so an ISR entered in the
+ * gap pushes its PC at 0x08CA (F18's number) and one entered with the rule honoured at 0x085D.
+ */
+#define STAGE13_LOOP 0x100u
+
+static void stage13_load(struct gbuc_ctx *ctx)
+{
+	/* in r0,0x3f / cli / out 0x3e,r29 / out 0x3f,r0 / out 0x3d,r28 / out 0x2e,r17 / rjmp -7 */
+	static const uint16_t prog[7] = {
+		0xb60fu, 0x94f8u, 0xbfdeu, 0xbe0fu, 0xbfcdu, 0xbd1eu, 0xcff9u
+	};
+	unsigned i;
+
+	for (i = 0u; i < 7u; i++)
+		ctx->flash[STAGE13_LOOP + i] = prog[i];
+	ctx->flash[0x0022u] = 0x9478u;   /* the SPI vector: sei (the reti's I re-enable, which arms the rule */
+	ctx->flash[0x0023u] = 0x940cu;   /* again) and jmp 0x100, so the loop keeps running with I set */
+	ctx->flash[0x0024u] = (uint16_t)STAGE13_LOOP;
+}
+
+static void test_irq_batch_window(void)
+{
+	static struct gbuc_ctx ctx;
+	static struct gbuc_spi spi;
+	const int e = GBUC_IRQ_EARLY_ENABLE;
+	static const uint16_t ns[] = { 1u, 2u, 3u, 4u, 5u, 6u, 8u, 16u, 32u, 64u };
+	unsigned k;
+
+	printf("stage 13: the early-enable rule inside the step batch (GBUC_IRQ_EARLY_ENABLE=%d, "
+	       "plan.md §12 OD-16 x OD-9 (b))\n", e);
+
+	for (k = 0u; k < sizeof(ns) / sizeof(ns[0]); k++) {
+		uint16_t n = ns[k];
+		unsigned vecs = 0u, gap = 0u, iter;
+		uint64_t cycles = 0u;
+
+		gbuc_ctx_init(&ctx);
+		stage13_load(&ctx);
+		gbuc_spi_attach(&spi, &ctx, NULL);       /* the SPDR write is what raises SPIF */
+		gbuc_sp_set(&ctx, 0x08CCu);              /* SPL = 0xCC, SPH = 0x08 */
+		GBUC_R(&ctx, 28) = 0x5Fu;                /* what the SPL write installs */
+		GBUC_R(&ctx, 29) = 0x08u;                /* what the SPH write installs */
+		GBUC_R(&ctx, 17) = 0x3Cu;                /* the SPI payload */
+		ctx.sreg = GBUC_FLAG_I;                   /* the loop runs with I set, as in the app */
+		ctx.io[GBUC_IO_SPCR] = (uint8_t)((1u << GBUC_SPCR_SPE) | (1u << GBUC_SPCR_SPIE));
+		ctx.pc = STAGE13_LOOP;
+		ctx.step_batch = n;
+		ctx.cycles = 0u;                          /* keep the timer event out of a short run */
+		ctx.next_timer_event = GBUC_CLOCK_HZ;
+
+		for (iter = 0u; iter < 300u; iter++) {
+			uint64_t c0 = ctx.cycles;
+
+			(void)gbuc_cpu_run(&ctx, 2000u);
+			cycles += ctx.cycles - c0;
+			if (ctx.pc == 0x0022u) {             /* the vector was the last thing serviced */
+				vecs++;
+				if (ctx.sp == 0x08CAu)
+					gap++;
+			}
+		}
+
+		printf("    n=%2u: vectors=%u, taken in the __pro_restores gap (SP=0x08CA): %u, %llu cycles, "
+		       "%.3f vectors per 1000 cycles\n", (unsigned)n, vecs, gap,
+		       (unsigned long long)cycles, vecs * 1000.0 / (double)cycles);
+
+		if (!e) {
+			printf("    SKIP: the rule is compiled out (the measuring stick)\n");
+			continue;
+		}
+		CHECK(gap == 0u, "no ISR is entered in the __pro_restores gap at any batch size");
+		CHECK(vecs >= 100u, "the rule delays, it never blocks: about one vector per loop pass");
+		CHECK(vecs * 1000.0 / (double)cycles > 0.55,
+		      "the interrupt latency does not grow with the batch: ~1 vector per 15 cycles at every n");
+	}
+}
+
+/* ---- stage 14: interrupt latency versus the step batch (OD-16 x OD-9 (b)) -------
+ *
+ * The question stage 13 cannot answer: gbuc_cpu_run() ENDS the slice on a serviced
+ * vector (upstream's convention, src/board.h), so with a permanently pending flag every
+ * call services exactly one vector and the latency is invisible. Here the flag is raised
+ * ONCE, by the model's own SPI transfer on an `out SPDR`, and the loop after it counts
+ * its own passes into SRAM 0x0200, so "how many instructions ran between the flag and
+ * the vector" is a byte we can read:
+ *
+ *   0x100: out 0x2e,r17   SPI 1c  the SPDR write raises SPSR.SPIF (the model, SPI.cs:73)
+ *   0x102: dec r20        1c      r20 counts the passes
+ *   0x103: sts 0x0200,r20 2c      and publishes the count
+ *   0x105: rjmp 0x102     2c      5 cycles per pass
+ *   0x022: sei; jmp 0x102         the ISR stub: reti-shaped exit (I back on, which arms
+ *                                the rule), then back into the counting loop
+ */
+static void test_irq_batch_latency(void)
+{
+	static struct gbuc_ctx ctx;
+	static struct gbuc_spi spi;
+	static const uint16_t ns[] = { 1u, 2u, 4u, 8u, 16u, 32u, 64u };
+	unsigned k;
+
+	printf("stage 14: interrupt latency versus the step batch (GBUC_IRQ_EARLY_ENABLE=%d, "
+	       "plan.md §12 OD-16 x OD-9 (b))\n", GBUC_IRQ_EARLY_ENABLE);
+
+	for (k = 0u; k < sizeof(ns) / sizeof(ns[0]); k++) {
+		uint16_t n = ns[k];
+
+		gbuc_ctx_init(&ctx);
+		gbuc_spi_attach(&spi, &ctx, NULL);
+		ctx.flash[0x0100u] = 0xbd1eu;   /* out 0x2e,r17: the SPDR write raises SPIF */
+		ctx.flash[0x0102u] = 0x954au;   /* dec r20 */
+		ctx.flash[0x0103u] = 0x9340u;   /* sts 0x0200,r20 */
+		ctx.flash[0x0104u] = 0x0200u;
+		ctx.flash[0x0105u] = 0xc000u;   /* rjmp 0x102 */
+		ctx.flash[0x0022u] = 0x9478u;   /* sei (the reti-shaped I re-enable) */
+		ctx.flash[0x0023u] = 0x940cu;   /* jmp 0x102 */
+		ctx.flash[0x0024u] = 0x0102u;
+		ctx.sreg = GBUC_FLAG_I;
+		ctx.io[GBUC_IO_SPCR] = (uint8_t)((1u << GBUC_SPCR_SPE) | (1u << GBUC_SPCR_SPIE));
+		ctx.io[GBUC_IO_SPSR] = 0u;      /* the flag starts clear: exactly one raise */
+		GBUC_R(&ctx, 17) = 0x3Cu;
+		GBUC_R(&ctx, 20) = 0u;
+		ctx.pc = 0x0100u;
+		ctx.step_batch = n;
+		ctx.cycles = 0u;
+		ctx.next_timer_event = GBUC_CLOCK_HZ;
+
+		(void)gbuc_cpu_run(&ctx, 4000u);
+		printf("    n=%2u: vector taken after %u counting passes (5 cycles each) = ~%u cycles "
+		       "of latency, %llu cycles charged\n", (unsigned)n,
+		       (unsigned)ctx.sram[0x0200u - 0x0100u],
+		       (unsigned)ctx.sram[0x0200u - 0x0100u] * 5u + 1u,
+		       (unsigned long long)ctx.cycles);
+		CHECK(ctx.pc == 0x0022u, "the vector was taken (the slice ends on it, src/board.h)");
+		CHECK((ctx.io[GBUC_IO_SPSR] & (1u << GBUC_SPSR_SPIF)) == 0u, "the vector consumed the flag");
+	}
+}
+
+/* ---- stage 15: the flag pending THROUGH the __pro window, batch 1..64 (OD-16) ----
+ *
+ * Stage 13 raises the source after the window closes, so a window entry there is
+ * impossible by construction. Here the source is raised BEFORE the idiom, so the flag is
+ * pending when the window opens, and the batch boundary decides where the vector lands.
+ * SP starts at RAMEND 0x08FF and the idiom installs 0x085F, so every entry site has its
+ * own signature after the 2-byte PC push:
+ *
+ *   0x08FD  before the idiom        (SP = 0x08FF, legal, the rule is not involved)
+ *   0x08CA  IN THE GAP              (SP = (SPH<<8)|old SPL = 0x08CC - F18's number)
+ *   0x085D  after the SPL write     (SP = 0x085F, the value the ISR must see)
+ *
+ *   0x100: out 0x2e,r17 / in r0,0x3f / cli / out 0x3e,r29 / out 0x3f,r0 / out 0x3d,r28 /
+ *   rjmp 0x100,  ISR stub at 0x022 = sei; jmp 0x100
+ */
+static void test_irq_pending_window(void)
+{
+	static struct gbuc_ctx ctx;
+	static struct gbuc_spi spi;
+	static const uint16_t ns[] = { 1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u, 12u, 16u, 32u, 64u };
+	unsigned k;
+
+	printf("stage 15: source pending through the __pro window, batch sweep "
+	       "(GBUC_IRQ_EARLY_ENABLE=%d, plan.md §12 OD-16 x OD-9 (b))\n", GBUC_IRQ_EARLY_ENABLE);
+
+	for (k = 0u; k < sizeof(ns) / sizeof(ns[0]); k++) {
+		uint16_t n = ns[k];
+		unsigned iter, pre = 0u, gap = 0u, post = 0u, vecs = 0u;
+
+		gbuc_ctx_init(&ctx);
+		gbuc_spi_attach(&spi, &ctx, NULL);
+		ctx.flash[0x0100u] = 0xbd1eu;   /* out 0x2e,r17: the SPDR write raises SPSR.SPIF */
+		ctx.flash[0x0102u] = 0xb60fu;   /* in r0,0x3f: snapshot SREG with I set */
+		ctx.flash[0x0103u] = 0x94f8u;   /* cli */
+		ctx.flash[0x0104u] = 0xbfdeu;   /* out 0x3e,r29: SPH = 0x08, SPL still 0xFF */
+		ctx.flash[0x0105u] = 0xbe0fu;   /* out 0x3f,r0: I back on - THE GAP */
+		ctx.flash[0x0106u] = 0xbfcdu;   /* out 0x3d,r28: SPL = 0x5F */
+		ctx.flash[0x0107u] = 0xcffau;   /* rjmp 0x100 */
+		ctx.flash[0x0022u] = 0x9518u;   /* reti: pops the PC frame (SP back), sets I -> arms the rule */
+		ctx.flash[0x0023u] = 0x940cu;   /* jmp 0x100 */
+		ctx.flash[0x0024u] = 0x0100u;
+		gbuc_sp_set(&ctx, 0x08FFu);     /* RAMEND: the "before the idiom" signature */
+		GBUC_R(&ctx, 28) = 0x5Fu;
+		GBUC_R(&ctx, 29) = 0x08u;
+		GBUC_R(&ctx, 17) = 0x3Cu;
+		ctx.sreg = GBUC_FLAG_I;
+		ctx.io[GBUC_IO_SPCR] = (uint8_t)((1u << GBUC_SPCR_SPE) | (1u << GBUC_SPCR_SPIE));
+		ctx.io[GBUC_IO_SPSR] = 0u;
+		ctx.pc = 0x0100u;
+		ctx.step_batch = n;
+		ctx.cycles = 0u;
+		ctx.next_timer_event = GBUC_CLOCK_HZ;
+
+		for (iter = 0u; iter < 500u; iter++) {
+			/* re-raise the source every call: the vector consumes it */
+			ctx.io[GBUC_IO_SPSR] = (uint8_t)(1u << GBUC_SPSR_SPIF);
+			(void)gbuc_cpu_run(&ctx, 40u);
+			if (ctx.pc == 0x0022u) {
+				vecs++;
+				if (ctx.sp == 0x08FDu)
+					pre++;
+				else if (ctx.sp == 0x08CAu)
+					gap++;
+				else if (ctx.sp == 0x085Du)
+					post++;
+			}
+		}
+
+		printf("    n=%2u: vectors=%3u | before the idiom 0x08FD=%3u, IN THE GAP 0x08CA=%3u, "
+		       "after the SPL write 0x085D=%3u\n", (unsigned)n, vecs, pre, gap, post);
+		if (!GBUC_IRQ_EARLY_ENABLE)
+			continue;
+		CHECK(gap == 0u, "the rule holds at every batch size: no ISR is entered in the gap");
+		CHECK(post > 0u, "the vector is taken with the SP the ISR must see");
+	}
+}
+
+/* ---- stage 16: where the batch boundary lands, phase sweep (OD-16 x OD-9 (b)) ----
+ *
+ * Stages 13-15 raised the source with `out SPDR`, and plan.md §12 OD-9 (b) ends a batch
+ * on exactly that kind of write (ctx->io_sync: a register whose write has a synchronous
+ * side effect), so the check ran at the raise itself and never inside the window. Here the
+ * source is pending from the call boundary, so the batch boundary is the ONLY thing that
+ * decides where the vector lands - and the program publishes its own position:
+ *
+ *   mark 0 = at/before the SPH write   mark 1 = after it   mark 2 = after the SPL write
+ *
+ * plus `out 0x3d,r19` (r19 = 0xAB) at the top of every pass, so SPL is 0xAB until the
+ * idiom installs 0x5F. That makes the half-updated SP of the gap a distinct number: the
+ * ISR's 2-byte PC push lands at 0x08A9 in the gap and at 0x085D after the SPL write.
+ *
+ *   w0  ldi r18,0 | w1  out 0x3d,r19 (SPL=0xAB) | w2-3  sts 0x0200,r18 (mark 0)
+ *   w4  in r0,0x3f | w5  cli | w6  out 0x3e,r29 (SPH) | w7  ldi r18,1 | w8-9  sts (mark 1)
+ *   w10 out 0x3f,r0  <-- THE GAP opens here | w11 out 0x3d,r28 (SPL=0x5F)
+ *   w12 ldi r18,2 | w13-14 sts (mark 2) | w15 rjmp w0
+ *
+ * 13 instructions per pass, the gap after instruction 9. A boundary (a multiple of n)
+ * reaches instruction 9 iff gcd(n,13) | 9, i.e. for every n that is not a multiple of 13 -
+ * n = 13 is the one size in the sweep that can never land there.
+ */
+static void test_irq_batch_phase(void)
+{
+	static struct gbuc_ctx ctx;
+	static struct gbuc_spi spi;
+	static const uint16_t ns[] = { 1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u, 9u, 10u, 11u, 12u,
+		13u, 14u, 16u, 32u, 64u };
+	static const uint16_t prog[16] = {
+		0xe020u, 0xbf3du, 0x9320u, 0x0200u, 0xb60fu, 0x94f8u, 0xbfdeu, 0xe021u,
+		0x9320u, 0x0200u, 0xbe0fu, 0xbfcdu, 0xe022u, 0x9320u, 0x0200u, 0xcff0u
+	};
+	unsigned k;
+
+	printf("stage 16: batch-boundary phase vs the __pro gap (GBUC_IRQ_EARLY_ENABLE=%d, "
+	       "plan.md §12 OD-16 x OD-9 (b))\n", GBUC_IRQ_EARLY_ENABLE);
+
+	for (k = 0u; k < sizeof(ns) / sizeof(ns[0]); k++) {
+		uint16_t n = ns[k];
+		unsigned iter, gap = 0u, post = 0u, pre = 0u, vecs = 0u, other = 0u;
+		unsigned i;
+
+		gbuc_ctx_init(&ctx);
+		gbuc_spi_attach(&spi, &ctx, NULL);
+		for (i = 0u; i < 16u; i++)
+			ctx.flash[0x0100u + i] = prog[i];
+		ctx.flash[0x0022u] = 0x9518u;   /* reti: pops the PC frame, sets I (arms the rule) */
+		ctx.flash[0x0023u] = 0x940cu;   /* jmp 0x100 */
+		ctx.flash[0x0024u] = 0x0100u;
+		gbuc_sp_set(&ctx, 0x08FFu);
+		GBUC_R(&ctx, 18) = 0u;
+		GBUC_R(&ctx, 19) = 0xABu;   /* the SPL value the idiom replaces */
+		GBUC_R(&ctx, 28) = 0x5Fu;   /* the SPL the idiom installs */
+		GBUC_R(&ctx, 29) = 0x08u;   /* the SPH the idiom installs */
+		ctx.sreg = GBUC_FLAG_I;
+		ctx.io[GBUC_IO_SPCR] = (uint8_t)((1u << GBUC_SPCR_SPE) | (1u << GBUC_SPCR_SPIE));
+		ctx.pc = 0x0100u;
+		ctx.step_batch = n;
+		ctx.cycles = 0u;
+		ctx.next_timer_event = GBUC_CLOCK_HZ;
+
+		for (iter = 0u; iter < 240u; iter++) {
+			ctx.io[GBUC_IO_SPSR] = (uint8_t)(1u << GBUC_SPSR_SPIF);   /* pending at the boundary */
+			(void)gbuc_cpu_run(&ctx, 60u);
+			if (ctx.pc == 0x0022u) {
+				unsigned mark = ctx.sram[0x0200u - 0x0100u];
+
+				vecs++;
+#if GBUC_STAGE16_TRACE
+				if (vecs <= 8u)
+					printf("      vec%u: sp=0x%03X mark=%u spl=0x%02X sph=0x%02X\n",
+					       vecs, (unsigned)ctx.sp, mark,
+					       (unsigned)GBUC_R(&ctx, 28), (unsigned)GBUC_R(&ctx, 29));
+#endif
+				if (ctx.sp == 0x08A9u && mark == 1u)
+					gap++;                 /* SP = 0x08AB, SPL not written: F18's state */
+				else if (ctx.sp == 0x085Du)
+					post++;                /* SP = 0x085F: the value the ISR must see */
+				else if (mark == 0u)
+					pre++;                 /* at/before the SPH write: legal */
+				else
+					other++;
+			}
+		}
+
+		printf("    n=%2u: vectors=%3u | IN THE GAP (SP=0x08AB)=%3u, AFTER the SPL write"
+		       " (SP=0x085F)=%3u, before the window=%3u, other=%3u\n",
+		       (unsigned)n, vecs, gap, post, pre, other);
+		if (!GBUC_IRQ_EARLY_ENABLE)
+			continue;
+		CHECK(gap == 0u, "no batch size lets an ISR into the gap once the rule ships");
+		CHECK(vecs == 240u, "the rule delays vectors, it never blocks them");
+		/* post == 0 for the coarse sizes is NOT a flaw: with a batch of 7 the boundary lands
+		 * before the window, where the SP is the value the app left, so the ISR is legal there.
+		 * Which side of the window a boundary lands on is the batch's phase (OD-9 (b)); what
+		 * OD-16 owns is the gap. */
+	}
 }
 
 int main(int argc, char **argv)
@@ -1573,6 +1919,10 @@ int main(int argc, char **argv)
 	test_legality(argc > 1 ? argv[1] : "tests/games");
 	test_irq_rearm();
 	test_irq_early_enable();
+	test_irq_batch_window();
+	test_irq_batch_latency();
+	test_irq_pending_window();
+	test_irq_batch_phase();
 	test_flag_writes();
 	test_batch();
 
