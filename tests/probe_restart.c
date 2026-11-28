@@ -326,6 +326,13 @@ static unsigned pcset_from, pcset_to;
 static uint16_t pc_watch[PC_WATCH_MAX];
 	static unsigned n_pc_watch, pc_watch_prints, pc_watch_cap = 300u;
 static unsigned watch_from; /* --watchfrom=N: print watched PCs only from frame N on */
+/* --runframe: run each frame with gbuc_board_run_frame() (the board path, the one that
+ * honours ctx->step_batch) instead of stepping gbuc_cpu_step() per instruction. The
+ * per-instruction watches are off by construction then; what stays live is the frame
+ * census, --peek, the panel/audio stream and the halt tally - which is the shape the
+ * batch A/B needs (the probe's own --batch= is inert for the per-instruction loop:
+ * plan.md §13 2026-11-30 names that measured limit). */
+static int run_frame;
 
 /* --dumpwild: when a watched PC executes with its frame pointer (Y) outside
  * SRAM, print the execution tail. The epilogue's ldd Y+k sequence is where a
@@ -714,6 +721,10 @@ int main(int argc, char **argv)
 			pc_watch_cap = (unsigned)atoi(argv[i] + 11);
 			continue;
 		}
+		if (!strcmp(argv[i], "--runframe")) {
+			run_frame = 1;
+			continue;
+		}
 		if (!strncmp(argv[i], "--watchfrom=", 12)) {
 			watch_from = (unsigned)strtoul(argv[i] + 12, NULL, 0);
 			continue;
@@ -1044,6 +1055,13 @@ int main(int argc, char **argv)
 		for (i = 0u; i < n_ioforce; i++)
 			b.ctx.io[ioforce[i].addr] = ioforce[i].val;
 
+		if (run_frame) {
+			/* the board's own frame path: gbuc_cpu_run() with ctx->step_batch honoured, the
+			 * path the shipped console and tests/board_test stage 11 run. */
+			(void)gbuc_board_run_frame(&b);
+			budget = 0u;
+			goto frame_end;
+		}
 		while (budget > 0u && !b.ctx.halted) {
 			uint64_t used;
 			uint16_t before = (uint16_t)(b.ctx.pc % GBUC_FLASH_WORDS);
@@ -1460,6 +1478,8 @@ int main(int argc, char **argv)
 				}
 			}
 		}
+frame_end:
+		;
 		b.frames_ran++;
 		if (fbnz_hi >= fbnz_lo && fbnz_hi) {
 			unsigned nz = 0u, sum = 0u, first = 0u, last = 0u, a;
