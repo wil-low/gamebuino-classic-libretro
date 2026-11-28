@@ -322,3 +322,8 @@ frames; the host baseline is **968 vectors per core frame** and **164.22 panel b
 (identical for rule ON and OFF at n = 1…64). Divide each column's delta by the frame delta and compare the two
 ratios: if they fall together (≈17×) the app's interrupts are starved; if `isr/frame` stays ≈968 while
 `sent/frame` falls, the ISR cadence is intact.
+
+**OD-16b run (2026-11-28):** `out/gbuc-od16b.pakz` = `aace00fce94b2e20517206217f6e702f`, inner `.so`
+`efc1979b4a559967f2e6d3cb9c4626e8` (§8 audit PASS, carries the `isr=` column). Repro as in the protocol
+above: braverats, logging on, 60 s at `batch = 1`, then `batch = 64` in the same session. Accept:
+`isr/frame` ≈ 968, `sent/frame` ≈ 164 at batch 64, and no '?' on braverats.

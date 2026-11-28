@@ -1976,6 +1976,18 @@ uint64_t gbuc_cpu_run(struct gbuc_ctx *ctx, uint64_t cycles)
 		if (lim < 1u)
 			lim = 1u;
 
+		/* plan.md §12 OD-16b (2026-11-28): the early-enable defer is only honoured at a batch
+		 * boundary, so while it is armed the batch must run ONE instruction. Measured on device
+		 * (plan2-port F19 addendum 6): with a fixed batch of 64, an epilogue-dense loop arms the
+		 * defer on the LAST instruction of every batch, so every boundary answers
+		 * `instr_seq <= irq_arm_seq` and returns 0 — vectors per core frame fell 968.7 -> 78.8
+		 * (panel 164.05 -> 9.47 B/frame, audio writes 0.537 -> 0.036) while the cycle supply per
+		 * frame was unchanged. Stepping one instruction while armed reproduces the n = 1
+		 * semantics exactly (the vector is taken after the next instruction, not after the next
+		 * batch) and costs amortization only in the windows that arm the defer. */
+		if (ctx->irq_arm_defer)
+			lim = 1u;
+
 		for (i = 0u; i < lim; i++) {
 			used += (uint64_t)gbuc_cpu_exec(ctx, &end);
 			if (end != GBUC_BATCH_RUN)

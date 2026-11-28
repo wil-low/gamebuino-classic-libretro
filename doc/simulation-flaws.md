@@ -3775,3 +3775,33 @@ be gated on host again.
 it does, the starved-cadence statement is complete and the fix is to make OD-16's defer batch-safe (or refuse
 `batch > 1` while the rule is on — owner's call). If it shows ≈78 with a fast panel, the cadence column is
 measuring something other than what the app needs and the next probe is cycles per SPI write.
+
+### F19 addendum 7 (2026-11-28): OD-16b shipped — the batch runs ONE instruction while the early-enable defer is armed; host shows prompt delivery at every n, the device is the gate
+
+Mechanism, named from addendum 6's numbers: the defer is only ever honoured at a batch boundary, and in
+epilogue-dense code the arming `out SREG` lands on the **last** instruction of the batch, so *every* boundary
+answers `instr_seq <= irq_arm_seq` and returns 0 — the vector is deferred for as long as the loop keeps
+re-arming (braverats' title/game loop is exactly that shape: 968.7 → 78.8 vectors per core frame).
+
+**Fix (plan.md §12 OD-16b):** in `gbuc_cpu_run()` (`src/cpu.c`), after the `room/4` clamp,
+`if (ctx->irq_arm_defer) lim = 1u;`. The deferred vector is then taken after the **next instruction** — the
+n = 1 semantics exactly — and amortization is lost only inside the windows that arm the defer. The shipped
+`GBUC_STEP_BATCH = 1` path (`gbuc_cpu_step`) is untouched, so the default machine and the §10.1 hashes cannot
+move.
+
+Host evidence after the change (`make -j8` warning-free, `tests/cpu_test` **418/0**):
+- stage 13 (early enable × step batch): `vectors=300`, **gap entries 0**, `4196 cycles`, `71.497 vectors per
+  1000 cycles` — identical at n = 1, 2, 3, 4, 5, 6, 8, 16, 32, 64;
+- stage 14 (interrupt latency × step batch): **the vector is taken after 0 counting passes at every
+  n = 1…64** (≈1 cycle of latency, 5 cycles charged) — i.e. no batch-sized delay anywhere;
+- stage 15 (source pending through the `__pro` window): gap 0 at every n, `after the SPL write 0x085D = 496`
+  at n = 1 and 497 at n ≥ 2 (the 3-vs-4 "before the idiom" split is OD-9 (b) coarseness, not a gap entry);
+- braverats 3600 frames `--runframe`: `cycles=959999401`, `panel_bytes=591192`, `isr=3486513` identical at
+  n = 1, 2, 8, 16, 32, 64 — F19's collapse remains invisible on host (the probe's `--runframe` is the board
+  path, addendum 6).
+
+**Device gate for OD-16b** (`out/gbuc-od16b.pakz` = `aace00fce94b2e20517206217f6e702f`, inner `.so`
+`efc1979b4a559967f2e6d3cb9c4626e8`, §8 audit PASS; verify the inner `.so` md5 after unpacking): braverats,
+logging on, `batch = 1` for 60 s, then `batch = 64` in the same session. Accept: `isr/frame` ≈ 968 and
+`sent/frame` ≈ 164 at batch 64, cycles/s ≈ 110-117 %, **no '?'**. If `isr/frame` still falls, the cadence
+column is measuring something the app does not need and the next probe is cycles per SPI write.

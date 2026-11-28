@@ -1688,6 +1688,28 @@ over 600 frames of blocks / a2k / moumou / sndfx is byte-identical between the t
 hash moves and nothing needs re-freezing. The batch's own phase (a boundary can land *before* the window,
 where the SP is the value the app left) is OD-9 (b)'s coarseness, not an OD-16 violation.
 
+**OD-16b — RATIFIED 2026-11-28 (owner: "we need batch > 1 and corruption-free memory in braverats").**
+The anchor made the defer *correct* per batch, but it was still only ever **honoured at a boundary**, and a
+boundary is not an instruction: in epilogue-dense code the arming `out SREG` lands on the **last** instruction
+of a batch, so every boundary answers `instr_seq <= irq_arm_seq` and returns 0 — the vector is deferred at
+*every* boundary, for as long as the loop keeps re-arming. Measured on device with the `isr=` column (F19
+addendum 6, `out/gbuc-isrprobe.pakz`): braverats in one session, option 1 → 64 at frame 1140 —
+**`isr/frame 968.7 → 78.8` (12.3×) while the cycle supply per frame is unchanged** (18.64 M cycles/s ×
+14.28 ms = 266 300 cycles), with panel 164.05 → 9.47 B/frame, SPI transfers 168.28 → 9.71/frame and audio
+writes 0.537 → 0.036/frame; panel bytes *per vector* stay the same order (0.1694 → 0.1202), i.e. the panel
+and sound losses are downstream of the missing interrupts. The device batch = 1 measured 968.7 vectors/frame
+against the host baseline of **968**, which is what makes that column evidence.
+
+**The rule, in one line:** *while `ctx->irq_arm_defer` is armed, the batch runs ONE instruction.* Implemented
+in `gbuc_cpu_run()` (`src/cpu.c`) as an override of `lim` after the `room/4` clamp, so the deferred vector is
+taken after the **next instruction** — the n = 1 semantics exactly — instead of after the next boundary. It
+costs amortization only inside the windows that arm the defer (avr-libc prologue/epilogue), never in the
+shipped `GBUC_STEP_BATCH = 1` machine, whose path (`gbuc_cpu_step`) this edit does not touch. Host after the
+change, braverats 3600 frames `--runframe`: `cycles=959999401`, `panel_bytes=591192`, `isr=3486513`
+identical at n = 1, 2, 8, 16, 32, 64 — the fix is invisible on host, as F19 addendum 6 predicts (the probe's
+`--runframe` is the board path, not the `retro_run` path), so **the device is the gate for this one**:
+`isr/frame` must stay ≈968 and `sent/frame` ≈164 at batch 64, with no '?' on braverats.
+
 Armed in `gbuc_sreg_set()` (`src/ctx.c`) — the single funnel every SREG write goes through
 (`out`/`sbi`/`cbi` via `gbuc_io_write`, `sei`/`bset`/`cli` via `gbuc_sreg_flags`, `reti`'s exit, and the
 flag-formula path in `gbuc_flags`) — and spent at the top of `gbuc_cpu_check_interrupts()`
