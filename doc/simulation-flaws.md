@@ -3436,3 +3436,60 @@ marker with the rule ON.** Two measurements, both on `tests/probe_restart` / `te
    vectors in the gap and shows the '?' on this hex; if confirmed, golden is not the reference for ISR-entry
    timing at the `__pro` window and the datasheet binds (the 11-bit SP mask, plan2-port D3, is the precedent).
    Toolchain is present (`/usr/bin/dotnet`, `/usr/bin/mono`); the leg is a build + a run, not a read.
+
+## F19. OPEN (device 2026-11-28, `gbuc_step_batch = 64`): braverats on tg5040 starves **while the core runs at 117 % of 16 MHz** — no press ever reaches the core, the panel trickles, the sound is slow; the host machine is byte-identical at every batch
+
+**Owner's observation, same build, one session:** batch 1 = three runs, "deterministic, slow as expected";
+batch 64 = "the sound is slow, the title's A-arrow animation is about ×5 slower than batch 1, pressing A
+does nothing". Log: `doc/device-logs/GBUC-2026-11-28-braverats-batch64.txt` (14 794 lines, 3590 frames,
+logging on, `batch=64` printed in every perf line).
+
+**What the log measures.**
+
+| quantity | batch 64 (this log) | batch 1 baselines in `doc/device-logs/` |
+|---|---|---|
+| `M AVR cycles/s` | **18.8–19.02 median 18.79 = 117 %** (118 perf lines) | 6.00 / 5.81 / 5.68 = 37/36/35 % (moumou 2026-11-23, 2026-11-27) |
+| panel data bytes per core frame | **8.40** (sent 1512 → 30744 over 3480 frames) | **164.27** (braverats 2026-11-24 buzz), 88.15 / 79.50 (the two freeze logs) |
+| LCD cursor (`x`,`y`) changes in the run | **0 in 3590 frames** | 10 / 6 / 2 (in 405 / 336 / 263 frames) |
+| `pad=` in perf lines | **0x0000 in all 118** | moumou 2026-11-27 at batch 64: `D=40` ×18, `D=10` ×17 → presses DO arrive |
+| `keys:` lines with any button pressed | **0 of 3589** (PINB=D7 PINC=FB PIND=F7 the whole run) | presses locatable at batch 1 |
+| ADC census | `adc w=4 r=4 conv=0 adcsra w=4 held=0 mux=0x00` at frame 3480 — **4 reads in 3540 frames** | (no batch-1 braverats perf log exists yet — see the asks) |
+| `halted=`, `stalls=` | 0 and 0, no HALT, no illegal opcode | 0 / 0 |
+| audio | `chg` 129 → 103 → **0**, `tone` 3870 → 3090 → **0.00 Hz**, rms 7664 → 12300 → 1174, `gaps` mean 780 662 → 541 245 | — |
+| perf `PC=` | pinned in **0x1635..0x163B** and **0x1680..0x1683** = inside `Display::write` (0x161E..0x1683, `avr-nm` on the owner's `.elf`) | — |
+
+**Ruled out by measurement, with the command that shows it.**
+1. *Our step-batch semantics.* The host machine is **byte-identical at n = 1, 8, 32, 64**:
+   `./tests/probe_restart <braverats.hex> 1800 60=256 62=0 --runframe --batch=$n --settings=defaults`
+   → `cycles=479999704`, `panel_bytes=295848`, panel `frames=704`, `lit=729` for all four n; with
+   `-DGBUC_EXEC_CENSUS=1` the interrupt-service census is the same number at every n (`rearm=682398` at
+   n = 1 and at n = 64 over 1200 frames). The host twin of the device symptom does not exist.
+2. *A frame slice losing its budget.* `gbuc_board_run_frame` (src/board.c) is driven by `ctx->cycles`, not
+   by what `gbuc_cpu_run` returns, and a slice ending on a vector is explicitly continued (the
+   `used == 0` branch + the 4096-slice spin guard); the log's `cycles/s` × `dt` = 266 441 cycles per core
+   frame = the full 266 666 budget.
+3. *A deferred SPI completion* (which would strand the app in its `while(!(SPSR & SPIF))` busy-wait —
+   the perf PC is inside `Display::write`): `src/spi.c` raises `SPSR.SPIF` **synchronously on the SPDR
+   write** (`spif_raise`, line 232, the golden SPI.cs:57 translation), and the census shows
+   `spi w == bytes == r` growing 8.6/frame with the panel's 8.40 B/frame — transfers complete.
+4. *Our own new interrupt rule* (OD-16/OD-16a): this side is `gbuc-ruleON.pakz`, and the host streams are
+   identical with the rule on and off (F18's addendum).
+
+**Candidate mechanisms, named so the next run can split them.**
+- **C-A frontend starvation.** The core consumes 117 % of a 16 MHz budget on the device; the frontend's
+  input poll, audio consumption and video flush all run in the same thread. That predicts exactly the
+  three symptoms at once (pad never leaves 0x0000, audio `chg → 0`/`tone → 0`, panel flush 5× rarer) and it
+  predicts moumou's batch-64 log to be the *milder* case (109 %, presses arrived, panel moving) — which it is.
+- **C-B the app's own gating.** braverats polls its buttons through the ADC (the Classic's resistor-ladder
+  channel) and gates its title animation on the library's ISR-driven frame counter; the ADC census here is
+  4 reads in 3540 frames, i.e. the app almost never reaches its poll. C-A and C-B are not exclusive.
+
+**Asks that decide it (all on the same `gbuc-ruleON.pakz`, `md5 1ade33919469aa893499914fab35d407`):**
+1. The **batch = 1 logs of the three runs** you already did — the comparison above uses 2026-11-24/27 logs
+   from a *different build*; same-build, same-session is the baseline F12's rules demand.
+2. A **ladder** in one session: 60 s at `1`, 60 s at `8`, 60 s at `32`, 60 s at `64`, logging on, braverats
+   title, no presses — the collapse threshold against the `cycles/s` column is the number C-A needs (the
+   host says there is no threshold at all, so if the device shows one near 100 %, C-A wins).
+3. In the same session, at batch 64, do a **press sequence** (press, hold ~1 s, release, wait ~2 s, order
+   START, A, B, C, UP, DOWN, LEFT, RIGHT): if `pad`/`keys` stay at zero there, the input path is starved
+   and not title-specific.
