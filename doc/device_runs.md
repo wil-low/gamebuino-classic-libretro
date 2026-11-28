@@ -247,7 +247,10 @@ rm -rf build/obj && GBUC_EXTRA_CFLAGS=-DGBUC_IRQ_EARLY_ENABLE=0 ./build-tg5040.s
 rm -rf build/obj                                          # leave the tree on the default
 ```
 The log does **not** print the rule's value, so identify the side by the installed file and note its
-`md5sum` in the run notes.
+`md5sum` in the run notes. **Both sides are built and audit-passed already (2026-11-28, HEAD `eb45853`):**
+`out/gbuc-ruleON.pakz` = `1ade33919469aa893499914fab35d407`, `out/gbuc-ruleOFF.pakz` =
+`cdcf2274aa85f2f5f82b49237b1e2d90` (the tree was wiped back to the default after the knob side, per the
+AGENTS.md knob rule).
 
 **The repro (the owner's pattern, and it is frame-exact on host).** Start braverats, press **A once ~1 s
 after start**, then touch nothing: L2 vs L1 bots play. Logging **on** (the `frame N:` census is what lets
