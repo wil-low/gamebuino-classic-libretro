@@ -39,6 +39,12 @@
 # 4. §10.1 frame hashes: run tests/smoke over the corpus and diff against
 #    tests/golden/hashes.txt. Golden hashes are self-generated after eyeball
 #    approval (§10.1), so an unfrozen golden is a FAILURE once tests/smoke exists.
+# 5. §12 OD-9 (b) x OD-16b step-batch invariance (plan2-port F19 addendum 8): the board-path
+#    counters a frame is made of — AVR cycles, panel bytes and the interrupt-service count
+#    (`isr=`, ctx->irq_taken) — must be **identical** at step_batch 1 and 64 on every gate
+#    title. This is the invariant tg5040 violated with the early-enable rule armed
+#    (isr/frame 968.7 -> 78.8, panel 164.05 -> 9.47 B/frame at batch 64, F19 addendum 6);
+#    OD-16b restored it and this stage is what keeps it restored.
 #
 # Exit non-zero on any failure. SKIP lines appear only for stages with no
 # implementation yet (M0: no core, no smoke harness).
@@ -271,3 +277,33 @@ for g in $GAMES; do
 done
 [ "$STATUS" = 0 ] || fail "frame-hash mismatches (plan.md §10.1)"
 echo "all golden hashes match (both machines: erased, page)"
+
+# == stage 5: step-batch invariance (plan.md §12 OD-9 (b) x OD-16b, plan2-port F19 addendum 8)
+echo "== stage 5: step-batch invariance (plan.md §12 OD-9 (b) x OD-16b, F19 addendum 8)"
+PROBE="$HERE/tests/probe_restart"
+if [ ! -x "$PROBE" ]; then
+	echo "  SKIP: tests/probe_restart not built (make tests/probe_restart)"
+else
+	STATUS=0
+	for g in $GAMES; do
+		for n in 1 64; do
+			row="$("$PROBE" "$HERE/tests/games/$g" "$FRAMES" 60=256 62=0 --runframe --batch=$n --settings=defaults 2>/dev/null | grep '^frames=')"
+			case "$row" in
+				*"cycles="*"panel_bytes="*"isr="*) ;;
+				*) echo "  FAIL: $g batch=$n produced no counters: $row"; exit 1 ;;
+			esac
+			eval "cyc_$n=$(echo "$row" | sed -E 's/.*cycles=([0-9]+).*/\1/')"
+			eval "pan_$n=$(echo "$row" | sed -E 's/.*panel_bytes=([0-9]+).*/\1/')"
+			eval "isr_$n=$(echo "$row" | sed -E 's/.*isr=([0-9]+).*/\1/')"
+		done
+		if [ "$cyc_1" = "$cyc_64" ] && [ "$pan_1" = "$pan_64" ] && [ "$isr_1" = "$isr_64" ]; then
+			echo "  ok: $g cycles=$cyc_1 panel_bytes=$pan_1 isr=$isr_1 at batch 1 and 64"
+		else
+			echo "  FAIL: $g batch 1 vs 64: cycles $cyc_1/$cyc_64 panel_bytes $pan_1/$pan_64 isr $isr_1/$isr_64"
+			echo "        F19's shape is a fall in isr/frame with the cycle supply per frame unchanged"
+			STATUS=1
+		fi
+	done
+	[ "$STATUS" = 0 ] || fail "step-batch invariance broken (plan.md §12 OD-9 (b) x OD-16b)"
+	echo "step-batch invariance holds on all gate titles (cycles, panel bytes, ISR count)"
+fi

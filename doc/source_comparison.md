@@ -266,3 +266,13 @@ Standing rules that follow from this decision:
 - **New corpus titles get classified, not assumed:** run the §4 fingerprint (0.5.2-only strings,
   `LOW BATTERY!`, `Flashing`) and record the md5 + the byte-identical twins on the host (§7 command).
 - The corpus is read-only (`tests/games/*.hex`); `~/Arduino` is read-only reference material.
+
+**2026-11-28 addendum (the instrumented `braverats`).** The §7 fingerprint above (`e984eacd…`) is the
+pre-instrumentation image and now exists on no disk: `tests/games/braverats.ino.hex`,
+`~/Arduino/Simbuino4Web-patched/hex/braverats.ino.hex` and `dist/Roms/Gamebuino Classic (GBUC)/braverats.ino.hex`
+are all md5 `c973ca9dd20a09312ea44482e6263cd6` — the owner's instrumented build
+(`~/prj/braverats/gamebuino/build/braverats.ino.hex`, 17 102 image bytes, top `0x42CD`, 5 NOP words
+0x1F04..0x1F08 on the `hasInvalidCard` branch, LCG re-seeded in `new_game()`). Consequence, measured:
+plan.md §10.1's braverats rows and `tests/board_test.c`'s page-site pin (`want=0x185E`) describe the old image,
+so they read DIFF/FAIL against today's corpus copy (`fnv1a=38B22DEF fbhash=1B36E3D2 audio_rms=2633`;
+`sites=13 word=0x171D`). The archive is `out/artifacts/braverats-instrumented-c973ca9d.hex.xz`.

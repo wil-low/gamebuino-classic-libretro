@@ -3437,7 +3437,7 @@ marker with the rule ON.** Two measurements, both on `tests/probe_restart` / `te
    timing at the `__pro` window and the datasheet binds (the 11-bit SP mask, plan2-port D3, is the precedent).
    Toolchain is present (`/usr/bin/dotnet`, `/usr/bin/mono`); the leg is a build + a run, not a read.
 
-## F19. OPEN (device 2026-11-28, `gbuc_step_batch = 64`): braverats on tg5040 starves **while the core runs at 117 % of 16 MHz** — the panel trickles, the sound is slow, the presses appear to do nothing; the host machine is byte-identical at every batch. *(Read the addendum below first: the pad/keys evidence in this section is withdrawn by the same-build batch-1 control, and C-B's ADC support fell.)*
+## F19. **CLOSED 2026-11-28 by OD-16b (addendum 8)** — was: OPEN (device 2026-11-28, `gbuc_step_batch = 64`): braverats on tg5040 starves **while the core runs at 117 % of 16 MHz** — the panel trickles, the sound is slow, the presses appear to do nothing; the host machine is byte-identical at every batch. *(Read the addendum below first: the pad/keys evidence in this section is withdrawn by the same-build batch-1 control, and C-B's ADC support fell.)*
 
 **Owner's observation, same build, one session:** batch 1 = three runs, "deterministic, slow as expected";
 batch 64 = "the sound is slow, the title's A-arrow animation is about ×5 slower than batch 1, pressing A
@@ -3805,3 +3805,63 @@ Host evidence after the change (`make -j8` warning-free, `tests/cpu_test` **418/
 logging on, `batch = 1` for 60 s, then `batch = 64` in the same session. Accept: `isr/frame` ≈ 968 and
 `sent/frame` ≈ 164 at batch 64, cycles/s ≈ 110-117 %, **no '?'**. If `isr/frame` still falls, the cadence
 column is measuring something the app does not need and the next probe is cycles per SPI write.
+
+### F19 addendum 8 (2026-11-28): **CLOSED on device** — OD-16b restores the ISR cadence at batch 64 and with it the panel, the SPI and the sound; the game is fast and shows no '?'
+
+`doc/device-logs/GBUC-2026-11-28-od16b.txt.xz` (`out/gbuc-od16b.pakz`, inner `.so`
+`efc1979b4a559967f2e6d3cb9c4626e8`), braverats, logging on, 58 perf lines, frames 60 → 3480, `batch = 1` for
+frames 60–1140 and `batch = 64` from frame 1200 in the **same session**. Owner's verdict: *"works good with
+batch=64, no '?'".*
+
+| quantity | batch 1 leg (60–1140) | **batch 64 leg (1200–3480)** | starved batch 64, pre-OD-16b (addendum 6) |
+|---|---|---|---|
+| `M AVR cycles/s` | 4.94 = 30.9 % | **17.11 = 106.9 %** | 18.79 = 117 % |
+| `isr` per core frame | 968.7 | **967.0** (99.8 % of batch 1) | 78.8 |
+| panel data bytes per core frame | 163.80 | **164.02** | 9.47 |
+| SPI writes per core frame | 168.03 | **168.25** | 9.71 |
+| audio writes per core frame | 0.508 | **0.420** | 0.036 |
+| `dt` per frontend frame | 49.32 ms (20 fps) | **15.50 ms (64.5 fps)** | 14.28 ms |
+| panel bytes per vector | 0.1691 | **0.1696** | 0.1202 |
+| LCD lit pixels | 729 → 214 | 331 → 333 | (cursor never moved, 3590 frames) |
+
+So the whole of F19 is the missing interrupts: with the cadence restored the panel, the SPI transfers and the
+audio writes come back to the batch-1 values **exactly** (164.02 vs 163.80 B/frame, 168.25 vs 168.03
+SPI/frame), the game plays fast, and the '?' does not appear (the rule-ON side, now measured at both batch
+settings).
+
+**C-A (frontend starvation) is ruled out by this run**: the 117 % figure belonged to the starved machine; the
+fixed one runs at 106.9 % (dt 15.50 ms) with a full panel and live audio, i.e. the frontend is *not* starved
+once the core services its interrupts — `python3` census over
+`doc/device-logs/GBUC-2026-11-28-od16b.txt.xz` as tabulated above.
+
+**C-B (braverats' ADC-button poll) is dead**: `adc w/frame = 0.000` and `adc r/frame = 0.000` in **both**
+legs — the app issued its 4 ADC reads during boot and never again in 3480 frames.
+
+The `pad=0x0000` in all 58 perf lines is the census's known blindness on this title (addendum to F19,
+2026-11-28), not evidence about input; the presses were accepted (lit 331 → 333, game playing).
+
+**Gate added so this class cannot regress (plan2-port P0 tooling):** `tests/run-tests.sh` **stage 5** asserts
+that the board-path counters a frame is made of — `cycles`, `panel_bytes` and the interrupt-service count
+`isr=` (`ctx->irq_taken`) — are **identical** at `step_batch` 1 and 64 for every gate title:
+`blocks 159999920/99288/580537`, `a2k …542`, `braverats …544`, `moumou …531`, `sndfx 159999806/98784/581068`
+(all at 600 frames, batch 1 = batch 64). That is exactly the invariant the device violated
+(`isr/frame 968.7 → 78.8`) — invisible to the audio/video panel hash, since the panel *stream* is driven by
+the bytes that do get sent.
+
+### F18 evidence artifact (2026-11-28): the instrumented `braverats` build is archived, because the gate's corpus copy *is* that build and the source is being reverted
+
+Measured today: `tests/games/braverats.ino.hex`, `~/Arduino/Simbuino4Web-patched/hex/braverats.ino.hex` and
+`dist/Roms/Gamebuino Classic (GBUC)/braverats.ino.hex` are **all md5 `c973ca9dd20a09312ea44482e6263cd6`** =
+the instrumented build (`~/prj/braverats/gamebuino/build/braverats.ino.hex`, 48 127 B text, 17 102 image
+bytes, top `0x42CD`). The marker is in it: bytes `0x3E08..0x3E11` are `00 00 00 00 00 00 00 00 00 00` =
+**5 NOP words at 0x1F04..0x1F08**, immediately after the `55 20 31 F1` (`breq`) test of `hasInvalidCard` in
+`UI::drawGameOver` — that is what every `--watchpc=0x1f06` repro above reads.
+
+`doc/source_comparison.md` §7 fingerprints the *pre-instrumentation* corpus image as md5
+`e984eacd501bb037863d5f0381146aa4` (17 270 B, top `0x4356`); **no copy of that image exists on disk any more**
+(all three copies above are `c973ca9d…`), so it cannot be restored, only re-frozen.
+
+Archive: `out/artifacts/braverats-instrumented-c973ca9d.hex.xz` (15 404 B, gitignored — it is not committed;
+committing it under `doc/artifacts/` keeps the F18 repros (`--watchpc=0x1f06`: 119 marker visits with
+`-DGBUC_IRQ_EARLY_ENABLE=0`, 0 with it; ISR entry f=1381 SP=0x08CA) reproducible after the revert and is the
+owner's call).
