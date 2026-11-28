@@ -3437,7 +3437,7 @@ marker with the rule ON.** Two measurements, both on `tests/probe_restart` / `te
    timing at the `__pro` window and the datasheet binds (the 11-bit SP mask, plan2-port D3, is the precedent).
    Toolchain is present (`/usr/bin/dotnet`, `/usr/bin/mono`); the leg is a build + a run, not a read.
 
-## F19. OPEN (device 2026-11-28, `gbuc_step_batch = 64`): braverats on tg5040 starves **while the core runs at 117 % of 16 MHz** — no press ever reaches the core, the panel trickles, the sound is slow; the host machine is byte-identical at every batch
+## F19. OPEN (device 2026-11-28, `gbuc_step_batch = 64`): braverats on tg5040 starves **while the core runs at 117 % of 16 MHz** — the panel trickles, the sound is slow, the presses appear to do nothing; the host machine is byte-identical at every batch. *(Read the addendum below first: the pad/keys evidence in this section is withdrawn by the same-build batch-1 control, and C-B's ADC support fell.)*
 
 **Owner's observation, same build, one session:** batch 1 = three runs, "deterministic, slow as expected";
 batch 64 = "the sound is slow, the title's A-arrow animation is about ×5 slower than batch 1, pressing A
@@ -3478,8 +3478,9 @@ logging on, `batch=64` printed in every perf line).
 **Candidate mechanisms, named so the next run can split them.**
 - **C-A frontend starvation.** The core consumes 117 % of a 16 MHz budget on the device; the frontend's
   input poll, audio consumption and video flush all run in the same thread. That predicts exactly the
-  three symptoms at once (pad never leaves 0x0000, audio `chg → 0`/`tone → 0`, panel flush 5× rarer) and it
-  predicts moumou's batch-64 log to be the *milder* case (109 %, presses arrived, panel moving) — which it is.
+  three symptoms at once (audio `chg → 0`/`tone → 0`, panel flush 5× rarer, presses not doing what the player
+  asked) and it predicts moumou's batch-64 log to be the *milder* case (109 %, presses arrived, panel moving)
+  — which it is. The `pad`/`keys` rows above no longer support it: that census is blind (see the addendum).
 - **C-B the app's own gating.** braverats polls its buttons through the ADC (the Classic's resistor-ladder
   channel) and gates its title animation on the library's ISR-driven frame counter; the ADC census here is
   4 reads in 3540 frames, i.e. the app almost never reaches its poll. C-A and C-B are not exclusive.
@@ -3491,5 +3492,51 @@ logging on, `batch=64` printed in every perf line).
    title, no presses — the collapse threshold against the `cycles/s` column is the number C-A needs (the
    host says there is no threshold at all, so if the device shows one near 100 %, C-A wins).
 3. In the same session, at batch 64, do a **press sequence** (press, hold ~1 s, release, wait ~2 s, order
-   START, A, B, C, UP, DOWN, LEFT, RIGHT): if `pad`/`keys` stay at zero there, the input path is starved
-   and not title-specific.
+   START, A, B, C, UP, DOWN, LEFT, RIGHT) — **judged by the screen**, not by `pad`/`keys`: that census is
+   blind on this title in both runs (addendum).
+
+### F19 addendum (2026-11-28): the same-build batch = 1 baseline arrived — the pad/keys evidence is withdrawn, and the quantity that survives is **19.2× more charged cycles per LCD byte**
+
+`doc/device-logs/GBUC-2026-11-28-braverats-batch1.txt` (1166 frames, **3 games played, deterministic, no
+'?'**). Both 2026-11-28 logs are the **same build**: they print `5 options`, which is exactly HEAD's
+`set_opt(` count in `src/options.c` (gray, contrast, rng, logging, step_batch; audio/vol are code defaults),
+and both print `loader=shim`, so both are the **ruleON** side. The 2026-11-27 moumou log's `7 options` is the
+previous menu, so that log is *not* the same build.
+
+| measured per core frame | batch 1 (new) | batch 64 | ratio |
+|---|---|---|---|
+| panel data bytes | **164.25** | **8.57** | 19.2× |
+| **charged cycles per LCD byte** (= cycles/s × dt ÷ bytes/frame) | 266 020 / 164.25 = **1620** | 266 441 / 8.57 = **31 090** | **19.2×** |
+| `lit` changes / cursor `x,y` changes in the run | **82 / 32** | 1 / 0 | — |
+| perf `PC=` clusters | 0x11DB..0x125B = `UI::updatePosition` (0x11BE) + `Display::drawPixel` (0x1216) — the normal title-animation path | 0x1635..0x163B, 0x1680..0x1683 = inside **`Display::write`** (0x161E..0x1683) | — |
+| `M AVR cycles/s`, `dt` | 5.52 = 35 %, dt 48.18 ms = **20.8 fps** (CPU-limited) | 18.79 = 117 %, dt 14.18 ms = **71 fps** (frontend unthrottled) | 3.4× |
+| panel bytes per **wall second** | 3417 | 608 | **5.6× less = the owner's "×5 slower"** |
+
+**Withdrawn evidence (it was mine, and it fails the same-build control):** "pad=0x0000 in all perf lines and
+0 of the `keys:` lines show a press ⇒ the core never saw the press". The batch = 1 log of a run in which the
+owner *played three games* shows the identical signature — `pad=0x0000` in all 38 perf lines, 0 of 1166
+`keys:` lines with a pressed button. The pad/keys census is **blind on this title**, so it is not evidence
+about input delivery (AGENTS.md: "Silent input is not proof"). The ADC census is flat in both runs
+(`adc w=4 r=4` in 1166 and in 3540 frames), so **C-B's ADC support falls**: the axis cannot discriminate.
+
+**Host exonerated at device length.** `./tests/probe_restart <hex> 3600 60=256 62=0 --runframe
+--batch=1|64 --settings=defaults` → `cycles=959999401`, `panel_bytes=591192`, panel `frames=1407`,
+`lit=729` at both n (and `reset-area landings=0` at both, so no restarts: the batch-64 PC cluster is
+`Display::write`, not a reset loop). The device's 8.57 B/frame has **no host twin at device length**.
+
+**What is left standing.** The app spends its frame inside `Display::write`, paying 19.2× more charged cycles
+per LCD byte, while its charged-cycle supply per frame is the full 266 666. The host's charged cycles per byte
+is identical at every n, so the inflation is produced by something the host run does not do.
+
+**F18 device data point (from the same log):** at batch = 1, ruleON, three games, the outcomes are
+deterministic and **'?' never appears** — consistent with F18 being closed by OD-16 on device. The ruleOFF
+side has not been run.
+
+**Revised asks (same build, same session):**
+1. The ladder 1 → 8 → 32 → 64, 60 s each, logging on, no presses: with `bytes/frame` in hand the test is
+   whether it goes ∝ 1/n (a batch-proportional charge) or collapses at a threshold near 100 % `cycles/s`
+   (the frontend's headroom).
+2. **Switch back to batch = 1 inside the same game session** (no reload) after a batch-64 stretch: if the
+   animation and the sound recover, the machine's *state* is fine and only its *rate* was hit.
+3. The press sequence at batch 64, knowing the census is blind: judge "pressing A does nothing" by the
+   **screen** (does the title's card open?), not by `pad`/`keys`.
