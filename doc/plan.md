@@ -1058,7 +1058,7 @@ in-game consumer; the accepted `Saves/GBUC/sdcard.img` shape and the trigger lis
 `make -j8` warning-free + `tests/run-tests.sh` **rc=0**, `halts=0` on all five titles, all golden frame hashes
 matching). (b) is measured below and `tests/cpu_test` **stage 11** pins it; `n = 64` is NOT gate-clean (it fails
 `tests/board_test` stage 21's pinned page-vs-erased census), so no default moves. **The device leg landed
-2026-11-27** (`doc/device-logs/GBUC-2026-11-27-moumou-batch64.txt`, moumou, 1800 f, `batch=64` applied from
+2026-11-27** (`doc/device-logs/GBUC-2026-11-27-moumou-batch64.txt.xz`, moumou, 1800 f, `batch=64` applied from
 the menu while running): **17.00-18.30 M AVR cycles/s, median 17.47 = 106-114 % of 16 MHz** against the
 pre-batch device baseline **6.00/5.81/5.68 M = 37/36/35 %** - a **3.0x** rise, and the first device run over
 §10.2's 16 M gate, with `halted=0 stalls=0` in all 30 `perf:` samples. Moving the default is the owner's
@@ -1440,7 +1440,7 @@ Why this one, measured (`tests/probe_panelstream`, 40 frames of 101STARS, 12 of 
 | 2 | `(b & 0x28) != 0` | **blank 1 / normal 39** | **12/12 normal** | **20/20 normal** |
 | **3 (shipped now)** | rule 2 **and** not Function Set (`(b & 0xF8) != 0x20`) | **blank 1 / normal 39** | **12/12 normal** | **20/20 normal** |
 
-Device evidence that set it up: the same run, same ROM, two builds — `GBUC-2026-11-26-101stars-notitle-new-emu5.txt`
+Device evidence that set it up: the same run, same ROM, two builds — `GBUC-2026-11-26-101stars-notitle-new-emu5.txt.xz`
 (rule 0): every census row `lcd blank lit=0 sent=504 dc_hi=504 byte=0x00`, owner saw an empty screen;
 `...new-emu6.txt` (`-DGBUC_LCD_STRICT=1`): `lcd normal lit=0 sent=504 dc_hi=504 byte=0x0C`, owner saw **"empty screen,
 white"** = LCD on, segments driven, nothing drawn. D/C and the page delivery were never the problem (`dc_hi=504`).
@@ -3094,7 +3094,7 @@ Terms: *pak* = NextUI folder with `launch.sh`; *.pakz* = SD-root zip installed a
   (their probe twins already exist: `--spdrstream=N`, `--ramwatch=LO,HI[,VAL]`) and a `pcstats: buckets=` summary
   print (the engine API it read is not in this tree). AGENTS.md gains the hygiene rule this accident earned.
 - 2026-11-27 (owner, device) — **OD-9 (b)'s device leg lands: the batch triples the device rate and crosses
-  §10.2's 16 M gate.** `doc/device-logs/GBUC-2026-11-27-moumou-batch64.txt` (moumou, 1800 frames, 30 `perf:`
+  §10.2's 16 M gate.** `doc/device-logs/GBUC-2026-11-27-moumou-batch64.txt.xz` (moumou, 1800 frames, 30 `perf:`
   samples, `batch=64` applied from the menu *while running*, logging on from that change): **17.00 … 18.30 M
   AVR cycles/s, median 17.47 = 106 … 114 % of 16 MHz** (median `dt` 15.31 ms/frame), against the pre-batch
   device baseline **6.00 / 5.81 / 5.68 M = 37 / 36 / 35 %** — **3.0×**, `halted=0` and `stalls=0` in every

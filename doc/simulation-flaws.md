@@ -2639,7 +2639,7 @@ word 0x233C appears as 0x236E/0x2371. Both engines run the same instructions; th
 ours `0x0D`) and the **frame in which** a code runs (word 0x1B9C in our frame 0, golden's frame 1) — i.e. the timeline
 set by golden running the bootloader first (plan.md §12 OD-11: we ship none).
 
-**The D/C question is CLOSED by the next device run (`GBUC-2026-11-26-101stars-notitle-new-emu5.txt`, 38 420 lines, frame 300 reached at 26 %)**
+**The D/C question is CLOSED by the next device run (`GBUC-2026-11-26-101stars-notitle-new-emu5.txt.xz`, 38 420 lines, frame 300 reached at 26 %)**
 
 - The new census answers it: every `perf:` row reads **`lcd blank lit=0 sent=504 dc_hi=504 byte=0x00`** (10/10 samples,
   identical from frame 30 to frame 300). So **D/C DOES go high** and **504 display-data bytes are delivered** (one full
@@ -2694,7 +2694,7 @@ golden's page comes from. The knob stays (default 0, log line `inherit seed: N S
 experiments; the axis that remains is the frame-1 frame-buffer content, i.e. §F14's content axis in the frame-0/1
 timeline (§F12's C-B: base 0 from a failed `new`).
 
-**Strict reading confirmed on the device (`GBUC-2026-11-26-101stars-notitle-new-emu6.txt`, 5 932 lines, `-DGBUC_LCD_STRICT=1`)**
+**Strict reading confirmed on the device (`GBUC-2026-11-26-101stars-notitle-new-emu6.txt.xz`, 5 932 lines, `-DGBUC_LCD_STRICT=1`)**
 
 All 8 census rows read **`lcd normal lit=0 sent=504 dc_hi=504 byte=0x0C`** — the panel is in **normal** (not blank),
 the 504-byte page is delivered, `lit=0`. Owner's report, asked explicitly: **"empty screen, white"** — i.e. segments driven, LCD on, nothing drawn. That is
@@ -2743,7 +2743,7 @@ Measured (host, `tests/probe_panelstream`):
 - Unit witness in `tests/lcd_test` stage 5 pins all of it, including the loose decode's own shape: it accepts `0x0C`
   (branch `(b & 0xF0) == 0x00`) and reads the library's `0x2C` as **Function Set**, not as display control.
 
-**Device corroboration, 2026-11-26 (`doc/device-logs/GBUC-2026-11-26-101stars-notitle-new-emu4.txt`, 38 193 lines, owner: "no visible improvement")**
+**Device corroboration, 2026-11-26 (`doc/device-logs/GBUC-2026-11-26-101stars-notitle-new-emu4.txt.xz`, 38 193 lines, owner: "no visible improvement")**
 
 `crc 0x5536FA58`, 27 476 bytes, options `audio=1 vol=80 dcblock=1 gray=3 contrast=0 rng=1 logging=1 loader=0`.
 - Panel census in the log: **25 383** "display control … outside the plan.md §6.4 table → normal" and **10 996** "H==0 command
@@ -3861,10 +3861,13 @@ bytes, top `0x42CD`). The marker is in it: bytes `0x3E08..0x3E11` are `00 00 00 
 `e984eacd501bb037863d5f0381146aa4` (17 270 B, top `0x4356`); **no copy of that image exists on disk any more**
 (all three copies above are `c973ca9d…`), so it cannot be restored, only re-frozen.
 
-Archive: `out/artifacts/braverats-instrumented-c973ca9d.hex.xz` (15 404 B, gitignored — it is not committed;
-committing it under `doc/artifacts/` keeps the F18 repros (`--watchpc=0x1f06`: 119 marker visits with
-`-DGBUC_IRQ_EARLY_ENABLE=0`, 0 with it; ISR entry f=1381 SP=0x08CA) reproducible after the revert and is the
-owner's call).
+**Archive (committed 2026-11-28, owner: "commit it"): `doc/artifacts/braverats-instrumented-c973ca9d.hex.xz`**
+— 15.0 KiB of xz -9 (`.xz` md5 `094219934f7f0ca2fd845a7ff502686c`) over the 47.0 KiB Intel HEX text whose
+flash image md5 is `c973ca9dd20a09312ea44482e6263cd6`. Reproduce it with
+`xz -dc doc/artifacts/braverats-instrumented-c973ca9d.hex.xz | md5sum` (must print the `c973ca9d…` digest),
+then `cp` it to a scratch path and run the F18 repros on that file: `--watchpc=0x1f06` gives **119 marker
+visits with `-DGBUC_IRQ_EARLY_ENABLE=0`, 0 with it**; the ISR entry landing in main's live temp is
+`f=1381 SP=0x08CA`. It is the only surviving copy of the instrumented build.
 
 **Reverted 2026-11-28 (owner rebuilt; "proceed the sequence").** The rebuild reproduced the fingerprinted
 pre-instrumentation image **bit-exactly**: `~/prj/braverats/gamebuino/build/braverats.ino.hex`,
@@ -3876,4 +3879,4 @@ marker is gone from the corpus. Consequences, measured: `tests/board_test` went 
 every panel hash (`fnv1a`/`fbhash`) matches on all five titles, both machines. What is left of F18 as a
 *live* gate is content-independent: `tests/cpu_test` **stages 13/14/15** (the synthetic `__pro_restores`
 idiom that publishes its own SP), which is exactly why the OD-16 family stays gated with the marker gone.
-The end-to-end '?' repro now needs the archive, not the corpus.
+The end-to-end '?' repro now needs `doc/artifacts/braverats-instrumented-c973ca9d.hex.xz`, not the corpus.

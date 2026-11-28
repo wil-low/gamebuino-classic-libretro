@@ -275,7 +275,7 @@ are all md5 `c973ca9dd20a09312ea44482e6263cd6` — the owner's instrumented buil
 0x1F04..0x1F08 on the `hasInvalidCard` branch, LCG re-seeded in `new_game()`). Consequence, measured:
 plan.md §10.1's braverats rows and `tests/board_test.c`'s page-site pin (`want=0x185E`) describe the old image,
 so they read DIFF/FAIL against that corpus copy (`fnv1a=38B22DEF fbhash=1B36E3D2 audio_rms=2633`;
-`sites=13 word=0x171D`). The instrumented image survives only as `out/artifacts/braverats-instrumented-c973ca9d.hex.xz`.
+`sites=13 word=0x171D`). The instrumented image survives only as `doc/artifacts/braverats-instrumented-c973ca9d.hex.xz` (committed, 15.0 KiB, `.xz` md5 `094219934f7f0ca2fd845a7ff502686c`).
 **Later the same day the owner reverted and rebuilt, and the fingerprint above came back bit-exactly:** all four
 copies (`~/prj/braverats/gamebuino/build/`, `~/Arduino/Simbuino4Web-patched/hex/`, `tests/games/`, `dist/Roms/…/`)
 are md5 `e984eacd501bb037863d5f0381146aa4` again, 17 270 image bytes, top `0x4375` — so §7's row is live, the

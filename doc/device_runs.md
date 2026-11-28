@@ -196,7 +196,7 @@ does not change (the batch is capped inside the slice, overshoot ≤ 3 cycles at
 divergence measures. If the panel or audio visibly changes on a title the host says is panel-identical at that
 n, that is a **new finding** and the log is the evidence.
 
-### Run landed: 2026-11-27, moumou, `gbuc_step_batch = 64` — `doc/device-logs/GBUC-2026-11-27-moumou-batch64.txt`
+### Run landed: 2026-11-27, moumou, `gbuc_step_batch = 64` — `doc/device-logs/GBUC-2026-11-27-moumou-batch64.txt.xz`
 
 **The OD-9 (b) device leg: the batch triples the device's emulation rate and puts it over plan.md §10.2's
 16 M gate for the first time.** 1800 frames, 30 `perf:` samples (frames 60…1800), logging on from the
