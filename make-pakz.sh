@@ -26,11 +26,13 @@ PAK="Emus/$PLATFORM/$TAG.pak"
 NAME="nextui.$EXE.$PLATFORM"
 CROSS="$HERE/build/cross/$PLATFORM/$EXE"_libretro.so
 ROMS="Roms/Gamebuino Classic ($TAG)"
-# plan.md §7: the sample set IS the corpus (plan.md §10.4, minus the title that is
-# not a working app). a2k.hex ships with a caveat the README states: it drives its LCD
-# lines on PC3/PC4/PC5 (pre-R2 wiring), so on the frozen plan.md §2 pin map it runs
-# without a picture.
-SAMPLES="blocks.hex a2k.hex braverats.ino.hex moumou.ino.hex sndfx.ino.hex"
+# plan.md §12 **OD-19** (owner, 2026-11-28): the pak ships **two** samples, renamed to 8+3
+# (DOS) names — the device's rom names are 8+3, and the corpus sources are longer than that
+# (`braverats.ino` = 13 chars, `moumou.ino` = 10). Format: <source in tests/games>:<shipped name>.
+# The §10.4 gate corpus is UNCHANGED (5 titles + 101STARS stay the measuring stick); only the
+# shipped sample set shrank. blocks/a2k/sndfx are not shipped (a2k's pre-R2 wiring caveat in
+# README.md goes with it — see plan.md §10.4 for the fact itself).
+SHIPSPECS="braverats.ino.hex:BRAVERAT.HEX moumou.ino.hex:MOUMOU.HEX"
 
 # --- gate: the cross core must exist and pass the §8 audits
 [ -f "$CROSS" ] || {
@@ -40,15 +42,18 @@ SAMPLES="blocks.hex a2k.hex braverats.ino.hex moumou.ino.hex sndfx.ino.hex"
 }
 "$HERE/tools/audit-so.sh" "$CROSS" 2.17
 
-# --- gate: sample games come from tests/games (tests/run-tests.sh copies them;
-# they are third-party binaries and are not committed, plan.md §10.4)
+# --- gate: sample games come from tests/games (tests/run-tests.sh copies them; they are
+# third-party binaries and are not committed, plan.md §10.4), staged under their §12 OD-19 names
 mkdir -p "$DIST/$ROMS"
-for g in $SAMPLES; do
-	if [ ! -s "$HERE/tests/games/$g" ]; then
-		echo "missing sample $HERE/tests/games/$g; run ./tests/run-tests.sh first" >&2
+SHIP=""
+for spec in $SHIPSPECS; do
+	src="${spec%%:*}"; dst="${spec##*:}"
+	if [ ! -s "$HERE/tests/games/$src" ]; then
+		echo "missing sample $HERE/tests/games/$src; run ./tests/run-tests.sh first" >&2
 		exit 1
 	fi
-	cp -f "$HERE/tests/games/$g" "$DIST/$ROMS/$g"
+	cp -f "$HERE/tests/games/$src" "$DIST/$ROMS/$dst"
+	SHIP="$SHIP $dst"
 done
 
 # --- stage the pak
@@ -72,6 +77,16 @@ for f in "$DIST/$PAK"/*; do
 	case "$(basename "$f")" in
 		launch.sh|default.cfg|${EXE}_libretro.so|README.txt) ;;
 		*) echo "removing non-contract pak file: $f" >&2; rm -rf "$f" ;;
+	esac
+done
+
+# --- same rule for the rom staging dir (§12 OD-19: 8+3 names, two titles). Without this a
+# previously staged sample (blocks.hex, a2k.hex, sndfx.ino.hex, braverats.ino.hex,
+# moumou.ino.hex) rides along in the next .pakz forever.
+for f in "$DIST/$ROMS"/*; do
+	case " $SHIP " in
+		*" $(basename "$f") "*) ;;   # in the §12 OD-19 ship list
+		*) echo "removing non-contract rom: $f" >&2; rm -f "$f" ;;
 	esac
 done
 
