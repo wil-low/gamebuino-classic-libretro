@@ -2414,6 +2414,8 @@ int gbuc_cpu_check_interrupts(struct gbuc_ctx *ctx)
 		if (e->internal == 3)
 			ctx->t1_ovf = 0;
 
+		ctx->irq_taken++;   /* device-visible ISR cadence (perf line `isr=`, plan2-port F19) */
+
 		return 4;                          /* the fixed 4-cycle latency, §8.4 */
 	}
 }

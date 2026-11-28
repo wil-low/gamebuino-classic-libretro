@@ -307,3 +307,18 @@ Per core frame, batch 1 → batch 64: panel data **164.25 → 8.57 B**, charged 
 **1620 → 31 090**, `lit` changes 82 → 1, cursor changes 32 → 0, `M AVR cycles/s` 5.52 (35 %, dt 48.18 ms,
 CPU-limited) → 18.79 (117 %, dt 14.18 ms = 71 fps, frontend unthrottled). Analysis and the withdrawn
 pad/keys evidence: **F19 + addendum** in `doc/simulation-flaws.md`. The ruleOFF side is **not run** yet.
+
+### Run protocol 2026-11-28: the ISR cadence column (`isr=` on the perf line) — F19's rule × step_batch split
+
+Build: `out/gbuc-isrprobe.pakz` = `2fd4a2974753612d3b4fdc2016155543`, inner `.so`
+`6ff4535eb09cf22d6006823bf5269239` (§8 audit PASS). Verify the inner `.so` md5 after unpacking, never the
+`.pakz` md5 (the 2026-11-28 rule A/B lesson, F19 addendum 4).
+
+Repro: braverats, logging on, 60 s at `batch = 1`, then `batch = 64` in the same session (no restart — the
+in-session switch is proven clean, F19 addendum 2).
+
+Read: `isr=` (vectors taken since reset) and `sent=` (panel data bytes) on every perf line, i.e. every 60
+frames; the host baseline is **968 vectors per core frame** and **164.22 panel bytes per frame** on braverats
+(identical for rule ON and OFF at n = 1…64). Divide each column's delta by the frame delta and compare the two
+ratios: if they fall together (≈17×) the app's interrupts are starved; if `isr/frame` stays ≈968 while
+`sent/frame` falls, the ISR cadence is intact.

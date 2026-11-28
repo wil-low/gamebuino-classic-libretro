@@ -316,6 +316,16 @@ struct gbuc_ctx {
 	                       * is allowed once a LATER instruction has executed (see above) */
 
 	uint64_t cycles;            /* machine clock, in CPU cycles (plan.md §4.5) */
+	/* Vectors actually taken since the reset (one increment per taken vector, at the same spot
+	 * that charges the 4-cycle latency, plan.md §8.4). Deliberately NOT in the save state
+	 * (src/state.c serializes field by field and this one is not in the list), because it is a
+	 * measurement, not machine state. It exists because the tg5040 log carried no ISR cadence at
+	 * all: plan2-port F19's rule x step_batch split (rule ON collapses to 9.4 panel bytes/frame
+	 * at batch 64, rule OFF keeps 163.8) is decided by whether the app's interrupts arrive, and
+	 * the host has no twin of the collapse at any n (measured 2026-11-28: 164.22 bytes/frame and
+	 * 1624 cycles/LCD-byte for both rule sides at n = 1..64), so only the device can measure it.
+	 * Printed on the perf line as `isr=`. */
+	uint64_t irq_taken;
 	uint64_t instr_seq;         /* gbuc_cpu_exec() calls executed: the instruction id OD-16 keys
 	                             * its early-enable defer to, because ctx->pc is advanced AFTER an
 	                             * instruction runs and a batch boundary is not an instruction */

@@ -1631,10 +1631,11 @@ frame_end:
 		}
 	}
 
-	printf("\nframes=%llu cycles=%llu halted=%d illegal=%d lit=%u panel_bytes=%llu\n",
+	printf("\nframes=%llu cycles=%llu halted=%d illegal=%d lit=%u panel_bytes=%llu isr=%llu\n",
 	       (unsigned long long)b.frames_ran, (unsigned long long)gbuc_board_cycles_ran(&b),
 	       b.ctx.halted, b.ctx.illegal_count, (unsigned)gbuc_lcd_lit_pixels(&b.lcd),
-	       (unsigned long long)b.lcd.bytes_data);
+	       (unsigned long long)b.lcd.bytes_data,
+	       (unsigned long long)b.ctx.irq_taken);   /* vectors taken: the device perf line prints the same */
 	printf("reset-area landings=%u (first at frame %u, PC=0x%04X)\n", events, event_frame,
 	       (unsigned)event_pc);
 	sp_stats_dump();   /* --spstats: the SP values this run visited most */

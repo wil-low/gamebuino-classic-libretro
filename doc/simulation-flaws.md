@@ -3658,3 +3658,48 @@ on the gate titles — the visible split is braverats' '?' path only.
 **Open, unchanged:** the real ruleOFF (`3f213b27…` / `dcf737aa…`) at `batch = 64` for 60 s, then `batch = 1`
 in the same session. That run is the one addendum 3 asked for, and it has never been run against a genuine
 ruleOFF machine.
+
+### F19 addendum 5 (2026-11-28): **the split is confirmed — the collapse needs OD-16.** ruleOFF at batch 64 is fast and shows '?'
+
+`doc/device-logs/GBUC-2026-11-28-ruleOFF-batch64_1_64.txt.xz` (genuine ruleOFF, inner `.so`
+`3f213b271528…`), the option moved 64 → 1 → 64 inside one session (frames 120 and 840):
+
+| segment | frames | panel bytes/frame | `M AVR cycles/s` | `dt` | **charged cycles per LCD byte** |
+|---|---|---|---|---|---|
+| ruleOFF `batch=64` | 60 … 1500 | **163.80** | 17.56 (111 %) | 15.17 ms (65.9 fps) | **1645** |
+| ruleOFF `batch=1` | 120 … 780 | 164.18 | 5.33 (34 %) | 50.02 ms (20.0 fps) | 1642 |
+| ruleON `batch=64` (addenda 1–2) | 60 … 6540 | 8.57 … 9.41 | 18.51 … 18.79 (113–117 %) | 14.18 … 14.37 ms | **28 270 … 31 090** |
+
+**So the owner's hypothesis is right, as a measured fact:** at batch 64 the ruleOFF machine costs the same per
+LCD byte as at batch 1 (1645 vs 1642, 0.2 %), while the ruleON machine costs 17–19× more. The collapse needs
+**OD-16 (rule ON) ∧ step_batch > 1**. It is not the batching alone, not the frontend's log cost, not the
+frame budget, not the SPI model, not a restart loop, and not the frontend's Rewind (all three 2026-11-28 logs
+show exactly one `Rewind: state changed, buffer re-seeded`, four `retro_serialize_size` calls and zero
+`retro_unserialize` — all at startup).
+
+**The '?' appears with the rule OFF**, as F18 predicts, and the timing is consistent: the ruleOFF run reached
+game over with the '?' during the batch-64 stretch, while its batch-1 stretch ended at frame 780 — before the
+host's onset frame 1441. That is why "batch=1 works good" in the same session is not a contradiction.
+
+**Host, and why the host cannot decide this.** Both rule sides, 3600 core frames, `--runframe`:
+`panel_bytes=591192` (164.22 B/frame), `cycles/frame 266 666.5`, cycles/LCD-byte **1624** at n = 1, 2, 4, 8,
+16, 32, 64 — every run identical on both sides, and the new ISR counter says **3 486 513 vectors in 3600
+frames = 968 per core frame, identical on both sides at every n**. The host has no twin of the collapse at any
+batch size, in either rule build. That is what makes the next instrument a device instrument.
+
+**New device instrument (built, audit-passed):** `out/gbuc-isrprobe.pakz` = `2fd4a2974753612d3b4fdc2016155543`
+(inner `.so` `6ff4535eb09cf22d6006823bf5269239`) — the perf line now carries **`isr=`**, the cumulative count of
+vectors taken since reset (`ctx.irq_taken`, incremented at the same spot that charges the 4-cycle latency,
+plan.md §8.4). It is deliberately **not** in the save state (`src/state.c` serializes field by field; this one
+is not in the list), so `retro_serialize_size` stays 7890 and the machine is unchanged (the probe reports the
+same `cycles`, `panel_bytes` and `lit` as before the counter). Host baseline for the column: **968 per core
+frame**.
+
+**The run that names the mechanism:** with `gbuc-isrprobe.pakz` (rule ON, shipped default), braverats, 60 s at
+`batch = 1`, then `batch = 64` in the same session, logging on. Compare `isr=` growth per frame against panel
+`sent` growth per frame:
+- `isr/frame` collapses with `sent/frame` (≈17×) ⇒ **the app's interrupts are starved at batch>1 with the rule
+  on** — the OD-16 defer is implicated in the delivery path and the fix must be made batch-safe (or batch>1
+  must be refused while the rule is on, which is the owner's call);
+- `isr/frame` stays ≈968 while `sent/frame` collapses ⇒ the ISR cadence is intact and the app is burning its
+  budget inside `Display::write` on something else, and the next probe is a cycle counter per SPI write.

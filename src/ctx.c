@@ -381,6 +381,7 @@ void gbuc_ctx_reset(struct gbuc_ctx *ctx)
 	ctx->irq_arm_defer = 0u;    /* plan.md §12 OD-16: the early-enable gap is not carried over a reset */
 	ctx->irq_arm_seq = 0u;
 	ctx->instr_seq = 0u;
+	ctx->irq_taken = 0u;   /* a measurement, not machine state: not serialized (src/state.c) */
 	ctx->irq_arm_seq = 0u;
 	ctx->halted = 0;
 	ctx->illegal_opcode = 0u;

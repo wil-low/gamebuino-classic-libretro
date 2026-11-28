@@ -1132,13 +1132,14 @@ void retro_run(void)
 		gbuc_diag_summary(d, sum, sizeof(sum));
 		gbuc_bus_summary(&g_board.ctx, bus, sizeof(bus));
 		LOGI("perf: %.2f M AVR cycles/s = %.0f%% of 16 MHz | frame %llu PC=0x%X "
-			"halted=%d stalls=%llu pad=0x%04X batch=%d | lcd %s lit=%u sent=%llu dc_hi=%llu byte=0x%02X | "
+			"halted=%d stalls=%llu pad=0x%04X batch=%d isr=%llu | lcd %s lit=%u sent=%llu dc_hi=%llu byte=0x%02X | "
 			"audio w=%llu chg=%u ac=%d tone=%u.%02uHz rms=%d peak=%d gaps=%llu/%llu/%llu "
 			"| av=%u stereo frames/frame (%u int16) dt=%.2fms | %s | %s",
 			mcs, mcs * 6.25, (unsigned long long)g_board.frames_ran,
 			(unsigned)g_board.ctx.pc, (int)g_board.ctx.halted,
 			(unsigned long long)g_board.stalls, g_pad,
 			(int)gbuc_cpu_step_batch(&g_board.ctx),   /* plan.md §12 OD-9 (b) */
+			(unsigned long long)g_board.ctx.irq_taken,   /* vectors taken since reset: F19's ISR cadence */
 			gbuc_lcd_mode_name(l), (unsigned)gbuc_lcd_lit_pixels(l),
 			(unsigned long long)l->bytes_data,
 			(unsigned long long)l->bytes_dc_high, (unsigned)l->mode_byte,
