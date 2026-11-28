@@ -68,7 +68,7 @@ state.c` do not exist). The licence baseline is OD-1 Option A: MIT→MIT transla
   **given as `1<<id` in argv**: A is `256`, UP is `16`, B is `1`;
   tg5040 pads are GPIOs → bits 2,3,4,5,6,7,9,10,11,13 (UP = bit 4, START = bit 13, which has no
   joypad bit). Silent input is not proof.
-- **A probe mask is a bitmask, not an id: `A = 256`, `UP = 16`, `B = 1`.** Measured 2026-12-01 on
+- **A probe mask is a bitmask, not an id: `A = 256`, `UP = 16`, `B = 1`.** Measured 2026-11-28 on
   braverats: `tests/probe_restart <hex> 1200 60=8` presses **nothing** (bit 3 = START, and
   `src/input.c` `pad_key[3] = -1`), so the title screen never starts and every `--watchpc` on the
   game code reports 0 hits — that reads exactly like "the code is never reached". Write `60=256`.

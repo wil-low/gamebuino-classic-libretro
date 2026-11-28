@@ -21,10 +21,15 @@
  * trampolines and __builtin_alloca allocate at run time.
  *
  * Usage: tests/probe_restart <game.hex> [frames] [frame=pressbits...]
- *   pressbits = joypad bit id (B=0 A=8 UP=4 DOWN=5 LEFT=6 RIGHT=7 X=9, §6.9);
- *   "30=8" presses A from frame 30, "42=0" releases it. With no masks, the
- *   default script presses A at frame 30 (the reported case).
- * Flags: --watchpc=<word list> --watchframe=<n> --deep=<addr> --stream=from,to --pokeframe2=ADDR=VAL
+ *   pressbits is a joypad **bitmask**, not a bit id: mask = 1 << id, so with the ids
+ *   (B=0 A=8 UP=4 DOWN=5 LEFT=6 RIGHT=7 X=9) A is `256` (0x100), UP is `16`, B is `1`.
+ *   Measured 2026-11-28 on braverats (plan.md §13): `60=8` is bit 3 = START, which
+ *   src/input.c maps to **no Gamebuino key** (pad_key[3] = -1), so it presses *nothing* —
+ *   the run stays on the title screen and every --watchpc on the game code reports 0 hits.
+ *   "30=8 presses A from frame 30" (the old comment line here) was the bug, not the recipe.
+ *   "30=256" presses A from frame 30, "42=0" releases it. With no masks, the default script
+ *   presses A at frame 30 (the reported case).
+ * Flags: --watchpc=<word list> --watchcap=N (print cap, default 300) --watchframe=<n> --deep=<addr> --stream=from,to --pokeframe2=ADDR=VAL
  *   --watchaddr=<addr list> (per-instruction change census of SRAM words)
  *   --findptr=<16-bit value> (per frame, list the SRAM addresses that hold this
  *   value little-endian — locate a pointer variable you do not know the address of,
@@ -111,9 +116,19 @@ static unsigned deep_watch = 0x700u;
  * the instruction that made the change. §F14: golden's object pointer lives in SRAM cell
  * 0x08CC/0x08CD, so the writer must be named on BOTH engines. */
 static unsigned rw_lo = 0u, rw_hi = 0u, rw_have = 0u, rw_val = 0u, rw_have_val = 0u, rw_n = 0u;
+static unsigned rw_cap = 150u;   /* --rwcap=N: the game-over windows need more than 150 prints */
 #define RW_CAP 150u
 #define RW_MAX 0x900u
 static uint8_t rw_snap[RW_MAX];
+
+/* --peek=LO,HI[,EVERY]: read an SRAM window straight out of the machine at the frame
+ * boundary — the app's own data structures read the way the guest sees them (game-over
+ * round cards, hand counts, LCG seed), attributed to a FRAME. --ramwatch names the writer
+ * of a change; --peek names the VALUE a frame sees, which is what a draw condition reads. */
+static unsigned pk_lo = 0u, pk_hi = 0u, pk_have = 0u, pk_every = 1u, pk_n = 0u;
+#define PK_CAP 3000u
+#define PK_MAX 0x900u   /* SRAM + register file: what gbuc_mem_read answers (F5) */
+#define PK_SPAN 256u
 
 /* --ctxring=N: keep the last N executed steps (PC, opcode, SREG, X/Y/Z/SP) and print the
  * window when PC reaches --ctxat=<word>: "what ran just before this instruction". §F14/§F17:
@@ -262,6 +277,12 @@ static void set_batch(struct gbuc_ctx *ctx, const char *who)
  * whether the panel lights). Nothing in src/ reads it. VAL is 8-bit; a 16-bit pointer is two pokes. */
 struct poke_req { uint16_t addr; uint8_t val; };
 #define POKE_MAX 16u
+/* --ioforce=ADDR=VAL[,ADDR=VAL...]: rewrite SFR cells at EVERY frame boundary — the
+ * sound-off A/B (TIMSK1 0x6F = 0 kills the Timer1 COMPA vector the app armed in
+ * gb.begin()) and any other "what if this register never moves" experiment. A one-shot
+ * --poke= cannot do this: the guest re-arms the register itself. */
+static struct poke_req ioforce[POKE_MAX];
+static unsigned n_ioforce;
 static struct poke_req pokes[POKE_MAX];
 static unsigned n_pokes;
 /* --pokeframe1=ADDR=VAL[,...]: the same seed applied AFTER frame 0. The app's own .bss clear runs
@@ -303,7 +324,8 @@ static unsigned pcset_from, pcset_to;
  * target / the size it frees). */
 #define PC_WATCH_MAX 32u
 static uint16_t pc_watch[PC_WATCH_MAX];
-static unsigned n_pc_watch, pc_watch_prints;
+	static unsigned n_pc_watch, pc_watch_prints, pc_watch_cap = 300u;
+static unsigned watch_from; /* --watchfrom=N: print watched PCs only from frame N on */
 
 /* --dumpwild: when a watched PC executes with its frame pointer (Y) outside
  * SRAM, print the execution tail. The epilogue's ldd Y+k sequence is where a
@@ -643,6 +665,59 @@ int main(int argc, char **argv)
 			else fprintf(stderr, "--settings= wants defaults or erased\n");
 			continue;
 		}
+		if (!strncmp(argv[i], "--rwcap=", 8)) {
+			rw_cap = (unsigned)atoi(argv[i] + 8);
+			continue;
+		}
+		if (!strncmp(argv[i], "--ioforce=", 10)) {
+			char *p = argv[i] + 10;
+
+			while (*p && n_ioforce < POKE_MAX) {
+				char *sep = strchr(p, '=');
+
+				if (!sep)
+					break;
+				ioforce[n_ioforce].addr = (uint16_t)strtoul(p, (char **)&p, 0);
+				ioforce[n_ioforce].val = (uint8_t)strtoul(sep + 1, (char **)&p, 16);
+				n_ioforce++;
+				if (*p == ',')
+					p++;
+			}
+			printf("(ioforce: %d SFR write(s) at every frame boundary)\n", (int)n_ioforce);
+			continue;
+		}
+		if (!strncmp(argv[i], "--peek=", 7)) {
+			if (sscanf(argv[i] + 7, "%x,%x", &pk_lo, &pk_hi) < 2) {
+				fprintf(stderr, "bad --peek (want LO,HI[,EVERY])\n");
+				return 2;
+			}
+			{
+				char *c3 = strchr(argv[i] + 7, ',');
+				char *c4 = c3 ? strchr(c3 + 1, ',') : NULL;
+
+				if (c4)
+					pk_every = (unsigned)atoi(c4 + 1);
+				if (pk_every == 0u)
+					pk_every = 1u;
+				if (pk_hi < pk_lo || pk_hi - pk_lo + 1u > PK_SPAN
+				    || pk_hi >= PK_MAX) {
+					fprintf(stderr, "--peek: window must be <= %u bytes below 0x%X\n",
+						PK_SPAN, PK_MAX);
+					return 2;
+				}
+				pk_have = 1u;
+				printf("(peek 0x%X..0x%X every %u frame(s))\n", pk_lo, pk_hi, pk_every);
+			}
+			continue;
+		}
+		if (!strncmp(argv[i], "--watchcap=", 11)) {
+			pc_watch_cap = (unsigned)atoi(argv[i] + 11);
+			continue;
+		}
+		if (!strncmp(argv[i], "--watchfrom=", 12)) {
+			watch_from = (unsigned)strtoul(argv[i] + 12, NULL, 0);
+			continue;
+		}
 		if (!strncmp(argv[i], "--watchpc=", 10)) {
 			const char *p = argv[i] + 10;
 
@@ -966,6 +1041,8 @@ int main(int argc, char **argv)
 		}
 		gbuc_keys_update(&keys, pad_at(f), 0, 0);
 		gbuc_board_set_keys(&b, &keys);
+		for (i = 0u; i < n_ioforce; i++)
+			b.ctx.io[ioforce[i].addr] = ioforce[i].val;
 
 		while (budget > 0u && !b.ctx.halted) {
 			uint64_t used;
@@ -987,7 +1064,8 @@ int main(int argc, char **argv)
 				dump_tail(ring_n > TAIL ? ring_n - TAIL : 0u, ring_n);
 				dump_stack(&b.ctx, "state at this wild-Y entry");
 			}
-			if (n_pc_watch && pc_watched(before) && pc_watch_prints < 300u) {
+			if (n_pc_watch && frame_now >= watch_from && pc_watched(before) &&
+					pc_watch_prints < pc_watch_cap) {
 				char stack[40];
 				char prev[70];
 				unsigned ret2 = 0u, ret3 = 0u;
@@ -1032,12 +1110,12 @@ int main(int argc, char **argv)
 					ret2 = (spbyte(&b.ctx, s + 1u) << 8) | spbyte(&b.ctx, s);
 					ret3 = (spbyte(&b.ctx, s + 1u) << 8) | spbyte(&b.ctx, s + 2u);
 				}
-				printf("   watch PC=0x%04X %04X %-8s SP=%04X ret2=%04X ret3=%04X "
+				printf("   watch f=%u PC=0x%04X %04X %-8s SP=%04X ret2=%04X ret3=%04X "
 				       "X=%04X Y=%04X Z=%04X "
 				       "r0:r15=%02X:%02X:%02X:%02X:%02X:%02X:%02X:%02X:%02X:%02X:%02X:%02X:%02X:%02X:%02X:%02X "
 				       "r16:r31=%02X:%02X:%02X:%02X:%02X:%02X:%02X:%02X:%02X:%02X:%02X:%02X:%02X:%02X:%02X:%02X "
 				       "prev=%s\n",
-				       before, op, gbuc_cpu_table_mnemonic(op),
+				       f, before, op, gbuc_cpu_table_mnemonic(op),
 				       (unsigned)b.ctx.sp, ret2, ret3,
 				       GBUC_X(&b.ctx), GBUC_Y(&b.ctx), GBUC_Z(&b.ctx),
 				       GBUC_R(&b.ctx, 0),
@@ -1111,7 +1189,7 @@ int main(int argc, char **argv)
 			if (rw_have) {
 				unsigned a2;
 
-				for (a2 = rw_lo; a2 <= rw_hi && rw_n < RW_CAP; a2++) {
+				for (a2 = rw_lo; a2 <= rw_hi && rw_n < rw_cap; a2++) {
 					unsigned v = (unsigned)rw_cell(a2, &b.ctx);
 
 					if (v == rw_snap[a2])
@@ -1521,6 +1599,15 @@ int main(int argc, char **argv)
 			       panelhash ? "  fbhash=0x" : "\n");
 			if (panelhash)
 				printf("%08X\n", (unsigned)panel_hash(&b));
+		}
+		if (pk_have && (f % pk_every) == 0u && pk_n < PK_CAP) {
+			unsigned a2;
+
+			pk_n++;
+			printf("   peek f=%u", f);
+			for (a2 = pk_lo; a2 <= pk_hi; a2++)
+				printf(" %02X", (unsigned)gbuc_mem_read(&b.ctx, (uint16_t)a2));
+			printf("\n");
 		}
 	}
 
