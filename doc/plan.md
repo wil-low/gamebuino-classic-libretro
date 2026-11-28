@@ -3189,6 +3189,23 @@ Terms: *pak* = NextUI folder with `launch.sh`; *.pakz* = SD-root zip installed a
   `input_move` 0x1F0C. Ruled out on this hex with `--peek=0x469,0x4a0,1` and `--watchaddr=0x4a2`: no card
   word ≥ 8 in 400 frames, and `_round_count` never exceeds 1 by f=350 (its first write is `sts` at
   PC 0x1B1B, f=306), so the loop cannot be running past the table.
+  **Golden-side ground truth, read from the C# source (2026-11-28, `vendor/simbuino/src/Simbuino.Emulator/`,
+  no run needed).** The golden engine has **no early-enable rule**, and its dispatcher has the same shape as
+  ours: `AtmelProcessor.Step()` (AtmelProcessor.cs:124-135) services timers, then
+  `if (AtmelContext.InterruptPending && CheckInterrupts()) { UpdateInterruptFlags(); return; }` **before**
+  fetching the instruction; `CheckInterrupts()` (AtmelProcessor.cs:1473-1476) gates on nothing but
+  `if (AtmelContext.SREG.I == 0) return false;`; `OpCode_RETI` (AtmelProcessor.cs:1067-1074) pops the PC,
+  sets `SREG.I = 1` and returns 4 — no defer anywhere. The SPI/UDRE latch is raised by
+  `AtmelContext.UpdateInterruptFlags()` (AtmelContext.cs:118-140) only when `SREG.I == 0` (lines 125 and
+  129), and that latch is refreshed from `SPI.cs:58/73`, `USART.cs:87/100` and after a serviced vector
+  (`AtmelProcessor.cs:132`). Consequence: with `I` restored by `out 0x3f,r0` inside avr-libc's
+  `cli; out SPH; out SREG; out SPL`, golden's next `Step()` sees latch-true + I-true and vectors **in the
+  gap**, pushing the PC frame at `(new SPH)<<8 | (old SPL)` — F18's shape. So OD-16 is a fidelity golden
+  does not have, in the same class as the 11-bit SP mask (plan2-port D3, `GBUC_SP_MASK`): the datasheet and
+  the owner's hardware bind, golden is silent. **Prediction for F18's open item 3 (the C# A/B, toolchain
+  present: `/usr/bin/dotnet`, `/usr/bin/mono`):** golden shows the '?' on this hex (the seed print), at its
+  own frame numbers, near our knob-0 onset (119 marker visits, first f=1441); if it does, golden is not a
+  usable reference for ISR-entry timing at the `__pro` window.
   **Not done here:** `tests/golden/hashes.txt` untouched (§10.1: re-freezing is the owner's call), the
   device A/B of this fix (the device showed '?' at game 1; this is measured to move the onset later on the
   host, and the device A/B is the next device run), and F18's remaining open items.

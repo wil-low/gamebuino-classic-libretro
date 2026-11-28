@@ -3429,4 +3429,10 @@ marker with the rule ON.** Two measurements, both on `tests/probe_restart` / `te
 2. The stage-21 census constants (`moved_audio == 4`, and braverats' pinned page-site word) and the §10.1
    frame hashes now describe the pre-OD-16 machine; re-freezing them is the owner's call.
 3. Golden-side A/B needs the C# engine (which has interrupts) on the same hex and seed; JS is blind here
-   by construction (§F8).
+   by construction (§F8). **Source read 2026-11-28 (`vendor/simbuino/src/Simbuino.Emulator/`): golden has
+   no early-enable rule** — `CheckInterrupts()` gates only on `SREG.I` (AtmelProcessor.cs:1473-1476),
+   `Step()` checks before the instruction (124-135), `OpCode_RETI` sets `I = 1` with no defer (1067-1074),
+   and the SPI/UDRE latch is raised only at `SREG.I == 0` (AtmelContext.cs:125/129). Predicted: golden
+   vectors in the gap and shows the '?' on this hex; if confirmed, golden is not the reference for ISR-entry
+   timing at the `__pro` window and the datasheet binds (the 11-bit SP mask, plan2-port D3, is the precedent).
+   Toolchain is present (`/usr/bin/dotnet`, `/usr/bin/mono`); the leg is a build + a run, not a read.
