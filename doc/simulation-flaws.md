@@ -3865,3 +3865,15 @@ Archive: `out/artifacts/braverats-instrumented-c973ca9d.hex.xz` (15 404 B, gitig
 committing it under `doc/artifacts/` keeps the F18 repros (`--watchpc=0x1f06`: 119 marker visits with
 `-DGBUC_IRQ_EARLY_ENABLE=0`, 0 with it; ISR entry f=1381 SP=0x08CA) reproducible after the revert and is the
 owner's call).
+
+**Reverted 2026-11-28 (owner rebuilt; "proceed the sequence").** The rebuild reproduced the fingerprinted
+pre-instrumentation image **bit-exactly**: `~/prj/braverats/gamebuino/build/braverats.ino.hex`,
+`~/Arduino/Simbuino4Web-patched/hex/braverats.ino.hex`, `tests/games/braverats.ino.hex` and
+`dist/Roms/Gamebuino Classic (GBUC)/braverats.ino.hex` are all **md5 `e984eacd501bb037863d5f0381146aa4`**
+(17 270 image bytes, top `0x4375`), and bytes `0x3E04..` are code again (`A3 04 40 92 A2 04 …`) — the NOP
+marker is gone from the corpus. Consequences, measured: `tests/board_test` went **519 checks / 2 failures →
+519 / 1** (its page-site pin `want=0x185E` passes again), and **no gate constant had to be re-frozen** —
+every panel hash (`fnv1a`/`fbhash`) matches on all five titles, both machines. What is left of F18 as a
+*live* gate is content-independent: `tests/cpu_test` **stages 13/14/15** (the synthetic `__pro_restores`
+idiom that publishes its own SP), which is exactly why the OD-16 family stays gated with the marker gone.
+The end-to-end '?' repro now needs the archive, not the corpus.
