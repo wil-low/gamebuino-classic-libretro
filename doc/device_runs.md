@@ -282,3 +282,17 @@ PINC=… PIND=…` interleaves with `frame N:`, so every press lands on a known 
 RIGHT=7 X=9; tg5040 pads are GPIO bits 2,3,4,5,6,7,9,10,11,13 — UP = bit 4, START = bit 13, which has no
 joypad bit). This is the leg that makes device and host comparable **per frame**, which is the only
 comparison the rules accept.
+
+### Runs landed 2026-11-28: braverats, same build, `batch = 1` and `batch = 64`
+
+`doc/device-logs/GBUC-2026-11-28-braverats-batch1.txt.xz` (1166 frames, **3 games played, deterministic,
+no '?'**) and `doc/device-logs/GBUC-2026-11-28-braverats-batch64.txt.xz` (3590 frames). Both print
+`5 options`, which is HEAD's `set_opt(` count in `src/options.c` (gray, contrast, rng, logging, step_batch —
+audio and volume are code defaults), and both print `loader=shim`, so both are the **ruleON** side of the
+protocol above. *(The menu-count text in this file and in AGENTS.md says 7; the build the logs show has 5 —
+the two settled axes moved to code defaults. The stage-2b constant follows the code, not this note.)*
+
+Per core frame, batch 1 → batch 64: panel data **164.25 → 8.57 B**, charged cycles per LCD byte
+**1620 → 31 090**, `lit` changes 82 → 1, cursor changes 32 → 0, `M AVR cycles/s` 5.52 (35 %, dt 48.18 ms,
+CPU-limited) → 18.79 (117 %, dt 14.18 ms = 71 fps, frontend unthrottled). Analysis and the withdrawn
+pad/keys evidence: **F19 + addendum** in `doc/simulation-flaws.md`. The ruleOFF side is **not run** yet.
