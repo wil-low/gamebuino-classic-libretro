@@ -3231,3 +3231,25 @@ Terms: *pak* = NextUI folder with `launch.sh`; *.pakz* = SD-root zip installed a
   **Not done here:** `tests/golden/hashes.txt` untouched (§10.1: re-freezing is the owner's call), the
   device A/B of this fix (the device showed '?' at game 1; this is measured to move the onset later on the
   host, and the device A/B is the next device run), and F18's remaining open items.
+
+**2026-11-28 (host, §12 OD-16 measured against the frozen §10.1 rows; the `braverats` revert landed bit-exact).**
+The owner reverted the instrumented `braverats` source and rebuilt; all four copies
+(`~/prj/braverats/gamebuino/build/`, `~/Arduino/Simbuino4Web-patched/hex/`, `tests/games/`,
+`dist/Roms/Gamebuino Classic (GBUC)/`) are md5 `e984eacd501bb037863d5f0381146aa4` — exactly the image
+§7 of `doc/source_comparison.md` fingerprints (17 270 image bytes, top `0x4375`), NOP marker gone.
+`tests/board_test` 519 checks 2 failures → **519 / 1** (its page-site pin `want=0x185E` passes again: the
+instrumented image reported `sites=13 word=0x171D`), and `tests/run-tests.sh` stage 5 (step-batch invariance)
+is green on the restored corpus (`braverats cycles=159999911 panel_bytes=99288 isr=580544`, identical at
+`step_batch` 1 and 64). **No gate constant was re-frozen for the revert.**
+The §10.1 frame-hash stage is red on **6 of 10 rows, in the `cycles` column only** (a2k `159999876`/`159999890`
+vs golden `159999887`/`159999904`; braverats erased `159999896` vs `159999900`; moumou `159999888`/`159999873`
+vs `159999899`/`159999880`; sndfx erased `159999814` vs `159999810`) plus `a2k` erased `audio_rms=2040` vs
+`2041`: 4–14 out of 160 000 000. Every panel hash (`fnv1a`, `fbhash`) matches, all five titles, both machines.
+**Cause named by A/B on the knob** (`rm -rf build/obj tests/smoke`, then `make -j8
+EXTRA_CFLAGS=-DGBUC_IRQ_EARLY_ENABLE=0`, then wiped again): with the rule **off** — the pre-OD-16 dispatcher —
+**all 10 rows match the golden exactly**; with the shipped rule **on**, 6 move. So the frozen rows describe the
+pre-OD-16 machine (frozen at `619da1d`, the OD-15 unity-gain re-freeze), and the red rows are OD-16's phase
+effect on where the 4-cycle vector latency is charged, not a corpus change (a2k, moumou and sndfx are untouched
+binaries). **Re-freezing §10.1 for the rule-ON machine is the owner's call (OD-12 procedure: regenerate with
+`tests/smoke` after eyeball approval).** `F18`'s marker repros need `out/artifacts/braverats-instrumented-c973ca9d.hex.xz`;
+F18 stays gated content-independently by `tests/cpu_test` stages 13/14/15.
