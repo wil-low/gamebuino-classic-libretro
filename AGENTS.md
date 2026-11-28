@@ -64,9 +64,16 @@ state.c` do not exist). The licence baseline is OD-1 Option A: MIT→MIT transla
 - **Device logs** are evidence about a device run, not about the host repro; only the first key
   press counts; when host and device disagree, find the state divergence — hardware is the
   tiebreaker.
-- **Two key encodings:** probe masks are joypad bit ids (B=0 A=8 UP=4 DOWN=5 LEFT=6 RIGHT=7 X=9);
+- **Two key encodings:** probe masks are joypad bit ids (B=0 A=8 UP=4 DOWN=5 LEFT=6 RIGHT=7 X=9) —
+  **given as `1<<id` in argv**: A is `256`, UP is `16`, B is `1`;
   tg5040 pads are GPIOs → bits 2,3,4,5,6,7,9,10,11,13 (UP = bit 4, START = bit 13, which has no
   joypad bit). Silent input is not proof.
+- **A probe mask is a bitmask, not an id: `A = 256`, `UP = 16`, `B = 1`.** Measured 2026-12-01 on
+  braverats: `tests/probe_restart <hex> 1200 60=8` presses **nothing** (bit 3 = START, and
+  `src/input.c` `pad_key[3] = -1`), so the title screen never starts and every `--watchpc` on the
+  game code reports 0 hits — that reads exactly like "the code is never reached". Write `60=256`.
+  Before believing any 0-hit/watchpc/panel measurement, prove the press landed: use `60=256 62=0`
+  and confirm a state change (title → game) in the panel or in a watched PC.
 - **tg5040 has no stdin and no `system()`** — arguments come from argv.
 - **stdio:** `stderr` is line-buffered, `stdout` is not; flush breadcrumbs before any `stdout`
   write, or the log order lies.
