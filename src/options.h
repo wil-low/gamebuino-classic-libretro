@@ -3,9 +3,12 @@
  * MIT — Gamebuino Classic (GBUC) libretro core contributors, 2026.
  * See LICENSE, NOTICE, THIRD-PARTY.md.
  *
- * The menu is the §6.10 table: LCD gray blend, LCD contrast ramp, RNG seed, debug
- * logging and the step batch. Frameskip is not offered, and
- * gbuc_cpu_speed / gbuc_turbo appear ONLY if the M1 aarch64 perf spike records a
+ * The menu is the §6.10 table: LCD contrast ramp, debug logging and the step batch. The
+ * LCD gray blend and the RNG seed left it on the owner's ruling of 2026-11-28 (§12 **OD-17**:
+ * a monochrome panel has no gray to blend — the library's 4-shade appearance already is fast
+ * black/white switching — and the seed has no player-facing answer to give), so both are code
+ * defaults below, seeded by gbuc_options_set_defaults() and never read from the frontend.
+ * Frameskip is not offered, and
  * gbuc_cpu_speed / gbuc_turbo appear ONLY if the M1 aarch64 perf spike records a
  * tg5040 number below 16 MHz AVR (turn #51, risk R1; measured 2026-11-21:
  * 5.26-5.97 M on tg5040, so they are authorised by measurement and not written
@@ -17,6 +20,13 @@
  *
  * NOT in the menu — the axes whose default the measurements (or the owner) settled are
  * defaults in the code:
+ *   - the owner's ruling of 2026-11-28, plan.md §12 **OD-17**: the LCD gray-blend depth
+ *     (`gbuc_opt.gray_blend = 3`, kept as §6.10 records it; INERT — `src/lcd.c` renders the
+ *     panel 1-bit and nothing consumes the field until the §6.4 temporal blend lands, which
+ *     is the unshipped M2 unit) and the RNG seed mode (`gbuc_opt.rng_mode = 1` = `random`,
+ *     matching the real console, which seeds `random_register()` from ADC noise).
+ *     No build knob for either: with no consumer there is nothing to A/B, so the A/B is the
+ *     implementation that gives the field a consumer, not a flag.
  *   - the owner's ruling of 2026-11-30, plan.md §12 **OD-14**: the speaker DC-block
  *     (`GBUC_AUDIO_DCBLOCK`, src/audio.h, default 1 = enabled); audio pacing — removed
  *     outright, the core delivers exactly 735 stereo frames per frame, the plan.md §5
@@ -39,9 +49,9 @@
 typedef struct {
 	int audio_enabled;     /* NOT a menu option: GBUC_AUDIO_ENABLED   1 = on   (§12 OD-15) */
 	int audio_volume;      /* NOT a menu option: GBUC_AUDIO_VOLUME    0..100   (§12 OD-15) */
-	int gray_blend;        /* gbuc_lcd_gray_blend           1..4     */
+	int gray_blend;        /* NOT a menu option any more: code default 3, §12 OD-17 (inert — no consumer) */
 	int contrast_ramp;     /* gbuc_lcd_contrast_ramp        0/1/2    */
-	int rng_mode;          /* gbuc_rng_seed                 0/1/2    */
+	int rng_mode;          /* NOT a menu option any more: code default 1 = random, §12 OD-17 */
 	int logging;           /* gbuc_logging                  1 = on   */
 	int step_batch;        /* gbuc_step_batch             1..64   plan.md §12 OD-9 (b) */
 } gbuc_options;

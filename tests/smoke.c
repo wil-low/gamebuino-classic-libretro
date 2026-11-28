@@ -31,7 +31,8 @@
  *   pc=    the word address the frame ends on, so a diff line names a place,
  *   halted= ctx->halted at the frame end (plan.md §9 M4: only this means halted).
  * No wall clock and no RNG enters a hash field: gbuc_opt.rng_mode has no consumer in
- * src/ (measured: grep -rn rng_seed src/ finds the ctx field only), and the perf
+ * src/ (measured: grep -rn rng_seed src/ finds the ctx field only; plan.md §12 OD-17
+ * took the menu row out and left the code default `random`), and the perf
  * numbers go on their own P line, which the gate never compares (plan.md §10.2's bar
  * is the tg5040 number).
  *

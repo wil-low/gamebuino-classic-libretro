@@ -298,10 +298,12 @@ comparison the rules accept.
 
 `doc/device-logs/GBUC-2026-11-28-braverats-batch1.txt.xz` (1166 frames, **3 games played, deterministic,
 no '?'**) and `doc/device-logs/GBUC-2026-11-28-braverats-batch64.txt.xz` (3590 frames). Both print
-`5 options`, which is HEAD's `set_opt(` count in `src/options.c` (gray, contrast, rng, logging, step_batch —
+`5 options`, which was HEAD's `set_opt(` count in `src/options.c` at that build (gray, contrast, rng, logging, step_batch —
 audio and volume are code defaults), and both print `loader=shim`, so both are the **ruleON** side of the
-protocol above. *(The menu-count text in this file and in AGENTS.md says 7; the build the logs show has 5 —
-the two settled axes moved to code defaults. The stage-2b constant follows the code, not this note.)*
+protocol above. *(Menu-count history: 7 → 5 on 2026-11-30 (plan.md §12 **OD-15**), → **3** now
+(**OD-17**: gray blend and RNG seed left, so the device's Emulator → Options shows contrast / logging /
+step batch). The logs above carry the count of the build that made them; `tests/run-tests.sh` stage 2b's
+constant follows the code, not this note.)*
 
 Per core frame, batch 1 → batch 64: panel data **164.25 → 8.57 B**, charged cycles per LCD byte
 **1620 → 31 090**, `lit` changes 82 → 1, cursor changes 32 → 0, `M AVR cycles/s` 5.52 (35 %, dt 48.18 ms,

@@ -26,7 +26,7 @@ Pro / Brick, bundled core-inside-pak so it survives NextUI updates.
 | EEPROM | 1 KB persistent per ROM, `$SAVES_PATH/GBUC/<rom>.eeprom` |
 | Save states | Full state serialize (`retro_serialize`) with version + ROM CRC header |
 | Input | dpad + left stick, GB A/B/C, `RETRO_DEVICE_JOYPAD` |
-| Core options | audio enable + volume, LCD gray ramp, RNG seed, debug logging; CPU % + turbo only as the §11/R1 perf contingency (turn #51) |
+| Core options | the §6.10 menu of 2026-11-28: LCD contrast, debug logging, step batch — the audio pair, the gray-blend depth and the RNG seed are code defaults (§12 **OD-14/OD-15/OD-17**); CPU % + turbo only as the §11/R1 perf contingency (turn #51) |
 | Packaging | `.pakz` with core inside the pak + README install section |
 
 **Out of scope for v1** (turns #10, #11, #16): SD card (read **and** write),
@@ -530,23 +530,32 @@ in-game **Emulator → Options** menu. Persisted by minarch in
 
 | Option | Values | Default |
 |---|---|---|
-| `gbuc_lcd_gray_blend` | off (1-bit) / 2 / 3 / 4 frames | 3 |
 | `gbuc_lcd_contrast_ramp` | low / normal / high (white level mapping) | normal |
-| `gbuc_rng_seed` | fixed / random / per-game deterministic | fixed 1 |
 | `gbuc_logging` | enabled / disabled | disabled |
 | `gbuc_step_batch` | 1 / 8 / 32 / 64 (instructions per timer+interrupt service) | 1 |
 
-`gbuc_step_batch` is the **fifth** option (it joined the menu as its seventh member on 2026-11-30,
+**The menu is 3 options.** `gbuc_lcd_gray_blend` and `gbuc_rng_seed` left it on the owner's ruling of
+2026-11-28 (§12 **OD-17**), and both are code defaults in `src/options.c`: `gbuc_opt.gray_blend = 3`
+(the depth §6.10 recorded; **inert** — `src/lcd.c` composes 1-bit and nothing consumes the field, because
+the §6.4 temporal blend is the unshipped M2 unit, and every value of the old option composed the same
+picture) and `gbuc_opt.rng_mode = 1` = **random**, which is the console's behaviour (§6.8: the library
+seeds `random_register()` from ADC noise). Neither is read from the frontend any more, so a stale
+`minarch.cfg` entry for a removed key cannot move the machine — measured, in §12 OD-17.
+
+`gbuc_step_batch` is the **third** option (it joined the menu as its seventh member on 2026-11-30,
 before OD-15 took the two audio rows out) and the only one whose answer the measurements have **not** settled:
 it is §12 **OD-9 (b)**'s batch (plan2-port **D30**), shipped at `1` = the licence source's per-instruction loop
 because that is what every gate here is measured on, with the batch available to the player and to the device
 `cycles/s` A/B (`doc/device_runs.md`). Measured effect, the cost of the axis and the exactness of the frame budget
 are written at OD-9 and at `src/cpu.c`'s batch comment.
 
-**Not menu options — the axes whose default the owner and the measurements settled (§12 **OD-14**
-and **OD-15**, both 2026-11-30).** Each is a named constant in the code with its measurement cited at
+**Not menu options — the axes whose default the owner and the measurements settled (§12 **OD-14**,
+**OD-15** — both 2026-11-30 — and **OD-17**, 2026-11-28).** Each is a named constant in the code with
+its measurement cited at
 its definition, and each keeps its A/B as a build knob (`make EXTRA_CFLAGS=-D<KNOB>=0`, object tree
-wiped per the AGENTS.md rule):
+wiped per the AGENTS.md rule) — except the two of **OD-17**, which have no consumer and therefore no
+knob: with nothing reading the field there is nothing to A/B, so their A/B is the implementation
+(the M2 blend, the ADC-noise seed), not a flag:
 
 | Axis | The default is | Shipped | The A/B build |
 |---|---|---|---|
@@ -555,6 +564,8 @@ wiped per the AGENTS.md rule):
 | Speaker DC-block (§6.5, **D27**, §F11) | `GBUC_AUDIO_DCBLOCK` (`src/audio.h`), seeded into `a->dcblock` by `gbuc_audio_reset()` and carried by §6.11 state | 1 = enabled | `-DGBUC_AUDIO_DCBLOCK=0` = golden's unblocked output |
 | Audio pacing (**D28**, §F11) | the delivery contract itself (`src/libretro.c`): 735 **stereo** frames per frame, never a function of wall time | the `off` stream | none: the wall-time spread is removed with the option |
 | LOADER vector at word `0x3FFE` (§6.1, **OD-10/OD-11**) | `GBUC_LOADER_SHIM` (`src/board.h`), applied by `gbuc_board_load_flash()` to every image | 1 = shim (our own `ret`) | `-DGBUC_LOADER_SHIM=0` = the erased vector, the measuring stick |
+| LCD gray-blend depth (§6.4, **OD-17**) | `gbuc_opt.gray_blend` (`src/options.c`, `gbuc_options_set_defaults()`) | 3, **inert** — no consumer; the panel composes 1-bit | none: the axis needs the M2 blend implemented before it can be measured |
+| RNG seed mode (§6.8, **OD-17**) | `gbuc_opt.rng_mode` (`src/options.c`) | 1 = `random`, the console's own ADC-noise shape | none: `ctx->rng_seed` has no consumer yet (see the RNG note below) |
 
 Why they left the menu, per axis: the DC-block device A/B came back a **NULL** (§F11 item 6, the buzz
 was on both sides), so it is a fidelity question for the code, not a taste question for the player;
@@ -564,10 +575,10 @@ shipped answer since OD-11 removed the loader feature, so the only live value of
 measurement; and the two audio axes of **OD-15** left the menu on the owner's ruling of 2026-11-30
 with the mute axis measured NULL on the device (§F11 items 2-3) and the volume axis a plain gain —
 the shipped pair is `enabled` + `100`, i.e. the console's own speaker at full scale.
-The gates that watch this: `tests/run-tests.sh` stage 2b registers **5** options (the four settled
-ones + `gbuc_step_batch`, the axis of the preceding paragraph) and fails if any of
+The gates that watch this: `tests/run-tests.sh` stage 2b registers **3** options (`gbuc_lcd_contrast_ramp`,
+`gbuc_logging`, `gbuc_step_batch`) and fails if any of
 `gbuc_audio_dcblock` / `gbuc_audio_pace` / `gbuc_loader` / `gbuc_audio_enabled` /
-`gbuc_audio_volume` reappears in the payload; `tests/board_test` stage 16 A12 witnesses the DC-block
+`gbuc_audio_volume` / `gbuc_lcd_gray_blend` / `gbuc_rng_seed` reappears in the payload; `tests/board_test` stage 16 A12 witnesses the DC-block
 side this build is on and stage 20 the vector this build writes, and stage A5 measures the volume
 maths (`0` = silence, linear scaling, `>100` clamps) on explicit arguments, so it is the same on
 every build.
@@ -591,14 +602,15 @@ board_test stage 21. There is **no contrast core option** in the §6.10 menu and
 the frame hashes are recorded in §12 OD-12.
 
 `gbuc_audio_dcblock` and `gbuc_audio_pace` sat in this table from 2026-11-26 to 2026-11-30, and
-`gbuc_audio_enabled` / `gbuc_audio_volume` from the first menu of turn #28 to the same day; their
+`gbuc_audio_enabled` / `gbuc_audio_volume` from the first menu of turn #28 to the same day; the LCD gray
+blend and the RNG seed sat in it from turn #28 to 2026-11-28. Their
 measurements, the F11 ladder and the device verdicts are §12 **OD-14** / **OD-15** and §13, and the axes
 now live in the code (the table above names where).
 
 Explicitly **not** shipped (turns #38, #51): frameskip, and CPU % / turbo **unless** the
 M1 aarch64 perf spike shows tg5040 cannot sustain 16 MHz — turn #51 authorises adding
 `gbuc_cpu_speed` (10/25/50/75/100 %) and `gbuc_turbo` (bound to L2) in that case only.
-Until the spike says otherwise, the **five** options in the table above are the whole menu. See risk **R1**.
+Until the spike says otherwise, the **three** options in the table above are the whole menu. See risk **R1**.
 
 **Frontend contract (measured on device, 2026-11-21):** minarch.elf (tg5040) requires
 `struct retro_core_options_v2.categories` to be **non-NULL**; `OptionList_v2_init`
@@ -610,9 +622,12 @@ count is verified on host by `tests/run-tests.sh` stage 2b against a minarch-par
 handler in `tests/hostview.c` (versions 2, 1, 0).
 
 RNG note: the Classic library seeds `random_register()` from ADC noise; with ADC
-stubbed, seeds would repeat every run. The `gbuc_rng_seed` option supplies the seed
-(deriving it from the first `retro_input_state` transition timestamps when set to
-"random").
+stubbed, seeds would repeat every run. That is why the code default is **`random`**
+(`gbuc_opt.rng_mode = 1`, plan.md §12 **OD-17**): `fixed` was only ever interesting as a
+menu lever for a seed the core does not consume yet — `grep -rn rng_seed src/` finds the
+`ctx->rng_seed` field, the §6.11 serialization of it and no reader. When the seed gets a
+consumer (the P-series RNG/ADC unit), `random` derives the seed from the first
+`retro_input_state` transition timestamps.
 
 ### 6.11 `state.c` — serialization (turn #30)
 Layout (little-endian), single blob for `retro_serialize_size` / `_serialize` / `_unserialize`:
@@ -773,7 +788,8 @@ Status 2026-11-23 (measured gates): **M0 ✅** (pakz installs, minarch shows the
 created). **M1 ✅** host: 600-frame corpus green, `blocks.hex` 66.4 M AVR cycles/s (415 %),
 `a2k.hex` 62.8 M (393 %); device: 1-bit picture + dpad/A/B/C confirmed, speed **33–37 %**
 (R1/R4 → turn #51 contingency authorised, knob not yet built). **M2 ⏳ not started** — gray blend
-not shipped (`gbuc_lcd_gray_blend` has "no effect until then" in `src/libretro.c`), `audio.c` and
+not shipped (the panel composes 1-bit; the blend depth is a code default with no consumer since §12 **OD-17**,
+and `src/libretro.c` says so at the compose call), `audio.c` and
 `eeprom.c` do not exist. **M3 ⏳** SD freeze not implemented (only `diag` counters). **M4 ◐**
 core options wired + device-verified; state format is header-only; README compat table pending.
 **M5 ⏳.** The work is sequenced in `doc/plan2-port.md`.
@@ -910,7 +926,7 @@ No hard-coded guessing.
 | **R3** | **closed** by OD-1 (simavr is not used) | none | n/a (kept for the audit trail) |
 | **R4** | **MEASURED, REAL.** Host 66.4 M AVR cycles/s (`blocks.hex`, 415 % of 16 MHz) vs device 33–37 %: the device/host ratio is ~7-8x | R1 | Opcode dispatch is lean (generated word-indexed table, no C# object indirection); the shortfall is the device, so the answer is R1's knob, not the interpreter |
 | **R5** | Pull-up/input semantics mismatch (gbsim's documented "pull-up hack") | Games read stuck buttons | Explicit PIN computation rule (§6.3); verify with `blocks.hex` dpad on device |
-| **R6** | Gray appearance mismatch (temporal blend vs real panel) | Visibly wrong art | Calibrate on the real unit (§10.5); keep `gbuc_lcd_gray_blend` option incl. off = pure 1-bit |
+| **R6** | Gray appearance mismatch (temporal blend vs real panel) | Visibly wrong art | Calibrate on the real unit (§10.5). The shipped renderer is **pure 1-bit** and the blend depth is a code default with no consumer (`gbuc_opt.gray_blend`, §12 **OD-17**: the menu row showed no difference because every value composed the same 1-bit picture), so a calibration is a code change with a device A/B, not a menu pick |
 | **R7** | Audio timbre/level off (RC filter + piezo unknown) | Quiet/harsh sound | Calibrate against real hardware; use Simbuino's mapping as the reference curve |
 | **R8** | Games that need SD become unplayable (no SD in v1) | Compatibility loss | Freeze + notice (§6.7), README table, corpus substitution (turn #31); SD read-only as the natural M6 follow-up. **Re-dated 2026-11-26 (OD-8):** the card model is deferred and the corpus audit is done — no shipped title drives CS active (`sd cs=170..183 active=no` ×5, 120 frames), so the loss is confined to titles outside the corpus that save to the card themselves |
 | **R9** | `.hex` files that embed the Arduino/Gamebuino bootloader confuse the loader | Blank screen / bad vectors | Loader rules §6.1 + explicit error messages |
@@ -1754,6 +1770,75 @@ knob rule — objects wiped before and after each flag build):
   both corpora, and `tests/cpu_test` is 316/0 on both. The frame-hash stage is the frozen §10.1 snapshot,
   which this ruling moves — **re-freezing §10.1 (and the stage-21 census constants) is the owner's call,
   per §10.1**; this commit does not touch `tests/golden/hashes.txt`.
+
+**OD-17 — RATIFIED 2026-11-28 (host clock, `date` = Sat 2026-11-28 EET; the same dating note OD-16's row
+carries — the §13 rows around it are the project's 2026-11-30 dates) (owner: "LCD gray blend option doesn't
+show any difference. Gray color on
+a monochrome display is simulated by fast change between black and white, and there is nothing to improve.
+Remove this line from emulator options. Also remove RNG seed option, keep `random` default in code").**
+The **menu is 3 options** (`gbuc_lcd_contrast_ramp`, `gbuc_logging`, `gbuc_step_batch`); the gray-blend
+depth and the RNG seed mode are **defaults in the code**, seeded by `gbuc_options_set_defaults()`
+(**`gbuc_opt.gray_blend = 3`**, **`gbuc_opt.rng_mode = 1` = `random`**) and **never read from the frontend
+again** — `gbuc_options_read()` asks for no gray/RNG key, so a saved `minarch.cfg` that still carries
+`gbuc_lcd_gray_blend=off` cannot move the machine. Same shape as OD-14/OD-15, same reason: no switch for
+an axis the machine has already answered.
+
+| Axis | Where the default lives | Shipped | The A/B |
+|---|---|---|---|
+| LCD gray-blend depth (§6.4) | `gbuc_opt.gray_blend` (`src/options.c`), §6.10's recorded depth | 3, **inert** — the panel composes 1-bit | none: the axis needs the §6.4 temporal blend (M2/P6) implemented before anything exists to measure |
+| RNG seed mode (§6.8) | `gbuc_opt.rng_mode` (`src/options.c`) | 1 = `random` = the console's ADC-noise shape | none: `ctx->rng_seed` has no reader yet |
+
+**Why the option showed nothing — the code fact behind the owner's eye, read out before the change.**
+`grep -rn gray_blend src/` is three hits: the default in `src/options.c`, the `options:` log line in
+`src/libretro.c`, and nothing else. The compose call takes only the contrast ramp
+(`gbuc_board_compose(&g_board, g_fb, gbuc_options_white_level())`), so **every value of the option
+composed the same 1-bit picture** — which is exactly "doesn't show any difference". The gray the owner
+describes is already in the source: the library draws its 4 shades as dithered 1-bit frames and the core
+renders that stream exactly (§6.4, `src/lcd.c`); the temporal blend that would consume a depth is the
+unshipped M2 unit. `grep -rn rng_seed src/` is the same story — the `ctx->rng_seed` field,
+its §6.11 serialization in `src/state.c`, **no reader** — so a seed option could not change a run, and
+`fixed` (the old menu default) is the one value the real console never has: it seeds `random_register()`
+from ADC noise (§6.8), which is why **`random` is the code default**.
+
+What left the code with them: the two `set_opt()` rows, the `blend[]`/`seed[]` value tables and the two
+`GET_VARIABLE` legs in `gbuc_options_read()`. `GBUC_NOPTS` is **3** with **3** `set_opt()` calls — counted,
+per the OD-14 stale-constant finding, so no wire payload carries a `key == NULL` element in the middle.
+No engine API was removed: `gray_blend` and `rng_mode` stay fields of `gbuc_options` as the named home of
+the M2 blend depth and of the seed mode, marked **NOT a menu option** at `src/options.h:42-44`.
+
+**Log-format change for device-log readers:** the line is now
+`options: contrast=1 logging=1 batch=1 | code defaults: gray=3 rng=random audio=1 vol=100 dcblock=1
+loader=shim pacing=off (735 stereo frames/frame)` — the two removed axes moved to the code-defaults half
+(where they belong), and `rng=%d` became the constant text `rng=random`, so a device log still names the
+machine in one line.
+
+Measured (host `make -j8` warning-free after `rm -rf build/obj`, objects wiped before and after; cross via
+`./build-tg5040.sh tg5040`):
+
+- `tests/hostview build/gbuc_libretro.so tests/games/blocks.hex 5 … --core-options 2` prints the menu as
+  `gbuc_lcd_contrast_ramp` / `gbuc_logging` / `gbuc_step_batch` and `core options seen: 3`.
+- Inertness proof for the removed keys (the OD-15 leg, the reason no cfg cleanup is required): the same
+  harness with `--opts "gbuc_logging=enabled;gbuc_lcd_gray_blend=off;gbuc_rng_seed=fixed"` prints
+  `options: contrast=1 logging=1 batch=1 | code defaults: gray=3 rng=random …` — the served values for the
+  dead keys change nothing.
+- Gate, pinned corpus (`GBUC_HEX_SRC="dist/Roms/Gamebuino Classic (GBUC)"`, per §13's corpus-drift row):
+  stage 2b **3 options registered** on v2/v1/v0, payload minarch-safe, `min 735 max 735` +
+  `L!=R in 0 of 88200` unchanged, and the stage's removed-key loop now fails on `gbuc_lcd_gray_blend`
+  and `gbuc_rng_seed` as well as on the five OD-14/OD-15 keys. `ihex_test` **129/0**, `cpu_test` **418/0**,
+  `lcd_test` green, stage 5 **`halts=0` on all five titles**, frame-hash stage SKIPs (plan2-port P3).
+- **Parity with HEAD, measured in the same tree and corpus:** `HEAD` (`f3883d9`, built in a git worktree,
+  same pinned corpus, same `tests/games/101STARS.HEX`) prints `board_test: 519 checks, 1 failures` and so
+  does this build, with the identical stage-21 census sentence OD-16 (b) names. **Nothing moved** — no
+  frame hash, no panel byte count, no census constant — because the two removed switches were read by
+  nobody. `rc=1` is that pre-existing owner's-call failure, not this ruling.
+- Cross build: warning-free, §8 audit **PASS** (`NEEDED = libc.so.6 libm.so.6`, max symbol version
+  GLIBC_2.17, 25 `retro_*` exports, no simavr/gbsim symbols),
+  `md5sum build/cross/tg5040/gbuc_libretro.so = a6384a6443027d2894ea49ec5c6baea9`.
+
+Consequences, said plainly: the player keeps a switch only where a measurement is open (OD-14's test, the
+rule §6.10 now states), so a **gray calibration (risk R6) is a code change with a two-build device A/B**,
+and the RNG seed gets a consumer only when a named unit asks for it. The §6.4 blend stays the M2/P6 unit of
+`doc/plan2-port.md` §4, with its depth constant named here.
 
 ## 13. Appendix — evidence and references
 
@@ -3253,3 +3338,30 @@ effect on where the 4-cycle vector latency is charged, not a corpus change (a2k,
 binaries). **Re-freezing §10.1 for the rule-ON machine is the owner's call (OD-12 procedure: regenerate with
 `tests/smoke` after eyeball approval).** `F18`'s marker repros need `out/artifacts/braverats-instrumented-c973ca9d.hex.xz`;
 F18 stays gated content-independently by `tests/cpu_test` stages 13/14/15.
+
+- 2026-11-28 (host, §12 **OD-17**, host clock `date` = Sat 2026-11-28 EET): **the menu is 3 options** —
+  `gbuc_lcd_gray_blend` and `gbuc_rng_seed` are off it, their defaults are in the code
+  (`gbuc_opt.gray_blend = 3`, inert; `gbuc_opt.rng_mode = 1` = `random`), and `gbuc_options_read()`
+  asks for neither key. `GBUC_NOPTS` 5 → 3 with 3 `set_opt()` calls; the `blend[]`/`seed[]` value
+  tables and the two `GET_VARIABLE` legs left with them. `options:` is now
+  `options: contrast=1 logging=1 batch=1 | code defaults: gray=3 rng=random audio=1 vol=100 dcblock=1
+  loader=shim pacing=off (735 stereo frames/frame)`.
+  Why the LCD row was a no-op, measured out of the code before removing it: `grep -rn gray_blend src/`
+  = the default, the log line, nothing else, and the compose call passes only
+  `gbuc_options_white_level()` — so every value of the old option composed the same 1-bit picture
+  (the owner's "no difference", explained); `grep -rn rng_seed src/` = the `ctx` field + its §6.11
+  serialization, no reader — so no value of the seed option could change a run.
+  Gate (objects wiped, pinned corpus `GBUC_HEX_SRC="dist/Roms/Gamebuino Classic (GBUC)"`):
+  stage 2b **3 options registered** on v2/v1/v0 + the removed-key loop now fails on
+  `gbuc_lcd_gray_blend`/`gbuc_rng_seed`; `ihex_test` 129/0, `cpu_test` 418/0, `lcd_test` green,
+  stage 5 `halts=0` on all five titles, frame-hash stage SKIPs (plan2-port P3).
+  **Parity with `HEAD` measured side by side in the same tree and corpus** (`HEAD` = `f3883d9` built in a
+  git worktree, same pinned corpus, same `tests/games/101STARS.HEX`): `board_test` **519 checks / 1 failure**
+  on both, with the identical stage-21 census sentence OD-16 (b) names — **no frame hash, panel byte count
+  or census constant moves**, because the two switches were read by nobody. `rc=1` is that pre-existing
+  owner's-call row, not this ruling.
+  Cross build `./build-tg5040.sh tg5040`: warning-free, §8 audit PASS (libc/libm only, GLIBC ≤ 2.17,
+  25 `retro_*`), inner `.so` md5 `a6384a6443027d2894ea49ec5c6baea9`.
+  Inertness leg (the reason no `minarch.cfg` cleanup is needed): `tests/hostview … --opts
+  "gbuc_logging=enabled;gbuc_lcd_gray_blend=off;gbuc_rng_seed=fixed"` prints
+  `code defaults: gray=3 rng=random` — the frontend's stale values for the dead keys move nothing.

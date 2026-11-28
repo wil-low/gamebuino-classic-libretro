@@ -542,7 +542,11 @@ Same per-phase ship list as P0. Upstream source named per phase; MIT headers + p
   Original bar, for the record: the §6.11 block layout, hooks re-attached after `unserialize`,
   ~35 KB, `rom_crc32`/`rom_size` refusal, no forward compat (risk R10).
 * **P6 gray temporal blend** (plan.md §6.4/§6.10, not a Simbuino port — the golden engine has no
-  4-level model): `gbuc_lcd_gray_blend` + `gbuc_lcd_contrast_ramp`, calibrated on the unit.
+  4-level model): the blend depth `gbuc_opt.gray_blend` + the menu's `gbuc_lcd_contrast_ramp`,
+  calibrated on the unit. **The depth is a code default, not a menu option** (plan.md §12 **OD-17**,
+  2026-11-28: every value of the old `gbuc_lcd_gray_blend` composed the same 1-bit picture — the option
+  had no consumer — so the axis is now measured by building the blend and A/B-ing two builds on the
+  device, not by a menu pick). P6 is the unit that gives the field its consumer.
 
 ## 5. Order and dependencies
 

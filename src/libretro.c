@@ -357,11 +357,11 @@ void retro_set_environment(retro_environment_t cb)
 	gbuc_options_read(cb);
 	TRACE("retro_set_environment: gbuc_options_read done");
 	apply_step_batch();
-	LOGI("options: gray=%d contrast=%d rng=%d logging=%d batch=%d | code defaults: "
-		"audio=%d vol=%d dcblock=%d loader=%s pacing=off (%d stereo frames/frame)",
-		gbuc_opt.gray_blend, gbuc_opt.contrast_ramp, gbuc_opt.rng_mode, gbuc_opt.logging,
+	LOGI("options: contrast=%d logging=%d batch=%d | code defaults: "
+		"gray=%d rng=random audio=%d vol=%d dcblock=%d loader=%s pacing=off (%d stereo frames/frame)",
+		gbuc_opt.contrast_ramp, gbuc_opt.logging,
 		(int)gbuc_cpu_step_batch(&g_board.ctx),
-		GBUC_AUDIO_ENABLED, GBUC_AUDIO_VOLUME,
+		gbuc_opt.gray_blend, GBUC_AUDIO_ENABLED, GBUC_AUDIO_VOLUME,
 		GBUC_AUDIO_DCBLOCK, GBUC_LOADER_SHIM ? "shim" : "off",
 		(int)GBUC_SAMPLES_PER_FRAME);
 }
@@ -956,10 +956,11 @@ void retro_run(void)
 	if (g_env(RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE, &updated) && updated) {
 		if (gbuc_options_read(g_env)) {
 			apply_step_batch();   /* plan.md §12 OD-9 (b): the machine follows the menu */
-			LOGI("options: gray=%d contrast=%d rng=%d logging=%d batch=%d | code defaults: "
-				"audio=%d vol=%d dcblock=%d loader=%s pacing=off (%d stereo frames/frame)",
-				gbuc_opt.gray_blend, gbuc_opt.contrast_ramp, gbuc_opt.rng_mode,
-				gbuc_opt.logging, (int)gbuc_cpu_step_batch(&g_board.ctx),
+			LOGI("options: contrast=%d logging=%d batch=%d | code defaults: "
+				"gray=%d rng=random audio=%d vol=%d dcblock=%d loader=%s pacing=off (%d stereo frames/frame)",
+				gbuc_opt.contrast_ramp, gbuc_opt.logging,
+				(int)gbuc_cpu_step_batch(&g_board.ctx),
+				gbuc_opt.gray_blend,
 				GBUC_AUDIO_ENABLED, GBUC_AUDIO_VOLUME,
 				GBUC_AUDIO_DCBLOCK, GBUC_LOADER_SHIM ? "shim" : "off",
 				(int)GBUC_SAMPLES_PER_FRAME);
@@ -1031,8 +1032,10 @@ void retro_run(void)
 		gbuc_eeprom_maybe_flush(gbuc_board_eeprom(&g_board), &g_board.ctx);
 
 		/* plan.md §6.4: the 1-bit panel stream -> 84x48 0RGB1555, white level from
-		 * the contrast-ramp option. The §6.4 temporal blend is the M2 unit, so
-		 * gbuc_lcd_gray_blend has no effect until then. */
+		 * the contrast-ramp option. The §6.4 temporal blend is the M2 unit, so the
+		 * gray-blend depth stays a code default with no consumer here
+		 * (gbuc_opt.gray_blend, plan.md §12 OD-17): the panel is composed 1-bit, exactly
+		 * as the library drives it, and the library's own dithering is the 4-shade appearance. */
 		gbuc_board_compose(&g_board, g_fb, gbuc_options_white_level());
 		LOGD("frame %u: lcd %s, %u lit, vop=%u, x=%u y=%u, %llu data bytes, "
 			"%llu frames sent, %llu ignored (in reset), %llu with CE high", (unsigned)g_frame,

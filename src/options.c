@@ -17,9 +17,14 @@ gbuc_options gbuc_opt;
  * last entry is the terminator each wire format needs (v2/v1: a zeroed definition,
  * v0: a zeroed retro_variable). Adding an option = GBUC_NOPTS + 1 + one set_opt().
  *
- * 5 = the §6.10 table as shipped. The axes that used to sit here were taken out of the
- * menu by the owner's rulings of 2026-11-30 and live in the code as their measured
- * defaults:
+ * 3 = the §6.10 table as shipped. The axes that used to sit here were taken out of the
+ * menu by the owner's rulings (OD-14/OD-15 on 2026-11-30, OD-17 on the host's 2026-11-28)
+ * and live in the code as their measured defaults:
+ *   - gbuc_lcd_gray_blend, gbuc_rng_seed (plan.md §12 **OD-17**, owner's ruling of
+ *     2026-11-28): a 1-bit panel has no gray to blend — the library already makes its
+ *     4-shade appearance by fast black/white dithering, so the blend depth is a code
+ *     constant (3, inert: no consumer in src/, the §6.4 temporal blend is the M2 unit)
+ *     and the RNG is seeded `random` in code. gbuc_options_read() asks for neither key.
  *   - gbuc_audio_dcblock, gbuc_audio_pace, gbuc_loader (plan.md §12 **OD-14**):
  *     GBUC_AUDIO_DCBLOCK=1 (src/audio.h), the pacing-less delivery contract
  *     (src/libretro.c, plan2-port D28 shipped `off`) and GBUC_LOADER_SHIM=1
@@ -30,11 +35,13 @@ gbuc_options gbuc_opt;
  * Each stays a build-time knob (`make EXTRA_CFLAGS=-DGBUC_AUDIO_DCBLOCK=0`,
  * `-DGBUC_LOADER_SHIM=0`, `-DGBUC_AUDIO_VOLUME=80`), not a menu item.
  *
- * 6 = + gbuc_step_batch, the §6.10 core option plan.md §12 OD-9 (b) names (the step
- * batch, plan2-port §2 D30): the menu default 1 is today's per-instruction gate, and the
- * tests/run-tests.sh option-count constant moves with this number by design (its own
- * comment says so). */
-#define GBUC_NOPTS 5
+ * gbuc_step_batch stays on the menu (plan.md §12 OD-9 (b), plan2-port §2 D30): the step
+ * batch is the one axis whose measurement is still OPEN (the device cycles/s A/B), which is
+ * exactly the test OD-14's ruling uses to decide what stays visible. Its menu default 1 is
+ * today's per-instruction gate, and tests/run-tests.sh's option-count constant moves with
+ * GBUC_NOPTS by design (its own comment says so). History of the count: 8 (2026-11-26) ->
+ * 7 (OD-14, 2026-11-30) -> 5 (OD-15, same day) -> 3 (OD-17, 2026-11-28). */
+#define GBUC_NOPTS 3
 #define GBUC_NSTR(x) #x
 #define GBUC_N(x) GBUC_NSTR(x)
 
@@ -58,7 +65,7 @@ static struct retro_core_option_v2_definition defs[GBUC_NOPTS + 1];
 static struct retro_core_option_v2_category cats[1];
 static struct retro_core_options_v2 options_v2;
 
-/* The same five options in the two older wire formats, so the register handshake
+/* The same options in the two older wire formats, so the register handshake
  * works on every frontend. The API-version call decides which one is sent:
  *   version >= 2 -> RETRO_ENVIRONMENT_SET_CORE_OPTIONS_V2 (67) with options_v2
  *   version == 1 -> RETRO_ENVIRONMENT_SET_CORE_OPTIONS    (53) with defs_v1[]
@@ -103,21 +110,11 @@ static void build_defs(void)
 {
 	memset(defs, 0, sizeof(defs));
 
-	set_opt(0, "gbuc_lcd_gray_blend", "LCD gray blend",
-		"Blend the last frames per pixel to imitate the panel's persistence and "
-		"turn the library's dithering into 4 shades. off = raw 1-bit panel.",
-		"off", "2", "3", "4", NULL, "3");
-
-	set_opt(1, "gbuc_lcd_contrast_ramp", "LCD contrast",
+	set_opt(0, "gbuc_lcd_contrast_ramp", "LCD contrast",
 		"White level of lit pixels, matching the panel's VOP contrast.",
 		"low", "normal", "high", NULL, NULL, "normal");
 
-	set_opt(2, "gbuc_rng_seed", "RNG seed",
-		"The real console seeds its RNG from ADC noise; with ADC stubbed, fixed "
-		"replays the same sequence every run.",
-		"fixed", "random", "per-game", NULL, NULL, "fixed");
-
-	set_opt(3, "gbuc_logging", "Debug logging",
+	set_opt(1, "gbuc_logging", "Debug logging",
 		"Write verbose lines to the log file ($LOGS_PATH/GBUC.txt).",
 		"enabled", "disabled", NULL, NULL, NULL, "disabled");
 
@@ -129,7 +126,7 @@ static void build_defs(void)
 	 * (AtmelProcessor.js:179-193), measured 87.3 M AVR cycles/s against our 33.8 M on
 	 * 200 frames of 101STARS.HEX. The frame budget is not sacrificed at any value:
 	 * gbuc_cpu_run() caps every batch by the cycles the frame slice still has. */
-	set_opt(4, "gbuc_step_batch", "Step batch",
+	set_opt(2, "gbuc_step_batch", "Step batch",
 		"How many instructions run between two services of the timer + interrupt work. "
 		"1 = every instruction (the shipped model, the exact gate). 8/32/64 amortize that "
 		"work over a batch, which is how the reference engine reaches 2.6x our speed: an "
@@ -185,9 +182,15 @@ void gbuc_options_set_defaults(void)
 	 * seeded from src/audio.h so a knobbed build shows its knob. */
 	gbuc_opt.audio_enabled = GBUC_AUDIO_ENABLED;
 	gbuc_opt.audio_volume  = GBUC_AUDIO_VOLUME;
+	/* Not menu options any more (plan.md §12 **OD-17**): the blend depth and the RNG mode
+	 * are code defaults, seeded here and never read from the frontend. gray_blend is 3 as
+	 * §6.10 records it, and it is INERT today — no consumer in src/ (src/lcd.c renders the
+	 * panel 1-bit), because the §6.4 temporal blend is the unshipped M2 unit. rng_mode is
+	 * `random` (1): the real console seeds from ADC noise, so a fixed sequence was never
+	 * the console's behaviour. */
 	gbuc_opt.gray_blend    = 3;
 	gbuc_opt.contrast_ramp = 1; /* normal */
-	gbuc_opt.rng_mode      = 0; /* fixed   */
+	gbuc_opt.rng_mode      = 1; /* random  */
 	gbuc_opt.logging       = 0;
 	gbuc_opt.step_batch    = GBUC_STEP_BATCH;   /* 1 = the gate; src/ctx.h's knob */
 	gbuc_log_set_verbose(0);
@@ -269,9 +272,7 @@ static int read_str(retro_environment_t env, const char *key, const char *const 
 bool gbuc_options_read(retro_environment_t env)
 {
 	static const char *const on_off[2] = { "enabled", "disabled" };
-	static const char *const blend[4]      = { "off", "2", "3", "4" };
 	static const char *const ramp[3]       = { "low", "normal", "high" };
-	static const char *const seed[3]       = { "fixed", "random", "per-game" };
 	static const char *const batch[4]      = { "1", "8", "32", "64" };
 	static const int batch_n[4]            = { 1, 8, 32, 64 };
 	gbuc_options prev = gbuc_opt;
@@ -280,19 +281,21 @@ bool gbuc_options_read(retro_environment_t env)
 	/* plan.md §12 **OD-15**: no audio GET_VARIABLE here. gbuc_opt.audio_enabled /
 	 * audio_volume keep whatever gbuc_options_set_defaults() seeded from
 	 * GBUC_AUDIO_ENABLED / GBUC_AUDIO_VOLUME, so a menu change never touches them and
-	 * gbuc_options_read() never reports a spurious change on the audio axis. */
+	 * gbuc_options_read() never reports a spurious change on the audio axis.
+	 *
+	 * plan.md §12 **OD-17** (owner, 2026-11-28: the LCD option shows no difference — a
+	 * monochrome panel simulates gray by fast black/white switching, so there is nothing
+	 * for the player to pick; the RNG seed line goes with it, `random` stays in code):
+	 * no GET_VARIABLE for gbuc_lcd_gray_blend or gbuc_rng_seed either. gbuc_opt.gray_blend
+	 * and gbuc_opt.rng_mode keep what gbuc_options_set_defaults() seeded, so a stale
+	 * minarch.cfg entry for a removed key cannot move the machine. */
 
 	/* "enabled" is index 0 and "disabled" index 1: the boolean is the INVERSE of
 	 * the menu index, so map it (logging default = disabled = 0). The host preview
 	 * harness (tests/hostview) caught this. */
 	gbuc_opt.contrast_ramp = read_str(env, "gbuc_lcd_contrast_ramp", ramp, 3, 1);
-	gbuc_opt.rng_mode      = read_str(env, "gbuc_rng_seed", seed, 3, 0);
 	n = read_str(env, "gbuc_logging", on_off, 2, 1);
 	gbuc_opt.logging       = (n == 0) ? 1 : 0;
-
-	/* blend: off -> 1 frame (raw 1-bit), 2/3/4 frames */
-	n = read_str(env, "gbuc_lcd_gray_blend", blend, 4, 3);
-	gbuc_opt.gray_blend = (n == 0) ? 1 : (n + 1);
 
 	/* plan.md §12 OD-9 (b): the menu index is not the value, so map it (the values are
 	 * powers of two by design, and 1 = the shipped gate is index 0). A frontend that has

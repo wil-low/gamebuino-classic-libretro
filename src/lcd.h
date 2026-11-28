@@ -217,8 +217,11 @@ void gbuc_lcd_data(struct gbuc_lcd *l, uint8_t b);
  * a lit segment, white = the contrast-ramp level for the background), honouring
  * the inverted / all-on / blank modes. `white` is 0..31 per channel from
  * gbuc_options_white_level(). The 1-bit stream is rendered exactly: the 4-level
- * appearance of §6.4 is the M2 temporal blend, and gbuc_lcd_gray_blend stays at
- * "off" semantics until then. */
+ * appearance of §6.4 is the M2 temporal blend, so the blend depth stays at "off"
+ * semantics until then — and since plan.md §12 OD-17 (2026-11-28) it is a code default
+ * (gbuc_opt.gray_blend) with no consumer, not a menu option: the library already makes
+ * its 4 shades by fast black/white switching, so a player-facing blend knob was measuring
+ * nothing. */
 void gbuc_lcd_compose(const struct gbuc_lcd *l, uint16_t *fb, int white);
 
 /* Lit-segment count of the current page RAM + current display mode as a short
