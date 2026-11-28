@@ -3174,10 +3174,21 @@ Terms: *pak* = NextUI folder with `launch.sh`; *.pakz* = SD-root zip installed a
   (rule ON, stages 12-16) and 330/0 (rule OFF), warning-free. Shipped-machine A/B: `tests/probe_restart
   <hex> 600 60=256 62=0 --panelhash --settings=defaults` is **byte-identical** on blocks / a2k / moumou /
   sndfx between the two forms (the n = 1 machine never moved), so §10.1 needs no re-freeze from this.
-  **New host finding on the owner's current hex** (`~/prj/braverats/gamebuino/build/braverats.ino.hex`,
-  single A at frame 60, `--watchpc=0x1f04`): the invalid-card NOP marker is reached from **f=333** on BOTH
-  knob values, with byte-identical watch lines — so on this build the '?' path is not gated by the gap rule
-  at n = 1, and F18's onset is earlier than the f=1441 the 2026-11-28 row above measured. Un-chased.
+  **Marker-word correction (mine, measured 2026-11-28).** On the current hex `UI::drawGameOver`'s
+  instrumented block is: word **0x1F04** = `and r5,r5` + word 0x1F05 = `breq .+76` (the `hasInvalidCard`
+  test), and the five `nop`s the owner inserted are words **0x1F06..0x1F0A**. Watching 0x1F04 therefore
+  proves only that the game-over screen ran (it is reached every frame of that screen) — it is NOT the
+  '?' path. With the correct word 0x1F06 the F18 numbers reproduce on the current hex unchanged:
+  `./tests/probe_restart ~/prj/braverats/gamebuino/build/braverats.ino.hex 1800 60=256 62=0
+  --watchpc=0x1f06 --settings=defaults` → **0 visits with the rule ON**, **119 visits, first f=1441, with
+  `-DGBUC_IRQ_EARLY_ENABLE=0`**. Symbol map of the current hex (from `braverats.ino.elf`, unchanged from
+  the earlier build): `gameState` 0x041B (147 B: `_players` 0 [Player = 39 B], `_rounds` 78 → 0x0469,
+  Round = 7 B with `_cards[0]` +0 / `_cards[1]` +2 / `_result` +4 / `_points` +6, `_round_count` 134 →
+  0x04A2, `_last_result` 141 → 0x04A9, `_pending_cmd` 144 → 0x04AC), `lcg_state` 0x0101,
+  `resolve_round` 0x0884, `check_winner` 0x1C80, `remove_from_hand` 0x1CBE, `move_cards` 0x1D72,
+  `input_move` 0x1F0C. Ruled out on this hex with `--peek=0x469,0x4a0,1` and `--watchaddr=0x4a2`: no card
+  word ≥ 8 in 400 frames, and `_round_count` never exceeds 1 by f=350 (its first write is `sts` at
+  PC 0x1B1B, f=306), so the loop cannot be running past the table.
   **Not done here:** `tests/golden/hashes.txt` untouched (§10.1: re-freezing is the owner's call), the
   device A/B of this fix (the device showed '?' at game 1; this is measured to move the onset later on the
   host, and the device A/B is the next device run), and F18's remaining open items.

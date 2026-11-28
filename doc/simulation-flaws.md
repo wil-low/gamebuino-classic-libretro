@@ -3411,12 +3411,16 @@ marker with the rule ON.** Two measurements, both on `tests/probe_restart` / `te
    `instr_seq <= irq_arm_seq`): **0 gap entries at every n = 1..64**. Shipped n = 1 machine identical
    (`--panelhash` 600 frames byte-identical on blocks/a2k/moumou/sndfx), so this closes a *latent* defect
    in our own fix, not a new device symptom.
-2. *The owner's current hex, rule ON.* `./tests/probe_restart
-   ~/prj/braverats/gamebuino/build/braverats.ino.hex 1800 60=256 62=0 --watchpc=0x1f04 --settings=defaults`
-   hits the invalid-card NOPs from **f=333** with the rule ON **and** with `-DGBUC_IRQ_EARLY_ENABLE=0`, the
-   watch lines byte-identical. So on this build the '?' path is not the gap at n = 1: some other mechanism
-   puts a card byte ≥ 8 into the round table, and it fires on the first game (matching the device). The
-   f=1441 onset measured on 2026-11-28 was on the earlier hex. **Chase next.**
+2. *The marker word, so the next reader does not repeat my error.* The owner's five `nop`s are at words
+   **0x1F06..0x1F0A**; word **0x1F04** is the `hasInvalidCard` **test** (`and r5,r5` + `breq .+76`), which
+   runs on every frame of the game-over screen. A watch on 0x1F04 shows hits with the rule ON and with
+   knob 0 (identical lines from f=333) and proves only that `drawGameOver` ran. On the correct word 0x1F06
+   the F18 split reproduces on this hex: **0 visits with the rule ON**, **119 visits (first f=1441) with
+   `-DGBUC_IRQ_EARLY_ENABLE=0`**. Ruled out on this hex: a card word ≥ 8 in `--peek=0x469,0x4a0,1` (400
+   frames, none), and `_round_count` at 0x04A2 running past 8 (first write `sts` PC 0x1B1B at f=306, value
+   1). Symbol map from `braverats.ino.elf`: `gameState` 0x041B (147 B, `_rounds` at +78 = 0x0469, Round 7 B:
+   `_cards[0]` +0, `_cards[1]` +2, `_result` +4, `_points` +6, `_round_count` +134 = 0x04A2,
+   `_last_result` +141, `_pending_cmd` +144), `lcg_state` 0x0101.
 
 **Open.**
 1. The device showed the '?' at the **1st** game, the host showed it at the 4th with the rule off. The
