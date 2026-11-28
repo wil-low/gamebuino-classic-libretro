@@ -3540,3 +3540,83 @@ side has not been run.
    animation and the sound recover, the machine's *state* is fine and only its *rate* was hit.
 3. The press sequence at batch 64, knowing the census is blind: judge "pressing A does nothing" by the
    **screen** (does the title's card open?), not by `pad`/`keys`.
+
+### F19 addendum 2 (2026-11-28): **the same session, batch 64 → batch 1 with no restart — the collapse is RATE, not state, and it is fully reversible at runtime**
+
+`doc/device-logs/GBUC-2026-11-28-braverats-batch61_1.txt` (3.8 MB → `.xz`; 232 perf samples, census to frame
+6973). The owner started at `batch = 64`, pressed A repeatedly until the game accepted it, played to game
+over (**no '?'**, outcome deterministic), then switched the option to `batch = 1` **without restarting the
+core**. The log's `batch=` column changes exactly once, at frame 6600.
+
+| segment | frames | panel data bytes/frame | `M AVR cycles/s` | `dt` (fps) | charged cycles per LCD byte |
+|---|---|---|---|---|---|
+| `batch=64` | 60 … 6540 | **9.41** | 18.51 (113 %) | 14.37 ms (69.6 fps) | **28 270** |
+| `batch=1` (after the switch, same machine) | 6600 … 6960 | **163.80** | 5.33 (33 %) | 48.71 ms (20.5 fps) | **1585** |
+
+**Ratios: 17.4× in bytes/frame, 17.8× in cycles/LCD-byte, with the machine's state continuous across the
+switch** (`lit 329 → 332`, mid-game, no reload, no reset). The batch-64-only run's 19.2× is confirmed by an
+independent, in-session control. The audio census is continuous too (`audio w 344 → 863 → 1023`), and the ADC
+census stays flat in the whole 6973-frame run (`adc w=4`), so the ADC axis is inert (as the addendum said).
+
+**What this settles.**
+- **State is fine; only the rate was hit.** Nothing accumulated: no corruption, no drift, no restart loop.
+  Ask #2 of the first addendum is answered.
+- **Input is not dead at batch 64** — the press was accepted after several tries, and the game played to game
+  over. So C-A must be stated as: the app's poll/animation advances ~17× slower per second, so a normal human
+  press window is usually missed. The `pad`/`keys` census stays blind here too (it is not evidence either way).
+- **F18 on device, ruleON side, now covers both batch settings:** 3 games at batch 1 and a full game at batch
+  64 in this session — **no '?' in any of them**. The ruleOFF side is still unrun.
+
+**What is still unnamed.** The per-frame cycle supply is identical (266 666) and the host pays the *same*
+cycles per LCD byte at every n (`tests/probe_restart … --runframe --batch=1|64`: `cycles=319999813`,
+`panel_bytes=197568` for 1200 frames, identical at both n). On device, batch 64 pays 17.8× more charged cycles
+per LCD byte, inside `Display::write` (perf PC clusters 0x1635..0x163B, 0x1680..0x1683). Two device-only
+couplings are left:
+- **C-A frontend/CPU headroom** (the core takes 113 % of a 16 MHz budget with logging on, the frame period runs
+  14.37 ms = 69.6 fps, and every frame the core also writes the census lines).
+- **C-C a completion delivered only at a batch boundary** (the app's SPIF poll inside `Display::write`
+  spinning ~28 270 cycles per byte instead of ~1585). Ruled out *on host*: `src/spi.c` raises `SPSR.SPIF`
+  synchronously on the SPDR write and the host's per-byte cost does not move with n.
+
+**New decisive ask (cheap):** the same 60 s at `batch = 64` with **`gbuc_logging = 0`**. On device the census
+lines are per-frame work (this session wrote 3.8 MB in ~100 s of gameplay). If bytes/frame returns to ≈164 with
+logging off, the collapse is the frontend's per-frame cost (C-A) and not the emulated machine; if it stays
+≈9, C-C is the only candidate left and the next step is a host instrument that counts cycles per SPI write.
+
+### F19 addendum 3 (2026-11-28): the owner's hypothesis — "OD-16 fixed the corruption but brought bad performance, or missing interrupts" — is **inert on host**; the logging-cost variant of C-A is dead
+
+**Logging-off A/B (owner, device, batch 64):** with `gbuc_logging = 0` the run is **not** faster. So the
+per-frame census writing is not what the frontend spends its headroom on, and C-A has to be stated as CPU
+headroom in general, not as log cost. (Observation only: no log file for this run.)
+
+**The rule A/B on host** — both sides built on a wiped object tree, per the AGENTS.md knob rule (`rm -rf
+build/obj` before each side and after the last, probe binaries deleted by name):
+
+```
+EXTRA_CFLAGS="-DGBUC_EXEC_CENSUS=1"                                    # rule ON (GBUC_IRQ_EARLY_ENABLE=1)
+EXTRA_CFLAGS="-DGBUC_EXEC_CENSUS=1 -DGBUC_IRQ_EARLY_ENABLE=0"          # rule OFF
+./tests/probe_restart <braverats.hex> 1200 60=256 62=0 --runframe --batch=1|8|32|64 --settings=defaults
+```
+
+| | rule ON | rule OFF |
+|---|---|---|
+| `cycles` for 1200 core frames | 319 999 813 | 319 999 813 |
+| `panel_bytes` | 197 568 | 197 568 |
+| vectors taken (`fires total`) | **1 161 737** (968 per core frame) | **1 161 737** |
+| `rearm` (UpdateInterruptFlags calls) | 1 364 406 | 1 364 406 |
+| `gated`, `pending`, `udre`, `spi` | 0, 0, 0, 0 | 0, 0, 0, 0 |
+| host wall time for the run, n = 1/8/32/64 | 6.59 / 5.99 / 5.88 / 5.82 s | 6.12 / 6.04 / 5.87 / 5.77 s |
+
+**Reads.** No missing interrupts on host: the vector count is *the same number* with the rule on and off, at
+every batch size, and nothing is gated or left pending. No performance cost: the wall times interleave within
+noise (the rule is a counter compare per dispatch). The two sides differ only where F18 says they must — this
+1200-frame window stops before the divergence frame (the marker at word 0x1F06 is first visited at frame 1441
+with the rule off), so identical streams here are the expected result, not a contradiction.
+
+**So the owner's hypothesis is testable only on device**, and the artifact pair for it already exists:
+`out/gbuc-ruleOFF.pakz` = `cdcf2274aa85f2f5f82b49237b1e2d90` vs `out/gbuc-ruleON.pakz` =
+`1ade33919469aa893499914fab35d407`. **The single decisive run: the ruleOFF build at `batch = 64`, 60 s,
+braverats title, then the same title at `batch = 1` in the same session.** If the collapse disappears with the
+rule off at batch 64, OD-16 is implicated in F19 (the hypothesis holds, and the fix has a rate cost to
+account for); if it persists, OD-16 is exonerated for F19 and the field narrows to the batch/frontend coupling
+(C-C is the only mechanism left standing in the addendum above).
