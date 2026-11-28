@@ -1,12 +1,23 @@
-# HANDOFF-M1b — the CPU/ctx/bus/timer port: ground truth and resume recipe
+# HANDOFF-M1b — the ATmega328P engine reference (CPU/ctx/bus/timer port ground truth)
+
+**Status 2026-11-30: M1-b is closed, so this file is no longer a handoff and §1/§10 are not a
+resume recipe.** It is kept as the **engine reference the sources cite**: §2-§4, §6-§9 and §11
+describe what `src/cpu.c`, `src/ctx.*`, `src/bus.*`, `src/timer.h` and `src/spi.*` implement and
+why. The name is kept because the filename is the citation key (plan.md's rule: sections are never
+renumbered, and the sources cite `handoff §N`). **Measured 2026-11-30: 83 `handoff §N` citations in
+20 files** — `src/cpu.c` ×30, `src/ctx.h` ×10, `src/ctx.c` ×8, `tests/cpu_test.c` ×6,
+`src/{timer.h,libretro.c,bus.h}` ×3 each, `src/{cpu.h,bus.c}` ×2 each, and ×1 each in
+`src/{board.c,spi.c,spi.h,eeprom.c,eeprom.h}`, `tests/probe_irq.c`, `tests/cpu/prog10.s`,
+`tools/enc/{table_scan.py,table-rules.txt,harness.py,table_apply.py}`. Sections with **no**
+citation — §1, §5, §9, §10 — are marked **EXPIRED** (task state of 2026-11-20) or **DEAD** (formulas
+measured wrong, kept as the anti-trap).
 
 **Restored 2026-11-23.** The original `doc/HANDOFF-M1b.md` (written 2026-11-20) was deleted from
 the tree and never committed; the text below is reconstructed from the journal entries of
 2026-11-20 in `doc/journal/2026-11.md` ("M1-b handoff doc + binutils ground-truth tooling",
 "M1-b checkpoint #2" and its addendum). It exists because **61 comments in the shipped sources
-cite it by section** (`src/cpu.c` ×24, `src/ctx.h` ×9, `src/ctx.c` ×7, `src/bus.h` ×3,
-`src/bus.c` ×2, `src/timer.h` ×3, `src/libretro.c` ×3, `tests/cpu_test.c` ×3,
-`tools/enc/{table_scan,harness,table_apply}.py` ×6). Section numbers below match those citations.
+cite it by section** (the 2026-11-23 census; see the 2026-11-30 count above for the current one).
+Section numbers below match those citations.
 Where a measurement after 2026-11-20 superseded a line here, a **SUPERSEDED** note names the
 authority (`plan.md §13`, `THIRD-PARTY.md` D-rows, `src/cpu.c`); do not re-derive from this file
 without reading them.
@@ -15,7 +26,11 @@ Task at the time (plan.md §9 M1, item 2): port Myndale/Simbuino's C# engine (`c
 `bus.c`, `timer.c`) so M1-b can be resumed with zero shared context. Rule (plan.md §4, OD-1
 Option A): MIT→MIT translation of `vendor/simbuino/src/Simbuino.Emulator/`, no GPL code.
 
-## §1 Task and resume recipe
+## §1 Task and resume recipe — **EXPIRED 2026-11-30 (M1-b closed; not a resume recipe)**
+
+*Historical: the order the M1-b port was done in, and the record of the flash-ownership move that
+§7.5 specifies. To resume engine work now read `doc/plan2-port.md` (P0 → P6) and
+`doc/simulation-flaws.md`, not this section.*
 
 Order that worked: bus API shape (as `timer.c` was already written for) → `src/timer.h` with the
 data-address constants → re-check `ctx.c` against the amended `ctx.h` → Makefile gains
@@ -69,7 +84,16 @@ binutils 2.45 decodes instructions this part does not execute: `FMUL/FMULS/FMULS
 and the 32-bit LD/ST displacement forms (`q ≥ 64`). Those rows carry `GBUC_OP_ILLEGAL` (§8.6).
 `MUL/MULS/MULSU/MOVW/ADIW/SBIW` stay legal. `tests/cpu_test.c` §4 stage asserts the list.
 
-## §5 Field formulas (fitted, probe-verified)
+## §5 Field formulas — **DEAD, DO NOT USE (4 of them are measured wrong; see SUPERSEDED below)**
+
+*Nothing cites this section. Its original title read "fitted, probe-verified"; 4 of its rows are
+superseded (IN/OUT mask, RJMP/RCALL width, pointer cycles, TST/CLR). The live formulas are in
+`tools/enc/table-rules.txt` + `tools/enc/families.txt`, which generate the decode table (§8.1), and
+in `src/cpu.c`; `tools/enc/harness.py` is the oracle that keeps them honest (§9).*
+
+*Not a contradiction of plan.md §12's frozen-scope row (`plan.md §6.2` + `doc/HANDOFF-M1b.md`
+§1-§8): the **scope** of the port is frozen, and the SUPERSEDED rows inside this section are its
+corrections, not a re-opening.*
 
 `ADIW/SBIW`: `K6 = ((w>>6)&0x30)|(w&0xF)`, pair `= 24 + 2*((w>>4)&3)`. `MOVW` pairs.
 `LDD/STD 6-bit q = (w&7) | (((w>>10)&3)<<3) | (((w>>13)&1)<<5)`, verified `q = 0..63` on Y and Z.
@@ -180,7 +204,7 @@ passes the old `C`); AND/OR/EOR leave `C`/`H`; `COM` sets `C = 1`; `INC/DEC` set
 `BSET/BCLR` write SREG bits directly (incl. `S`), formula writes recompute `S = N ^ V`, `BLD`
 preserves `T`.
 
-## §9 Verification harness (host-side, never shipped)
+## §9 Verification harness (host-side, never shipped) — *no `handoff §9` citation; live tooling, see `tools/enc/README.md`*
 
 `tools/enc/harness.py`: binutils encodes, **our engine decodes** (zero formula drift); 10 probe
 sources, 191 instructions, 0 mismatches. `tools/enc/engine_probe.c` + `tools/enc/model.py`
@@ -191,7 +215,9 @@ divergences" came from was dead code and was fixed. Census: 139 rows, popcount m
 63 433 legal decode starts, 1 959 illegal (1 279 binutils `.word` leftovers in 129 ranges).
 Nothing in `tools/enc` is built, linked, shipped or packed; no binutils code enters `src/`.
 
-## §10 Resume list (as it stood, 2026-11-20)
+## §10 Resume list (as it stood, 2026-11-20) — **EXPIRED 2026-11-30 (M1-b closed)**
+
+*Superseded as a plan of record by `doc/plan2-port.md` §0 (phase gates) and plan.md §9.*
 
 bus API → `timer.h` → ctx re-check → Makefile → `ctx.h` fields → `cpu.c` → harness decode-diff →
 gates → commit with `THIRD-PARTY.md` rows → M1-c: `tests/smoke.c` + `tools/freeze-golden.sh` +
