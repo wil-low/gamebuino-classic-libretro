@@ -507,6 +507,21 @@ permitted (§4); the C is ours, the behaviour and opcode semantics are Simbuino'
   `RETRO_DEVICE_FRONT_OVERLAY` (NextUI Menu) is not consumed.
 - `default.cfg` in the pak ships the binds explicitly (A/DPAD_UP… + `X` for C) so the
   GB C button is reachable on devices whose default binding differs.
+- **The pak's `default.cfg` is the Control page** (owner's ruling, host 2026-11-28): the frontend lists one row per label the
+  pak declares, and `bind <label> = NONE` is the way to **remove a function** from that page — minarch's
+  `Config_readControlsString` reads the value against its function table whose entry 0 is `NONE`, and index 0 means
+  binding `-1` (unbound); the optional `:<hint>` after the function names the physical button for display only.
+  A label the pak does NOT mention falls back to minarch's own device mapping, so a deleted row keeps the function
+  (the owner's device report is the evidence: `L3`/`R3` showed rows on the Control page although this file never named them).
+  GBUC therefore declares `L1`, `R1`, `L3`, `R3` **as `NONE`** (the Gamebuino has 7 switches, all seven are bound;
+  plan.md §2) and keeps `L2`/`R2` bound-but-unused (risk **R1**'s `gbuc_turbo` seat). `L3`/`R3` had to be declared
+  explicitly: they are the stick clicks, which minarch maps by default. The function names are the device's own
+  table, read out of `minarch.elf` (`/tmp` extraction of `MinUI.zip`, `.system/tg5040/bin/minarch.elf`, the array at
+  `0x498140` that `Config_readControlsString` strcmps the cfg value against): `NONE UP DOWN LEFT RIGHT A B X Y START
+  SELECT L1 R1 L2 R2 L3 R3 L4 R4 MENU+UP … MENU+R4`, terminated by NULL; `MENU+<button>` is the frontend's own
+  `Supports single button and MENU+button.` shape. Caveat (not measured on device): the frontend
+  persists control rows per game in `.userdata/tg5040/GBUC-gbuc/`, so a `<game>.cfg` written by an older pak can keep an
+  old shoulder binding — that directory is in §7's uninstall list, delete it when testing this change.
 - The MASK is read when the frontend advertises bitmasks, and the 14 per-bit ids are polled **only when the MASK reports
   nothing** (the owner ratified this **"middle"** shape 2026-11-30; `src/libretro.c`, `retro_run`). Rationale measured, not
   assumed: tg5040's minarch answers `GET_INPUT_BITMASKS -> 1` and its MASK **does** carry the presses — both 101STARS logs
@@ -728,11 +743,10 @@ which is the library's own "no SD card or no LOADER.HEX" case, so the C key show
 Emus/tg5040/GBUC.pak/launch.sh                      (0755)
 Emus/tg5040/GBUC.pak/gbuc_libretro.so
 Emus/tg5040/GBUC.pak/default.cfg
-Roms/Gamebuino Classic (GBUC)/blocks.hex            (sample set = the §10.4 corpus,
-Roms/Gamebuino Classic (GBUC)/a2k.hex                5 titles: minus the one that is
-Roms/Gamebuino Classic (GBUC)/braverats.ino.hex      not a working app, 2026-11-21)
-Roms/Gamebuino Classic (GBUC)/moumou.ino.hex
-Roms/Gamebuino Classic (GBUC)/sndfx.ino.hex
+Roms/Gamebuino Classic (GBUC)/BRAVERAT.HEX        (sample set = **two** titles, renamed to
+Roms/Gamebuino Classic (GBUC)/MOUMOU.HEX           8+3 (DOS) names — §12 **OD-19**, 2026-11-28;
+                                                   sources `tests/games/braverats.ino.hex` and
+                                                   `moumou.ino.hex`, copied byte-for-byte)
 Bios/GBUC/            (created by launch.sh; empty by default — **§12 OD-11, 2026-11-26: no file is expected
                       here; the shim is the machine's own default `GBUC_LOADER_SHIM = 1` (§12 OD-14 removed the
                       `gbuc_loader` menu entry) and the core reads no bootloader)**
@@ -1937,6 +1951,32 @@ the batch is the machine's decision, made from the measurement written at OD-9 (
 **no longer the licence source's per-instruction loop** — that loop remains the `-DGBUC_STEP_BATCH=1` side,
 named in `src/cpu.c`, and `THIRD-PARTY.md` §6 D30 records the divergence.
 
+
+**OD-19 — RATIFIED 2026-11-28 (host clock, `date` = Sat 2026-11-28 EET) (owner: "leave braverats.ino.hex and
+moumou.ino.hex in Roms output, rename to BRAVERAT.HEX and MOUMOU.HEX"; "yes, max 8+3 filename (DOS)").** The
+shipped **sample set is two titles**, staged under **8+3 (DOS) names**: `BRAVERAT.HEX` from
+`tests/games/braverats.ino.hex` and `MOUMOU.HEX` from `tests/games/moumou.ino.hex`, copied byte-for-byte
+(md5 `e984eacd…` / `5754c87c…`, same as the sources). `blocks.hex`, `a2k.hex`, `sndfx.ino.hex` are **not shipped**.
+
+What this does **not** change: the **gate corpus** (§10.1/§10.4) stays 5 titles + 101STARS, so **sample set ≠ corpus**
+from now on — §7's old sentence "sample set = the corpus" is dead text, and README's `a2k.hex` rebuild caveat leaves
+with the title (the pre-R2 wiring fact stays here, §10.4). 8+3 is why the rename exists: `braverats.ino` is 13 chars
+and `moumou.ino` 10, over the 8-char base the owner states as the device's filename limit. The core is name-agnostic
+(§6.1 loads whatever path it is given); the only in-core consequence is the save name, `Saves/GBUC/<rom basename>.eeprom`
+(§6.6, `src/eeprom.c:445` drops the last extension): the two titles now write `BRAVERAT.eeprom` / `MOUMOU.eeprom`, so an
+existing `braverats.ino.eeprom` from an older pak is **not** picked up. Not measured on device.
+
+`make-pakz.sh` carries the ship list as `<source>:<shipped name>` pairs and gained a **Roms whitelist** mirroring the
+pak-file rule (§7 hygiene): every file in the staging dir not on the ship list is deleted before packing, so a
+previously staged sample cannot ride along in later `.pakz` files. Verified: staging `a2k.hex` + `blocks.hex` by hand
+and re-running prints `removing non-contract rom` for exactly those two, and the archive holds 9 entries
+(`BRAVERAT.HEX`, `MOUMOU.HEX`, the 4 pak files, dirs). `.gitignore` gains `dist/Roms/**/*.HEX` — the 8+3 names are
+uppercase, so the old case-sensitive pattern would have made third-party binaries committable (§10.4).
+
+Device consequence, said plainly: NextUI **merges** the unzipped `.pakz` onto the SD root and never deletes, so an
+upgrade from a 5-sample pak leaves `blocks.hex`, `a2k.hex`, `sndfx.ino.hex`, `braverats.ino.hex`, `moumou.ino.hex`
+in `Roms/Gamebuino Classic (GBUC)/` next to the new names (two games, two save names each). README tells the user to
+delete the old files; the uninstall list already deletes the whole `Roms` dir.
 
 ## 13. Appendix — evidence and references
 
@@ -3509,3 +3549,26 @@ F18 stays gated content-independently by `tests/cpu_test` stages 13/14/15.
   (`libc.so.6 libm.so.6`, max GLIBC_2.17, 25 `retro_*`). Files: `src/ctx.h`, `src/cpu.c`, `src/cpu.h`,
   `src/ctx.c`, `src/options.c`, `src/options.h`, `src/libretro.c` (perf line keeps `batch=<n>`, the `options:`
   line moves batch to the code-defaults half), `tests/run-tests.sh` stage 2b, README, AGENTS.md.
+- 2026-11-28 (host, §6.9 + §12 **OD-19**): **the Control page's shoulder/stick-click rows carry no function, and the
+  shipped samples are two titles in 8+3 names** (owner: "remove L1/3, R1/3 Button functions" → "NONE is sufficient";
+  then "leave braverats.ino.hex and moumou.ino.hex in Roms output, rename to BRAVERAT.HEX and MOUMOU.HEX",
+  "yes, max 8+3 filename (DOS)").
+  Input: `dist/Emus/tg5040/GBUC.pak/default.cfg` **is** the frontend's Control page (our `A Button (GB A)` is the row
+  the owner sees as "A (Gamebuino A)"). Mechanism read out of `minarch.elf` (`.system/tg5040/bin/minarch.elf`, from
+  `MinUI.zip`), not assumed: `Config_readControlsString` @`0x45a6a0` splits the value at the last `:` (the `:<hint>`
+  names the physical button, display only) and strcmps the function against the table at vaddr `0x498140` —
+  `NONE UP DOWN LEFT RIGHT A B X Y START SELECT L1 R1 L2 R2 L3 R3 L4 R4 MENU+UP..MENU+R4`, NULL-terminated — and
+  index 0 (`NONE`) stores binding `-1` = unbound. So `= NONE` removes a function; **deleting a row does not** (an
+  unmentioned label falls back to minarch's own device mapping — the owner's report that `L3`/`R3` had rows although
+  this cfg never named them is the evidence). `L1`/`R1`/`L3`/`R3` are now `NONE`; `L2`/`R2` stay bound-but-unused
+  (risk **R1**'s `gbuc_turbo` seat).
+  Packaging: `make-pakz.sh` ships `tests/games/braverats.ino.hex` → `BRAVERAT.HEX` and
+  `tests/games/moumou.ino.hex` → `MOUMOU.HEX` (md5 `e984eacd501bb037863d5f0381146aa4` / `5754c87c2ab9aa0ef75c94f76ee1f890`,
+  byte-for-byte) and drops `blocks.hex`/`a2k.hex`/`sndfx.ino.hex` from the pak; a new **Roms whitelist** (the §7
+  pak-file rule, applied to the rom staging dir) deletes anything off the ship list — proven by staging `a2k.hex` and
+  `blocks.hex` by hand: exactly those two are reported `removing non-contract rom`, archive = 9 entries.
+  `.gitignore` gains `dist/Roms/**/*.HEX` (the 8+3 names are uppercase; the old pattern was case-sensitive).
+  Gate: no C source touched → `make -j8` re-run, **0 warnings**; the full gate was not re-run (nothing in `src/`),
+  and the last full run had only the pre-existing stage-21 owner's-call census FAIL.
+  Open (device): the Control page with the four `NONE` rows, and the 8+3 names in the rom list with a fresh
+  `Saves/GBUC/BRAVERAT.eeprom`; the old long-named files must be deleted by hand, because the boot script merges.

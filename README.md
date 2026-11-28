@@ -37,14 +37,17 @@ the ATmega decoder (`src/cpu.c`) is the rest of this M1 unit.
 2. Reboot the device. NextUI's boot script unzips every `*.pakz` on the SD root,
    writes its log to `.userdata/tg5040/logs/GBUC.txt`, and deletes the archive.
 3. Games appear under `Games → tg5040 → Gamebuino Classic (GBUC)`.
-   The pak ships the test corpus as samples: `blocks.hex`, `braverats.ino.hex`,
-   `moumou.ino.hex`, `sndfx.ino.hex`, `a2k.hex`. Add your own `.hex` files to
-   `Roms/Gamebuino Classic (GBUC)/` on the SD card.
-   `a2k.hex` is the 2026-11-21 rebuild of `/home/willow/Arduino/A2K` with
-   `arduino-cli compile --fqbn arduino:avr:uno` (plan.md §10.4): the 2015 binary in
-   the Simbuino4Web hex folder drives none of this console's panel lines, so it
-   rendered an empty screen on device and in Simbuino alike; the rebuild shows its
-   title and plays. Sample set = corpus, plan.md §7.
+   The pak ships **two samples**: `BRAVERAT.HEX` and `MOUMOU.HEX` — the test-corpus titles
+   `braverats.ino.hex` / `moumou.ino.hex`, copied byte-for-byte under **8+3 (DOS) names**,
+   which is the device's filename limit (plan.md §12 **OD-19**). Add your own `.hex` files to
+   `Roms/Gamebuino Classic (GBUC)/` on the SD card, and keep those names 8+3 too. The other
+   corpus titles (`blocks.hex`, `a2k.hex`, `sndfx.ino.hex`) are **gate titles, not shipped**
+   (plan.md §10.4): the shipped samples are no longer the corpus.
+   **Updating from an older pak:** NextUI's boot script merges the archive, it does not delete, so
+   remove the old `blocks.hex`, `a2k.hex`, `sndfx.ino.hex`, `braverats.ino.hex`, `moumou.ino.hex`
+   from `Roms/Gamebuino Classic (GBUC)/` yourself — a game's EEPROM file is named after the ROM
+   (plan.md §6.6), so the renamed titles start from a fresh `Saves/GBUC/BRAVERAT.eeprom` /
+   `MOUMOU.eeprom` and the old save files are left behind.
 4. Exit a game with the **Menu** button (NextUI handles the exit; the core adds
    nothing, plan.md §3 turn #18).
 
@@ -75,7 +78,9 @@ NextUI — no reboot round-trip.
 - No `.media` box art, no overlays, no shader presets, no Pak Store submission.
 - Savestates are refused across games (the state header carries the ROM CRC/size).
 - **No Start and no Select** — the Gamebuino has 7 switches: 4-way + A + B + C.
-  A→A, B→B, C→X (`default.cfg` binds them explicitly).
+  A→A, B→B, C→X (`default.cfg` binds them explicitly). The pak's Control page declares
+  **L1, R1, L3, R3 as `NONE`** (no function: the console has no such switch) and keeps
+  L2/R2 bound-but-unused (plan.md §6.9).
 <!-- END INSTALL -->
 
 ## Building
