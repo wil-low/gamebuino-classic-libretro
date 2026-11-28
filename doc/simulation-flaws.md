@@ -3703,3 +3703,36 @@ frame**.
   must be refused while the rule is on, which is the owner's call);
 - `isr/frame` stays ≈968 while `sent/frame` collapses ⇒ the ISR cadence is intact and the app is burning its
   budget inside `Display::write` on something else, and the next probe is a cycle counter per SPI write.
+
+### F19 addendum 6 (2026-11-28): the collapse is tied to `batch = 64` **from core start**; a mid-game switch to 64 is fine — and this log has no `isr=` column, so the device did not run the isrprobe core
+
+`doc/device-logs/GBUC-2026-11-28-isrprobe-batch_1_64.txt`: the file contains **no `isr=` anywhere**
+(`grep -ci isr` = 0), i.e. the installed core is the previous one — the run to measure the ISR cadence has
+still to be made (verify the installed `gbuc_libretro.so` md5 is `6ff4535eb09cf22d6006823bf5269239`).
+
+| segment (rule ON, 5-option core) | frames | panel bytes/frame | `M AVR cycles/s` | `dt` | screen |
+|---|---|---|---|---|---|
+| `batch=1` | 60 … 1140 | **163.80** | 5.35 (33 %) | 49.77 ms (20.1 fps) | title → game (`lit 729 → 214`) |
+| **`batch=64`, switched mid-game at frame 1200** | 1200 … 2160 | **164.15** | 17.70 (109 %) | 15.10 ms (66.2 fps) | mid-game (`lit 331 → 341`), hot PCs 0x16B3/0x16BC (draw path) |
+
+**Read together with the three earlier sessions:**
+
+| session | batch at core start | screen when at 64 | bytes/frame at 64 |
+|---|---|---|---|
+| 09:54 `braverats-batch64` | 64 | **title, stuck** (`lit=729` for 3540 frames, cursor never moves, presses never accepted) | **8.57** |
+| 10:40 `batch61_1` | 64 | title → game (press accepted after many tries) | **9.41** |
+| 11:20 `ruleOFF-batch64_1_64` | 64 (rule OFF) | title → game, '?' at game over | 163.80 |
+| 12:26 `isrprobe-batch_1_64` (rule ON) | **1** | mid-game when switched to 64 | **164.15** |
+
+So the shape is narrower than addendum 5 stated: with the rule ON, the starvation shows up when
+**`step_batch = 64` is the value the core boots with** (the option read at load), and the starved screen is
+the **title** (animation crawling, presses unaccepted). A mid-game switch to 64 costs nothing measurable
+(164.15 vs 163.80 B/frame, 109 % cycles/s), and a mid-game switch back to 1 recovers (addendum 2). Rule OFF
+boots fine at 64. That points the mechanism at the **boot/init window** — the app's `__pro_*`/`lib_cinit`
+interrupt windows and the library's `begin()` run under batching from the very first instruction — and not at
+the steady-state dispatch loop, which the mid-game switch measures as clean.
+
+**Open, sharpened:** the isrprobe core (inner `.so` `6ff4535e…`) in two cold sessions of 60 s each:
+(a) `batch = 64` from start (the collapsing configuration), (b) `batch = 1` from start, switched to 64
+mid-game (the clean configuration). `isr=` per frame in (a) versus (b) is the number that separates
+"interrupts starved" from "cadence intact, the app burns its budget inside `Display::write`".
