@@ -532,9 +532,8 @@ in-game **Emulator → Options** menu. Persisted by minarch in
 |---|---|---|
 | `gbuc_lcd_contrast_ramp` | low / normal / high (white level mapping) | normal |
 | `gbuc_logging` | enabled / disabled | disabled |
-| `gbuc_step_batch` | 1 / 8 / 16 / 32 / 64 (instructions per timer+interrupt service) | 1 |
 
-**The menu is 3 options.** `gbuc_lcd_gray_blend` and `gbuc_rng_seed` left it on the owner's ruling of
+**The menu is 2 options.** `gbuc_lcd_gray_blend` and `gbuc_rng_seed` left it on the owner's ruling of
 2026-11-28 (§12 **OD-17**), and both are code defaults in `src/options.c`: `gbuc_opt.gray_blend = 3`
 (the depth §6.10 recorded; **inert** — `src/lcd.c` composes 1-bit and nothing consumes the field, because
 the §6.4 temporal blend is the unshipped M2 unit, and every value of the old option composed the same
@@ -542,17 +541,19 @@ picture) and `gbuc_opt.rng_mode = 1` = **random**, which is the console's behavi
 seeds `random_register()` from ADC noise). Neither is read from the frontend any more, so a stale
 `minarch.cfg` entry for a removed key cannot move the machine — measured, in §12 OD-17.
 
-`gbuc_step_batch` is the **third** option (it joined the menu as its seventh member on 2026-11-30,
-before OD-15 took the two audio rows out) and the only one whose answer the measurements have **not** settled:
-it is §12 **OD-9 (b)**'s batch (plan2-port **D30**), shipped at `1` = the licence source's per-instruction loop
-because that is what every gate here is measured on, with the batch available to the player and to the device
-`cycles/s` A/B (`doc/device_runs.md`). Its value list gained **16** on 2026-11-28 by the curve measured at OD-9 (b):
-the knee sits there (8 ≈ 92 % of real time on tg5040, 16 ≈ 103 %, 32 ≈ 106 %, 64 ≈ 109 %; 128/256 buy ≤ 2 %, so no
-row for them). Measured effect, the cost of the axis and the exactness of the frame budget are written at OD-9 and
-at `src/cpu.c`'s batch comment.
+`gbuc_step_batch` left the menu on the owner's ruling of 2026-11-28 (§12 **OD-18**: "make 16 as define in code,
+remove Step batch emulator option"), on the same host day as §12 **OD-9 (b)**'s curve measurement (plan2-port **D30**).
+The machine now runs `GBUC_STEP_BATCH = 16` (`src/ctx.h`): the curve saturates (marginals from n = 1 are ×2.72 at 8,
+×1.18 at 16, ×1.07 at 32, ×1.05 at 64, ≤ ×1.02 past that — the early ends cap a batch at ~24 instructions), and 16 is
+the smallest value the measured device anchors put over §10.2's 16 M cycles/s (8 ≈ 92 % of real time, 16 ≈ 103 %,
+32 ≈ 106 %, 64 = 109 %, and above real time tg5040 does not throttle, so a surplus is gameplay tempo, not a saving).
+There is therefore no player-facing answer left on this axis, and its A/B is the build knob
+`make EXTRA_CFLAGS=-DGBUC_STEP_BATCH=<n>` (object tree wiped) + `tests/probe_batchspeed`, which measures any value
+1..256 without a rebuild. The measured effect, the cost of the axis and the exactness of the frame budget are
+written at OD-9 (b), OD-18 and `src/cpu.c`'s batch comment.
 
 **Not menu options — the axes whose default the owner and the measurements settled (§12 **OD-14**,
-**OD-15** — both 2026-11-30 — and **OD-17**, 2026-11-28).** Each is a named constant in the code with
+**OD-15** — both 2026-11-30 —, **OD-17** and **OD-18**, 2026-11-28).** Each is a named constant in the code with
 its measurement cited at
 its definition, and each keeps its A/B as a build knob (`make EXTRA_CFLAGS=-D<KNOB>=0`, object tree
 wiped per the AGENTS.md rule) — except the two of **OD-17**, which have no consumer and therefore no
@@ -568,6 +569,7 @@ knob: with nothing reading the field there is nothing to A/B, so their A/B is th
 | LOADER vector at word `0x3FFE` (§6.1, **OD-10/OD-11**) | `GBUC_LOADER_SHIM` (`src/board.h`), applied by `gbuc_board_load_flash()` to every image | 1 = shim (our own `ret`) | `-DGBUC_LOADER_SHIM=0` = the erased vector, the measuring stick |
 | LCD gray-blend depth (§6.4, **OD-17**) | `gbuc_opt.gray_blend` (`src/options.c`, `gbuc_options_set_defaults()`) | 3, **inert** — no consumer; the panel composes 1-bit | none: the axis needs the M2 blend implemented before it can be measured |
 | RNG seed mode (§6.8, **OD-17**) | `gbuc_opt.rng_mode` (`src/options.c`) | 1 = `random`, the console's own ADC-noise shape | none: `ctx->rng_seed` has no consumer yet (see the RNG note below) |
+| Step batch (§6.2, **OD-9 (b)**, **OD-18**) | `GBUC_STEP_BATCH` (`src/ctx.h`), seeded into `gbuc_opt.step_batch` and pushed by `src/libretro.c` | 16 instructions per timer+interrupt service | `-DGBUC_STEP_BATCH=1` = the licence source's per-instruction loop (the pre-OD-18 machine); `tests/probe_batchspeed … --sweep=1,8,16,32,64,128,256` |
 
 Why they left the menu, per axis: the DC-block device A/B came back a **NULL** (§F11 item 6, the buzz
 was on both sides), so it is a fidelity question for the code, not a taste question for the player;
@@ -577,10 +579,12 @@ shipped answer since OD-11 removed the loader feature, so the only live value of
 measurement; and the two audio axes of **OD-15** left the menu on the owner's ruling of 2026-11-30
 with the mute axis measured NULL on the device (§F11 items 2-3) and the volume axis a plain gain —
 the shipped pair is `enabled` + `100`, i.e. the console's own speaker at full scale.
-The gates that watch this: `tests/run-tests.sh` stage 2b registers **3** options (`gbuc_lcd_contrast_ramp`,
-`gbuc_logging`, `gbuc_step_batch`) and fails if any of
+The gates that watch this: `tests/run-tests.sh` stage 2b registers **2** options (`gbuc_lcd_contrast_ramp`,
+`gbuc_logging`) and fails if any of
 `gbuc_audio_dcblock` / `gbuc_audio_pace` / `gbuc_loader` / `gbuc_audio_enabled` /
-`gbuc_audio_volume` / `gbuc_lcd_gray_blend` / `gbuc_rng_seed` reappears in the payload; `tests/board_test` stage 16 A12 witnesses the DC-block
+`gbuc_audio_volume` / `gbuc_lcd_gray_blend` / `gbuc_rng_seed` / `gbuc_step_batch` reappears in the payload
+(the step-batch key joined the list with **OD-18`; `tests/cpu_test` stage 11 is the batch's unit gate, and a
+reset machine must report the compiled `GBUC_STEP_BATCH`); `tests/board_test` stage 16 A12 witnesses the DC-block
 side this build is on and stage 20 the vector this build writes, and stage A5 measures the volume
 maths (`0` = silence, linear scaling, `>100` clamps) on explicit arguments, so it is the same on
 every build.
@@ -1893,6 +1897,46 @@ Consequences, said plainly: the player keeps a switch only where a measurement i
 rule §6.10 now states), so a **gray calibration (risk R6) is a code change with a two-build device A/B**,
 and the RNG seed gets a consumer only when a named unit asks for it. The §6.4 blend stays the M2/P6 unit of
 `doc/plan2-port.md` §4, with its depth constant named here.
+
+**OD-18 — RATIFIED 2026-11-28 (host clock, `date` = Sat 2026-11-28 EET) (owner: "ok, make 16 as define in code,
+remove Step batch emulator option").** The step batch (§12 **OD-9 (b)**, plan2-port **D30**) becomes a **code
+default of 16** and leaves the menu: `GBUC_STEP_BATCH = 16` in `src/ctx.h`, `GBUC_NOPTS = 2`
+(`gbuc_lcd_contrast_ramp`, `gbuc_logging`), the `set_opt()` row, the `batch[]`/`batch_n[]` tables and the
+`GET_VARIABLE` leg are gone, and `gbuc_opt.step_batch` stays as the field `gbuc_options_set_defaults()` seeds
+from the constant (`src/options.h` marks it NOT a menu option) — the same shape as OD-14/OD-15/OD-17, so a stale
+`minarch.cfg` "Step batch" line cannot move the machine, and `src/libretro.c`'s `apply_step_batch()` keeps
+pushing it after every reset/flash load.
+
+Why 16, in one line: the measured curve (§12 OD-9 (b), 2026-11-28, `tests/probe_batchspeed`) saturates
+(×2.72 at 8, ×1.18 at 16, ×1.07 at 32, ×1.05 at 64, ≤ ×1.02 past that), and 16 is the smallest value the
+measured device anchors put over §10.2's 16 M cycles/s (8 ≈ 92 % of real time, 16 ≈ 103 %, 32 ≈ 106 %,
+64 = 109 %); the fidelity cost is also at its first step (per-frame RMS identical to n = 1 up to n = 8,
++3.9 % at 16 on three of five titles). Above real time tg5040 does not throttle, so more speed is gameplay
+tempo, not a saving: **the rule is the smallest n whose worst case clears the gate.**
+
+What this ruling moves, measured (host, `rm -rf build/obj`, `make -j8` warning-free):
+
+- `core options seen: 2`, and stage 2b prints `2 options registered` on v2/v1/v0 with
+  `gbuc_step_batch` added to its removed-key list (the gate is **strengthened**, not weakened).
+- `ihex_test` green, `cpu_test` **418 checks / 0 failures** (stage 11's reset leg now reads the compiled 16),
+  stage 5 corpus-with-keys **`halts=0` on all five titles**, stage 5's step-batch invariance
+  (cycles / panel bytes / `isr=` identical) holds at 1, 16 **and** 64 on all five titles.
+- `tests/board_test` **519 checks / 1 failure** — check-count parity with `HEAD`, the same pre-existing
+  owner's-call row (stage 21). **Its census sentence moves**, as this ruling must: page-vs-erased at 600 frames
+  is now panel **IDENTICAL on 5 of 5** (was 4 of 5: sndfx's panel no longer moves) and audio **MOVED on 5 of 5**
+  (was 4), cycles −34/−25/+6/−17/+13 (was −21/+9/+1/+62/−5). The pinned 4/5-and-4/5 census was the n = 1
+  machine's, so re-freezing it and the §10.1 rows is the owner's call, per §10.1 — untouched here.
+- Cross build `./build-tg5040.sh tg5040`: warning-free, §8 audit **PASS** (`libc.so.6 libm.so.6`, max
+  GLIBC_2.17, 25 `retro_*`).
+- Device-visible shape: no menu row; the perf line keeps `batch=<n>` (`src/libretro.c`), so a
+  `-DGBUC_STEP_BATCH=<n>` pakz A/B is read from the log (`doc/device_runs.md`). The measured device legs
+  remain: 16's own `cycles/s` run, and 8/32 as the knob sides.
+
+Consequences, said plainly: the menu answers only two questions the player can answer (contrast, logging);
+the batch is the machine's decision, made from the measurement written at OD-9 (b). The shipped default is
+**no longer the licence source's per-instruction loop** — that loop remains the `-DGBUC_STEP_BATCH=1` side,
+named in `src/cpu.c`, and `THIRD-PARTY.md` §6 D30 records the divergence.
+
 
 ## 13. Appendix — evidence and references
 
@@ -3450,3 +3494,18 @@ F18 stays gated content-independently by `tests/cpu_test` stages 13/14/15.
   green. Verified the value applies: hostview on the census core at `16` → `batches=816 725 mean=11.10 instr/batch
   checks=816 725`. Open: the device 8/16/32 A/B (min cycles/s per 30 `perf:` samples, moumou + 101STARS) and the
   shipped-default ruling.
+- 2026-11-28 (host, §12 **OD-18**, host clock `date` = Sat 2026-11-28 EET): **the step batch ships as a code
+  default of 16 and leaves the menu** (owner: "ok, make 16 as define in code, remove Step batch emulator option").
+  `GBUC_STEP_BATCH = 16` (`src/ctx.h`), `GBUC_NOPTS = 2` (contrast, logging): the menu row, the `batch[]`/`batch_n[]`
+  tables and the `GET_VARIABLE` leg are gone, `gbuc_opt.step_batch` is seeded from the constant and is no frontend
+  key, so a stale `minarch.cfg` "Step batch" line cannot move the machine. Measured (gate): stage 2b **2 options
+  registered** on v2/v1/v0 with `gbuc_step_batch` in the removed-key list; `ihex_test` green; `cpu_test` **418/0**;
+  stage 5 corpus-with-keys **`halts=0` on all five titles** (101STARS 120 f `cycles=32000114`, halts 0, illegal 0);
+  step-batch invariance (cycles/panel bytes/`isr=`) identical at **1, 16 and 64** on all five titles;
+  `board_test` **519/1** = check-count parity with `HEAD` (the same pre-existing stage-21 owner's-call row), and
+  **its census sentence moves as this ruling must**: page-vs-erased panel IDENTICAL **5/5** (was 4/5), audio MOVED
+  **5/5** (was 4/5), cycles −34/−25/+6/−17/+13 (was −21/+9/+1/+62/−5) — the pinned 4/5 census was the n = 1
+  machine's, re-freezing it and §10.1 stays the owner's call, untouched. Cross build warning-free, §8 audit PASS
+  (`libc.so.6 libm.so.6`, max GLIBC_2.17, 25 `retro_*`). Files: `src/ctx.h`, `src/cpu.c`, `src/cpu.h`,
+  `src/ctx.c`, `src/options.c`, `src/options.h`, `src/libretro.c` (perf line keeps `batch=<n>`, the `options:`
+  line moves batch to the code-defaults half), `tests/run-tests.sh` stage 2b, README, AGENTS.md.

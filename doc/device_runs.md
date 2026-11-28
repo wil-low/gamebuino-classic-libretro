@@ -330,7 +330,7 @@ ratios: if they fall together (≈17×) the app's interrupts are starved; if `is
 above: braverats, logging on, 60 s at `batch = 1`, then `batch = 64` in the same session. Accept:
 `isr/frame` ≈ 968, `sent/frame` ≈ 164 at batch 64, and no '?' on braverats.
 
-## Next high-value run 2026-11-28: which step batch to ship — `1` / `8` / `16` / `32` (plan.md §12 OD-9 (b))
+## Next high-value run 2026-11-28: witnessing the shipped step batch — `16`, with `8` / `32` as the sides (plan.md §12 OD-9 (b) + **OD-18**)
 
 Host side is done and is in plan.md §12 OD-9 (b) + §13 2026-11-28: the speed curve is measured 1…256
 (new `tests/probe_batchspeed`, board path), it saturates (8 = ×2.72, 16 = ×1.18 more, 32 = ×1.07, 64 = ×1.05,
@@ -341,14 +341,17 @@ and the answer is the **smallest value whose worst-case sample clears plan.md §
 above real time tg5040 does not throttle: at 109 % the games run ~9 % fast, which is a cost of the same family
 as the 37 % deficit.
 
-Repro (one session per value, no restart needed between them — the in-session switch is proven clean, F19
-addendum 2; logging on):
-1. `Emulator → Options → gbuc_step_batch = 1`, play **moumou** 60 s.
-2. `= 8`, 60 s. 3. `= 16`, 60 s. 4. `= 32`, 60 s. Exit, keep the log.
-5. Same ladder on **101STARS** (the title whose panel diverges at 8/32/64 in the host A/B, 43 of 120 frames).
+Repro — **the ladder is a build ladder now**: `gbuc_step_batch` left the menu on the owner's ruling of
+2026-11-28 (plan.md §12 **OD-18**), the machine boots at `GBUC_STEP_BATCH = 16` (`src/ctx.h`) and the only knob
+is `-DGBUC_STEP_BATCH=<n>`. One pakz side per value (`GBUC_EXTRA_CFLAGS=-DGBUC_STEP_BATCH=<n> ./build-tg5040.sh`;
+it wipes the cross object tree when the knob is set — verify the inner `.so` md5 per the AGENTS.md rule, never the
+`.pakz` md5 alone), one 60 s play each, logging on:
+1. **16** (the shipped machine — this is the run that witnesses the default), play **moumou** 60 s.
+2. **8** side, 60 s. 3. **32** side, 60 s. 4. **1** side (the pre-OD-18 reference, 37 %) if F19/101STARS needs it.
+5. Same sides on **101STARS** (the title whose panel diverges at 8/32/64 in the host A/B, 43 of 120 frames).
 
-Read per line: `perf: <M> AVR cycles/s = < %> of 16 MHz | ... batch=<n> ...`. Report per (title, n):
+Read per line: `perf: <M> AVR cycles/s = < %> of 16 MHz | ... batch=<n> ...` — the `batch=` field names the side,
+so a mis-wiped object tree shows up as two sides printing the same `batch=`. Report per (title, n):
 **min** and median of the 30 `perf:` samples (the gate is a floor; the measured n = 64 spread is 17.00-18.30),
-plus `isr/frame`, `sent/frame`, `rms` and any `stalls`/`halted`. Accept for a shipped default: min ≥ 16 M with
-the smallest `n` that achieves it; a median > 18 M (≈ 113 %) counts as **too fast** and is reported as such,
-not as a win.
+plus `isr/frame`, `sent/frame`, `rms` and any `stalls`/`halted`. Accept: min ≥ 16 M at the shipped `n = 16`;
+a median > 18 M (≈ 113 %) counts as **too fast** and is reported as such, not as a win.

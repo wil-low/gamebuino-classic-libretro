@@ -86,16 +86,16 @@ state.c` do not exist). The licence baseline is OD-1 Option A: MIT→MIT transla
 - **New features get a device-visible switch** (`RST low -> reset`, `Set VOP = 60`); wire only real
   signals. Narrowed by plan.md §12 **OD-14** (2026-11-30): an axis whose measurements already settled the answer
   ships as a **code default** with its A/B as a build knob (`GBUC_AUDIO_DCBLOCK`, `GBUC_LOADER_SHIM`), not as a
-  menu entry — the shipped menu is **3 options** (`gbuc_lcd_contrast_ramp`, `gbuc_logging`,
-  `gbuc_step_batch`), and `tests/run-tests.sh` stage 2b fails if a settled axis's key
+  menu entry — the shipped menu is **2 options** (`gbuc_lcd_contrast_ramp`, `gbuc_logging`), and
+  `tests/run-tests.sh` stage 2b fails if a settled axis's key
   (`gbuc_audio_dcblock`, `gbuc_audio_pace`, `gbuc_loader`, `gbuc_audio_enabled`, `gbuc_audio_volume`,
-  `gbuc_lcd_gray_blend`, `gbuc_rng_seed`) reappears in the payload. Count history: 8 → 7 (OD-14) → 5
+  `gbuc_lcd_gray_blend`, `gbuc_rng_seed`, `gbuc_step_batch`) reappears in the payload. Count history: 8 → 7 (OD-14) → 5
   (OD-15) → **3** (plan.md §12 **OD-17**, 2026-11-28: gray blend and RNG seed left the menu, the blend depth
   stays 3 in code — inert, no consumer — and the RNG mode stays `random`; `gbuc_options_read()` asks for
-  neither key, so a stale `minarch.cfg` cannot move the machine). The one that stays
-  (`gbuc_step_batch`, plan.md §12 OD-9 (b) / plan2-port D30, 2026-11-30) is on the menu precisely because its
-  measurement is **open** (device `cycles/s` A/B); adding an option moves stage 2b's count constant, and an
-  axis with no consumer gets no knob either (there is nothing to A/B).
+  neither key, so a stale `minarch.cfg` cannot move the machine) → **2** (plan.md §12 **OD-18**, 2026-11-28:
+  the step batch left the menu as `GBUC_STEP_BATCH = 16` in `src/ctx.h`, because the measured curve saturates
+  and 16 is the smallest value the device anchors put over the 16 M cycles/s gate). Adding an option moves
+  stage 2b's count constant, and an axis with no consumer gets no knob either (there is nothing to A/B).
 - **No bootloader, no loader (plan.md §12 OD-11, menu closed by **OD-14**):** the core ships and reads **no**
   `gamebuino_boot.hex`; word `0x3FFE` is answered by our own `ret` — `GBUC_LOADER_SHIM = 1` in `src/board.h` is the
   machine's default (the erased-vector measuring stick is `-DGBUC_LOADER_SHIM=0`, gated by `tests/board_test`

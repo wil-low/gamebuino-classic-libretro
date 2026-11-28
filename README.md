@@ -131,10 +131,10 @@ minarch shows these under **Emulator → Options** (persisted in
 |---|---|---|
 | `gbuc_lcd_contrast_ramp` | low / normal / high | normal |
 | `gbuc_logging` | enabled / disabled | disabled |
-| `gbuc_step_batch` | 1 / 8 / 32 / 64 | 1 |
 
-No frameskip, no CPU % / turbo option in the shipped menu, and — since plan.md §12 **OD-17**
-(owner's ruling 2026-11-28) — no **LCD gray blend** and no **RNG seed** row: a monochrome panel
+No frameskip, no CPU % / turbo option in the shipped menu, no **Step batch** row (plan.md §12
+**OD-18**, owner's ruling 2026-11-28: "make 16 as define in code, remove Step batch emulator option") and —
+since plan.md §12 **OD-17** (same ruling day) — no **LCD gray blend** and no **RNG seed** row: a monochrome panel
 has no gray to blend (the library's 4-shade appearance *is* fast black/white switching, so the
 option moved nothing on screen), and the seed has no player-facing answer. Both stay in the code:
 `gbuc_opt.gray_blend = 3` (§6.10's recorded depth, inert — `src/lcd.c` composes 1-bit and nothing
@@ -143,16 +143,22 @@ which is what a real console does (it seeds `random_register()` from ADC noise).
 `gbuc_options_set_defaults()` and `gbuc_options_read()` never asks the frontend for them, so a stale
 `minarch.cfg` entry for a removed key cannot move the machine.
 
-**`gbuc_step_batch` is the step batch (plan.md §12 OD-9 (b), plan2-port §2 D30, added 2026-11-30).**
-`1` is the licence source's own loop — the timer + interrupt work once per instruction (`AtmelProcessor.cs:125-153`
-`Step()`) — and it is what every gate here is measured on. `8/32/64` amortize that pair over a batch, which is
-Simbuino4Web's performance decision (`AtmelProcessor.js:179-193`, 64 instructions): on this host 120 frames of
-blocks.hex go **44 → 151 M AVR cycles/s** and the interrupt services drop **18.4 M → 573 k**, i.e. one pair per
-batch. What it costs, measured: an interrupt is taken up to n-1 instructions late, so the picture/audio stream
-diverges — 101STARS on 43 of 120 frames **already at n = 8**, blocks and a2k at 32/64; the 266 666-cycle frame
-budget stays exact at every n (the batch is capped inside the slice, overshoot ≤ 3 cycles,
-`tests/cpu_test` stage 11). `64` is not gate-clean (`tests/board_test` stage 21 census), so the default stays 1
-and the batch is opt-in; the build knob is `-DGBUC_STEP_BATCH=<n>`.
+**The step batch is a code default of 16 (plan.md §12 OD-9 (b) + **OD-18**, plan2-port §2 D30).**
+The batch amortizes the timer + interrupt service over n instructions; `n = 1` is the licence source's own loop
+(`AtmelProcessor.cs:125-153` `Step()`) and stays the `-DGBUC_STEP_BATCH=1` side. Simbuino4Web amortizes over 64
+(`AtmelProcessor.js:179-193`). Measured, host, `tests/probe_batchspeed` (board path, `--batch=<n>`, 120 frames):
+n = 1 → **146 M** AVR cycles/s, 8 → 151, 16 → 151 (mean batch 12.1 instructions), 32 → 151, 64 → 151,
+128 → 148, 256 → 146 — the curve saturates (the early ends cap a batch at ~24 instructions) and the marginal
+gains are ×1.18 at 16, ×1.07 at 32, ×1.05 at 64, ≤ ×1.02 past that. Measured on tg5040 (moumou, 30 `perf:`
+samples per value, 2026-11-27/28): **8 = 64 % of the 16 M gate (worst case 92 % of real time), 16 ≈ 103 %,
+32 ≈ 106 %, 64 = 109 %**, `halts=0 stalls=0` at every value, 101STARS unchanged at 64. Above real time tg5040
+does not throttle, so the surplus is gameplay tempo, not a lower bill: **16 is the smallest value that clears
+the gate in its worst case**, which is the choice rule. What it costs, measured: an interrupt is taken up to
+n-1 instructions late, so the picture/audio phase moves — 101STARS on 43 of 120 frames **already at n = 8**;
+the 266 666-cycle frame budget stays exact at every n (the batch is capped inside the slice, overshoot ≤ 3
+cycles, `tests/cpu_test` stage 11), and the gate rows (cycle totals, panel bytes, `isr=`) are identical at
+1, 16 and 64 on all five titles. The A/B is the build knob `-DGBUC_STEP_BATCH=<n>` (wipe the object tree) plus
+`tests/probe_batchspeed … --sweep=1,8,16,32,64,128,256`, which measures any value 1..256 with no rebuild.
 
 **Five switches left the menu on 2026-11-30 (plan.md §12 **OD-14** and **OD-15**) and two more on
 2026-11-28 (plan.md §12 **OD-17**); the menu carries no axis whose answer the machine has already
@@ -165,6 +171,7 @@ settled:**
 | Speaker DC-block | `GBUC_AUDIO_DCBLOCK`, `src/audio.h` | 1 = enabled | `-DGBUC_AUDIO_DCBLOCK=0` |
 | Audio pacing | the delivery contract itself, `src/libretro.c` | 735 stereo frames per frame | removed (one shape) |
 | LOADER vector at word `0x3FFE` | `GBUC_LOADER_SHIM`, `src/board.h` | 1 = shim (our own `ret`) | `-DGBUC_LOADER_SHIM=0` |
+| Step batch (**OD-18**) | `GBUC_STEP_BATCH`, `src/ctx.h` | 16 instructions per timer+interrupt service | `-DGBUC_STEP_BATCH=1` = the licence source's loop; `tests/probe_batchspeed` measures any n 1..256 |
 
 The speaker pair (**OD-15**, owner's ruling 2026-11-30: "remove emulator options: Audio, Audio Volume,
 keep defaults in code: enabled and 100") is on at full drive: the core emits the model's own level
@@ -203,8 +210,8 @@ M2 unit, so every value of `gbuc_lcd_gray_blend` composed the same 1-bit picture
 4-shade look comes from the library's own dithering, which the core renders exactly. The fields stay in
 `gbuc_options` (blend depth 3, RNG mode `random`) so the M2 blend and the ADC-noise seed have their
 named home; they have **no build knob**, because with no consumer there is nothing to A/B — the A/B is
-the implementation, not a flag. `tests/run-tests.sh` stage 2b registers 3 options and fails if either
-removed key reappears in the payload.
+the implementation, not a flag. `tests/run-tests.sh` stage 2b registers 2 options and fails if any
+removed key (gray, rng, step batch) reappears in the payload.
 
 **Measured on tg5040 (plan.md §10.2):** 5.26-5.97 M AVR cycles/s = **33-37 %** of the
 16 MHz the emulated ATmega328P runs at (braverats, `perf:` log lines, frames 120-240;
