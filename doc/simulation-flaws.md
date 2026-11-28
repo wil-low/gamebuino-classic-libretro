@@ -3441,7 +3441,7 @@ marker with the rule ON.** Two measurements, both on `tests/probe_restart` / `te
 
 **Owner's observation, same build, one session:** batch 1 = three runs, "deterministic, slow as expected";
 batch 64 = "the sound is slow, the title's A-arrow animation is about ×5 slower than batch 1, pressing A
-does nothing". Log: `doc/device-logs/GBUC-2026-11-28-braverats-batch64.txt` (14 794 lines, 3590 frames,
+does nothing". Log: `doc/device-logs/GBUC-2026-11-28-braverats-batch64.txt.xz` (14 794 lines, 3590 frames,
 logging on, `batch=64` printed in every perf line).
 
 **What the log measures.**
@@ -3497,7 +3497,7 @@ logging on, `batch=64` printed in every perf line).
 
 ### F19 addendum (2026-11-28): the same-build batch = 1 baseline arrived — the pad/keys evidence is withdrawn, and the quantity that survives is **19.2× more charged cycles per LCD byte**
 
-`doc/device-logs/GBUC-2026-11-28-braverats-batch1.txt` (1166 frames, **3 games played, deterministic, no
+`doc/device-logs/GBUC-2026-11-28-braverats-batch1.txt.xz` (1166 frames, **3 games played, deterministic, no
 '?'**). Both 2026-11-28 logs are the **same build**: they print `5 options`, which is exactly HEAD's
 `set_opt(` count in `src/options.c` (gray, contrast, rng, logging, step_batch; audio/vol are code defaults),
 and both print `loader=shim`, so both are the **ruleON** side. The 2026-11-27 moumou log's `7 options` is the
