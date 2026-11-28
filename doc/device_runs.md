@@ -225,3 +225,57 @@ The clean form of the next leg (cheap, same title, one session): `batch=1` for ~
 ~60 s, **logging off**, so both sides of the A/B come from one build and one title in one log — this log's
 `batch=1` side is only the pre-change frames, and its comparison is against the recorded baseline above.
 For the A/V cost the host points at **101STARS** (the title whose panel diverges at `n = 8`), not moumou.
+
+## Run protocol 2026-11-28: the early-enable rule (§12 OD-16 / **OD-16a**) — braverats' '?' on device
+
+**Why this run.** F18's open item 1: the device showed the '?' at the **1st** game, the host shows it only
+with the rule **off** (119 visits to the marker, first at frame 1441). §12 OD-16a made the rule
+batch-safe, so one session can answer both the rule (builds) and the batch (menu).
+
+**The tell is on screen — no instrumentation needed.** On the '?' path `UI::drawGameOver` prints
+`game_lcg_seed` (one number, top-left) **instead of** the two victory counts, and the round cards show
+`?`. Normal path = the two victory numbers with the `+`/`++`/`!` marks. Photograph the game-over screen.
+
+**Two builds** (the rule is a **build knob**, not a menu entry — OD-14 keeps the menu at 7):
+
+```
+# A = shipped (rule ON)
+./build-tg5040.sh && ./make-pakz.sh                       # keep a copy: gbuc-ruleON.pakz
+# B = measuring stick
+rm -rf build/obj && GBUC_EXTRA_CFLAGS=-DGBUC_IRQ_EARLY_ENABLE=0 ./build-tg5040.sh \
+    && ./make-pakz.sh                                     # keep a copy: gbuc-ruleOFF.pakz
+rm -rf build/obj                                          # leave the tree on the default
+```
+The log does **not** print the rule's value, so identify the side by the installed file and note its
+`md5sum` in the run notes.
+
+**The repro (the owner's pattern, and it is frame-exact on host).** Start braverats, press **A once ~1 s
+after start**, then touch nothing: L2 vs L1 bots play. Logging **on** (the `frame N:` census is what lets
+me map device frames onto host frames).
+
+**Time budget — budget wall time, not frames.** At the measured 35-37 % (6.0 M AVR cycles/s =
+266 666 cycles/frame → **22.5 frames/s**), the host's onset frame 1441 is ~64 s of gameplay ≈ **175 s of
+wall**; a game-1 onset arrives in ~40-60 s. Plan **4 min wall per side**, and keep the log for the whole
+run (the log-size note: a 60 s wall run is ~22 s of gameplay).
+
+**Record.** (1) the raw `.txt` (I compress; name `GBUC-<date>-braverats-ruleON.txt` / `-ruleOFF.txt`);
+(2) which **game number** first showed the '?', per side; (3) the frame number of each game-over screen
+(grep the `frame N:` line nearest the screen — the `lit`/`x`/`y` change is the marker); (4) the `perf:`
+lines (they carry `M AVR cycles/s`, `halted=`, `stalls=`).
+
+**Expectations.** A: victory counts, no '?', for 4+ games. B: '?' cards + the seed number, and the host
+says the 4th game at press frame 60 — the device's game-1 onset is the gap this run closes.
+
+**Same session, the batch leg** (A installed, `Emulator → Options → gbuc_step_batch`): 60 s at `1`, then
+60 s at `64`, **logging off** (the census is the CPU cost), then logging back on. Record `cycles/s`,
+`halted=`, `stalls=`, panel `lit`, and whether the '?' appears. Host prediction with OD-16a: **no gap
+entry at any batch** (`tests/cpu_test` stage 16: 0 of 240 at every n), `cycles/s` rises (OD-9 (b)), the
+panel/A/V stream visibly moves at `n = 64` (the §10.1 rows break at n ≥ 8) — A/V difference yes, '?' no.
+
+**Cheap extra leg (any title, ~20 s, logging on).** Keys one at a time — **press, hold ~1 s, release,
+wait ~2 s**, in order `START, A, B, C, UP, DOWN, LEFT, RIGHT`. `keys: B=%02X C=%02X D=%02X -> PINB=…
+PINC=… PIND=…` interleaves with `frame N:`, so every press lands on a known frame, and the host replay is
+`tests/probe_restart tests/games/<hex> <frames> <frame>=<bits>` (pad masks B=0 A=8 UP=4 DOWN=5 LEFT=6
+RIGHT=7 X=9; tg5040 pads are GPIO bits 2,3,4,5,6,7,9,10,11,13 — UP = bit 4, START = bit 13, which has no
+joypad bit). This is the leg that makes device and host comparable **per frame**, which is the only
+comparison the rules accept.
