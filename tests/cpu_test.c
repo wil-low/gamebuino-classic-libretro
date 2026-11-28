@@ -1489,6 +1489,77 @@ static void test_batch(void)
 #endif
 }
 
+/* ---- stage 12: the early enable of global interrupt (plan.md §12 OD-16) -----
+ *
+ * DS40011 §12.6.1: "if the I-bit in SREG is set, the next instruction is executed
+ * before the interrupt is served". Our dispatcher checks the sources between every
+ * instruction, so without the rule a vector is taken in the gap avr-libc's
+ * __pro_saves/__pro_restores leave open (`cli; out SPH; out SREG; out SPL`): the ISR
+ * frame is pushed with SP = (new SPH)<<8 | (old SPL). doc/simulation-flaws.md F18
+ * measures that on braverats (ISR entry f=1381 SP=0x08CA inside main's live 147-byte
+ * GameState temp -> the '?' card); the real DIY Gamebuino and the JS golden are
+ * deterministic on the same hex, which is why the rule ships at 1.
+ */
+static void test_irq_early_enable(void)
+{
+	static struct gbuc_ctx ctx;
+	const int e = GBUC_IRQ_EARLY_ENABLE;
+	int fired;
+
+	printf("stage 12: the early enable of global interrupt (GBUC_IRQ_EARLY_ENABLE=%d, "
+	       "plan.md §12 OD-16)\n", e);
+
+	/* A. SEI/BSET's own write: I 0->1 spends exactly ONE check, then the dispatcher
+	 * is live again - the rule delays a vector, it never blocks one. */
+	irq_arm_spif(&ctx, 1, 0u);
+	gbuc_sreg_flags(&ctx, GBUC_FLAG_I, 1);
+	CHECK(ctx.irq_arm_defer == (e ? 1u : 0u),
+	      "gbuc_sreg_flags(I, on) arms the defer: it is the SREG funnel, so SEI, RETI and out SREG all "
+	      "arm it (knob 0 compiles the arming out, so the field stays 0 - that is the knob's own A/B)");
+	fired = gbuc_cpu_check_interrupts(&ctx);
+	CHECK(fired == (e ? 0 : 4), e
+	      ? "the check right after the I 0->1 write is spent (DS40011 §12.6.1)"
+	      : "knob 0 (the measuring stick): the ready SPIF vectors on the first check");
+	CHECK(ctx.pc == (e ? 0u : 0x0022u), e ? "no vector, PC stays put" : "knob 0 lands on word 0x22");
+	CHECK(ctx.irq_arm_defer == 0u, "the defer is SPENT by that check, not carried along");
+	fired = gbuc_cpu_check_interrupts(&ctx);
+	CHECK(fired == (e ? 4 : 0), e
+	      ? "the next check is live: same flag, same enable, vector taken"
+	      : "knob 0: the first check already took it and cleared SPIF, so nothing is left to take");
+	CHECK(ctx.pc == 0x0022u, "SPI_STC = word 0x22 (stage 9's vector)");
+
+	/* B. the F18 window itself, instruction for instruction as __pro_restores emits it. */
+	irq_arm_spif(&ctx, 1, 0u);
+	gbuc_sp_set(&ctx, 0x08CCu);                        /* SPL = 0xCC, SPH = 0x08 */
+	gbuc_io_write(&ctx, GBUC_SPH, 0x08u);              /* out 0x3e,r29 - SPH first, as avr-libc does */
+	gbuc_io_write(&ctx, GBUC_SREG_ADDR, GBUC_FLAG_I);  /* out 0x3f,r0 - undoes the cli: I 0->1 */
+	fired = gbuc_cpu_check_interrupts(&ctx);           /* the gap our core used to take a vector in */
+	CHECK(fired == (e ? 0 : 4), e
+	      ? "the __pro_restores gap takes no vector, so no ISR frame is pushed at a half-updated SP"
+	      : "knob 0: the vector lands in the gap, at SP = (SPH<<8)|SPL");
+	CHECK(ctx.sp == (e ? 0x08CCu : 0x08CAu), e
+	      ? "the SP in the gap is the half-updated value, and the rule keeps every ISR byte out of it"
+	      : "knob 0: the ISR's PC frame is pushed AT the half-updated SP - F18's 0x08CA shape");
+	gbuc_io_write(&ctx, GBUC_SPL, 0x5Fu);              /* out 0x3d,r28 - the SPL write runs */
+	CHECK(ctx.sp == 0x085Fu, "the SPL write completes the SP the ISR must see");
+	fired = gbuc_cpu_check_interrupts(&ctx);
+	CHECK(fired == (e ? 4 : 0), e
+	      ? "the vector is taken on the next check, with the restored SP"
+	      : "knob 0: the flag was already consumed by the vector taken in the gap - the ISR ran once, early");
+	CHECK(ctx.pc == 0x0022u, "SPI_STC = word 0x22 on both sides");
+	CHECK(ctx.sp == (e ? 0x085Du : 0x085Fu), e
+	      ? "two bytes of PC pushed below the restored SP (plan.md §12 OD-13 SP convention)"
+	      : "knob 0: the push happened above it, at the half-updated SP (F18's corruption site)");
+
+	/* C. a write that does not MOVE I arms nothing: the rule is about enabling, not about
+	 * touching SREG, so the flag-formula path (gbuc_flags writes SREG on every ALU op) is
+	 * not a per-instruction brake. */
+	irq_arm_spif(&ctx, 1, 1u);
+	gbuc_io_write(&ctx, GBUC_SREG_ADDR, GBUC_FLAG_I);  /* I stays 1 */
+	CHECK(ctx.irq_arm_defer == 0u, "an SREG write with I already set arms no defer");
+	CHECK(gbuc_cpu_check_interrupts(&ctx) == 4, "and the vector goes on the first check");
+}
+
 int main(int argc, char **argv)
 {
 	printf("GBUC cpu_test\n");
@@ -1501,6 +1572,7 @@ int main(int argc, char **argv)
 	test_illegal();
 	test_legality(argc > 1 ? argv[1] : "tests/games");
 	test_irq_rearm();
+	test_irq_early_enable();
 	test_flag_writes();
 	test_batch();
 

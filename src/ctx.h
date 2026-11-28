@@ -32,6 +32,28 @@
 #define GBUC_FLASH_BYTES   32768u
 #define GBUC_SRAM_SIZE     2048u
 
+/* plan.md §12 OD-16 (ratified 2026-11-28): the datasheet's "Early enable of global
+ * interrupt" (DS40011 §12.6.1): "if the I-bit in SREG is set, the next instruction
+ * is executed before the interrupt is served". Our dispatcher checks the sources
+ * between every instruction, so with the rule OFF a vector is taken in the gap that
+ * avr-libc's __pro_saves/__pro_restores leave open (`cli; out SPH; out SREG; out
+ * SPL`): the ISR frame is pushed with SP = (new SPH)<<8 | (old SPL), a half-updated
+ * stack pointer. doc/simulation-flaws.md F18 measures the consequence on braverats:
+ * the ISR enters at SP = 0x08CA (f=1381), ten ISR bytes land inside main's live
+ * 147-byte by-value GameState temp at 0x0866..0x08F9, and the 147-loop
+ * `ld r0,Z+ / st X+,r0` copies them into gameState -> the '?' card. The real DIY
+ * Gamebuino and the JS golden are deterministic on the same hex and never show it
+ * (the golden takes no interrupts at all, F8), so the rule is a hardware fact.
+ *   0  measuring stick: every interrupt check is live (the pre-OD-16 behaviour)
+ *   1  shipped: a write that takes SREG.I 0->1 spends ONE check
+ * The knob lives HERE, not in cpu.h, because the arming side is gbuc_sreg_set() in
+ * src/ctx.c, which sees ctx.h only: measured 2026-11-28, with the knob in cpu.h the
+ * #if in ctx.c saw an undefined macro as 0 and the fix compiled out silently.
+ */
+#ifndef GBUC_IRQ_EARLY_ENABLE
+#define GBUC_IRQ_EARLY_ENABLE 1
+#endif
+
 /* SP width - the modelled choice.
  *
  * Default (datasheet shape): the ATmega328P implements an 11-bit SP for its 2 KB
@@ -271,6 +293,17 @@ struct gbuc_ctx {
 	 * because RAMEND = 0x8FF (plan.md §2; divergence recorded in handoff §11). */
 	uint32_t sp;            /* 12-bit SP value, SPL/SPH are its mirrors (plan.md §2) */
 	uint8_t sreg;           /* SREG at 0x5F (plan.md §2) */
+	/* plan.md §12 OD-16 (2026-11-28), the datasheet's "Early enable of global
+	 * interrupt" (DS40011 §12.6.1 "if the I-bit in SREG is set, the next
+	 * instruction is executed before the interrupt is served"): armed by any write
+	 * that takes I from 0 to 1 (out SREG, SBI/CBI on it, SEI/BSET, RETI), spent by
+	 * ONE interrupt check. Without it our dispatcher takes the vector in the gap
+	 * avr-libc's __pro_saves/__pro_restores leave open - `cli; out SPH; out SREG;
+	 * out SPL` - so the ISR frame is pushed with SP = (new SPH)<<8 | (old SPL),
+	 * which is where doc/simulation-flaws.md F18's corrupted GameState bytes come
+	 * from (measured: ISR entry f=1381 SP=0x08CA, inside main's live 147-byte
+	 * by-value GameState temp at 0x0866..0x08F9). Knob: GBUC_IRQ_EARLY_ENABLE. */
+	uint8_t irq_arm_defer;
 
 	uint64_t cycles;            /* machine clock, in CPU cycles (plan.md §4.5) */
 	uint64_t last_timer_update;

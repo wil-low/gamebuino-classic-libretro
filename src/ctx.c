@@ -37,6 +37,17 @@
 
 void gbuc_sreg_set(struct gbuc_ctx *ctx, uint8_t v)
 {
+#if GBUC_IRQ_EARLY_ENABLE
+	/* plan.md §12 OD-16: the datasheet's "early enable of global interrupt".
+	 * Any write that takes I 0->1 (the io_write funnel, gbuc_sreg_flags from
+	 * SEI/BSET, RETI's exit) arms ONE skipped interrupt check, so at least one
+	 * instruction runs with the new SREG before a vector is taken. This is what
+	 * makes avr-libc's `cli; out SPH; out SREG; out SPL` window safe on hardware:
+	 * the SPL write is that instruction, so the ISR never sees a half-updated SP
+	 * (F18: our ISR entry at SP=0x08CA = 0x08<<8|0xCC). */
+	if ((ctx->sreg & GBUC_FLAG_I) == 0u && (v & GBUC_FLAG_I) != 0u)
+		ctx->irq_arm_defer = 1u;
+#endif
 	ctx->sreg = v;
 	ctx->io[GBUC_SREG_ADDR] = v;
 }
@@ -364,6 +375,7 @@ void gbuc_ctx_reset(struct gbuc_ctx *ctx)
 	ctx->interrupt_flags = 0u;
 	ctx->irq_pending_udre = 0u;   /* AtmelContext.cs:108-109 (Reset) */
 	ctx->irq_pending_spi = 0u;
+	ctx->irq_arm_defer = 0u;    /* plan.md §12 OD-16: the early-enable gap is not carried over a reset */
 	ctx->halted = 0;
 	ctx->illegal_opcode = 0u;
 	ctx->illegal_count = 0;

@@ -67,6 +67,10 @@ struct gbuc_ctx;
 #define GBUC_IRQ_QUEUE 0
 #endif
 
+/* GBUC_IRQ_EARLY_ENABLE (plan.md §12 OD-16) lives in src/ctx.h, next to the
+ * ctx->irq_arm_defer field it drives: the arming side is gbuc_sreg_set() in
+ * src/ctx.c, which includes ctx.h only. */
+
 /* Instruction ids. Public: gbuc_cpu_table_get() returns them, the tests and
  * the T13 decode probe compare against them, and the generator
  * (tools/enc/table_scan.py) emits these names into the family table. */enum gbuc_op {

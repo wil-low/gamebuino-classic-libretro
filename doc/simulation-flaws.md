@@ -3244,3 +3244,165 @@ and 0x04F4 → D/C never high → panel census `data=504 cmd=18`, device shows n
   fbhash=1543BF09 ...). Per plan.md §10.1's note "frame hashes move with engine fixes", and
   AGENTS.md's rule that changing what a gate accepts is the owner's call, re-baselining the
   golden hashes is a decision for the owner, not for this file.
+
+## F18. NAMED + CLOSED in the model (host 2026-11-28, §12 OD-16): braverats' game-over '?' = our dispatcher taking the sound ISR in avr-libc's SP-update gap, inside main's live 147-byte `GameState` temp
+
+The owner instrumented the app to make the bug observable: 5 NOPs at `ui.cpp:160` (the
+`if (hasInvalidCard)` branch of `UI::drawGameOver`), rebuilt with `lcg_seed(RANDOM_SEED)` moved
+*into* `new_game()` (`~/prj/braverats/gamebuino/braverats/core.cpp`), so every game re-seeds the LCG
+with 56710. Hex under test: `~/prj/braverats/gamebuino/build/braverats.ino.hex`, md5
+`c973ca9dd20a09312ea44482e6263cd6`, 17102 bytes decoded.
+
+**Marker addresses (objdump is byte-addressed, our PCs are words).** 5-NOP run = bytes
+0x3E0C..0x3E15 = **words 0x1F06..0x1F0A**; the branch that guards it is byte 0x3E08
+`and r5,r5` = **word 0x1F04** (r5 = `hasInvalidCard`), `breq` target byte 0x3E58 = **word 0x1F2C**
+(no-'?' path); `drawGameOver` line 91 = byte 0x4058 = **word 0x202C**.
+
+```sh
+avr-objcopy -I ihex -O binary ~/prj/braverats/gamebuino/build/braverats.ino.hex /tmp/br.bin
+avr-objdump -b binary -m avr5 -D --start-address=0x3e00 --stop-address=0x3e30 /tmp/br.bin
+tests/probe_restart ~/prj/braverats/gamebuino/build/braverats.ino.hex 1800 60=256 62=0 \
+    --watchpc=0x202c,0x1f04,0x1f06,0x1f2c --watchcap=6000 --settings=defaults
+```
+**A is mask 256 (`1<<GBUC_PAD_A`), not 8** — `60=8` is bit 3 = START, which `src/input.c`
+`pad_key[3] = -1` maps to no key: every watchpc on the game code then reports 0 hits, which reads
+exactly like "drawGameOver is never reached" (the AGENTS.md mask rule; the trap is in the old
+`probe_restart` header line, now corrected).
+
+**Confirmed 2026-11-28: the PC does reach `drawGameOver`, and our core DOES take the '?' path.**
+`60=256 62=0` (press A at 1 s, release 2 frames later, then nothing): word 0x202C runs (180 watched
+visits), the `hasInvalidCard` test 0x1F04 runs from **frame 333** (223 visits, all with `r5=0`), and
+the NOP marker 0x1F06 first runs at **frame 1441 with `r5=1`**, then on every game over after it
+(119 visits by frame 1799). `halted=0 illegal=0 IJMP=0`, Y never leaves SRAM, SP stays 0x825..0x8FF.
+
+**Which game, named.** `gameState` is at 0x041B (size 0x93), DWARF offsets: `_players`@0 (Player is 39
+B, `Pile._count`@+6, `_items`@+7 as 2-byte enums), `_rounds`@78 (7 B per round: `_cards[0]` 2B,
+`_cards[1]` 2B, `_result`@+4, `_points`@+5), `_round_count`@134 = 0x04A1, `_id`@135 = 0x04A2 (the
+**game counter**, incremented once per game over), `game_lcg_seed`@139 = 0x04A6, `_pending_cmd`@143 =
+0x04A9, `_input_cmd`@145 = 0x04AA. `--peek=0x41b,0x4af,3` (new probe flag, see below) gives the
+per-frame value the draw code reads:
+```
+game 1 (`_id` 0, over f=306): rounds = (3,0)(5,1)(7,5)(2,7)(0,3)(6,6)(4,4)(1,2)   -> no '?'
+game 2 (`_id` 1, over f=675): identical table                                      -> no '?'
+game 3 (`_id` 2, over f=1047): identical table                                      -> no '?'
+game 4 (`_id` 3, over f=1416): rounds[1]._cards[1] = 102, rounds[2] = (161,164)   -> '?' + seed print
+```
+The LCG stream is identical per game (the seed print is 56710 every game), so the card *choices* are
+identical; what differs in game 4 is that two `_rounds` **bytes were overwritten** — a wild write, not
+a card decision.
+
+**The write is named** (`--ramwatch=0x8c0,0x8cf --rwcap=8000`, 1382-frame run):
+```
+RW f=1381 cell=0x8C9 02->A1 PC=0x167D 920F push  SP=0x08C8
+RW f=1381 cell=0x8C8 01->21 PC=0x167F 920F push  SP=0x08C7
+RW f=1381 cell=0x8C6 00->04 PC=0x1682 936F push  SP=0x08C5
+RW f=1381 cell=0x8C4 05->66 PC=0x1684 938F push  SP=0x08C3
+RW f=1381 cell=0x8C3 00->08 PC=0x1685 939F push  SP=0x08C2
+```
+Those PCs are `__vector_11` (byte 0x2CF8 = word 0x167C) = **Timer1 COMPA = the sound ISR**: its
+prologue is `push r1 / push r0 / in r0,0x3f / push r0 / eor r1,r1 / push r18 / push r22..r25`
+(avr-gcc pushes r1/r0/SREG in software precisely because the ATmega328P hardware keeps them in
+temp registers and pushes only the PC — our 2-byte interrupt frame is the hardware reading).
+The copy that carries the bytes into the game state is main's `*state = resolve_round(...)`:
+bytes 0x359A-0x35A0 = `ld r0,Z+ / st X+,r0 / dec r24 / brne`, 147 iterations (`ldi r24,0x93`),
+X = 0x041B (gameState), Z = Y+1 = **0x0866**.
+
+**Mechanism (the app's own ISR-vs-stack overlap, no engine defect required).** main's by-value
+`GameState` temp is 147 bytes at **0x0866..0x08F9 — flush to the top of SRAM**, and it is live
+precisely while main calls `resolve_round` and then runs the 147-byte copy. Any sound ISR that fires
+with SP above 0x0866 pushes its return address + 8 prologue bytes *into that live temp*; offsets
+93..99 of the temp are `_rounds[2]`/`_rounds[3]`, which is exactly what came out as 102/161/164.
+On real hardware the same overlap is available, and the JS golden **cannot** show it: Simbuino4Web
+takes no interrupts at all (§F8), so "the JS engine doesn't show '?' with this seed" is not evidence
+about our CPU.
+
+**Why "sometimes it is not the 1st game, despite a deterministic LCG".** The onset is an alignment
+question (which instruction index inside the frame the ISR lands on), not a seed question. Measured,
+same hex, 1800 frames, one press, `--watchpc=0x1f06 --watchcap=9000`:
+```
+press 55 -> 0 NOP visits      press 62 -> 0 NOP visits
+press 58 -> 0 NOP visits      press 65 -> 0 NOP visits
+press 60 -> 119 visits, first f=1441 (game 4)
+press 70 -> 116 visits, first f=1450
+```
+Moving the single A press by 1-2 frames flips the outcome between "never in 30 s" and "every game
+from the 4th on".
+
+**Ruled out (each by the command that shows it).**
+- `% 0` in `rand_lcg() % hand_size` (the obvious `?` theory): watch the Level_1 modulo call site,
+  byte 0x1F7A = word 0x0FBD, `--watchpc=0x0fbd --watchcap=60000` over 1800 frames → 36 visits,
+  divisors 8,7,6,5,4,3,2,1 — never 0.
+- the 3-byte interrupt push frame: `GBUC_IRQ_PC3` is a measuring stick; the writes above are the
+  *app's* pushes, not our PC frame.
+- wild computed jumps: `IJMP=0 ICALL=1994`, `Y-out-of-SRAM transitions: 0`, `reset-area landings=0`.
+
+**Instruments added (probe only, never linked in).** `tests/probe_restart` now takes
+`--watchcap=N` (the per-PC print cap, default 300), `--rwcap=N` (the `--ramwatch` print cap, default
+150) and `--peek=LO,HI[,EVERY]` (read an SRAM window out at the frame boundary — the *value a frame
+sees*, where `--ramwatch` names only the writer of a change), and the watch line prints `f=`.
+`--peek` is what made "which round byte is bad, at which frame" a one-command question.
+
+**Open.**
+1. The device shows the '?' at the **1st** game (owner's report); the host shows it at the 4th. No
+   timing knob has been A/B'ed here: the §6.10 step batch, the F12 tick gate, the audio pace knobs.
+2. Our Timer1 COMPA *phase* vs hardware is unmeasured; only its firing is checked (982-984 IRQ/frame).
+   The overlap is legal code, so the axis is "at which instruction index does the vector fire", which
+   is a cycles-per-frame question.
+3. Golden-side A/B needs the C# engine (which has interrupts) on the same hex and seed; JS is blind
+   here by construction (§F8).
+4. Whether we should keep reproducing this at all: the app is broken by its own design (a 147-byte
+   live temp at the top of SRAM under an ISR). The ledger question is fidelity, not a fix.
+
+**CLOSED in the model, 2026-11-28 (§12 OD-16).** The cause is **ours**, and it is a missing datasheet
+rule, not the app and not the sound generator: DS40011 §12.6.1 *"if the I-bit in SREG is set, the next
+instruction is executed before the interrupt is served"*. Our dispatcher samples the sources between
+every instruction, so it took the vector in the one-instruction gap that avr-libc's
+`__pro_saves`/`__pro_restores` leave open. The window, from the frame-1381 log (`--watchframe=1381`,
+`sp-write` lines) and the disassembly of `_Z13resolve_roundP9GameState4CardS1_.constprop.96`:
+
+```
+byte 0x0942  cli                 ; in r0,0x3f / cli  — the SREG snapshot is taken with I clear
+byte 0x0944  out 0x3e, r29       ; SPH first (avr-libc's order), SPL is still 0xCC -> SP = 0x08CC
+byte 0x0946  out 0x3f, r0        ; SREG restored: I = 1. THE GAP: SP is half-updated
+byte 0x0948  out 0x3d, r28       ; SPL -> SP = 0x085F
+```
+Hardware cannot take the vector in that gap (the rule above: the SPL write is the "next instruction").
+Our core did, once in the measured window, and the ISR's 10-byte frame (2-byte PC + `push r1/r0` +
+`push SREG` + `push r18/r22..r25`) landed at 0x08C2..0x08C9 = offsets 93..99 of main's 147-byte temp =
+`_rounds[2]/_rounds[3]`; the 147-iteration `ld r0,Z+ / st X+,r0` copy (word 0x1ACE, X = 0x041B,
+Z = 0x0866) then handed them to `gameState` as `102 / 161 / 164` → `hasInvalidCard` → the '?' and the
+seed print. The fix (`GBUC_IRQ_EARLY_ENABLE = 1`, `src/ctx.h`; armed in `gbuc_sreg_set()`, spent in
+`gbuc_cpu_check_interrupts()`) makes the app's idiom safe the way hardware makes it safe.
+
+Measured on the shipped build, after `rm -rf build/obj` (and again after every knob build, per the
+AGENTS.md knob rule):
+```
+rules OFF  --watchpc=0x1f06  1800 f, one press at 60 -> 119 NOP visits, first f=1441 (game 4)
+rules ON   same command                            -> 0 visits
+rules OFF  --watchpc=0x167c --watchcap=40000 --watchfrom=1375 -> 1 ISR entry with SP >= 0x0866 (f=1381 SP=0x08CA)
+rules ON   same command                            -> 0
+sound off  --ioforce=0x6F=0  (TIMSK1 cleared at every frame boundary) -> 0 visits with the rules OFF
+tests/cpu_test 316 checks / 0 failures at BOTH knob values (new stage 12 replays the window instruction by
+             instruction: SP 0x08CC in the gap, 0x085F after the SPL write, vector taken below it)
+```
+The sound-off line is the answer to "can the sound interrupts mess with memory?": **yes — they are the
+bytes**, and with TIMSK1 held at 0 every frame the '?' never appears in 1800 frames; the *window* they
+fill is created by our own dispatcher, which is why holding TIMSK1 low and shipping the early-enable
+rule are two independent A/Bs of the same event.
+
+**Gate consequence (owner's call, not taken here).** `tests/run-tests.sh` is **rc=1**: board_test stage 21
+fails on (a) the pre-existing pinned page-site word for braverats (`want=0x185E got=0x171D`, identical at
+knob 0 on the pinned corpus — the owner's rebuilt hex), and (b) its shipped-vs-erased census
+`same_panel == 4 && moved_audio == 4`, which the rules move to **panel 4/5 identical, audio moved on 3 of 5**
+(blocks and moumou audio become insensitive to the settings page). No corpus run halted and none lost a
+frame (stage 5 `halts=0`, all five titles, ~160 M cycles, both corpora); `tests/golden/hashes.txt` is
+untouched, because re-freezing §10.1 is the owner's call per §10.1.
+
+**Open.**
+1. The device showed the '?' at the **1st** game, the host showed it at the 4th with the rule off. The
+   rule moves the onset later on the host (no visits in 1800 frames at press 60); the **device A/B of this
+   fix has not been run** — that is the measurement that decides whether F18 is fully closed.
+2. The stage-21 census constants (`moved_audio == 4`, and braverats' pinned page-site word) and the §10.1
+   frame hashes now describe the pre-OD-16 machine; re-freezing them is the owner's call.
+3. Golden-side A/B needs the C# engine (which has interrupts) on the same hex and seed; JS is blind here
+   by construction (§F8).

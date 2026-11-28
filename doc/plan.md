@@ -1658,6 +1658,62 @@ before this ruling, and `doc/device_runs.md` / `doc/simulation-flaws.md` rows th
 the SETTINGS_PAGE pair `1/1`, plan.md §12 OD-12) is untouched: that is the guest's own volume, it is
 applied at the OCR2B source, and board_test stage 21 G1-G3 keeps it measured.
 
+**OD-16 — RATIFIED 2026-11-28 (owner: "absolutely", on the F18 evidence below).** Ship the datasheet's
+**"early enable of global interrupt"** rule: *DS40011 §12.6.1 — "if the I-bit in SREG is set, the next
+instruction is executed before the interrupt is served".* Our dispatcher samples the sources between
+every instruction, so it took vectors in the one-instruction gap that avr-libc's
+`__pro_saves`/`__pro_restores` leave open (`cli; out 0x3e,SPH; out 0x3f,SREG; out 0x3d,SPL` — SPH first,
+then the `cli` undone, then SPL), i.e. with a **half-updated SP** = `(new SPH)<<8 | (old SPL)`.
+
+| Axis | Where the default lives | Shipped | Measuring stick |
+|---|---|---|---|
+| Early enable of I (interrupt arming) | `GBUC_IRQ_EARLY_ENABLE` (`src/ctx.h`, next to the `ctx->irq_arm_defer` field it drives) | 1 = a write that takes SREG.I 0→1 spends ONE interrupt check | `-DGBUC_IRQ_EARLY_ENABLE=0` = the pre-OD-16 dispatcher |
+
+Armed in `gbuc_sreg_set()` (`src/ctx.c`) — the single funnel every SREG write goes through
+(`out`/`sbi`/`cbi` via `gbuc_io_write`, `sei`/`bset`/`cli` via `gbuc_sreg_flags`, `reti`'s exit, and the
+flag-formula path in `gbuc_flags`) — and spent at the top of `gbuc_cpu_check_interrupts()`
+(`src/cpu.c`), after the global I gate and before the table walk. It arms only on a 0→1 transition, so
+the per-ALU-op SREG writes are not a brake, and it is cleared by `gbuc_ctx_reset()`.
+
+**Why it is a hardware fact and not a quirk we invented:** the owner's instrumented `braverats` build
+(5 NOPs on the `hasInvalidCard` branch of `UI::drawGameOver`, `lcg_seed(RANDOM_SEED)` inside
+`new_game()`) is **deterministic and never shows the '?'** on a real DIY Gamebuino, and Simbuino4Web
+never shows it either — the golden takes **no interrupts at all** (§F8), so it cannot take this vector.
+Our core, with the rule off, shows it: 119 NOP visits, first at **frame 1441** (game 4), and the write
+that does it is an ISR frame pushed at **SP = 0x08CA** (measured `f=1381`) inside main's *live* 147-byte
+by-value `GameState` temp (0x0866..0x08F9), which main's 147-iteration `ld r0,Z+ / st X+,r0` copy then
+hands to `gameState` as `_rounds[1]._cards[1] = 102`, `_rounds[2] = (161,164)`. Full audit in
+`doc/simulation-flaws.md` **F18**.
+
+Measured (host 2026-11-28, `make -j8` warning-free after `rm -rf build/obj`, and the AGENTS.md
+knob rule — objects wiped before and after each flag build):
+
+- Repro, one A press at frame 60 (`60=256 62=0`, the mask rule), 1800 frames, `--watchpc=0x1f06`:
+  **knob 1 → 0 visits; knob 0 → 119 visits, first f=1441**. ISR entries landing inside the live temp
+  (`--watchpc=0x167c --watchfrom=1375`): **knob 1 → 0; knob 0 → 1** (f=1381, SP=0x08CA).
+- Sound-off A/B (`tests/probe_restart --ioforce=0x6F=0`, TIMSK1 cleared every frame, so the app's own
+  `gb.begin()` re-arm cannot defeat it): **119 → 0** NOP visits with the rule off — the Timer1 COMPA
+  (sound) vector is the payload that fills the gap; the gap itself is ours.
+- `tests/cpu_test` **316 checks / 0 failures** on **both** knob values, incl. the new **stage 12**
+  (SEI's write spends one check; the `__pro_restores` window replayed instruction by instruction at
+  SP 0x08CC→0x085F; an SREG write that does not move I arms nothing).
+- Gate: **rc=1**, 2 failures, both in board_test **stage 21** and both **named, not tuned**:
+  (a) *pre-existing* — the SETTINGS_PAGE site census pins braverats at word `0x185E` and measures
+  `0x171D`. It reproduces **identically at `-DGBUC_IRQ_EARLY_ENABLE=0` on the pinned corpus**
+  (`GBUC_HEX_SRC="dist/Roms/Gamebuino Classic (GBUC)"`, whose braverats is the owner's instrumented
+  build, md5 `c973ca9dd20a09312ea44482e6263cd6` = 1 failure), so the frozen constant belongs to the
+  pre-instrumentation build; re-freezing that pinned word is the owner's call (§13 2026-11-30, corpus
+  drift row).
+  (b) *caused by this ruling* — the shipped-vs-erased census asserts `same_panel == 4 && moved_audio == 4`
+  and now measures **panel 4/5 identical** (unchanged) with **audio moved on 3 of 5**: blocks and moumou
+  audio became *insensitive* to the settings page (their deltas collapse to 0/±few cycles). Per-title
+  cycles (page − erased): blocks −21, a2k +9, braverats +43, moumou +62, sndfx −5; sndfx stays the one
+  title whose panel moves (its `readSettings()` sits early in the boot).
+  No corpus run halted, none lost a frame: stage 5 is `halts=0` on all five titles at ~160 M cycles on
+  both corpora, and `tests/cpu_test` is 316/0 on both. The frame-hash stage is the frozen §10.1 snapshot,
+  which this ruling moves — **re-freezing §10.1 (and the stage-21 census constants) is the owner's call,
+  per §10.1**; this commit does not touch `tests/golden/hashes.txt`.
+
 ## 13. Appendix — evidence and references
 
 Local material
@@ -3066,3 +3122,31 @@ Terms: *pak* = NextUI folder with `launch.sh`; *.pakz* = SD-root zip installed a
   matching** on the same build. So: the OD-15 numbers above are measured on the frozen census, and a
   corpus re-freeze (braverats rows + the stage-21 pinned word) is a separate owner decision that OD-15
   neither causes nor settles.
+
+- **2026-11-28 (host, §12 **OD-16** [file order: this row is host-dated earlier than the §13 rows above,
+  which carry the project's 2026-11-30 dates; the host clock was read with `date` = Sat 2026-11-28 EET]):**
+  **the early enable of global interrupt ships (`GBUC_IRQ_EARLY_ENABLE = 1`)**, closing F18's window. The
+  repro that made it a CPU question is the owner's instrumented `~/prj/braverats/gamebuino/build/braverats.ino.hex`
+  (5 NOPs on the `hasInvalidCard` branch = words 0x1F06..0x1F0A; `lcg_seed(RANDOM_SEED)` moved into
+  `new_game()`), driven with **one A press**: `tests/probe_restart <hex> 1800 60=256 62=0
+  --watchpc=0x1f06 --watchcap=9000 --settings=defaults` (mask rule: A = 256; `60=8` presses nothing).
+  Numbers, all on the pinned corpus unless stated:
+  - rule OFF (measuring stick): **119** NOP visits, first **f=1441** (game 4, `_id`=3); games 1-3 draw the
+    identical round table. rule ON: **0** visits in 1800 frames.
+  - ISR entries inside main's live 147-byte temp (`--watchpc=0x167c --watchcap=40000 --watchfrom=1375`):
+    OFF **1** (f=1381, **SP=0x08CA**, the instruction that ran last = word 0x04A4 = `out 0x3d,r28`, the SPL
+    write of `resolve_round`'s `__pro_restores`); ON **0**.
+  - sound-off A/B (new probe switch `--ioforce=ADDR=VAL`, TIMSK1 0x6F cleared at every frame boundary, so
+    the app's own re-arm cannot defeat it): OFF 119 → **0** visits. The Timer1 COMPA (sound) vector is the
+    payload; the gap is ours.
+  - press-frame sensitivity, 1800 frames, `--watchpc=0x1f06`: 55/58/62/65 → 0 hits; **60 → 119, first
+    f=1441**; 70 → 116, first f=1450. A 1-2 frame shift of one press flips the outcome — the owner's
+    "sometimes it is not the 1st game, despite a deterministic LCG" is an *alignment* effect, not a seed one.
+  - owner's outside evidence: the **real DIY Gamebuino is deterministic and never shows '?'**; the **JS
+    golden never shows '?'** (and takes no interrupts at all, §F8) — so "the JS engine agrees" is not
+    evidence about our CPU, and hardware's silence is the fact the rule explains.
+  - `tests/cpu_test` **316/0** at both knob values, incl. new **stage 12**; gate **rc=1** with the two
+    stage-21 rows named in §12 OD-16 (one pre-existing corpus pin, one census constant this ruling moves).
+  **Not done here:** `tests/golden/hashes.txt` untouched (§10.1: re-freezing is the owner's call), the
+  device A/B of this fix (the device showed '?' at game 1; this is measured to move the onset later on the
+  host, and the device A/B is the next device run), and F18's remaining open items.

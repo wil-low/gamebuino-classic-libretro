@@ -2290,6 +2290,17 @@ int gbuc_cpu_check_interrupts(struct gbuc_ctx *ctx)
 	if ((ctx->sreg & GBUC_FLAG_I) == 0)
 		return 0;
 
+#if GBUC_IRQ_EARLY_ENABLE
+	/* plan.md §12 OD-16: the "early enable" gap. A write that took I 0->1 armed
+	 * this flag (gbuc_sreg_set in src/ctx.c); spend it here, i.e. let exactly one
+	 * more instruction run before this check can take a vector. The check itself
+	 * is the cheap part, so spending it costs no timing fidelity. */
+	if (ctx->irq_arm_defer) {
+		ctx->irq_arm_defer = 0u;
+		return 0;
+	}
+#endif
+
 #if GBUC_IRQ_QUEUE
 	/* AtmelProcessor.cs:130 — `if (AtmelContext.InterruptPending &&
 	 * CheckInterrupts())`. The queue is filled by gbuc_irq_rearm() alone
