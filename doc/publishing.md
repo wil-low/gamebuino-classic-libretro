@@ -71,9 +71,11 @@ Publishing: **publishing repo + release asset (the community shape)** — `/home
    directory (`utils/functions.go`: `Emus/<platform>/<name>.pak`). For us that is `GBUC`.
 3. **Version is a SemVer the store can compare**: `/^[vV]?\d+(\.\d+){2,3}(-<pre>)?(+<build>)?$/`.
    `vX.Y.Z` preferred, `vX.Y.Z.W` allowed, prerelease ranks below. A non-matching `version`
-   makes our entry appear in the store's daily *Invalid Pak Versions* issue. Our core string
-   `0.1.0-m1` (`src/libretro.c:54 GBUC_CORE_VERSION`) passes the regex, but `v0.1.0` is the
-   shape to publish.
+   makes our entry appear in the store's daily *Invalid Pak Versions* issue. Our core string is
+   **`1.0.0`** (`src/libretro.c:54 GBUC_CORE_VERSION`, bumped from `0.1.0-m1` on 2026-11-29,
+   plan.md §12 **OD-21**) and it passes the regex; `1.0.0` (no `v`) is the published shape — the
+   store compares the bare form, and `publish.sh` gate 1 requires this exact string inside the
+   cross `.so`.
 4. **Tag ↔ version ↔ asset are one chain.** Tag must equal `version`; the asset filename must
    equal `release_filename`; the store's daily `verify_releases.yml` HEAD-checks
    `<repo>/releases/download/<version>/<release_filename>` and files a public
@@ -153,6 +155,7 @@ Missing, in dependency order (status 2026-11-28, after `./publish.sh` landed):
 9. **Not published**: `doc/device-logs/`, `doc/artifacts/`, corpus `.hex` — release **assets**
    (Part 1), never repo files.
 
-Open (owner's call, all of it outside plan.md §1's v1 scope): the version to publish first
-(`v0.1.0` vs. `v0.1.0-m1`), the asset name, whether the shipped samples belong in a store-updated
-`.pakz` at all (update-ignore vs. ship-nothing), CI on by default, and which screenshots.
+Open (owner's call, all of it outside plan.md §1's v1 scope): ~~the version to publish first~~ —
+**answered 2026-11-29: `1.0.0`** (plan.md §12 **OD-21**), the asset name, whether the shipped samples
+belong in a store-updated `.pakz` at all (update-ignore vs. ship-nothing), CI on by default, and
+which screenshots.

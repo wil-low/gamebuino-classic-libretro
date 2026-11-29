@@ -2025,6 +2025,24 @@ name and stays; `doc/journal/2026-11.md` keeps the old spelling as frozen histor
 verbatim into the publishing repo (its `pak.json author` already comes from `git config user.name`), so the name
 propagates to the Pak Store source tree with no script change.
 
+**OD-21 — RATIFIED 2026-11-29 (host clock, `date` = Sun 2026-11-29 EET) (owner: "now update name in
+~/prj/nextui/nextui-gbuc-pak/" + "I changed version to 1.0.0").** The **published version is `1.0.0`**, and the
+chain is single-sourced: `src/libretro.c:54 GBUC_CORE_VERSION` `0.1.0-m1` → **`1.0.0`**. Everything else follows
+that string by measurement, not by editing: `publish.sh` gate 1 reads it out of `src/libretro.c`, checks the store's
+SemVer regex, and requires the string to be **present in the cross `.so`**; `pak.json`'s `version`, the git tag, the
+release asset name (`GBUC.pakz` = `release_filename`) and the changelog key are all generated from it
+(`publish.sh:125-140`, `:343`), and its `author` comes from `git config user.name` (`publish.sh:212` →
+`"Andrii Ivushkin"`). The epilogue commands the owner quoted (`git push origin <version>` +
+`gh release create <version> GBUC.pakz GBUC.pakz.sha256`, publish.sh:369-372) are **not hard-coded** — they print
+`$VERSION`/`$NAME`, so the `0.1.0-m1` text was the old core string, and no script line needed changing for the bump.
+`0.1.0-m1` stays in the frozen records (`doc/journal/2026-11.md`, the device logs, §13's 2026-11-28 row) and in
+`doc/publishing.md`'s live version row, which names `1.0.0` now. Consequences said plainly: the `1.0.0` tag names
+the first **published** release (not M0/M1 completion), the `.so` banner/`retro_get_system_info`/log line all read
+`1.0.0` (the §9 M0 device checklist item "`gbuc_libretro 0.1.0-m1`" is history), and the pak repo's hand-edited
+`pak.json` is **regenerated** by `publish.sh` — a manual version edit there is not a source of truth and is
+overwritten by the next stage. OD-20 (the author's name in the licence set) rides into the publishing repo in the
+same stage.
+
 ## 13. Appendix — evidence and references
 
 Local material
@@ -3695,3 +3713,21 @@ F18 stays gated content-independently by `tests/cpu_test` stages 13/14/15.
   blocks (both machines) and on sndfx's page row, everything else is the known `cycles`/`audio_rms` delta family
   (≤ 52 of 160 000 000). The frozen §10.1 rows therefore describe a machine **older** than the 2026-11-28 "every panel
   hash matches" note; re-freezing §10.1 remains the owner's call (no gate was weakened to get green).
+
+- 2026-11-29 (host, §12 **OD-21**): **the published version is `1.0.0`, single-sourced from
+  `src/libretro.c:54 GBUC_CORE_VERSION`** (`0.1.0-m1` → `1.0.0`, owner: "I changed version to 1.0.0"). Measured on
+  the artifact chain, not argued: `strings build/cross/tg5040/gbuc_libretro.so | grep -F 1.0.0` → **1 hit**,
+  `grep -c 0.1.0-m1` → **0**; `./build-tg5040.sh` → **AUDIT PASS**; `./make-pakz.sh tg5040` → 9 entries,
+  222 039 B; `rm -rf build/obj && make -j8` → **0 warnings**; `./tests/run-tests.sh` rc=1 = the same pre-existing
+  **stage 21** owner's-call census FAIL (`board_test: 519 checks, 1 failures`), `cpu_test 418/0`, corpus all
+  `halts=0` with cycles identical to the pre-bump run (blocks 159 999 923, a2k 159 999 872, braverats 159 999 870,
+  moumou 159 999 846, sndfx 159 999 824) — a version string moves no emulated cycle. `publish.sh` needs **no**
+  change for the bump: its epilogue (`git push origin main && git push origin $VERSION`; `gh release create $VERSION
+  $NAME $NAME.sha256`, lines 369-372) prints the version read from `src/libretro.c`, so the `0.1.0-m1` text the owner
+  quoted was that string, not a constant; `pak.json`'s `version` and `author` are generated the same way
+  (`publish.sh:125-140`, `:343`, `:212`). Same stage carries **OD-20**'s licence naming: `publish.sh:292`'s README
+  template line is now `MIT, Copyright (c) 2026 Andrii Ivushkin, derived from Simbuino (MIT)`, and the licence set is
+  copied verbatim, so the publishing repo's `LICENSE`/`NOTICE`/`THIRD-PARTY.md` gain the author at the next stage.
+  `doc/publishing.md` §3's version row and its "version to publish first" open item are updated to `1.0.0`.
+  Frozen history keeps `0.1.0-m1` (`doc/journal/2026-11.md`, every `doc/device-logs/*.txt.xz` banner line), and a
+  hand-edited `pak.json` in the publishing repo is **not** a source of truth — `publish.sh` regenerates it.

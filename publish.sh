@@ -289,7 +289,7 @@ point into that source repository.
 | Content | `Roms/Gamebuino Classic (GBUC)/` — `.hex`, 8+3 (DOS) names |
 | Ships | `{name}` (release asset), `Emus/tg5040/GBUC.pak/`, two samples |
 | Debug log | `.userdata/tg5040/logs/GBUC.txt` |
-| Licence | MIT, derived from Simbuino (MIT) — see `NOTICE`, `THIRD-PARTY.md` |
+| Licence | MIT, Copyright (c) 2026 Andrii Ivushkin, derived from Simbuino (MIT) — see `NOTICE`, `THIRD-PARTY.md` |
 
 {install}
 """
