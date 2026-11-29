@@ -269,7 +269,7 @@ point into that source repository.
 
 | | |
 |---|---|
-| System / tag | Gamebuino Classic / `GBUC` |
+| System / tag | [Gamebuino Classic](http://legacy.gamebuino.com/Main_Page.html) / `GBUC` |
 | Platform | tg5040 |
 | Content | `Roms/Gamebuino Classic (GBUC)/` — `.hex`, 8+3 (DOS) names |
 | Ships | `{name}` (release asset), `Emus/tg5040/GBUC.pak/`, two samples |

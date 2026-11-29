@@ -3951,3 +3951,18 @@ F18 stays gated content-independently by `tests/cpu_test` stages 13/14/15.
   measured, `publish: unknown argument '--out'`); `./publish.sh --dry-run` → every gate passed, gate 6 validates
   the regenerated storefront README (asset sha256 changed to `ed621b3e…` with the text, core md5 unchanged
   `56c0a09a…`). No C file changed, so no gate re-run beyond these.
+- 2026-11-29 (host, docs, owner: "update both readmes with links http://legacy.gamebuino.com/Main_Page.html for
+  Gamebuino Classic, http://legacy.gamebuino.com/classic_games/index.html for downloadable games" + "put 1st link
+  where Gamebuino Classic is introduced"): **the legacy Gamebuino site is linked from the published READMEs.**
+  `Main_Page.html` goes where the console is introduced — the core README's facts-table `Console` row (the
+  storefront's `System / tag` row, and the seed generator's copy of it, so a fresh bootstrap carries it too) and
+  the §4-adjacent brands bullet that defines "Gamebuino Classic = the 2014 board"; `classic_games/index.html`
+  goes into Install step 3, where the user is told to put `.hex` files in `Roms/Gamebuino Classic (GBUC)/`
+  (inside `BEGIN/END INSTALL`, so it is in the pak's on-device `README.txt` and the storefront README).
+  Cited pages now named in the docs: `Main_Page` (the console), `classic_games/index` (the games),
+  `Memory` (the `.SAV` convention, §6.6), `Hardware` (§2 board facts). The links are **reference, not licence**:
+  the games there belong to their authors (§4 rule, corpus read-only, GBUC downloads nothing at build time).
+  Measured: `./publish.sh --seed-readme` diff on the storefront README = exactly the two INSTALL-block additions
+  (its hand-edited `System / tag` row survived the regeneration → generator and hand-owned file agree);
+  `./make-pakz.sh` regenerated `dist/…/README.txt` with both URLs (grep lines 11 and 65);
+  `./publish.sh --dry-run` → every gate passed, asset sha256 `a19303dc…`, core md5 `56c0a09a…` unchanged.

@@ -21,7 +21,7 @@ the ATmega decoder (`src/cpu.c`) is the rest of this M1 unit.
 
 | | |
 |---|---|
-| Console | Gamebuino Classic (ATmega328P @ 16 MHz, Nokia 5110 / PCD8544 84x48) |
+| Console | [Gamebuino Classic](http://legacy.gamebuino.com/Main_Page.html) — the 2014 board: ATmega328P @ 16 MHz, Nokia 5110 / PCD8544 84x48 (its legacy wiki is linked; plan.md §2) |
 | Core name / tag | `gbuc` / `GBUC` |
 | Content | `.hex` (Intel HEX), loaded at flash `0x0000`, no bootloader |
 | Screen | 84x48, 7:4, square pixels, no border, 60 fps |
@@ -41,7 +41,9 @@ the ATmega decoder (`src/cpu.c`) is the rest of this M1 unit.
    The pak ships **two samples**: `BRAVERAT.HEX` and `MOUMOU.HEX` — the test-corpus titles
    `braverats.ino.hex` / `moumou.ino.hex`, copied byte-for-byte under **8+3 (DOS) names**,
    which is the device's filename limit (plan.md §12 **OD-19**). Add your own `.hex` files to
-   `Roms/Gamebuino Classic (GBUC)/` on the SD card, and keep those names 8+3 too. The other
+   `Roms/Gamebuino Classic (GBUC)/` on the SD card, and keep those names 8+3 too — the legacy catalogue of
+   downloadable Gamebuino Classic games is http://legacy.gamebuino.com/classic_games/index.html, and a
+   `.hex` from there is exactly what this core runs (the games belong to their authors, plan.md §4). The other
    corpus titles (`blocks.hex`, `a2k.hex`, `sndfx.ino.hex`) are **gate titles, not shipped**
    (plan.md §10.4): the shipped samples are no longer the corpus.
    **Updating from an older pak:** NextUI's boot script merges the archive, it does not delete, so
@@ -94,7 +96,9 @@ NextUI — no reboot round-trip.
   used nominatively, only to say which console the core emulates (the tag `GBUC`, the folder
   `Roms/Gamebuino Classic (GBUC)/`, the words "Gamebuino Classic").
 - "Gamebuino Classic" here names the **2014 board**: ATmega328P @ 16 MHz, 84x48 Nokia 5110 / PCD8544
-  panel (plan.md §2). It is **not** the 128x64 ST7565 machine that carries the same name today.
+  panel (plan.md §2), the machine documented at the legacy wiki http://legacy.gamebuino.com/Main_Page.html
+  (the same site whose Memory page defines the `.SAV` convention this core follows, plan.md §6.6). It is
+  **not** the 128x64 ST7565 machine that carries the same name today.
 - **NextUI**, **tg5040**, **Trimui Smart Pro** and **Trimui Brick** are the device ecosystem's names,
   trademarks of their respective owners; GBUC is a community pak for tg5040, not an official NextUI part.
 - **libretro** is the API of the libretro / RetroArch team; `src/libretro.h` is their MIT header copied
