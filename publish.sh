@@ -42,11 +42,17 @@
 #   ./publish.sh --commit                 git add (explicit list) + commit in the publishing repo
 #   ./publish.sh --tag                    --commit + git tag <version> there
 #   ./publish.sh --release                --tag + push main + push tag + gh release create
+#                                         (needs gh **authenticated**: checked before any push)
 #   ./publish.sh --pakrepo PATH           publishing repo (env GBUC_PAKREPO)
 #   ./publish.sh --name GBUC.pakz         release_filename (env GBUC_PUBLISH_NAME)
 #   ./publish.sh --no-audit               skip the §8 audit (development only, says so loudly)
 #   ./publish.sh --seed-readme            (re)generate the publishing README.md from the core
 #                                         README's INSTALL section; from then on it is hand-owned
+#
+# Modes are cumulative (stage ⊂ commit ⊂ tag ⊂ release) and `say_next` prints only what the current
+# mode has NOT done. **stage commits nothing and creates no tag; --commit creates no tag.** Measured
+# 2026-11-30 on 1.0.0: `git push origin 1.0.0` in a tagless publishing repo dies with
+# "source ref 1.0.0 does not match any ref" — a push cannot invent a tag, it only publishes one.
 set -eu
 
 # --- paths ---------------------------------------------------------------------
@@ -433,13 +439,32 @@ fi
 log "staged in $PAKREPO: pak.json README.md LICENSE LICENSE.TXT NOTICE THIRD-PARTY.md .gitignore pak/launch.sh pak/default.cfg$(ls "$PAKREPO/screenshots" >/dev/null 2>&1 && echo ' screenshots')"
 
 # --- commit / tag / release ----------------------------------------------------
+# The printed list is mode-aware: every line is a step this run did NOT do.
+# Measured 2026-11-30 with 1.0.0: `git push origin 1.0.0` right after a stage run died with
+# "source ref 1.0.0 does not match any ref" — stage/commit modes create **no tag**, and a push
+# cannot invent one. Stage mode also commits nothing, so the push line is preceded by the commit
+# it needs. And gh is authenticated independently of git: an SSH remote does not log gh in.
 say_next() {
 	echo
-	log "next steps:"
+	log "next steps (mode: $MODE — steps this run already did are not listed):"
 	echo "  cd $PAKREPO"
+	if [ "$MODE" = stage ]; then
+		echo "  git commit -m \"GBUC $VERSION: publish $NAME\"    # stage mode stages, it never commits"
+	fi
+	case "$MODE" in
+		stage|commit)
+			echo "  git tag -a $VERSION -m \"GBUC $VERSION\"      # tag == version; push <tag> needs an EXISTING tag"
+			;;
+	esac
 	echo "  git push origin main && git push origin $VERSION"
+	if ! command -v gh >/dev/null 2>&1; then
+		echo "  # gh is not installed: install it, or create the release in the web UI"
+	elif ! gh auth status >/dev/null 2>&1; then
+		echo "  gh auth login        # gh needs its own API token; the git remote's SSH key is not enough"
+	fi
 	echo "  gh release create $VERSION $NAME $NAME.sha256 --generate-notes -t \"$VERSION\""
 	echo "  # asset name must equal release_filename; tag must equal version"
+	echo "  # verify the store's daily HEAD-check: curl -I $REPO_URL/releases/download/$VERSION/$NAME"
 	echo "  # store submission: https://github.com/LoveRetro/nextui-pak-store/issues/new?template=new-pak-submission.yml"
 }
 
@@ -465,6 +490,8 @@ log "tagged $VERSION in $PAKREPO"
 [ "$MODE" = tag ] && { say_next; exit 0; }
 
 command -v gh >/dev/null || die "--release needs gh (install it, or run the printed commands by hand)"
+gh auth status >/dev/null 2>&1 \
+	|| die "--release needs an authenticated gh (gh auth login): refusing to push main + $VERSION and leave a tag with no release behind"
 git -C "$PAKREPO" push origin main
 git -C "$PAKREPO" push origin "$VERSION"
 ( cd "$PAKREPO" && gh release create "$VERSION" "$NAME" "$NAME.sha256" \
