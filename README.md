@@ -110,6 +110,28 @@ NextUI — no reboot round-trip.
   shipping them in this pak is the author's own permission. The other corpus titles (`blocks.hex`,
   `a2k.hex`, `sndfx.ino.hex`) belong to their respective authors, are gate titles (plan.md §10.4) and are
   **not shipped**.
+
+## AI-assisted development
+
+**This project was developed primarily with AI coding agents, under human direction and review.**
+In plain terms: the source code was written by agents, not typed by hand by the author — and the author
+is the one who decided what it does, and is responsible for it.
+
+- **The author's part** is everything that determines the software: the target behaviour and the hardware
+  facts, the architecture and module boundaries, every technical decision (each one is written down with a
+  number in `doc/plan.md` §12), the toolchain, the gates, the **testing on the real device** (tg5040 runs,
+  log captures), the reproduction and diagnosis of failures, and the acceptance of every change.
+- **The agents' part** is the production of code and prose: implementation, refactoring, debugging drafts,
+  documentation drafts.
+- **No agent output was treated as authoritative.** A change lands only after it is measured: the gate
+  (`tests/run-tests.sh` — 23 stages, frame hashes, per-title exit codes, warning-free build) and, for
+  device behaviour, a run on real hardware. The measurement rules the project follows are in `doc/`.
+- The author is the maintainer and the liable party for this code, its licence notices and its bugs.
+  Issues and pull requests are handled under the same rule; contributors stay responsible for what they
+  submit, AI-assisted or not.
+
+We do not enumerate the models, tools or prompt counts: the disclosure that matters is who is responsible
+and how the result was verified.
 <!-- END INSTALL -->
 
 ## Building

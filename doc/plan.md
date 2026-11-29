@@ -2117,6 +2117,33 @@ hand-owned README naming a stale version is no longer caught by our gate. Measur
 `Published version: 0.0.1 · core commit deadbee` now passes gate 6, while removing the download link still
 REFUSEs; the real repo's README (footer deleted) validates with no WARN.
 
+**OD-23 — RATIFIED 2026-11-29 (host clock, `date` = Sun 2026-11-29 EET) (owner: "let's add a disclaimer into
+README about AI usage", with the ChatGPT export `/tmp/ChatGPT-Announcing AI Usage-20261129-0843.md` as the
+reference material).** GBUC **discloses its development model in the README**: a section
+`## AI-assisted development`, placed **inside `<!-- BEGIN INSTALL -->` … `<!-- END INSTALL -->`** so it travels
+with the text that is published — `make-pakz.sh` extracts the same block into the pak's on-device `README.txt`,
+and `publish.sh --seed-readme` feeds it into the storefront README.
+
+The wording is the *factual, non-headlining* shape the owner's reference material recommends (OpenSSF *Securing
+Open Source in the Age of AI*; GitHub *best practices for repositories* — repo-level disclosure in the README, not
+per-file): **"developed primarily with AI coding agents, under human direction and review"** — i.e. *AI-developed,
+human-directed*, with the author's part spelled out (behaviour and hardware facts, architecture, the numbered
+decisions of §12, toolchain, gates, **device testing**, reproduction/diagnosis, acceptance), the agents' part
+spelled out (implementation, refactoring, debugging and documentation drafts), the verification rule (no agent
+output is authoritative: the gate + real hardware), the responsibility statement (the author is the maintainer and
+the liable party; contributors stay responsible for what they submit), and the explicit refusal to enumerate models,
+tools and prompt counts. Deliberately absent: "vibe-coded", percentage-of-AI claims, and tool marketing.
+
+Why inside the INSTALL block and not at the top of the core README: that block is the **published surface**
+(device README.txt + storefront README via the seed); an AI disclosure that lives only in a repo nobody can open
+(the core repo may stay private — §13 2026-11-29) discloses nothing.
+
+**OD-24 — OPEN 2026-11-29: `CONTRIBUTING.md` / a PR-level AI policy.** The reference material separates
+*AI-assisted development* (what OD-23 discloses) from *AI-generated contributions* (what a project accepts from
+others); GBUC has no `CONTRIBUTING.md` and accepts no PRs yet (§8 "Pull requests: not accepted in this private
+phase"), so the disclosure sentence in the README is all there is for now. Add a `CONTRIBUTING.md` policy when
+the repo opens for contributions.
+
 ## 13. Appendix — evidence and references
 
 Local material
@@ -3905,3 +3932,22 @@ F18 stays gated content-independently by `tests/cpu_test` stages 13/14/15.
   the `[latest release](…/releases/latest)` link still REFUSEs (`no [latest release] … download link`); and the
   **loss is recorded**: the same copy with an added `Published version: 0.0.1 · core commit deadbee` now PASSES —
   gate 6 no longer catches a hand-owned README naming a stale version.
+
+- 2026-11-29 (host, §6 docs + §12 **OD-23**, owner: "let's add a disclaimer into README about AI usage", with
+  `/tmp/ChatGPT-Announcing AI Usage-20261129-0843.md` as the reference): **GBUC discloses its development model
+  in the README.** `## AI-assisted development` is added **inside the `BEGIN/END INSTALL` block** of `README.md`
+  — the published surface — so `make-pakz.sh` extracts it into the pak's on-device `README.txt` and
+  `publish.sh --seed-readme` feeds it into the storefront README. The claim is **"developed primarily with AI
+  coding agents, under human direction and review"** (AI-developed, human-directed): the author's part is named
+  (behaviour and hardware facts, architecture, the numbered decisions of §12, toolchain, gates, device testing,
+  reproduction and diagnosis, acceptance), the agents' part is named (implementation, refactoring, debugging and
+  documentation drafts), the verification rule is named (no agent output is authoritative: the 23-stage gate +
+  a real-hardware run), the responsibility is named (the author is the maintainer and the liable party;
+  contributors stay responsible for what they submit), and the models/tools/prompt-count list is explicitly
+  refused. Not written: "vibe-coded", percentage-of-AI claims, tool marketing.
+  Measured: `./make-pakz.sh` regenerates `dist/Emus/tg5040/GBUC.pak/README.txt` **byte-identical** to the manual
+  insert (`diff` clean, 100 lines); `./publish.sh --seed-readme` regenerated the storefront README with a diff of
+  exactly this section and nothing else (`--seed-readme` writes `$PAKREPO/README.md`; there is no `--out` flag —
+  measured, `publish: unknown argument '--out'`); `./publish.sh --dry-run` → every gate passed, gate 6 validates
+  the regenerated storefront README (asset sha256 changed to `ed621b3e…` with the text, core md5 unchanged
+  `56c0a09a…`). No C file changed, so no gate re-run beyond these.
