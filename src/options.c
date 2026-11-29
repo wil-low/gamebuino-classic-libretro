@@ -113,13 +113,13 @@ static void build_defs(void)
 {
 	memset(defs, 0, sizeof(defs));
 
-	set_opt(0, "gbuc_lcd_contrast_ramp", "LCD contrast",
+	set_opt(0, "gbuc_lcd_contrast_ramp", "LCD Contrast",
 		"White level of lit pixels, matching the panel's VOP contrast.",
-		"low", "normal", "high", NULL, NULL, "normal");
+		"Low", "Normal", "High", NULL, NULL, "Low");
 
-	set_opt(1, "gbuc_logging", "Debug logging",
+	set_opt(1, "gbuc_logging", "Debug Logging",
 		"Write verbose lines to the log file ($LOGS_PATH/GBUC.txt).",
-		"enabled", "disabled", NULL, NULL, NULL, "disabled");
+		"On", "Off", NULL, NULL, NULL, "Off");
 
 	/* No third row: gbuc_step_batch left the menu on the owner's ruling of 2026-11-28
 	 * (plan.md §12 **OD-18**). The machine runs GBUC_STEP_BATCH = 16 (src/ctx.h), the A/B is a
@@ -265,8 +265,8 @@ static int read_str(retro_environment_t env, const char *key, const char *const 
 
 bool gbuc_options_read(retro_environment_t env)
 {
-	static const char *const on_off[2] = { "enabled", "disabled" };
-	static const char *const ramp[3]       = { "low", "normal", "high" };
+	static const char *const on_off[2] = { "On", "Off" };
+	static const char *const ramp[3]       = { "Low", "Normal", "High" };
 	gbuc_options prev = gbuc_opt;
 	int n;
 

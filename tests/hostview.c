@@ -79,8 +79,8 @@ static struct kv {
 static int nopt;
 static int opt_dirty;
 
-static char *opts_a = (char *)"gbuc_logging=enabled";
-static char *opts_b = (char *)"gbuc_lcd_contrast_ramp=low";
+static char *opts_a = (char *)"gbuc_logging=On";
+static char *opts_b = (char *)"gbuc_lcd_contrast_ramp=Low";
 static int switch_frame = -1;
 static int stage;
 static unsigned dwell_us;          /* --dwell MS: wall time to spend per frame */

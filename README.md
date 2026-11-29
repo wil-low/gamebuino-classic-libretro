@@ -114,8 +114,8 @@ scaled PPM; the script encodes `out/hostview/gbuc.mp4` (+ `--gif`) and can play 
 ```sh
 ./tools/host-view.sh                                   # 180 frames of the M0 card
 ./tools/host-view.sh -n 240 -r tests/games/a2k.hex -s 8 --gif --play
-./tools/host-view.sh --opts "gbuc_logging=enabled" \
-                     --opts2 "gbuc_logging=enabled;gbuc_lcd_contrast_ramp=high" \
+./tools/host-view.sh --opts "gbuc_logging=On" \
+                     --opts2 "gbuc_logging=On;gbuc_lcd_contrast_ramp=High" \
                      --switch-frame 100               # proves the options pipeline
 ```
 
@@ -132,10 +132,17 @@ is the contract on both the fast and the slow side).
 minarch shows these under **Emulator → Options** (persisted in
 `.userdata/tg5040/GBUC-gbuc/minarch.cfg`):
 
-| Option | Values | Default |
+| Option | Values | Default (menu preselect) |
 |---|---|---|
-| `gbuc_lcd_contrast_ramp` | low / normal / high | normal |
-| `gbuc_logging` | enabled / disabled | disabled |
+| `gbuc_lcd_contrast_ramp` | Low / Normal / High | **Low** |
+| `gbuc_logging` | On / Off | Off |
+
+The value labels are capitalized, and the menu's preselect is `Low` (plan.md §6.10, 2026-11-29). The
+contrast **index** is the same value the old labels used (`Low`=0, `Normal`=1, `High`=2) and the core's own
+code default stays `1` = Normal: a frontend that answers nothing (`tests/smoke --settings=defaults`, the gate)
+still runs Normal, measured — `tests/smoke tests/games/moumou.ino.hex 60 --settings=defaults` is
+`fbhash=D86D3F69 halts=0` with the old labels and with the new ones. What moves is the **device** preselect,
+which minarch takes from `default_value`: the shipped machine now starts at Low.
 
 No frameskip, no CPU % / turbo option in the shipped menu, no **Step batch** row (plan.md §12
 **OD-18**, owner's ruling 2026-11-28: "make 16 as define in code, remove Step batch emulator option") and —

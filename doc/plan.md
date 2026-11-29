@@ -543,10 +543,23 @@ in-game **Emulator → Options** menu. Persisted by minarch in
 `.userdata/tg5040/GBUC-gbuc/minarch.cfg` (per-game override: same folder,
 `<game name>.cfg`).
 
-| Option | Values | Default |
+| Option | Values | Menu preselect |
 |---|---|---|
-| `gbuc_lcd_contrast_ramp` | low / normal / high (white level mapping) | normal |
-| `gbuc_logging` | enabled / disabled | disabled |
+| `gbuc_lcd_contrast_ramp` | Low / Normal / High (white level mapping) | **Low** |
+| `gbuc_logging` | On / Off | Off |
+
+**Labels and the preselect, 2026-11-29 (host).** The two rows are written with capitalized values and the
+contrast row's `default_value` is `Low`; the old spelling was `low / normal / high` (default `normal`) and
+`enabled / disabled` (default `disabled`). Two facts the rename does **not** change, both measured:
+the *index* semantics are untouched (`Low`=0, `Normal`=1, `High`=2 — `gbuc_options_read` maps the string to
+the index, `src/options.c:293`), and the core's own code default `gbuc_opt.contrast_ramp = 1` (Normal,
+`src/options.c:183`) is untouched, so a frontend that answers no `GET_VARIABLE` — `tests/smoke
+--settings=defaults`, i.e. everything the frame/perf gates run — is the same machine as before:
+`moumou.ino.hex frames=60 fnv1a=3F7DF22B fbhash=D86D3F69 halts=0` and `blocks.hex fnv1a=36D04B81
+fbhash=3CF54A3D halts=0`, identical on both builds (wiped `build/obj` each time, per the AGENTS rule).
+What *does* move is the device: minarch seeds the row from `default_value`, so the shipped console now
+starts at **Low**, and every persisted `minarch.cfg` that stores the old spelling resolves to the fallback
+index (Normal) rather than to the label it was written with.
 
 **The menu is 2 options.** `gbuc_lcd_gray_blend` and `gbuc_rng_seed` left it on the owner's ruling of
 2026-11-28 (§12 **OD-17**), and both are code defaults in `src/options.c`: `gbuc_opt.gray_blend = 3`
@@ -3617,3 +3630,23 @@ F18 stays gated content-independently by `tests/cpu_test` stages 13/14/15.
   (`0.1.0-m1` passes the store pattern; `v0.1.0` is the cleaner shape), `--changes` text, screenshots in
   `screenshots/` (the store fetches them from `raw.githubusercontent main/<path>`), `update_ignore`
   (empty today = a store update re-merges the two samples), CI (publishing is manual by decision).
+
+- 2026-11-29 (host, §6.10): **the two menu rows are capitalized and the contrast row preselects `Low`.**
+  `src/options.c` now writes `Low`/`Normal`/`High` with `default_value = "Low"`, and `On`/`Off` with `"Off"`
+  (`set_opt`'s last argument is the value the v0 string puts first: `"LCD Contrast ; Low|Normal|High"`).
+  What does **not** change, said because it is the part a reader gets wrong: the option *index* semantics are
+  the same (`Low`=0, `Normal`=1, `High`=2 — `gbuc_options_read` maps string→index) and the core's own code
+  default `gbuc_opt.contrast_ramp = 1` (Normal, `src/options.c:183`) is untouched, so the gate machine —
+  `tests/smoke --settings=defaults`, no `GET_VARIABLE` answered — is bit-identical to the pre-rename machine.
+  Measured on both builds, `build/obj` wiped between them (AGENTS rule): `moumou.ino.hex frames=60
+  fnv1a=3F7DF22B fbhash=D86D3F69 audio_rms=5815 cycles=16000006 halts=0` and `blocks.hex frames=60
+  fnv1a=36D04B81 fbhash=3CF54A3D audio_rms=5841 cycles=15999992 halts=0`, equal on the old and the new tree.
+  What moves is the **device** (minarch seeds the row from `default_value`) and the v1/v0 *legacy* string shape
+  derived from it (`build_legacy_tables` puts the default first). Consequence written down before it surprises
+  anyone: a persisted `.userdata/tg5040/GBUC-gbuc/minarch.cfg` that stores `normal`/`enabled` no longer matches
+  a label, so `read_str` falls back to the index default (Normal / Off) — the value is preserved by accident of
+  the fallback, not by the label. `README.md`'s option table + the `tools/host-view.sh --opts` examples and
+  `tests/hostview.c`'s default option strings are moved to the new spelling in the same commit; the §6.10 table
+  above carries the rename, and `doc/journal/2026-11.md` keeps the old spelling as frozen history.
+  Gate: `make -j8` 0 warnings; `./tests/run-tests.sh` = the one pre-existing **stage 21** owner's-call census FAIL
+  (`board_test: 519 checks, 1 failures`), corpus rows all `halts=0` (159 999 824..160 000 06 cycles).
