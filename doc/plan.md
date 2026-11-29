@@ -4025,3 +4025,13 @@ F18 stays gated content-independently by `tests/cpu_test` stages 13/14/15.
   storefront README — both now carry exactly one `blocks.hex` mention (the brands bullet);
   `./publish.sh --dry-run` → every gate passed (gate 6's legs: download link, archive + `.sha256`, licence row,
   v1 caveats, citations — none of them depended on the removed sentences).
+
+- 2026-11-29 (host, docs, owner: "Keeps up with real hardware — and can run slightly fast. is not a caveat,
+  I think we can remove this paragraph"): **the v1 caveats list carries no speed paragraph.** The corrected
+  statement drafted today is removed from the caveats (it is a performance result, not a limitation — the list
+  is for what v1 does not do). The published text now says nothing about speed, in the pak's `README.txt` or on
+  the storefront; the number lives where it is authoritative — §12 **OD-18** + §10.2 (measured 17.00-18.30 M
+  cycles/s = 106-114 % at `n = 64`, ~103 % at the shipped `16`), §11 **R1** (CLOSED on device, the batch was the
+  remedy, `gbuc_cpu_speed`/`gbuc_turbo` unimplemented) and `doc/device_runs.md`. The one place in the core README
+  that still uses the pre-batch number — the host-view `--dwell` sentence — is now explicit that it simulates the
+  **`GBUC_STEP_BATCH = 1`** machine (33-37 %), so a reader cannot take it for the shipped machine.

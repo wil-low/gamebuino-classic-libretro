@@ -78,16 +78,6 @@ NextUI — no reboot round-trip.
   A→A, B→B, C→X (`default.cfg` binds them explicitly). The pak's Control page declares
   **L1, R1, L3, R3 as `NONE`** (no function: the console has no such switch) and keeps
   L2/R2 bound-but-unused (plan.md §6.9).
-- **Keeps up with real hardware — and can run slightly fast.** The shipped machine steps the CPU in batches of
-  16 instructions (plan.md §12 **OD-18**), which is what puts tg5040 over the 16 M cycles/s performance gate:
-  measured on the device at `n = 64` it is **17.00-18.30 M AVR cycles/s = 106-114 % of the 16 MHz the emulated
-  ATmega328P runs at** (moumou, 30 `perf:` samples, `doc/device-logs/GBUC-2026-11-27-moumou-batch64.txt.xz`,
-  plan.md §10.2) against **33-37 %** for the pre-batch (per-instruction) build, and the shipped `16` sits between
-  those anchors, ~103 % of real time. tg5040 does not throttle above 60 fps, so a surplus is gameplay tempo
-  (games run a few % fast) rather than a saving. The device A/B of the shipped `16` against `8`/`32` is recorded
-  as open (plan.md §12 **OD-18**), and the live number is the `perf:` line of `.userdata/tg5040/logs/GBUC.txt`.
-  The speed knob the old deficit authorised (`gbuc_cpu_speed` 10/25/50/75/100 % + `gbuc_turbo`, plan.md §6.10,
-  risk **R1**) is therefore **not implemented**: with the batch shipped there is nothing for the player to trim.
 
 ### Names and brands (whose name is whose)
 
@@ -183,9 +173,10 @@ Printed summary: core name/version, base geometry, aspect, fps, sample rate, the
 accepted pixel format, wall fps, the audio RMS per frame, and the **audio delivery census** — the batch
 sizes in stereo frames (`min`/`max`), how many ms of audio the run delivered against the wall time it
 spent, and whether `L != R` anywhere. `--dwell MS` spends wall time per frame on purpose, which
-reproduces the **pre-batch** tg5040's "core cannot reach 60 fps" condition (33-37 % of real time, plan.md §10.2)
-on the host (measured on the shipped build: 22 fps wall at 41 ms/frame → **37 %** of the audio consumed; the
-735-stereo-frames batch size
+reproduces the **pre-batch** tg5040's "core cannot reach 60 fps" condition (**33-37 % of real time**, the
+per-instruction machine `GBUC_STEP_BATCH = 1`; the shipped batch of 16 is over the 16 M cycles/s gate —
+plan.md §10.2, §12 **OD-18**) on the host (measured on the shipped build: 22 fps wall at 41 ms/frame →
+**37 %** of the audio consumed; the 735-stereo-frames batch size
 is the contract on both the fast and the slow side).
 
 ## Core options (plan.md §6.10)
