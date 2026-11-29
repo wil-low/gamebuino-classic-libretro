@@ -20,7 +20,13 @@
 #   4. the .so INSIDE the .pakz is the audited .so (md5), and the pak carries exactly the
 #      plan.md §7 contract;
 #   5. launch.sh / default.cfg in the publishing repo are byte-identical to the payload
-#      INSIDE the .pakz (the publishing repo's copies must never drift).
+#      INSIDE the .pakz (the publishing repo's copies must never drift);
+#   6. the publishing repo's own `README.md` (owned there, **not generated here** — owner ruling
+#      2026-11-29, plan.md §12 **OD-22**) carries the store contract: the `releases/latest` download
+#      link named exactly `release_filename`, the v1 caveats, the licence row naming the holder
+#      `LICENSE` names, a source-repo pointer for the `plan.md §N` citations, and a footer whose
+#      version equals the version being published. `--seed-readme` regenerates it from the core
+#      README's INSTALL section once; the file is then hand-maintained in the publishing repo.
 #
 # Publishing-repo hygiene it enforces: version/tag/asset are one chain (the store's daily
 # verify_releases HEAD-checks <repo>/releases/download/<version>/<release_filename>), the
@@ -39,6 +45,8 @@
 #   ./publish.sh --pakrepo PATH           publishing repo (env GBUC_PAKREPO)
 #   ./publish.sh --name GBUC.pakz         release_filename (env GBUC_PUBLISH_NAME)
 #   ./publish.sh --no-audit               skip the §8 audit (development only, says so loudly)
+#   ./publish.sh --seed-readme            (re)generate the publishing README.md from the core
+#                                         README's INSTALL section; from then on it is hand-owned
 set -eu
 
 # --- paths ---------------------------------------------------------------------
@@ -60,12 +68,18 @@ MODE=stage
 DRY=0
 AUDIT=1
 MAKE_PAKZ=0
+SEED_README=0
 CHANGES=""
 VERSION_OVERRIDE=""
+prev=""
 for a in "$@"; do
+	case "$prev" in
+		--changes|--version|--pakrepo|--name) prev="$a"; continue ;;
+	esac
 	case "$a" in
 		--dry-run) DRY=1 ;;
 		--no-audit) AUDIT=0 ;;
+		--seed-readme) SEED_README=1 ;;
 		--make-pakz) MAKE_PAKZ=1 ;;
 		--commit) MODE=commit ;;
 		--tag) MODE=tag ;;
@@ -81,6 +95,7 @@ for a in "$@"; do
 		-h|--help) sed -n '2,40p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
 		*) echo "publish: unknown argument '$a' (see --help)" >&2; exit 2 ;;
 	esac
+	prev="$a"
 done
 # space-separated spellings: ./publish.sh --changes "text"
 prev=""
@@ -213,62 +228,32 @@ AUTHOR="${GBUC_PUBLISH_AUTHOR:-$(git -C "$PAKREPO" config user.name 2>/dev/null 
 DESC="${GBUC_PUBLISH_DESC:-Gamebuino Classic (ATmega328P, Nokia 5110 84x48) libretro core: plays .hex game images at full speed with mono audio. No SD-card emulation in v1.}"
 UPDATE_IGNORE="${GBUC_PUBLISH_UPDATE_IGNORE:-}"
 
-if [ "$DRY" = 1 ]; then
-	echo
-	log "dry run: every gate passed"
-	log "  version    $VERSION   (from src/libretro.c GBUC_CORE_VERSION)"
-	log "  asset      $NAME  (sha256 $SHA)  ->  $REPO_URL/releases/tag/$VERSION"
-	log "  archive    $PAKZ"
-	log "  core       $SO  md5 $MD5_SO  built from core@$CORE_SHA"
-	log "  stage dir  $PAKREPO: pak.json, README.md, LICENSE, LICENSE.TXT, NOTICE, THIRD-PARTY.md, pak/{launch.sh,default.cfg}, $NAME, $NAME.sha256, .gitignore"
-	log "  mode       stage only (--commit / --tag / --release to act)"
-	exit 0
-fi
-
-# --- copy ----------------------------------------------------------------------
-log "staging $PAKREPO ($DIRTY)"
-mkdir -p "$PAKREPO/pak"
-cp "$CORE/LICENSE" "$CORE/LICENSE.TXT" "$CORE/NOTICE" "$CORE/THIRD-PARTY.md" "$PAKREPO/"
-cp "$SRC_LAUNCH" "$SRC_CFG" "$PAKREPO/pak/"
-cp "$PAKZ" "$PAKREPO/$NAME"
-printf '%s  %s\n' "$SHA" "$NAME" > "$PAKREPO/$NAME.sha256"
-
-if [ -d "$SRC_SHOTS" ]; then
-	mkdir -p "$PAKREPO/screenshots"
-	for s in "$SRC_SHOTS"/*.jpg "$SRC_SHOTS"/*.jpeg "$SRC_SHOTS"/*.png; do
-		[ -f "$s" ] || continue
-		cp "$s" "$PAKREPO/screenshots/"
-	done
-fi
-
-cat > "$PAKREPO/.gitignore" <<'EOF'
-# the .pakz and its checksum are GitHub release assets, not repo files
-# (measured: ARDENS.pakz / GW_MAME.pakz / A800.zip are release assets)
-*.pakz
-*.pakz.sha256
-*.so
-.DS_Store
-EOF
-
-# README.md: the core repo's install section is the single source (the same text
-# make-pakz.sh puts inside the pak); only the archive NAME is substituted. The text cites
-# plan.md / doc/*, which live in the CORE repo, so the generated README names that repo and
-# says what the citations mean (doc/publishing.md Part 1: a slim tree must not create dead links).
+# README.md: OWNED BY THE PUBLISHING REPO (owner ruling 2026-11-29, plan.md §12 **OD-22**).
+# publish.sh does NOT regenerate it on every stage: the publishing tree is the storefront surface
+# (download link, install steps, caveats) and the core README is the engineering document; they
+# diverge on purpose now. Gate 6 checks the contract the storefront needs and REFUSES on drift.
+# `--seed-readme` runs the generator once — to bootstrap a fresh publishing repo, or to re-pull the
+# core INSTALL text deliberately — and then the file is hand-owned again.
 CORE_ORIGIN="$(git -C "$CORE" remote get-url origin 2>/dev/null || true)"
 CORE_ORIGIN_HTTPS="$(printf '%s' "$CORE_ORIGIN" \
 	| sed -e 's|^git@github.com:|https://github.com/|' -e 's|^ssh://git@github.com/|https://github.com/|' -e 's|\.git$||')"
-python3 - "$CORE/README.md" "$PAKREPO/README.md" "$REPO_URL" "$NAME" "$VERSION" "$CORE_SHA" \
-	"${GBUC_CORE_REPO:-$CORE_ORIGIN_HTTPS}" <<'EOF'
+SRC_REPO="${GBUC_CORE_REPO:-$CORE_ORIGIN_HTTPS}"
+if [ "$SEED_README" = 1 ]; then
+	[ "$DRY" = 1 ] && log "README.md --seed-readme: would seed from README.md's INSTALL section (dry run writes nothing)" && SEED_DRY=1 || SEED_DRY=0
+	if [ "$SEED_DRY" = 0 ]; then python3 - "$CORE/README.md" "$PAKREPO/README.md" "$REPO_URL" "$NAME" "$VERSION" "$CORE_SHA" "$SRC_REPO" <<'EOF'
 import sys, pathlib
 core_md, out_md, repo_url, name, version, sha, src_repo = sys.argv[1:8]
 text = pathlib.Path(core_md).read_text()
 begin, end = "<!-- BEGIN INSTALL -->", "<!-- END INSTALL -->"
 if begin not in text or end not in text:
-    sys.exit("[publish REFUSE] README.md has no BEGIN/END INSTALL markers")
+    sys.exit("[publish REFUSE] core README.md has no BEGIN/END INSTALL markers")
 install = text.split(begin, 1)[1].split(end, 1)[0].strip()
 install = install.replace("nextui.gbuc.tg5040.pakz", name)
-src_line = f" ([{src_repo}]({src_repo}))" if src_repo.startswith("http") else " (not published on GitHub yet)"
+src_line = f" [{src_repo}]({src_repo})" if src_repo.startswith("http") else " (not published on GitHub yet)"
 header = f"""# Gamebuino Classic (GBUC) — NextUI pak
+
+<!-- OWNED BY THIS REPOSITORY. plan.md §12 OD-22: ./publish.sh validates this file (gate 6), it
+     does not regenerate it. Re-pull the core INSTALL text on purpose with ./publish.sh --seed-readme. -->
 
 `GBUC.pak` runs Gamebuino Classic game images (`.hex`, ATmega328P + Nokia 5110 /
 PCD8544 84x48) on NextUI **tg5040** (Trimui Smart Pro / Trimui Brick) through
@@ -300,7 +285,112 @@ Published version: `{version}` · core commit `{sha}` · archive `{name}.sha256`
 """
 pathlib.Path(out_md).write_text(header + "\n" + footer)
 EOF
-log "README.md generated from README.md's INSTALL section (single source; $(basename "$PAKZ") -> $NAME)"
+	fi
+	log "README.md SEEDED into $PAKREPO from README.md's INSTALL section (one shot; it is hand-owned from now on)"
+else
+	[ -f "$PAKREPO/README.md" ] || die "the publishing repo has no README.md: seed it once with ./publish.sh --seed-readme (gate 6, plan.md §12 OD-22)"
+	git -C "$PAKREPO" ls-files --error-unmatch README.md >/dev/null 2>&1 \
+		|| die "README.md is not tracked in $PAKREPO — a hand-owned README must be committed there (git add README.md)"
+	python3 - "$PAKREPO/README.md" "$REPO_URL" "$NAME" "$VERSION" "$CORE_SHA" "$SRC_REPO" "$CORE/LICENSE" <<'EOF'
+import pathlib, re, sys
+md, repo_url, name, version, sha, src_repo, lic_md = sys.argv[1:8]
+t = pathlib.Path(md).read_text()
+
+def die(what, fix):
+    sys.exit("[publish REFUSE] README.md (gate 6): %s\n  expected: %s" % (what, fix))
+# 1. the download story, named exactly release_filename (the store HEAD-checks that path daily)
+if f"{repo_url}/releases/latest" not in t:
+    die("no [latest release](%s/releases/latest) download link" % repo_url,
+        "a link to %s/releases/latest" % repo_url)
+for probe in ("`%s`" % name, "`%s.sha256`" % name):
+    if probe not in t:
+        die("%s is not mentioned" % probe,
+            "the archive name `%s` (== pak.json release_filename) and its checksum file named there")
+# 2. the licence row names the holder LICENSE names (the README and the licence set cannot disagree)
+lic = pathlib.Path(lic_md).read_text()
+m = re.search(r"^Copyright \(c\) (.+)$", lic, re.M)
+if not m:
+    die("cannot read a copyright holder out of LICENSE", "a `Copyright (c) <year> <holder>` line in LICENSE")
+line = re.sub(r"\s*\(.*\)\s*$", "", m.group(1).strip())   # drop the scope marker
+holder = re.sub(r"^\d{4}[\s,\-\d]*", "", line).strip()    # drop the leading year(s)
+if holder not in t:
+    die("the Licence row does not name the holder LICENSE names: %r" % holder,
+        "the same holder string in the Licence row")
+for probe in ("Simbuino", "NOTICE", "THIRD-PARTY.md"):
+    if probe not in t:
+        die("the licence attribution is incomplete: %s missing" % probe,
+            "derived-from-Simbuino + `NOTICE` + `THIRD-PARTY.md` in the Licence row")
+# 3. the v1 caveats plan.md §7 requires a README to state (the storefront must not oversell)
+for probe in ("v1 caveats", "sd card emulation", "tg5050"):
+    if probe not in t.lower():
+        die("the v1 caveats are incomplete: %r missing" % probe,
+            "a `v1 caveats` section naming no-SD-card and tg5040-only")
+# 4. the citations in the text point into the core repo (a slim tree must not create dead links)
+if "plan.md" not in t:
+    die("no `plan.md` citation note", "a sentence saying where plan.md §N citations live")
+if src_repo.startswith("http") and src_repo not in t:
+    die("no pointer to the source repository %s" % src_repo, "a link to %s" % src_repo)
+# 5. the footer carries the version being published (version == tag == asset == footer)
+foot = re.search(r"Published version:\s*`([^`]+)`", t)
+bt = chr(96)   # backtick, spelled in code so no escape sequences live in this heredoc
+if not foot:
+    die("no Published-version footer line",
+        "Published version: %s%s%s \u00b7 core commit \u00b7 archive %s%s.sha256" % (bt, version, bt, name, bt))
+if foot.group(1) != version:
+    die("the footer says %r, this run publishes %r" % (foot.group(1), version),
+        "Published version: %s%s%s \u00b7 core commit %s%s%s \u00b7 archive %s%s.sha256"
+        % (bt, version, bt, bt, sha, bt, name, bt))
+core = re.search(r"core commit\s*`([^`]+)`", t)
+if not core:
+    print("[publish WARN] README.md footer names no core commit (expected one naming %s)" % sha)
+elif core.group(1) != sha:
+    print("[publish WARN] README.md footer names core commit %s, this artifact is built from %s"
+          " (hand-owned file \u2014 update it if you want the README to cite the shipped core)"
+          % (core.group(1), sha))
+print("[publish] README.md validated as the publishing repo's own file: holder %r, caveats, licence set, footer %s"
+      % (holder, version))
+EOF
+	log "README.md validated as owned by $PAKREPO (gate 6, plan.md §12 OD-22; --seed-readme to re-pull the core text)"
+fi
+
+if [ "$DRY" = 1 ]; then
+	echo
+	log "dry run: every gate passed"
+	log "  version    $VERSION   (from src/libretro.c GBUC_CORE_VERSION)"
+	log "  asset      $NAME  (sha256 $SHA)  ->  $REPO_URL/releases/tag/$VERSION"
+	log "  archive    $PAKZ"
+	log "  core       $SO  md5 $MD5_SO  built from core@$CORE_SHA"
+	log "  stage dir  $PAKREPO: pak.json, LICENSE, LICENSE.TXT, NOTICE, THIRD-PARTY.md, pak/{launch.sh,default.cfg}, $NAME, $NAME.sha256, .gitignore"
+	log "  README.md  validated as $PAKREPO's own file (gate 6, plan.md §12 OD-22 — not copied, not regenerated)"
+	log "  mode       stage only (--commit / --tag / --release to act)"
+	exit 0
+fi
+
+# --- copy ----------------------------------------------------------------------
+log "staging $PAKREPO ($DIRTY)"
+mkdir -p "$PAKREPO/pak"
+cp "$CORE/LICENSE" "$CORE/LICENSE.TXT" "$CORE/NOTICE" "$CORE/THIRD-PARTY.md" "$PAKREPO/"
+cp "$SRC_LAUNCH" "$SRC_CFG" "$PAKREPO/pak/"
+cp "$PAKZ" "$PAKREPO/$NAME"
+printf '%s  %s\n' "$SHA" "$NAME" > "$PAKREPO/$NAME.sha256"
+
+if [ -d "$SRC_SHOTS" ]; then
+	mkdir -p "$PAKREPO/screenshots"
+	for s in "$SRC_SHOTS"/*.jpg "$SRC_SHOTS"/*.jpeg "$SRC_SHOTS"/*.png; do
+		[ -f "$s" ] || continue
+		cp "$s" "$PAKREPO/screenshots/"
+	done
+fi
+
+cat > "$PAKREPO/.gitignore" <<'EOF'
+# the .pakz and its checksum are GitHub release assets, not repo files
+# (measured: ARDENS.pakz / GW_MAME.pakz / A800.zip are release assets)
+*.pakz
+*.pakz.sha256
+*.so
+.DS_Store
+EOF
+
 
 # pak.json: the store reads this from the DEFAULT BRANCH, live, every storefront rebuild.
 # version == tag == asset name; changelog[version] must exist (the "What's new" panel).

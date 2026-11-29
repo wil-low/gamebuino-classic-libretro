@@ -53,8 +53,9 @@ Publishing: **publishing repo + release asset (the community shape)** — `/home
 + `./publish.sh` (2026-11-28, plan.md §7/§13): the `.so` is always built by hand
 (`./build-tg5040.sh` → `./make-pakz.sh`); `publish.sh` compiles nothing, it gates (version string in the `.so`,
 §8 audit, archive freshness, §7 contract + core md5, payload == tracked sources) and copies
-`pak.json`, generated `README.md`, the licence set, `pak/{launch.sh,default.cfg}` and
-`GBUC.pakz` + `.sha256` (**release assets, never committed**). The contract it enforces is measured below.
+`pak.json`, the licence set, `pak/{launch.sh,default.cfg}` and
+`GBUC.pakz` + `.sha256` (**release assets, never committed**). `README.md` is **not** in that copy list —
+it belongs to the publishing repo (rule 8). The contract it enforces is measured below.
 
 ## The store's rules (the things that are *checked*, not stylistic)
 
@@ -149,9 +150,20 @@ Missing, in dependency order (status 2026-11-28, after `./publish.sh` landed):
    is open** (`SOURCE_DATE_EPOCH`, sorted members): it would make our md5 ritual a stable archive checksum.
 7. **Screenshots committed on `main`** — **open**: `publish.sh` copies `screenshots/*.jpg|png` if the core repo
    has them, and writes the list into `pak.json`; today there are none, so the store's info page is text.
-8. **README user shape** — **done by generation**: the publishing README is the core README's
-   `BEGIN/END INSTALL` section verbatim + a download link, log path and a source-repo pointer (so
-   `plan.md §N` citations do not die in the slim tree).
+8. **README user shape** — **owned by the publishing repo** (owner ruling 2026-11-29, plan.md §12 **OD-22**):
+   the publishing `README.md` is a hand-maintained file **tracked in `nextui-gbuc-pak`**, and `publish.sh`
+   **validates it, never regenerates it** (gate 6). Rationale: the publishing tree is the storefront surface
+   (download link, install steps, caveats, log path) while the core README is the engineering document — they
+   now diverge on purpose, and a generated file in a repo with no commits is not owned by anybody.
+   What gate 6 refuses on: no `[latest release](<repo_url>/releases/latest)` link; the archive name !=
+   `release_filename` (or its `.sha256` unmentioned); a Licence row that does not name the holder `LICENSE`
+   names, or missing `Simbuino` / `NOTICE` / `THIRD-PARTY.md`; incomplete v1 caveats (`v1 caveats`,
+   `SD card emulation`, `tg5050`); no `plan.md` citation note / no source-repo pointer (rule: a slim tree
+   must not create dead links); a footer whose version != the version being published; and a `README.md`
+   that is not tracked in git. A footer naming a stale `core commit` is a **WARN**, not a refusal — the
+   artifact gates prove the artifact. Bootstrap/refresh is explicit: `./publish.sh --seed-readme` writes the
+   file once from the core README's `BEGIN/END INSTALL` section (with an OWNED-BY-THIS-REPO marker at the
+   top) and the file is hand-owned again immediately after.
 9. **Not published**: `doc/device-logs/`, `doc/artifacts/`, corpus `.hex` — release **assets**
    (Part 1), never repo files.
 

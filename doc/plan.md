@@ -2043,6 +2043,38 @@ the first **published** release (not M0/M1 completion), the `.so` banner/`retro_
 overwritten by the next stage. OD-20 (the author's name in the licence set) rides into the publishing repo in the
 same stage.
 
+**OD-22 — RATIFIED 2026-11-29 (host clock, `date` = Sun 2026-11-29 EET) (owner: "I want README.md in publishing branch
+be independed from the current one" → "Make the publishing repo's README.md owned by the publishing repo
+(hand-maintained)").** The publishing repo's `README.md` is **owned by that repo** and is no longer generated on
+every stage. `publish.sh` gains **gate 6**: it *validates* the publishing repo's `README.md` and refuses on drift;
+it **never overwrites** it. Bootstrap/refresh is explicit — `./publish.sh --seed-readme` runs the generator once
+(= the old behaviour, from the core README's `BEGIN/END INSTALL` section, now writing an `OWNED BY THIS REPOSITORY`
+marker at the top), and from then on the file is hand-maintained in `nextui-gbuc-pak`.
+
+Why it was generated before, and why that is now the wrong rule: generation existed to kill **dead citations**
+(a slim publishing tree cannot cite `plan.md §N` without saying where `plan.md` lives) and to keep the install text
+identical to the `README.txt` inside the pak. Both are satisfiable by *checks* on a hand-owned file; generation
+made the storefront README a build artifact of the engineering README, so a storefront rewrite (the text users read in
+the Pak Store) required a core-repo edit and a re-stage.
+
+Gate 6 refuses on: no `[latest release](<repo_url>/releases/latest)` link; the archive name != `release_filename`,
+or `<name>.sha256` unmentioned; a Licence row that does not name the holder **`LICENSE` names** (the holder string is
+read out of `LICENSE`, so README and licence set cannot disagree), or missing `Simbuino` / `NOTICE` /
+`THIRD-PARTY.md`; incomplete v1 caveats (`v1 caveats`, `SD card emulation`, `tg5050`, case-insensitive); no `plan.md`
+citation note / no pointer to the source repository; a footer whose version != the version being published
+(= version == tag == asset == footer); and a `README.md` that is not tracked in the publishing repo's git.
+A footer naming a stale `core commit` is a **WARN**, not a refusal — the artifact gates already prove the artifact.
+
+Measured 2026-11-29 (five refusals + one warning + one accept, all on a copy at `--pakrepo /tmp/pak-test`):
+footer `0.9.9` → REFUSE "the footer says '0.9.9', this run publishes '1.0.0'"; caveats heading removed → REFUSE;
+holder deleted from the Licence row → REFUSE; source-repo URL replaced by prose → REFUSE; `git rm --cached README.md`
+→ REFUSE "not tracked"; `core commit deadbee` → **WARN** + the run continues; the real repo → `validated as the
+publishing repo's own file: holder 'Andrii Ivushkin', caveats, licence set, footer 1.0.0`, `--dry-run` all gates pass.
+Found and fixed on the way: `publish.sh`'s **documented space-form flags** (`--pakrepo PATH`, `--changes "text"`,
+`--version V`, `--name N`) were dead — the argument loop's `*)` catch-all rejected the value before the second loop
+could consume it (`publish: unknown argument '/tmp/pak-test'`); the loop now takes a value after those four flags,
+with `prev` initialised (`set -u` had made it `prev: parameter not set`).
+
 ## 13. Appendix — evidence and references
 
 Local material
@@ -3731,3 +3763,13 @@ F18 stays gated content-independently by `tests/cpu_test` stages 13/14/15.
   `doc/publishing.md` §3's version row and its "version to publish first" open item are updated to `1.0.0`.
   Frozen history keeps `0.1.0-m1` (`doc/journal/2026-11.md`, every `doc/device-logs/*.txt.xz` banner line), and a
   hand-edited `pak.json` in the publishing repo is **not** a source of truth — `publish.sh` regenerates it.
+
+- 2026-11-29 (host, §7 publishing + §12 **OD-22**): **the publishing repo's `README.md` is owned by that repo;
+  `publish.sh` validates it (gate 6) and never regenerates it.** `--seed-readme` is the explicit one-shot bootstrap
+  (core README's INSTALL text + an `OWNED BY THIS REPOSITORY` marker). Measured: five refusals (footer version,
+  caveats, licence holder, source-repo pointer, untracked file) + one WARN (stale `core commit`) + the real repo
+  validating clean, `--dry-run` green. Side fix booked here because it is a real bug in a documented path: the
+  space-form flags `--pakrepo PATH` / `--changes "text"` / `--version V` / `--name N` were rejected by the argument
+  loop (`publish: unknown argument '/tmp/pak-test'`), and `prev` was unset under `set -u`; both fixed and exercised.
+  `doc/publishing.md` rule 8 is rewritten from "done by generation" to "owned by the publishing repo", and its
+  §2 copy list no longer names a generated `README.md`.
