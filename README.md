@@ -27,6 +27,7 @@ the ATmega decoder (`src/cpu.c`) is the rest of this M1 unit.
 | Screen | 84x48, 7:4, square pixels, no border, 60 fps |
 | Audio | mono 44.1 kHz — 735 samples per frame, from the OCR2B duty stream (§6.5) |
 | Licence | MIT, Copyright (c) 2026 Andrii Ivushkin, derived from [Simbuino](https://github.com/Myndale/Simbuino) (MIT) — see [`NOTICE`](NOTICE), [`THIRD-PARTY.md`](THIRD-PARTY.md) |
+| Names / brands | Gamebuino, NextUI/tg5040/Trimui, libretro, Simbuino and the LGPL Gamebuino library belong to their owners; the shipped samples are the core author's own games — [**Names and brands**](#names-and-brands-whose-name-is-whose) / [`THIRD-PARTY.md` §7](THIRD-PARTY.md) |
 
 ## Install
 
@@ -82,6 +83,33 @@ NextUI — no reboot round-trip.
   A→A, B→B, C→X (`default.cfg` binds them explicitly). The pak's Control page declares
   **L1, R1, L3, R3 as `NONE`** (no function: the console has no such switch) and keeps
   L2/R2 bound-but-unused (plan.md §6.9).
+
+### Names and brands (whose name is whose)
+
+- **Gamebuino** is the trade name of **Papillon Ingénierie SAS** (Saint-Étienne, France) — the company
+  that designs and sells the Gamebuino consoles, "exercant son activité sous le nom commercial
+  « GAMEBUINO »" per its legal notice (https://shop.gamebuino.com/en/content/2-legal-notice; the French
+  text governs). This pak is an **independent emulator**: **not affiliated with, endorsed by, sponsored
+  by, or approved by** Gamebuino / Papillon Ingénierie SAS, and no endorsement is suggested. The name is
+  used nominatively, only to say which console the core emulates (the tag `GBUC`, the folder
+  `Roms/Gamebuino Classic (GBUC)/`, the words "Gamebuino Classic").
+- "Gamebuino Classic" here names the **2014 board**: ATmega328P @ 16 MHz, 84x48 Nokia 5110 / PCD8544
+  panel (plan.md §2). It is **not** the 128x64 ST7565 machine that carries the same name today.
+- **NextUI**, **tg5040**, **Trimui Smart Pro** and **Trimui Brick** are the device ecosystem's names,
+  trademarks of their respective owners; GBUC is a community pak for tg5040, not an official NextUI part.
+- **libretro** is the API of the libretro / RetroArch team; `src/libretro.h` is their MIT header copied
+  verbatim with its notice intact (`THIRD-PARTY.md` §2).
+- **Simbuino** is Mark Feldman's (Myndale) emulator — MIT, and the engine this core translates
+  (`THIRD-PARTY.md` §1, `LICENSE.TXT`).
+- The **Gamebuino library** the games are compiled against is **LGPL-3.0, © Aurélien Rodot** (its tree
+  ships `lgpl-3.0.txt`). GBUC links **no** library code (libc + libm only, the §8 audit) and a `.hex` is
+  a program *compiled from* that library, not a link of it (`THIRD-PARTY.md` §4/§5).
+- The two sample games in this pak — **`BRAVERAT.HEX` and `MOUMOU.HEX` — are the core author's own games**
+  (Andrii Ivushkin, plan.md §12 **OD-19**). They were published by their author on **GitHub only** — never
+  on gamebuino.com — so the site's shared-creation terms (legal notice Art. 9) attach to nothing here, and
+  shipping them in this pak is the author's own permission. The other corpus titles (`blocks.hex`,
+  `a2k.hex`, `sndfx.ino.hex`) belong to their respective authors, are gate titles (plan.md §10.4) and are
+  **not shipped**.
 <!-- END INSTALL -->
 
 ## Building
@@ -99,9 +127,11 @@ Cross builds use NextUI's toolchain image
 Build gates (plan.md §8, enforced by `tools/audit-so.sh`): DT_NEEDED is libc/libm
 only; highest `GLIBC_*` symbol ≤ 2.17; ≥ 20 exported `retro_` functions.
 
-The `.hex` test games are third-party binaries: `tests/run-tests.sh` copies them
+The `.hex` gate games are third-party binaries: `tests/run-tests.sh` copies them
 from a local Simbuino4Web checkout (`GBUC_HEX_SRC` overrides the source path) and
-they are never committed. `vendor/simbuino/` is a pinned, read-only C# reference —
+they are never committed. Of that corpus only the two titles the **author wrote**
+(`braverats.ino.hex`, `moumou.ino.hex`) ship in the pak; `blocks.hex`, `a2k.hex`,
+`sndfx.ino.hex` are gate-only. `vendor/simbuino/` is a pinned, read-only C# reference —
 never compiled, never shipped (`tools/fetch-simbuino.sh`).
 
 ### Preview on the host (dev tool, needs ffmpeg)

@@ -189,6 +189,14 @@ Consequences that are now binding:
   and serves as the executable golden reference.
 - **Reference copy kept out of the build:** `vendor/simbuino/` holds the C# sources
   for diffing. It is never compiled, never linked, and is excluded from the `.pakz`.
+- **Names and brands are a separate obligation from the licence, and it is met by wording, not by code.**
+  "Gamebuino" is the trade name of **Papillon Ingénierie SAS**
+  ([legal notice](https://shop.gamebuino.com/en/content/2-legal-notice), French text governs); the core uses
+  the name **nominatively** (the machine it emulates) and the README states in words that it is **not
+  affiliated, endorsed, sponsored or approved**. The same page's Art. 9 non-endorsement wording is the shape
+  the README follows. The Gamebuino **library** is LGPL-3.0 (Aurélien Rodot) and stays out of the build (§5),
+  and a `.hex` is a program compiled *from* it by its author. Census of every name used here:
+  **`THIRD-PARTY.md` §7**; the shipped sample ROMs' authorship is §4a.
 - **Option C/D (simavr) is closed**, together with risk **R3** (simavr API drift).
   If the M1 performance spike fails (§9/§10.2), reopening the engine question reopens
   the licence question — that trade is recorded as risk **R1** and contingency **turn #51**.
@@ -2004,6 +2012,16 @@ existing `braverats.ino.eeprom` from an older pak is **not** picked up. Not meas
 loader's per-game EEPROM dump, so the shipped pair writes **`BRAVERAT.SAV` / `MOUMOU.SAV`** — 8+3, matching
 the ROM names above. The non-pickup consequence of a rename is unchanged: `BRAVERAT.eeprom` / `MOUMOU.eeprom`
 files from an older pak are not read (measured on host, §6.6).
+
+**Amended 2026-11-29 (§13, owner: "two sample games are written by me … they weren't shared anywhere except
+GitHub"): the two shipped samples are the core author's own games.** `braverats.ino.hex` and
+`moumou.ino.hex` — i.e. `BRAVERAT.HEX` / `MOUMOU.HEX` — are written by **Andrii Ivushkin**, who is also
+`LICENSE`'s copyright holder (§12 **OD-20**). They are in the pak **by their author**, they were published
+**on GitHub only** (never on gamebuino.com), so the site's shared-creation terms
+([legal notice](https://shop.gamebuino.com/en/content/2-legal-notice), Art. 9: credit, licence link, mark
+modifications, share-alike, no suggested endorsement) attach to nothing here, and no third-party licence is
+involved. The remaining gate titles (`blocks.hex`, `a2k.hex`, `sndfx.ino.hex`) stay third-party and stay
+**unshipped**. Recorded in `THIRD-PARTY.md` §4a; the brand side of the same statement is §7.
 
 `make-pakz.sh` carries the ship list as `<source>:<shipped name>` pairs and gained a **Roms whitelist** mirroring the
 pak-file rule (§7 hygiene): every file in the staging dir not on the ship list is deleted before packing, so a
@@ -3829,3 +3847,33 @@ F18 stays gated content-independently by `tests/cpu_test` stages 13/14/15.
   Booked, not fixed here — the file name moves no emulated cycle, and stage 15 owns the persistence axis.
   Open (device): the M2 run of §6.6 / `doc/device_runs.md` now lands on `MOUMOU.SAV`; the old
   `Saves/GBUC/MOUMOU.eeprom` on a card is orphaned by design.
+
+- 2026-11-29 (host, §4 + §12 **OD-19** + `THIRD-PARTY.md` §4/§7, owner: "two sample games are written by me",
+  "no, the games weren't shared anywhere except github", then "Add appropriate trademark/branding into readme"):
+  **the two shipped samples are the core author's own games, and the pak now says whose names are whose.**
+  1. **Authorship.** `braverats.ino.hex` → `BRAVERAT.HEX` and `moumou.ino.hex` → `MOUMOU.HEX` are written by
+     **Andrii Ivushkin** (the `LICENSE` holder, §12 OD-20). They ship **by their author**; they were published
+     **on GitHub only**, never on gamebuino.com, so the site's shared-creation licence
+     ([legal notice](https://shop.gamebuino.com/en/content/2-legal-notice), Art. 9: credit the work, link the
+     licence, mark modifications, share-alike, no suggested endorsement) attaches to nothing in this pak.
+     This closes the licence question that the 2026-11-28 publishing audit left open on the ROM side: the
+     shipped pair needs no grant, and the gate corpus (`blocks.hex`, `a2k.hex`, `sndfx.ino.hex` — A2K's
+     `.ino` is signed "Carlos Mari, Nov 2014") stays third-party and **unshipped**.
+  2. **Branding.** New README section **"Names and brands (whose name is whose)"**, inside the
+     `BEGIN/END INSTALL` block so it travels into the pak's on-device `README.txt` and into the storefront
+     seed: Gamebuino is the trade name of Papillon Ingénierie SAS (citation above, French text governs);
+     GBUC is an independent emulator, **not affiliated / endorsed / sponsored / approved**, no endorsement
+     suggested; the name is used nominatively (`GBUC`, `Roms/Gamebuino Classic (GBUC)/`); "Classic" here names
+     the **2014** board (ATmega328P, 84x48 PCD8544, §2) and not the 128x64 ST7565 machine of the same name;
+     NextUI / tg5040 / Trimui Smart Pro / Trimui Brick, libretro (RetroArch team), Simbuino (Mark Feldman)
+     and the LGPL-3.0 Gamebuino library (Aurélien Rodot) are named with their owners. The full census is the
+     new **`THIRD-PARTY.md` §7**; §4 gains the binding bullet.
+  Facts checked, not assumed: the corpus build root ships `lgpl-3.0.txt` with
+  `(C) Copyright 2014 Aurélien Rodot` (`~/Arduino/libraries/Gamebuino/`, the §2 tree) — the library stays a
+  read-only fact source and a build input of the *games*, never of the core (§5, and the §8 audit: the `.so`
+  needs libc/libm only); `moumou.ino` is in the local tree, `braverats` is not (the `.hex` came from the
+  Simbuino4Web corpus) — recorded as authorship, not as a source path; no content was taken from
+  gamebuino.com (the legacy wiki appears as a cited **fact source** only, e.g. §6.6's `.SAV` convention).
+  Docs: README (+ regenerated `dist/…/README.txt`), `THIRD-PARTY.md` §4a/§4b/§7, §4 bullet, §12 OD-19
+  amendment, this row, `progress.txt`; the publishing repo's hand-owned `README.md` gains the same brand
+  section (validated by gate 6, `./publish.sh --dry-run`). No source file, no gate, no artefact changed.

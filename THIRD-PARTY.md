@@ -298,7 +298,7 @@ M1-b translation notes (the engine modules above, recorded in the same commit as
 | Use | Behaviour reference for LCD page-RAM state and audio timbre (plan.md §10.4) |
 | Licence | MIT — it is shipped inside the Simbuino repo |
 
-## 4. Test games (third-party binaries, not committed)
+## 4. Game ROMs — the two shipped samples (the core author's own) and the third-party gate titles
 
 Copied by `tests/run-tests.sh` from `/home/willow/Arduino/Simbuino4Web-patched/hex` into
 gitignored `tests/games/` (plan.md §10.4 corpus, interview turn #14):
@@ -321,9 +321,22 @@ toggling, so it paints nothing here and nothing in Simbuino4Web either (same two
 "LcdDevice pin wiring"), while the rebuild paints on the plan.md §2 pins (host: lit=686, 9
 `Display::update()` frames; confirmed on tg5040 by the user).
 
-These are Gamebuino Classic games by their respective authors, distributed for the Simbuino
-web emulator. They are sample ROMs only — the `.pakz` ships them under
-`Roms/Gamebuino Classic (GBUC)/` as playable samples, and they are never linked into the core.
+### 4a. Shipped: the two samples are the core author's own games
+
+`braverats.ino.hex` → **`BRAVERAT.HEX`** and `moumou.ino.hex` → **`MOUMOU.HEX`** (the ship list, plan.md
+§12 **OD-19**) are **written by the core's author, Andrii Ivushkin** (owner's statement 2026-11-29). They are
+in the `.pakz` under `Roms/Gamebuino Classic (GBUC)/` as playable samples **by their author**: no third-party
+grant is needed, and no third-party grant is implied. They were published by their author **on GitHub only**,
+never on gamebuino.com, so the gamebuino.com shared-creation terms (legal notice Art. 9: credit, licence link,
+share-alike) attach to nothing in this pak. Distribution beyond this pak is the author's call; this document
+records authorship, it does not license the ROMs to anybody.
+
+### 4b. Not shipped: the rest of the gate corpus is third-party
+
+`blocks.hex`, `a2k.hex`, `sndfx.ino.hex` are Gamebuino games by their respective authors (`A2K.ino` is signed
+"Carlos Mari, Nov 2014"), distributed for the Simbuino web emulator. They are **gate subjects only** (plan.md
+§10.4): never linked into the core, never committed, and **not in the `.pakz`** (plan.md §12 **OD-19**). No
+licence grant for them is recorded here, and shipping nothing of theirs means none is needed.
 
 ## 5. Read-only reference material (never a build input)
 
@@ -397,3 +410,15 @@ upstream; each has a gate line that pins it. Frame hashes move with these fixes
 Reference facts (pin map, PCD8544 commands, key definitions) that upstream shares with the
 GPL cross-checks are re-derived from the datasheets and the MIT Gamebuino library, as §5
 records; the divergences above are engine-semantics choices, not licence bookkeeping.
+
+## 7. Names and brands — nothing here is ours, nothing there is us
+
+| Name | Who owns it | How GBUC uses it |
+|---|---|---|
+| **Gamebuino** (and the label "Gamebuino Classic") | the trade name under which **Papillon Ingénierie SAS** (SAS, Saint-Étienne, France — "exercant son activité sous le nom commercial « GAMEBUINO »", legal notice <https://shop.gamebuino.com/en/content/2-legal-notice>, French text governs) designs and sells the consoles; that notice also reserves the company's IP in its site and its derivatives | **nominative use only** — the words name the machine the core emulates (the tag `GBUC`, the label, the folder `Roms/Gamebuino Classic (GBUC)/`). GBUC is an independent emulator: **no affiliation, no endorsement, no sponsorship, no approval**, and the README states it in those words so nothing is suggested. No text, logo, artwork, font, ROM or code from gamebuino.com, shop.gamebuino.com or legacy.gamebuino.com is in this tree: the legacy wiki is used as a **source of facts** with citation (plan.md §2, §6.6 — e.g. the `<GAME NAME>.SAV` convention, §6.6), never as a source of content |
+| the word **"Classic"** | — | the pak says "Gamebuino Classic"; the machine modelled is the **2014** board (ATmega328P @ 16 MHz, 84x48 Nokia 5110 / PCD8544 — plan.md §2), not the later 128x64 ST7565 board that carries the same name. Said in the README so the label cannot mislead |
+| **NextUI**, **tg5040**, **Trimui Smart Pro**, **Trimui Brick** | the NextUI / Trimui device ecosystem and its respective owners | the target platform of this pak; GBUC is a community pak for tg5040, not an official NextUI component |
+| **libretro** | the libretro / RetroArch team | the API the core implements; `src/libretro.h` is their header, verbatim, notice intact (§2) |
+| **Simbuino** | Mark Feldman (Myndale) | the MIT engine this core is a translation of (§1) |
+| the **Gamebuino library** (`Gamebuino.h`, `Display.cpp`, …) | **Aurélien Rodot, LGPL-3.0** (the tree ships `lgpl-3.0.txt`) | never compiled, never linked, never a header/ABI dependency (§5). A `.hex` is a program **compiled from** that library by its author — the library's user, not a linked copy of it |
+| **`BRAVERAT.HEX`**, **`MOUMOU.HEX`** | the core's author (Andrii Ivushkin) | his own games (§4a), published **on GitHub only** — never on gamebuino.com, so that site's shared-creation terms (legal notice Art. 9: credit the work, link the licence, mark modifications, share-alike, no suggested endorsement) attach to nothing in this pak. Shipped by their author; the non-endorsement wording the README uses is the same shape that clause takes |
