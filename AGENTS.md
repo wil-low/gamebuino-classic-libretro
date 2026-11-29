@@ -35,6 +35,11 @@ state.c` do not exist). The licence baseline is OD-1 Option A: MIT→MIT transla
   the library) · `./build-tg5040.sh` + `./make-pakz.sh` + `tools/audit-so.sh` (§8 audit) +
   `tools/enc/` (Python opcode harness) · `build/` + `out/` + `dist/` never committed · corpus
   `tests/games/*.hex` **read-only**.
+- **Publishing is a separate repo (`../nextui-gbuc-pak`) and the `.so` is always a hand build.**
+  `./publish.sh` copies a *verified* artifact set there (`pak.json`, generated `README.md`, licence set,
+  `pak/{launch.sh,default.cfg}`, `GBUC.pakz` + `.sha256` as **release assets**) and **compiles nothing**;
+  it refuses to copy an archive it cannot tie to the audited core. Never hand-copy into the publishing
+  repo. Contract + references: `doc/publishing.md` Part 2, plan.md §7/§13.
 - References are **read-only, never copied** (plan.md §4): Simbuino4Web JS at
   `~/Arduino/Simbuino4Web-patched/Index_files/` (driven by `tests/golden/golden_trace.js`),
   Simbuino C# + datasheet PDFs at `~/prj/simbuino`, gbsim/simavr behaviour notes only.

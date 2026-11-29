@@ -762,6 +762,13 @@ Install/verify:
 - README must state the v1 caveats verbatim: **no SD card**, no battery/I2C/serial,
   no tg5050/h700 build, no resume-from-savestate cross-game, `Menu` button exits.
 
+**Publishing (2026-11-28, §13):** `./publish.sh` copies a *verified* artifact set from this repo into the
+publishing repo `../nextui-gbuc-pak` (`pak.json`, generated `README.md`, the licence set, `pak/launch.sh`,
+`pak/default.cfg`, `GBUC.pakz` + `.sha256` as **release assets**). It compiles nothing — the `.so` stays a hand
+build — and it refuses to copy an archive it cannot tie to the audited core (version string in the `.so`,
+§8 audit, archive freshness, §7 contract + md5, payload == tracked sources). Store contract and the three
+reference paks: `doc/publishing.md` Part 2. Pak Store submission stays out of v1 scope (§1).
+
 ---
 
 ## 8. Build
@@ -3572,3 +3579,41 @@ F18 stays gated content-independently by `tests/cpu_test` stages 13/14/15.
   and the last full run had only the pre-existing stage-21 owner's-call census FAIL.
   Open (device): the Control page with the four `NONE` rows, and the 8+3 names in the rom list with a fresh
   `Saves/GBUC/BRAVERAT.eeprom`; the old long-named files must be deleted by hand, because the boot script merges.
+
+- 2026-11-28 (host, **publishing**: `./publish.sh` + the `nextui-gbuc-pak` repo; contract measured in
+  `doc/publishing.md` Part 2): the publishing surface is now a **separate repo**,
+  `/home/willow/prj/nextui/nextui-gbuc-pak` (`origin git@github.com:wil-low/nextui-gbuc-pak.git`, `main`),
+  and `./publish.sh` is the only thing that writes into it. **The `.so` stays a hand build**
+  (`./build-tg5040.sh`, then `./make-pakz.sh`): `publish.sh` compiles nothing, it refuses to copy what it
+  cannot prove — gates, in order: (1) published version == `GBUC_CORE_VERSION` in `src/libretro.c`
+  (`0.1.0-m1`) **and that string is present in the cross `.so`** (`strings | grep -F`), (2) `tools/audit-so.sh
+  … 2.17` (§8) on the cross `.so`, (3) `out/nextui.gbuc.tg5040.pakz` newer than that `.so`, (4) the `.so`
+  **inside** the archive md5-equal to the audited `.so` and the pak = exactly the §7 contract
+  (`launch.sh default.cfg gbuc_libretro.so README.txt`) with the §12 OD-19 rom whitelist, (5) the
+  publishing repo's `pak/launch.sh` + `pak/default.cfg` byte-equal to the payload **inside** the `.pakz`
+  (the drift failure mode of a publishing repo). Uncommitted **tracked** changes under
+  `src tests tools Makefile` block it (`GBUC_PUBLISH_FORCE=1` overrides).
+  **Measured, and the first real catch:** the archive on disk (`out/nextui.gbuc.tg5040.pakz`, packed
+  22:27) carried the **pre-§6.9** `default.cfg` (mtime 22:22, no `NONE` rows) while the tracked
+  `dist/Emus/tg5040/GBUC.pak/default.cfg` was edited at 22:30 (commit `f33dece`): gate 5 printed
+  `default.cfg inside …pakz differs from the tracked source … — payload drift`. Repro:
+  `./publish.sh --dry-run` → REFUSE; `./publish.sh --make-pakz --dry-run` → all gates pass
+  (core md5 `a839b425968801b4bbe511637954a3db`, core `@d14804f`, archive 9 entries,
+  `GBUC.pakz` sha256 `d7bba47e4066c43d44228ecc7d5e7603c2a6093f1c69a8696f5e860e0d3f9d01`).
+  Root cause named: `make-pakz.sh` copies the core and regenerates `README.txt` but **never touches
+  `launch.sh`/`default.cfg`** — they ride from `dist/` as tracked files, so the archive is only as fresh
+  as the last manual copy; the freshness rule (§7) is now enforced at publish time, not assumed.
+  What lands in the publishing repo: `pak.json` (`name GBUC` == the tag, `type EMU`, `version`,
+  `repo_url` from its own `origin` normalised ssh→https, `release_filename GBUC.pakz`, `platforms
+  ["tg5040"]`, changelog keyed by version, screenshots list), generated `README.md` (the core README's
+  `BEGIN/END INSTALL` section verbatim + a source-repo pointer, so `plan.md §N` citations are not dead
+  links in a slim tree), `LICENSE LICENSE.TXT NOTICE THIRD-PARTY.md`, `pak/{launch.sh,default.cfg}`,
+  `.gitignore`. `GBUC.pakz` + `GBUC.pakz.sha256` are **release assets, never committed** — the `.pakz`
+  extension is what tells the Pak Store to unzip at the SD root (`utils/functions.go:122`), and
+  tag == `version` == asset name is one chain, checked daily by the store's own `verify_releases.yml`.
+  `--commit` / `--tag` / `--release` act in the publishing repo; nothing is pushed by default.
+  Out of scope per §1 (Pak Store submission), so deliberately **not** copied: `doc/`, `progress.txt`,
+  `doc/device-logs/`, corpus `.hex`, the probes. Open (owner): the first published version string
+  (`0.1.0-m1` passes the store pattern; `v0.1.0` is the cleaner shape), `--changes` text, screenshots in
+  `screenshots/` (the store fetches them from `raw.githubusercontent main/<path>`), `update_ignore`
+  (empty today = a store update re-merges the two samples), CI (publishing is manual by decision).
