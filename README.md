@@ -85,6 +85,16 @@ NextUI — no reboot round-trip.
   A→A, B→B, C→X (`default.cfg` binds them explicitly). The pak's Control page declares
   **L1, R1, L3, R3 as `NONE`** (no function: the console has no such switch) and keeps
   L2/R2 bound-but-unused (plan.md §6.9).
+- **Keeps up with real hardware — and can run slightly fast.** The shipped machine steps the CPU in batches of
+  16 instructions (plan.md §12 **OD-18**), which is what puts tg5040 over the 16 M cycles/s performance gate:
+  measured on the device at `n = 64` it is **17.00-18.30 M AVR cycles/s = 106-114 % of the 16 MHz the emulated
+  ATmega328P runs at** (moumou, 30 `perf:` samples, `doc/device-logs/GBUC-2026-11-27-moumou-batch64.txt.xz`,
+  plan.md §10.2) against **33-37 %** for the pre-batch (per-instruction) build, and the shipped `16` sits between
+  those anchors, ~103 % of real time. tg5040 does not throttle above 60 fps, so a surplus is gameplay tempo
+  (games run a few % fast) rather than a saving. The device A/B of the shipped `16` against `8`/`32` is recorded
+  as open (plan.md §12 **OD-18**), and the live number is the `perf:` line of `.userdata/tg5040/logs/GBUC.txt`.
+  The speed knob the old deficit authorised (`gbuc_cpu_speed` 10/25/50/75/100 % + `gbuc_turbo`, plan.md §6.10,
+  risk **R1**) is therefore **not implemented**: with the batch shipped there is nothing for the player to trim.
 
 ### Names and brands (whose name is whose)
 
@@ -180,13 +190,14 @@ Printed summary: core name/version, base geometry, aspect, fps, sample rate, the
 accepted pixel format, wall fps, the audio RMS per frame, and the **audio delivery census** — the batch
 sizes in stereo frames (`min`/`max`), how many ms of audio the run delivered against the wall time it
 spent, and whether `L != R` anywhere. `--dwell MS` spends wall time per frame on purpose, which
-reproduces the tg5040's "core cannot reach 60 fps" condition on the host (measured on the shipped
-build: 22 fps wall at 41 ms/frame → **37 %** of the audio consumed; the 735-stereo-frames batch size
+reproduces the **pre-batch** tg5040's "core cannot reach 60 fps" condition (33-37 % of real time, plan.md §10.2)
+on the host (measured on the shipped build: 22 fps wall at 41 ms/frame → **37 %** of the audio consumed; the
+735-stereo-frames batch size
 is the contract on both the fast and the slow side).
 
 ## Core options (plan.md §6.10)
 
-minarch shows these under **Emulator → Options** (persisted in
+minarch shows **two** options under **Emulator → Options** (they persist in
 `.userdata/tg5040/GBUC-gbuc/minarch.cfg`):
 
 | Option | Values | Default (menu preselect) |
@@ -194,109 +205,18 @@ minarch shows these under **Emulator → Options** (persisted in
 | `gbuc_lcd_contrast_ramp` | Low / Normal / High | **Low** |
 | `gbuc_logging` | On / Off | Off |
 
-The value labels are capitalized, and the menu's preselect is `Low` (plan.md §6.10, 2026-11-29). The
-contrast **index** is the same value the old labels used (`Low`=0, `Normal`=1, `High`=2) and the core's own
-code default stays `1` = Normal: a frontend that answers nothing (`tests/smoke --settings=defaults`, the gate)
-still runs Normal, measured — `tests/smoke tests/games/moumou.ino.hex 60 --settings=defaults` is
-`fbhash=D86D3F69 halts=0` with the old labels and with the new ones. What moves is the **device** preselect,
-which minarch takes from `default_value`: the shipped machine now starts at Low.
+Contrast is the panel's VOP ramp (`Low` = 0, `Normal` = 1, `High` = 2); the core's own code default stays
+`Normal`, so a frontend that answers nothing still runs Normal — the preselect is what the device menu
+starts with.
 
-No frameskip, no CPU % / turbo option in the shipped menu, no **Step batch** row (plan.md §12
-**OD-18**, owner's ruling 2026-11-28: "make 16 as define in code, remove Step batch emulator option") and —
-since plan.md §12 **OD-17** (same ruling day) — no **LCD gray blend** and no **RNG seed** row: a monochrome panel
-has no gray to blend (the library's 4-shade appearance *is* fast black/white switching, so the
-option moved nothing on screen), and the seed has no player-facing answer. Both stay in the code:
-`gbuc_opt.gray_blend = 3` (§6.10's recorded depth, inert — `src/lcd.c` composes 1-bit and nothing
-consumes the field until the M2 temporal blend lands) and `gbuc_opt.rng_mode = 1` = **random**,
-which is what a real console does (it seeds `random_register()` from ADC noise). They are seeded by
-`gbuc_options_set_defaults()` and `gbuc_options_read()` never asks the frontend for them, so a stale
-`minarch.cfg` entry for a removed key cannot move the machine.
-
-**The step batch is a code default of 16 (plan.md §12 OD-9 (b) + **OD-18**, plan2-port §2 D30).**
-The batch amortizes the timer + interrupt service over n instructions; `n = 1` is the licence source's own loop
-(`AtmelProcessor.cs:125-153` `Step()`) and stays the `-DGBUC_STEP_BATCH=1` side. Simbuino4Web amortizes over 64
-(`AtmelProcessor.js:179-193`). Measured, host, `tests/probe_batchspeed` (board path, `--batch=<n>`, 120 frames):
-n = 1 → **146 M** AVR cycles/s, 8 → 151, 16 → 151 (mean batch 12.1 instructions), 32 → 151, 64 → 151,
-128 → 148, 256 → 146 — the curve saturates (the early ends cap a batch at ~24 instructions) and the marginal
-gains are ×1.18 at 16, ×1.07 at 32, ×1.05 at 64, ≤ ×1.02 past that. Measured on tg5040 (moumou, 30 `perf:`
-samples per value, 2026-11-27/28): **8 = 64 % of the 16 M gate (worst case 92 % of real time), 16 ≈ 103 %,
-32 ≈ 106 %, 64 = 109 %**, `halts=0 stalls=0` at every value, 101STARS unchanged at 64. Above real time tg5040
-does not throttle, so the surplus is gameplay tempo, not a lower bill: **16 is the smallest value that clears
-the gate in its worst case**, which is the choice rule. What it costs, measured: an interrupt is taken up to
-n-1 instructions late, so the picture/audio phase moves — 101STARS on 43 of 120 frames **already at n = 8**;
-the 266 666-cycle frame budget stays exact at every n (the batch is capped inside the slice, overshoot ≤ 3
-cycles, `tests/cpu_test` stage 11), and the gate rows (cycle totals, panel bytes, `isr=`) are identical at
-1, 16 and 64 on all five titles. The A/B is the build knob `-DGBUC_STEP_BATCH=<n>` (wipe the object tree) plus
-`tests/probe_batchspeed … --sweep=1,8,16,32,64,128,256`, which measures any value 1..256 with no rebuild.
-
-**Five switches left the menu on 2026-11-30 (plan.md §12 **OD-14** and **OD-15**) and two more on
-2026-11-28 (plan.md §12 **OD-17**); the menu carries no axis whose answer the machine has already
-settled:**
-
-| Axis | Where the default lives | Shipped value | The A/B is a build |
-|---|---|---|---|
-| Speaker enable | `GBUC_AUDIO_ENABLED`, `src/audio.h` | 1 = the frame's 735 samples are emitted | `-DGBUC_AUDIO_ENABLED=0` (host: `tests/smoke --audio=0`) |
-| Speaker level | `GBUC_AUDIO_VOLUME`, `src/audio.h` | 100 = unity gain | `-DGBUC_AUDIO_VOLUME=80` (host: `--vol=N`) |
-| Speaker DC-block | `GBUC_AUDIO_DCBLOCK`, `src/audio.h` | 1 = enabled | `-DGBUC_AUDIO_DCBLOCK=0` |
-| Audio pacing | the delivery contract itself, `src/libretro.c` | 735 stereo frames per frame | removed (one shape) |
-| LOADER vector at word `0x3FFE` | `GBUC_LOADER_SHIM`, `src/board.h` | 1 = shim (our own `ret`) | `-DGBUC_LOADER_SHIM=0` |
-| Step batch (**OD-18**) | `GBUC_STEP_BATCH`, `src/ctx.h` | 16 instructions per timer+interrupt service | `-DGBUC_STEP_BATCH=1` = the licence source's loop; `tests/probe_batchspeed` measures any n 1..256 |
-
-The speaker pair (**OD-15**, owner's ruling 2026-11-30: "remove emulator options: Audio, Audio Volume,
-keep defaults in code: enabled and 100") is on at full drive: the core emits the model's own level
-(`sample * 100 / 100`), and the mapping's ±8192 scale (plan.md §6.5) means no level can clip. The
-mute axis came back a **NULL** on the device — the tg5040 buzzed with the speaker off as with it on
-(flaws **F11** items 2-3) — so neither axis had a player-side answer left to give. `100` is 25 % louder
-than the `80` the menu shipped before, and the plan.md §10.1 snapshot is **re-frozen on it**
-(2026-11-30): `tests/golden/hashes.txt` now reads `audio_rms` 2093 / 2041 / 2093 / 2081 / 7142 (erased)
-and 2093 / 2041 / 2093 / 2081 / 7235 (page), with every panel, EEPROM, cycles and halts value identical
-to the previous snapshot — 6010 of its 6020 rows moved, all of them in the audio column (plan.md §12
-OD-15 carries the measurement; the approval is the file's `# APPROVAL:` line).
-
-The DC-block (flaws **F11**, decision **D27**) subtracts the running mean of every level the model
-has played; `-DGBUC_AUDIO_DCBLOCK=0` plays the mapped duty as-is, which is what the golden engine's
-own `AudioPlayer` emits. The device A/B of that axis came back a **NULL** — the tg5040 buzzed on both
-sides — and the frame-shape measurements are in `src/audio.h`, so the axis is a fidelity question for
-the code, not a taste question for the player (`tests/board_test` stage 16 A12 witnesses both sides).
-
-Audio pacing (decision **D28**) was the delivery-axis switch: `on` spread each frame's samples over
-the frame's measured wall time, which raised the audio the frontend consumes from 37 % to 95 % at the
-reproduced tg5040 rate, and the owner's device verdict was that **`off` sounds more accurate**
-(flaws **F11** item 11). The shipped delivery is therefore `off`'s stream alone — exactly 735 stereo
-frames per frame, plan.md §5 — and the wall-time spread is gone from the code with it.
-
-The LOADER vector (plan.md §12 **OD-10/OD-11**) answers the library's `icall` to flash word `0x3FFE`
-(the C key on a title screen). GBUC ships and reads no bootloader, so game switching is the frontend's
-job and the vector only has to answer: `shim` = our own `ret`, the case the library's own "No SD card
-or no LOADER.HEX" screen covers. `off` — the erased vector, where a loader call lands the way an
-app-only image would leave it — is the measuring stick, kept as the build knob.
-
-**The gray-blend depth and the RNG mode (plan.md §12 OD-17, owner's ruling 2026-11-28: "the LCD gray
-blend option shows no difference; gray on a monochrome panel is simulated by fast switching between
-black and white, there is nothing to improve — remove it, and remove the RNG seed line too, keeping
-`random` in code").** The option was honest about an unshipped feature: the §6.4 temporal blend is the
-M2 unit, so every value of `gbuc_lcd_gray_blend` composed the same 1-bit picture, and the panel's
-4-shade look comes from the library's own dithering, which the core renders exactly. The fields stay in
-`gbuc_options` (blend depth 3, RNG mode `random`) so the M2 blend and the ADC-noise seed have their
-named home; they have **no build knob**, because with no consumer there is nothing to A/B — the A/B is
-the implementation, not a flag. `tests/run-tests.sh` stage 2b registers 2 options and fails if any
-removed key (gray, rng, step batch) reappears in the payload.
-
-**Measured on tg5040 (plan.md §10.2):** 5.26-5.97 M AVR cycles/s = **33-37 %** of the
-16 MHz the emulated ATmega328P runs at (braverats, `perf:` log lines, frames 120-240;
-host for comparison: 40-80 M). The device is therefore ~3x slower than real time,
-which is audible: the speaker buzzes, because the audio FIFO starves while the core
-burns its frame budget. Half of what the tg5040 buzzed on was ours — the core delivered
-mono samples to a contract that counts stereo frames, i.e. half the frame's audio on the
-wire (found 2026-11-26, flaws **F11**, decision **D28**); that is fixed, the frame-rate
-deficit is not, and the frame's 735 stereo frames are the contract on both the fast and the slow side
-(the pacing mitigation measured 37 % → 95 % and was shipped as `off`, then removed with its menu entry,
-plan.md §12 OD-14). The cycles/s number authorises
-the turn #51 contingency
-(`gbuc_cpu_speed` 10/25/50/75/100 % + `gbuc_turbo` on L2, plan.md §6.10, risk **R1**);
-it is not implemented yet, so every game currently plays at ~1/3 speed. The core's
-own panel/audio state is unaffected by the option menu: read the `perf:` line in
-`.userdata/tg5040/logs/GBUC.txt` for the live number.
+**That is the whole menu.** Every other axis the machine can vary is a **code default, not a menu entry**:
+plan.md §12 **OD-14/OD-15/OD-17/OD-18** removed the options whose measurements had already settled the answer
+(audio enable / volume / DC-block, audio pacing, the LOADER vector, step batch, gray blend, RNG seed), and each
+one keeps its macro plus a build-time A/B (`-D<KNOB>=0`, named with its source file in plan.md §6.10).
+`tests/run-tests.sh` stage 2b registers the shipped option count and fails if a removed key reappears in the
+payload. The ruling-by-ruling history — the device `cycles/s` sweep behind step batch 16, the audio snapshot
+re-freeze, the tg5040 NULL results — lives in plan.md §12, not in this README. The live speed number is
+the `perf:` line of `.userdata/tg5040/logs/GBUC.txt`.
 
 ## Source layout
 

@@ -26,7 +26,7 @@ Pro / Brick, bundled core-inside-pak so it survives NextUI updates.
 | EEPROM | 1 KB persistent per ROM, `$SAVES_PATH/GBUC/<rom>.SAV` |
 | Save states | Full state serialize (`retro_serialize`) with version + ROM CRC header |
 | Input | dpad + left stick, GB A/B/C, `RETRO_DEVICE_JOYPAD` |
-| Core options | the §6.10 menu of 2026-11-28: LCD contrast, debug logging, step batch — the audio pair, the gray-blend depth and the RNG seed are code defaults (§12 **OD-14/OD-15/OD-17**); CPU % + turbo only as the §11/R1 perf contingency (turn #51) |
+| Core options | the §6.10 menu as shipped (2026-11-29): **2 options — LCD contrast, debug logging**; the audio triple, audio pacing, the LOADER vector, the step batch, the gray-blend depth and the RNG seed are code defaults with build-knob A/B (§12 **OD-14/OD-15/OD-17/OD-18**); CPU % + turbo only as the §11/R1 perf contingency (turn #51) |
 | Packaging | `.pakz` with core inside the pak + README install section |
 
 **Out of scope for v1** (turns #10, #11, #16): SD card (read **and** write),
@@ -983,10 +983,17 @@ No hard-coded guessing.
   a title fault. Consequence the owner measured by hand: **a 60 s wall run is ~22 s of gameplay, not
   enough to finish moumou**, so the §9 M2 device leg is parked with the run protocol
   (`doc/device_runs.md`); the §6.10 speed menu + `gbuc_turbo` is the answer, and its bar is a
-  measured device percentage per setting |
+  measured device percentage per setting.
+  **CLOSED on device 2026-11-27, shipped 2026-11-28 (§12 OD-18): the step batch is the remedy, not the speed
+  menu.** `n = 64` measured **17.00-18.30 M = 106-114 % of 16 MHz** on moumou
+  (`doc/device-logs/GBUC-2026-11-27-moumou-batch64.txt.xz`, 30 `perf:` samples, `halted=0 stalls=0`), the shipped
+  `16` sits at **~103 % of real time** (interpolated between the `n = 1` and `n = 64` device anchors, §12 OD-9 (b)
+  fact 3), so tg5040 is **over §10.2's gate**: the README's v1 caveats now read "keeps up with real hardware — and
+  can run slightly fast", not 1/3. `gbuc_cpu_speed`/`gbuc_turbo` stay unimplemented and measurement no longer
+  asks for them; the open leg is the device 8/16/32 A/B (§12 OD-18), owner's correction 2026-11-29 |
 | **R2** | Licence provenance: simavr/gbsim are GPLv3, Simbuino is MIT; core ships MIT (OD-1) | Mixing GPL code into an MIT core | Resolved by OD-1 = Option A: no simavr/gbsim code in the build; ship Simbuino `LICENSE.TXT` + `NOTICE` attribution and a `THIRD-PARTY.md` provenance table |
 | **R3** | **closed** by OD-1 (simavr is not used) | none | n/a (kept for the audit trail) |
-| **R4** | **MEASURED, REAL.** Host 66.4 M AVR cycles/s (`blocks.hex`, 415 % of 16 MHz) vs device 33–37 %: the device/host ratio is ~7-8x | R1 | Opcode dispatch is lean (generated word-indexed table, no C# object indirection); the shortfall is the device, so the answer is R1's knob, not the interpreter |
+| **R4** | **MEASURED, REAL.** Host 66.4 M AVR cycles/s (`blocks.hex`, 415 % of 16 MHz) vs device 33–37 % **at `n = 1`** (post-batch the device is over 16 M, see R1): the device/host ratio was ~7-8x | R1 | Opcode dispatch is lean (generated word-indexed table, no C# object indirection); the shortfall is the device, so the answer is R1's axis — it came out as the step batch (§12 **OD-18**), not the interpreter and not the speed menu |
 | **R5** | Pull-up/input semantics mismatch (gbsim's documented "pull-up hack") | Games read stuck buttons | Explicit PIN computation rule (§6.3); verify with `blocks.hex` dpad on device |
 | **R6** | Gray appearance mismatch (temporal blend vs real panel) | Visibly wrong art | Calibrate on the real unit (§10.5). The shipped renderer is **pure 1-bit** and the blend depth is a code default with no consumer (`gbuc_opt.gray_blend`, §12 **OD-17**: the menu row showed no difference because every value composed the same 1-bit picture), so a calibration is a code change with a device A/B, not a menu pick |
 | **R7** | Audio timbre/level off (RC filter + piezo unknown) | Quiet/harsh sound | Calibrate against real hardware; use Simbuino's mapping as the reference curve |
@@ -3951,6 +3958,7 @@ F18 stays gated content-independently by `tests/cpu_test` stages 13/14/15.
   measured, `publish: unknown argument '--out'`); `./publish.sh --dry-run` → every gate passed, gate 6 validates
   the regenerated storefront README (asset sha256 changed to `ed621b3e…` with the text, core md5 unchanged
   `56c0a09a…`). No C file changed, so no gate re-run beyond these.
+
 - 2026-11-29 (host, docs, owner: "update both readmes with links http://legacy.gamebuino.com/Main_Page.html for
   Gamebuino Classic, http://legacy.gamebuino.com/classic_games/index.html for downloadable games" + "put 1st link
   where Gamebuino Classic is introduced"): **the legacy Gamebuino site is linked from the published READMEs.**
@@ -3966,3 +3974,36 @@ F18 stays gated content-independently by `tests/cpu_test` stages 13/14/15.
   (its hand-edited `System / tag` row survived the regeneration → generator and hand-owned file agree);
   `./make-pakz.sh` regenerated `dist/…/README.txt` with both URLs (grep lines 11 and 65);
   `./publish.sh --dry-run` → every gate passed, asset sha256 `a19303dc…`, core md5 `56c0a09a…` unchanged.
+
+- 2026-11-29 (host, docs, owner: "I don't like 'Core options (plan.md §6.10)' — too many technical info and
+  progress track for frontline README, Tiny up"): **the core README's `## Core options` section is 20 lines, not
+  111** (`README.md` 307 → 217 lines). It keeps the user-facing shape — the two-row option table
+  (`gbuc_lcd_contrast_ramp` Low/Normal/High preselect **Low**, `gbuc_logging` On/Off), the one sentence about the
+  code default staying Normal when the frontend answers nothing, and a pointer: the settled axes live in code with
+  build-knob A/B (§12 **OD-14/OD-15/OD-17/OD-18**), `tests/run-tests.sh` stage 2b fails if a removed key reappears,
+  the rulings themselves are plan.md §12, the live speed number is the `perf:` log line. The measurement prose
+  moved out, **not out of the record**: plan.md §6.10 + §12 OD-9(b)/OD-15/OD-17/OD-18 carry the batch sweep
+  (per-title `n=1…256` table, §12 OD-9(b)), the audio re-freeze numbers, the tg5040 NULL results.
+  The user-facing fact that was buried at the bottom of that section — the device speed — is promoted to the
+  shipped **v1 caveats** list. **Its first wording was wrong and the owner corrected it the same day (next row):**
+  it said "~1/3 of real time", which is the pre-batch `n = 1` machine (5.26-5.97 M cycles/s, §10.2), not the
+  shipped step-batch-16 machine. §1's Core-options summary row is corrected to **2 options** (it had kept
+  `step batch` from before **OD-18**).
+
+- 2026-11-29 (host, docs, owner: "this is wrong, we have step batch = 16 in code, now it keeps up with real
+  hardware"): **the shipped machine is not at 1/3 speed; the caveats say so.** The v1 caveat drafted today read
+  "Runs at about 1/3 of real time on tg5040" — that is the **pre-batch `n = 1`** machine (5.26-5.97 M AVR
+  cycles/s = 33-37 %, `doc/device-logs/GBUC-2026-11-21-braverats-freeze.txt.xz`,
+  `GBUC-2026-11-23-moumou.txt.xz`), not what ships since §12 **OD-18**. The caveat is now **"Keeps up with real
+  hardware — and can run slightly fast"**, with the numbers that support it: measured **17.00-18.30 M AVR
+  cycles/s = 106-114 % of 16 MHz** at `n = 64` (moumou, 30 `perf:` samples,
+  `doc/device-logs/GBUC-2026-11-27-moumou-batch64.txt.xz`, `halted=0 stalls=0`), the shipped `16` at **~103 % of
+  real time** interpolated between the `n = 1` and `n = 64` device anchors (§12 OD-9 (b) fact 3), tg5040 not
+  throttling above 60 fps (65.3 fps measured at `n = 64`) so a surplus is gameplay tempo. It names the **open**
+  leg honestly (the device `8`/`16`/`32` A/B of §12 OD-18) and keeps the `perf:` log line as the live number.
+  Followed through where the stale number was load-bearing: §11 **R1** is marked CLOSED on device
+  (the batch, not the speed menu — `gbuc_cpu_speed`/`gbuc_turbo` stay unimplemented and measurement no longer
+  asks for them), **R4** is labelled "at `n = 1`", the README's host-view sentence now says the dwell flag
+  reproduces the **pre-batch** slow condition, and `doc/device_runs.md` carries a dated "superseded reason" note:
+  the 2026-11-23 parking was justified by "60 s wall = 22 s gameplay", which the shipped machine no longer
+  exhibits — **lifting the parking stays the owner's call**, and the next run owes OD-18's A/B.

@@ -10,6 +10,16 @@
 > `gbuc_cpu_speed` 10/25/50/75/100 % + `gbuc_turbo` on L2, plan2-port §7), whose own bar is a
 > measured device percentage per setting.
 >
+> **Superseded reason, recorded 2026-11-29 (owner: "we have step batch = 16 in code, now it keeps up with real
+> hardware").** Those 37/36/35 % numbers are the **pre-batch (`n = 1`) machine**. The shipped machine steps the CPU
+> in batches of 16 (plan.md §12 **OD-18**), and the device leg of that measurement crossed §10.2's 16 M gate:
+> **17.00-18.30 M AVR cycles/s = 106-114 % of real time** at `n = 64` (moumou, 30 `perf:` samples,
+> `doc/device-logs/GBUC-2026-11-27-moumou-batch64.txt.xz`), ~103 % interpolated at the shipped `16`. So the
+> *reason* this protocol was parked — "60 s of wall is 22 s of gameplay" — no longer measures true, and the speed
+> menu of R1 is not the remedy the batch needed. **The parked status itself stays the owner's to lift**; what the
+> next run owes is the open leg of §12 **OD-18** (the device `8`/`16`/`32` A/B, min `cycles/s` per 30 `perf:`
+> samples, moumou + 101STARS) and the per-title numbers this file keeps asking for.
+>
 > Evidence the protocol is built on, from the run above: `stalls=0 halted=0` on all 8 perf lines,
 > panel moving (lit 319 → 272 → 483 → 611 → 603, data bytes 10 584 → 41 328, 98 page frames sent,
 > 0 ignored, 0 with CE high), first key press locatable at frame 36 (C), the §6.6 file live on
