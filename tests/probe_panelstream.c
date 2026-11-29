@@ -1,7 +1,7 @@
 /* GBUC — dev probe: what decides the panel MODE at the end of each frame?
  * (host only, not a gate, not shipped)
  *
- * MIT — Gamebuino Classic (GBUC) libretro core contributors, 2026.
+ * MIT — Gamebuino Classic (GBUC) libretro core, Copyright (c) 2026 Andrii Ivushkin.
  *
  * Why: the owner's 101STARS device report (2026-11-26, "empty screen, blinking every
  * 5 s", plan.md §12 OD-11 build, gbuc_loader=shim) is a *temporal* symptom: the panel

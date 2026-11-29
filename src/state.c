@@ -1,6 +1,6 @@
 /* GBUC — save state: the plan.md §6.11 payload (plan2-port §4 P5)
  *
- * MIT — Gamebuino Classic (GBUC) libretro core contributors, 2026.
+ * MIT — Gamebuino Classic (GBUC) libretro core, Copyright (c) 2026 Andrii Ivushkin.
  * See LICENSE (MIT), NOTICE and THIRD-PARTY.md.
  *
  * Layout authority: plan.md §6.11 (turn #30). NOT a Simbuino port — see the header

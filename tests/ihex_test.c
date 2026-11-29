@@ -1,6 +1,6 @@
 /* GBUC — Intel HEX loader test (plan.md §6.1; gate for §10, refusals for §9 M4)
  *
- * MIT — Gamebuino Classic (GBUC) libretro core contributors, 2026.
+ * MIT — Gamebuino Classic (GBUC) libretro core, Copyright (c) 2026 Andrii Ivushkin.
  * See LICENSE (MIT), NOTICE and THIRD-PARTY.md.
  *
  * Not a derived work of Simbuino except in one place: mk_record() is our C

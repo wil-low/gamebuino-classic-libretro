@@ -1,7 +1,7 @@
 /* GBUC — dev probe: trace the guest's drawing calls (host only, not a gate, not
  * shipped)
  *
- * MIT — Gamebuino Classic (GBUC) libretro core contributors, 2026.
+ * MIT — Gamebuino Classic (GBUC) libretro core, Copyright (c) 2026 Andrii Ivushkin.
  *
  * Why: the braverats freeze is NOT a register busy-wait (progress.txt 2026-11-21:
  * halted=0 stalls=0, eeprom r=0, sd inactive) - the PC sits in the library's

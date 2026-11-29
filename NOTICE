@@ -4,6 +4,13 @@ NOTICE — derived-work attribution
 gbuc_libretro.so ("Gamebuino Classic" libretro core) is a derivative work of
 Simbuino, licensed under the MIT License.
 
+Core copyright
+  Copyright (c) 2026 Andrii Ivushkin — the C11 code in src/, tests/, tools/ and the
+  build scripts, named in LICENSE as `(c) 2026 Andrii Ivushkin (gbuc_libretro.so)`.
+  The upstream notices below are unaffected by that naming: MIT's condition runs
+  backwards, so the derived-work attribution stays in force whatever the core's own
+  copyright line says.
+
 Upstream
   Simbuino — Gamebuino Classic emulator for .NET/WPF
   Copyright (c) 2014-2015 Mark Feldman (aka Myndale)

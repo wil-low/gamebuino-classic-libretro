@@ -1,6 +1,6 @@
 /* GBUC — CPU engine self-check test (plan.md §6.2, task T12)
  *
- * MIT — Gamebuino Classic (GBUC) libretro core contributors, 2026.
+ * MIT — Gamebuino Classic (GBUC) libretro core, Copyright (c) 2026 Andrii Ivushkin.
  * See LICENSE (MIT), NOTICE and THIRD-PARTY.md.
  *
  * Not a derived work of Simbuino: the expectations here are the plan.md §6.2

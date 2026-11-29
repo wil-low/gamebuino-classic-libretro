@@ -1,6 +1,6 @@
 # GBUC — Gamebuino Classic (GBUC) libretro core
 #
-# MIT — Gamebuino Classic (GBUC) libretro core contributors, 2026.
+# MIT — Gamebuino Classic (GBUC) libretro core, Copyright (c) 2026 Andrii Ivushkin.
 # See LICENSE, NOTICE, THIRD-PARTY.md.
 #
 # plan.md §8 build contract:

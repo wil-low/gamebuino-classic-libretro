@@ -26,7 +26,7 @@ the ATmega decoder (`src/cpu.c`) is the rest of this M1 unit.
 | Content | `.hex` (Intel HEX), loaded at flash `0x0000`, no bootloader |
 | Screen | 84x48, 7:4, square pixels, no border, 60 fps |
 | Audio | mono 44.1 kHz — 735 samples per frame, from the OCR2B duty stream (§6.5) |
-| Licence | MIT, derived from [Simbuino](https://github.com/Myndale/Simbuino) (MIT) — see [`NOTICE`](NOTICE), [`THIRD-PARTY.md`](THIRD-PARTY.md) |
+| Licence | MIT, Copyright (c) 2026 Andrii Ivushkin, derived from [Simbuino](https://github.com/Myndale/Simbuino) (MIT) — see [`NOTICE`](NOTICE), [`THIRD-PARTY.md`](THIRD-PARTY.md) |
 
 ## Install
 

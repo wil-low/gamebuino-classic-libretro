@@ -1,7 +1,7 @@
 #!/bin/sh
 # GBUC — publish: copy a measured, audited artifact set into the publishing repo.
 #
-# MIT — Gamebuino Classic (GBUC) libretro core contributors, 2026.
+# MIT — Gamebuino Classic (GBUC) libretro core, Copyright (c) 2026 Andrii Ivushkin.
 # See LICENSE, NOTICE, THIRD-PARTY.md.
 #
 # What this is: the core repo builds (./build-tg5040.sh, ./make-pakz.sh — **by hand, always**),

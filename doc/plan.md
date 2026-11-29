@@ -177,6 +177,11 @@ Consequences that are now binding:
   `THIRD-PARTY.md` provenance table mapping each ported module to its C# source file.
   `src/cpu.c`, `src/bus.c`, `src/timer.c`, `src/lcd.c`, `src/audio.c` and `src/eeprom.c`
   carry MIT derived-work headers naming Simbuino as the upstream.
+  The core's **own** copyright line names the author of the translation (§12 **OD-20**,
+  2026-11-29): `LICENSE` = `Copyright (c) 2026 Andrii Ivushkin (gbuc_libretro.so)`, and
+  the per-file headers read `MIT — Gamebuino Classic (GBUC) libretro core, Copyright (c)
+  2026 Andrii Ivushkin.` Naming the core's holder removes no upstream notice — MIT's
+  condition runs backwards, so the bullets above are exactly what the obligation means.
 - **Translation is allowed, not just re-derivation.** Turn #26's "clean-room"
   constraint is superseded for the Simbuino path: a MIT→MIT port may be a
   file-by-file translation (turn #39's pragmatic strictness now applies to
@@ -1998,6 +2003,28 @@ upgrade from a 5-sample pak leaves `blocks.hex`, `a2k.hex`, `sndfx.ino.hex`, `br
 in `Roms/Gamebuino Classic (GBUC)/` next to the new names (two games, two save names each). README tells the user to
 delete the old files; the uninstall list already deletes the whole `Roms` dir.
 
+**OD-20 — RATIFIED 2026-11-29 (host clock, `date` = Sun 2026-11-29 EET) (owner: "can I use my name instead of
+Gamebuino Classic libretro contributors" → "name is Andrii Ivushkin, keep the scope marker").** The core's own
+MIT copyright line names its **author**: `LICENSE` is now `Copyright (c) 2026 Andrii Ivushkin (gbuc_libretro.so)`
+and the 62 per-file headers read `MIT — Gamebuino Classic (GBUC) libretro core, Copyright (c) 2026 Andrii Ivushkin.`
+(26 `src/`, 18 `tests/`, 2 `tools/`, `Makefile`, `build-tg5040.sh`, `make-pakz.sh`, `publish.sh`).
+`NOTICE` gains a **Core copyright** block; `THIRD-PARTY.md` §1 gains a **Core copyright** row; README's Licence row
+names the holder.
+
+Why this is licence-neutral, stated so nobody re-litigates it: MIT's condition runs **backwards** — the obligation
+is to keep the *upstream* notice in copies of the derived work, and every upstream notice is untouched:
+`LICENSE.TXT` (verbatim, `(c) 2014-2015 Mark Feldman`, sha256 `caab91ab…` pinned in `THIRD-PARTY.md`), `NOTICE`,
+`THIRD-PARTY.md`, and the per-file upstream citations (`src/cpu.c` AtmelProcessor/OpCode, `src/spi.h` SPI.cs,
+`src/eeprom.h` EEPROM.cs, …). **OD-1 Option A (MIT→MIT, no GPL in the build) is unchanged.** "contributors" was a
+fiction here: `git log --format='%an <%ae>'` is one human (185 + 2 spellings of one address), so naming the author
+is the accurate form. Two caveats written with the decision: (a) if this work were made in the scope of employment
+the holder is the employer, not the author — the owner states sole personal authorship; (b) a future outside
+contribution gives that contributor copyright on their part, at which point the single-name line needs the
+owner's call (MIT carries no contributor licence). `doc/plan.md:176`'s "Simbuino contributors" is **upstream's**
+name and stays; `doc/journal/2026-11.md` keeps the old spelling as frozen history. `publish.sh` copies `LICENSE`
+verbatim into the publishing repo (its `pak.json author` already comes from `git config user.name`), so the name
+propagates to the Pak Store source tree with no script change.
+
 ## 13. Appendix — evidence and references
 
 Local material
@@ -3650,3 +3677,21 @@ F18 stays gated content-independently by `tests/cpu_test` stages 13/14/15.
   above carries the rename, and `doc/journal/2026-11.md` keeps the old spelling as frozen history.
   Gate: `make -j8` 0 warnings; `./tests/run-tests.sh` = the one pre-existing **stage 21** owner's-call census FAIL
   (`board_test: 519 checks, 1 failures`), corpus rows all `halts=0` (159 999 824..160 000 06 cycles).
+
+- 2026-11-29 (host, §4 + §12 **OD-20**): **the core's own MIT copyright line names its author —
+  `Copyright (c) 2026 Andrii Ivushkin`.** `LICENSE`: `(c) 2026 Gamebuino Classic libretro contributors
+  (gbuc_libretro.so)` → `(c) 2026 Andrii Ivushkin (gbuc_libretro.so)`; the 62 per-file headers
+  (`src/` 26, `tests/` 18, `tools/` 2, `Makefile`, the three scripts) → `MIT — Gamebuino Classic (GBUC) libretro core,
+  Copyright (c) 2026 Andrii Ivushkin.`; `NOTICE` gains a **Core copyright** block, `THIRD-PARTY.md` §1 a
+  **Core copyright** row, README's Licence row names the holder. `git diff -U0` proves the change touches **only**
+  comment lines — no code line, so the machine is untouched by construction. Untouched by design: `LICENSE.TXT`
+  (verbatim upstream text), the per-file upstream citations, `THIRD-PARTY.md`'s provenance table, `§4`'s
+  "Simbuino contributors" (upstream's name), `doc/journal/2026-11.md` (frozen).
+  Gate: `make -j8` 0 warnings, `./tests/run-tests.sh` rc=1 = the same pre-existing **stage 21** owner's-call census
+  FAIL (`board_test: 519 checks, 1 failures`), corpus all `halts=0`.
+  Measured on the way, and the reason this row is in §13: **the gate exits at stage 3, so the frame-hash stage (stage
+  4) never runs today.** Run standalone on this tree and on a clean HEAD worktree (`git worktree add /tmp/gbuc-head
+  HEAD`), 5 titles × {erased, page}: **all 10 rows red, byte-for-byte the same on both trees** — panel hash moves on
+  blocks (both machines) and on sndfx's page row, everything else is the known `cycles`/`audio_rms` delta family
+  (≤ 52 of 160 000 000). The frozen §10.1 rows therefore describe a machine **older** than the 2026-11-28 "every panel
+  hash matches" note; re-freezing §10.1 remains the owner's call (no gate was weakened to get green).

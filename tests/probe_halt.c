@@ -1,6 +1,6 @@
 /* GBUC — dev probe: trace the instructions before a halt (host only, not a gate)
  *
- * MIT — Gamebuino Classic (GBUC) libretro core contributors, 2026.
+ * MIT — Gamebuino Classic (GBUC) libretro core, Copyright (c) 2026 Andrii Ivushkin.
  * tests/board_test.c is the committed gate; this is a debugging aid.
  *
  * Usage: tests/probe_halt <game.hex> [maxframes]

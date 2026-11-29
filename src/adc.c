@@ -1,6 +1,6 @@
 /* GBUC — ADC model implementation (see adc.h for the purpose and the numbers)
  *
- * MIT — Gamebuino Classic (GBUC) libretro core contributors, 2026.
+ * MIT — Gamebuino Classic (GBUC) libretro core, Copyright (c) 2026 Andrii Ivushkin.
  * See LICENSE (MIT), NOTICE and THIRD-PARTY.md.
  *
  * Reference behaviour, used read-only (plan.md §4): Simbuino4Web's ADC.js

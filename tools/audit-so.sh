@@ -1,7 +1,7 @@
 #!/bin/sh
 # GBUC §8 audit — hard gates a .so must pass before it may ship in a pakz.
 #
-# MIT — Gamebuino Classic (GBUC) libretro core contributors, 2026.
+# MIT — Gamebuino Classic (GBUC) libretro core, Copyright (c) 2026 Andrii Ivushkin.
 # See LICENSE, NOTICE, THIRD-PARTY.md.
 #
 # plan.md §8 gates:

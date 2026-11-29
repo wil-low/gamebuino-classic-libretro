@@ -1,6 +1,6 @@
 /* GBUC — dev probe: find a software spin (host only, not a gate, not shipped)
  *
- * MIT — Gamebuino Classic (GBUC) libretro core contributors, 2026.
+ * MIT — Gamebuino Classic (GBUC) libretro core, Copyright (c) 2026 Andrii Ivushkin.
  *
  * Why: a game can hang with a perfectly healthy CPU - the panel stops changing,
  * no halt, no illegal opcode - because the guest is polling a register no model

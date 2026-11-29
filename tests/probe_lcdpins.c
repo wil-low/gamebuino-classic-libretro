@@ -1,7 +1,7 @@
 /* GBUC — dev probe: who drives the LCD control lines? (host only, not a gate,
  * not shipped)
  *
- * MIT — Gamebuino Classic (GBUC) libretro core contributors, 2026.
+ * MIT — Gamebuino Classic (GBUC) libretro core, Copyright (c) 2026 Andrii Ivushkin.
  *
  * Why: on device a2k.hex renders an empty screen with the CPU healthy
  * (halted=0, stalls=0, no illegal opcode) and the panel census reading

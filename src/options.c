@@ -1,6 +1,6 @@
 /* GBUC — core options implementation (plan.md §6.10)
  *
- * MIT — Gamebuino Classic (GBUC) libretro core contributors, 2026.
+ * MIT — Gamebuino Classic (GBUC) libretro core, Copyright (c) 2026 Andrii Ivushkin.
  * See LICENSE, NOTICE, THIRD-PARTY.md.
  */
 #include "options.h"

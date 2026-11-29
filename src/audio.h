@@ -1,6 +1,6 @@
 /* GBUC — audio model: the Timer2/OC2B sound path (plan.md §6.5, plan2-port §4 P3)
 
- * MIT — Gamebuino Classic (GBUC) libretro core contributors, 2026.
+ * MIT — Gamebuino Classic (GBUC) libretro core, Copyright (c) 2026 Andrii Ivushkin.
  * See LICENSE (MIT), NOTICE and THIRD-PARTY.md.
  *
  * NOT a C# port: Simbuino.Emulator has no audio model at all (the gaps audit

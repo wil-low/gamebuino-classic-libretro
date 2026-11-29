@@ -1,7 +1,7 @@
 /* GBUC — dev probe: who writes the Classic library's 504-byte Display buffer, and with
  * what values? (§F14, host only, not a gate, never shipped)
  *
- * MIT — Gamebuino Classic (GBUC) libretro core contributors, 2026.
+ * MIT — Gamebuino Classic (GBUC) libretro core, Copyright (c) 2026 Andrii Ivushkin.
  *
  * Why: tests/golden/golden_trace.js --streambytes=1 matches the golden engine's frame-1 page
  * stream against its own SRAM byte-for-byte at 0x50D, so the page the golden panel shows IS a

@@ -1,6 +1,6 @@
 /* GBUC — EEPROM model implementation (see eeprom.h for the port map + the rows)
  *
- * MIT — Gamebuino Classic (GBUC) libretro core contributors, 2026.
+ * MIT — Gamebuino Classic (GBUC) libretro core, Copyright (c) 2026 Andrii Ivushkin.
  * See LICENSE (MIT), NOTICE and THIRD-PARTY.md.
  *
  * Three bus hooks - the three subscriptions of EEPROM.cs:14-20 - and one piece of

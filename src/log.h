@@ -1,6 +1,6 @@
 /* GBUC — logging (plan.md §6.12: GET_LOG_INTERFACE, mirrored to $LOGS_PATH/GBUC.txt)
  *
- * MIT — Gamebuino Classic (GBUC) libretro core contributors, 2026.
+ * MIT — Gamebuino Classic (GBUC) libretro core, Copyright (c) 2026 Andrii Ivushkin.
  * See LICENSE, NOTICE, THIRD-PARTY.md.
  *
  * On device, launch.sh redirects minarch's stdout/stderr into

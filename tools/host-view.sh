@@ -1,7 +1,7 @@
 #!/bin/sh
 # GBUC — host preview (dev tool)
 #
-# MIT — Gamebuino Classic (GBUC) libretro core contributors, 2026.
+# MIT — Gamebuino Classic (GBUC) libretro core, Copyright (c) 2026 Andrii Ivushkin.
 # See LICENSE, NOTICE, THIRD-PARTY.md.
 #
 # Renders the M0 test card on the *host* by driving build/gbuc_libretro.so

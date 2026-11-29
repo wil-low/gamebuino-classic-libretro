@@ -18,6 +18,7 @@ read-only behaviour references and re-derivation sources only.
 | Local copy | `vendor/simbuino/` — **reference only**: never compiled, never linked, never shipped in the `.pakz`, gitignored |
 | Fetch | `./tools/fetch-simbuino.sh` (pins the commit above, verifies `LICENSE.TXT` sha256) |
 | Attribution | [`NOTICE`](NOTICE) + MIT derived-work header in every ported `src/` module |
+| Core copyright | **Copyright (c) 2026 Andrii Ivushkin** — the C translation itself (`LICENSE`: `(c) 2026 Andrii Ivushkin (gbuc_libretro.so)`, `NOTICE` §"Core copyright", per-file headers `MIT — Gamebuino Classic (GBUC) libretro core, Copyright (c) 2026 Andrii Ivushkin.`). Names the sole author of the translation; **no** upstream notice depends on it |
 
 Upstream engine limits recorded in `TODO.TXT` (drive plan.md §6.8 stubs + risk **R12**):
 no Timer2 PWM modes (audio comes from `OCR2B` register writes), no SD writes, no

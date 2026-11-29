@@ -1,6 +1,6 @@
 /* GBUC — audio model implementation (plan.md §6.5, plan2-port §4 P3 units 1-2)
  *
- * MIT — Gamebuino Classic (GBUC) libretro core contributors, 2026.
+ * MIT — Gamebuino Classic (GBUC) libretro core, Copyright (c) 2026 Andrii Ivushkin.
  * See LICENSE (MIT), NOTICE and THIRD-PARTY.md.
  *
  * The model, in the order the header argues it:

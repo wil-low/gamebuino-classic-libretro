@@ -1,7 +1,7 @@
 /* GBUC — dev probe: the Timer2/OCR2B sound path of a title (host only, not a
  * gate, not shipped) — plan.md §6.5, plan2-port §4 P3 "measure, then design".
  *
- * MIT — Gamebuino Classic (GBUC) libretro core contributors, 2026.
+ * MIT — Gamebuino Classic (GBUC) libretro core, Copyright (c) 2026 Andrii Ivushkin.
  *
  * Why: plan.md §6.5 wants the audio model built from the OCR2B write stream
  * ("on every OCR2B write, reconstruct duty ... emit samples between successive

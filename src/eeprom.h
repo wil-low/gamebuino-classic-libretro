@@ -1,6 +1,6 @@
 /* GBUC — EEPROM model (plan.md §6.6, plan2-port §4 P2)
 
- * MIT — Gamebuino Classic (GBUC) libretro core contributors, 2026.
+ * MIT — Gamebuino Classic (GBUC) libretro core, Copyright (c) 2026 Andrii Ivushkin.
  * See LICENSE (MIT), NOTICE and THIRD-PARTY.md.
  *
  * Translation of Myndale/Simbuino's Simbuino.Emulator/EEPROM.cs (MIT, Copyright

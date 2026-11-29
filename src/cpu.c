@@ -1,6 +1,6 @@
 /* GBUC — ATmega328P CPU implementation (plan.md §6.2, handoff §8)
  *
- * MIT — Gamebuino Classic (GBUC) libretro core contributors, 2026.
+ * MIT — Gamebuino Classic (GBUC) libretro core, Copyright (c) 2026 Andrii Ivushkin.
  * See LICENSE (MIT), NOTICE and THIRD-PARTY.md.
  *
  * Derived work (plan.md §4, OD-1 Option A) of Myndale/Simbuino's

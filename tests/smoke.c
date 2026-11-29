@@ -2,7 +2,7 @@
  * owed (progress.txt 2026-11-25: "the frame-hash stage's SKIP ends with tests/smoke
  * + tools/freeze-golden.sh").
  *
- * MIT — Gamebuino Classic (GBUC) libretro core contributors, 2026.
+ * MIT — Gamebuino Classic (GBUC) libretro core, Copyright (c) 2026 Andrii Ivushkin.
  * See LICENSE (MIT), NOTICE and THIRD-PARTY.md.
  *
  * plan.md §10.1, word for word: "Load a .hex, run N frames with a fixed synthetic

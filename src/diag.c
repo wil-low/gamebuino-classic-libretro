@@ -1,6 +1,6 @@
 /* GBUC — diagnostics implementation (see diag.h for the purpose)
  *
- * MIT — Gamebuino Classic (GBUC) libretro core contributors, 2026.
+ * MIT — Gamebuino Classic (GBUC) libretro core, Copyright (c) 2026 Andrii Ivushkin.
  * See LICENSE (MIT), NOTICE and THIRD-PARTY.md.
  *
  * Every hook here does three things: store the byte the guest already wrote into

@@ -1,6 +1,6 @@
 /* GBUC — M0 packaging test card (plan.md §9 M0)
  *
- * MIT — Gamebuino Classic (GBUC) libretro core contributors, 2026.
+ * MIT — Gamebuino Classic (GBUC) libretro core, Copyright (c) 2026 Andrii Ivushkin.
  * See LICENSE, NOTICE, THIRD-PARTY.md.
  */
 #include "pattern.h"

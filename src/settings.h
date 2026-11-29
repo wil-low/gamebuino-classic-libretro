@@ -1,6 +1,6 @@
 /* GBUC — the SETTINGS_PAGE (plan.md §12 OD-12, plan2-port §2 D32)
  *
- * MIT — Gamebuino Classic (GBUC) libretro core contributors, 2026.
+ * MIT — Gamebuino Classic (GBUC) libretro core, Copyright (c) 2026 Andrii Ivushkin.
  * See LICENSE (MIT), NOTICE and THIRD-PARTY.md.
  *
  * WHAT THE PAGE IS. The Gamebuino library reads the last 128 bytes of APP-space flash

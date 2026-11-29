@@ -1,6 +1,6 @@
 /* gbuc_libretro.so — Gamebuino Classic (GBUC) libretro core
  *
- * MIT — Gamebuino Classic (GBUC) libretro core contributors, 2026.
+ * MIT — Gamebuino Classic (GBUC) libretro core, Copyright (c) 2026 Andrii Ivushkin.
  * See LICENSE (MIT), NOTICE and THIRD-PARTY.md for provenance: the emulation
  * semantics this core implements are a port of Myndale/Simbuino's
  * Simbuino.Emulator (MIT). No GPL-licensed AVR emulator source is linked,

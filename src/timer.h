@@ -1,6 +1,6 @@
 /* GBUC — timer model: the NextTimerEvent scheduler (plan.md §6.2, §6.5, handoff §7.2)
  *
- * MIT — Gamebuino Classic (GBUC) libretro core contributors, 2026.
+ * MIT — Gamebuino Classic (GBUC) libretro core, Copyright (c) 2026 Andrii Ivushkin.
  * See LICENSE (MIT), NOTICE and THIRD-PARTY.md.
  *
  * Derived work (plan.md §4, OD-1 Option A) of Myndale/Simbuino's

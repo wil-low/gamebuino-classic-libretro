@@ -1,6 +1,6 @@
 /* GBUC — diagnostics: stub-touch counters + the progress watch
  *
- * MIT — Gamebuino Classic (GBUC) libretro core contributors, 2026.
+ * MIT — Gamebuino Classic (GBUC) libretro core, Copyright (c) 2026 Andrii Ivushkin.
  * See LICENSE (MIT), NOTICE and THIRD-PARTY.md.
  *
  * Why this exists: a game that touches a register the engine does not model talks

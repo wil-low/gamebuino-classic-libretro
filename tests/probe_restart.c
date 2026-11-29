@@ -1,7 +1,7 @@
 /* GBUC — dev probe: who sent the guest back to the reset vector? (host only,
  * not a gate, not shipped)
  *
- * MIT — Gamebuino Classic (GBUC) libretro core contributors, 2026.
+ * MIT — Gamebuino Classic (GBUC) libretro core, Copyright (c) 2026 Andrii Ivushkin.
  *
  * Why: on tg5040 blocks.hex shows its title, and pressing A makes it blink and
  * return to the title (doc/device-logs/GBUC-blocks.txt.xz, 2026-11-21; read with

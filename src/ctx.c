@@ -1,7 +1,7 @@
 /* GBUC — ATmega328P machine state implementation
  * (plan.md §6.2, §2, §6.1; handoff §7.3 re-check against the amended ctx.h)
  *
- * MIT — Gamebuino Classic (GBUC) libretro core contributors, 2026.
+ * MIT — Gamebuino Classic (GBUC) libretro core, Copyright (c) 2026 Andrii Ivushkin.
  * See LICENSE (MIT), NOTICE and THIRD-PARTY.md.
  *
  * Derived work (plan.md §4, OD-1 Option A) of Myndale/Simbuino's

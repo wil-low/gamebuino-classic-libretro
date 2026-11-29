@@ -1,7 +1,7 @@
 /* GBUC — dev probe: what do the Arduino pin tables read back? (host only, not a
  * gate, not shipped)
  *
- * MIT — Gamebuino Classic (GBUC) libretro core contributors, 2026.
+ * MIT — Gamebuino Classic (GBUC) libretro core, Copyright (c) 2026 Andrii Ivushkin.
  *
  * Why: the A2K Release build (target ATmega328P: avr-nm __stack = 0x08ff =
  * RAMEND) drives its LCD through the generic Arduino functions, not through

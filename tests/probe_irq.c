@@ -1,7 +1,7 @@
 /* GBUC — dev probe: which interrupt does the core take, and on whose word?
  * (host only, not a gate, not shipped)
  *
- * MIT — Gamebuino Classic (GBUC) libretro core contributors, 2026.
+ * MIT — Gamebuino Classic (GBUC) libretro core, Copyright (c) 2026 Andrii Ivushkin.
  *
  * Why: 101STARS.HEX (tests/games/, an old-collection title) renders an empty
  * screen on tg5040 and runs fine on golden + real hardware

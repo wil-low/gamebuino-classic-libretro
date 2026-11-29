@@ -1,6 +1,6 @@
 /* GBUC — ADC model (plan.md §6.8)
 
- * MIT — Gamebuino Classic (GBUC) libretro core contributors, 2026.
+ * MIT — Gamebuino Classic (GBUC) libretro core, Copyright (c) 2026 Andrii Ivushkin.
  * See LICENSE (MIT), NOTICE and THIRD-PARTY.md.
  *
  * What this models (plan.md §6.8 "ADC"): a conversion started by writing

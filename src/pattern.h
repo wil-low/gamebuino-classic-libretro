@@ -1,6 +1,6 @@
 /* GBUC — M0 packaging test card (plan.md §9 M0: "static test-pattern framebuffer")
  *
- * MIT — Gamebuino Classic (GBUC) libretro core contributors, 2026.
+ * MIT — Gamebuino Classic (GBUC) libretro core, Copyright (c) 2026 Andrii Ivushkin.
  * See LICENSE, NOTICE, THIRD-PARTY.md.
  *
  * M0-only scaffolding: it proves the pak contract (geometry 84x48, 7:4, pixel

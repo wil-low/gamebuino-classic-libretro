@@ -1,7 +1,7 @@
 #!/bin/sh
 # GBUC — cross-compile gbuc_libretro.so for tg5040 and run the plan.md §8 audits.
 #
-# MIT — Gamebuino Classic (GBUC) libretro core contributors, 2026.
+# MIT — Gamebuino Classic (GBUC) libretro core, Copyright (c) 2026 Andrii Ivushkin.
 # See LICENSE, NOTICE, THIRD-PARTY.md.
 #
 # Toolchain: NextUI's own image (aarch64-nextui-linux-gnu-gcc, glibc 2.28 sysroot,

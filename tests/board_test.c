@@ -1,7 +1,7 @@
 /* GBUC — board glue self-check (plan.md §6.3 ioport + R5, §6.9 input, §5 frame
  * budget, §10.2 perf report)
  *
- * MIT — Gamebuino Classic (GBUC) libretro core contributors, 2026.
+ * MIT — Gamebuino Classic (GBUC) libretro core, Copyright (c) 2026 Andrii Ivushkin.
  * See LICENSE (MIT), NOTICE and THIRD-PARTY.md.
  *
  * Not a derived work of Simbuino: the expectations are the plan.md §2 pin map,

@@ -1,6 +1,6 @@
 /* GBUC — host preview harness (dev tool, plan.md §9 M0 hand-off aid)
  *
- * MIT — Gamebuino Classic (GBUC) libretro core contributors, 2026.
+ * MIT — Gamebuino Classic (GBUC) libretro core, Copyright (c) 2026 Andrii Ivushkin.
  * See LICENSE, NOTICE, THIRD-PARTY.md.
  *
  * Not part of the core and not part of the shipped pak: it dlopens

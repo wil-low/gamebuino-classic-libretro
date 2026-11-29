@@ -1,7 +1,7 @@
 /* GBUC — dev probe: the step batch's speed/fidelity curve on the BOARD path (host only,
  * not a gate, not shipped)
  *
- * MIT — Gamebuino Classic (GBUC) libretro core contributors, 2026.
+ * MIT — Gamebuino Classic (GBUC) libretro core, Copyright (c) 2026 Andrii Ivushkin.
  *
  * Why this probe exists (plan.md §12 OD-9 (b), plan2-port §2 D30). The batch is a §6.10
  * core option with FOUR menu values (1/8/32/64, src/options.c's `batch_n[]` table maps the

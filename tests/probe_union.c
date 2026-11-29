@@ -1,7 +1,7 @@
 /* GBUC — dev probe: does the register file alias the SFR window? (host only,
  * not a gate, not shipped)
  *
- * MIT — Gamebuino Classic (GBUC) libretro core contributors, 2026.
+ * MIT — Gamebuino Classic (GBUC) libretro core, Copyright (c) 2026 Andrii Ivushkin.
  *
  * Why: plan.md §6.2 models the machine as Simbuino's flat array, where the I/O
  * window, the register file and the SRAM share bytes (src/ctx.h's union:

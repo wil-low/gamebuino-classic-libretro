@@ -1,7 +1,7 @@
 #!/bin/sh
 # GBUC — assemble the NextUI pak and pack it as out/nextui.gbuc.tg5040.pakz
 #
-# MIT — Gamebuino Classic (GBUC) libretro core contributors, 2026.
+# MIT — Gamebuino Classic (GBUC) libretro core, Copyright (c) 2026 Andrii Ivushkin.
 # See LICENSE, NOTICE, THIRD-PARTY.md.
 #
 # plan.md §7 packaging contract. The .pakz is an SD-root zip NextUI's boot script
