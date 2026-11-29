@@ -188,7 +188,8 @@ columns are in `src/diag.c`; frames stay 735 samples.
 notice, silent audio, one log line) and stays unbuilt; the read-only card (CMD0/8/16/17/23/55/58 over the
 `SPI` module) is the M6 follow-up plan.md R8 names. The audit that §10.4 asked for is now done and the
 card has no customer in the product: no shipped title drives CS active, the `.SAV` files belong to
-`LOADER.HEX` (not shipped; blind on this core), and the 1 KB they carry is the §6.6 `.eeprom` file. The
+`LOADER.HEX` (not shipped; blind on this core), and the 1 KB they carry is the §6.6 `.SAV` file (the same
+name since 2026-11-29; the core called it `.eeprom` before that). The
 design is kept in **`doc/sdcard.md`** (shared `Saves/GBUC/sdcard.img`, guest keeps owning FAT16,
 P4a freeze → P4b read-only → P4c writes + CSD) with its repro commands, so reopening is a build decision.
 

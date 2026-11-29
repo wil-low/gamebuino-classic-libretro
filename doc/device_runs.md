@@ -24,9 +24,10 @@ Yes — the log format is exactly the artifact I need, and the biggest gaps are 
 1. Core options → **logging = on before you start** (last time it went on at line 351, so frames 1-35 had no census lines and the first press was only locatable by luck).
 2. Play until you **set a score** (die), then exit with **Menu** (that fires the `retro_unload_game` flush).
 3. **Reboot the device**, re-enter moumou, and get to the score screen.
-4. Keep the log; also copy `/mnt/SDCARD/Saves/GBUC/MOUMOU.eeprom` off the SD.
+4. Keep the log; also copy `/mnt/SDCARD/Saves/GBUC/MOUMOU.SAV` off the SD (the §6.6 name is `.SAV` since
+   2026-11-29; a `MOUMOU.eeprom` from an older pak is a different file and is not read).
 
-That buys: the load/save hash chain (`loaded … fnv1a 0x…` / `saved … fnv1a 0x…`) plus the score on screen = the M2 verdict; the `.eeprom` file lets me load **the device's array on the host** and compare the two engines from a byte-identical EEPROM state.
+That buys: the load/save hash chain (`loaded … fnv1a 0x…` / `saved … fnv1a 0x…`) plus the score on screen = the M2 verdict; the `.SAV` file lets me load **the device's array on the host** and compare the two engines from a byte-identical EEPROM state.
 
 ## High-value run: key presses I can reproduce frame-exactly
 One key at a time, slow and separated: **press, hold ~1 s, release, wait ~2 s** — order `START, A, B, C, UP, DOWN, LEFT, RIGHT`, ~20 s total. With logging on, the log interleaves `gbuc: frame N: …` census lines with `gbuc: keys: …` lines, so every press lands in a known frame and I can replay the exact sequence on the host (`tests/probe_restart tests/games/<title>.hex <frames> <frame>=<bits>`) and diff **per frame**: `lit`, `data bytes`, `frames sent`, `x`, `y`. Last time only one press (C at frame 36) was locatable.

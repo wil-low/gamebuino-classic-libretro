@@ -23,7 +23,7 @@ Pro / Brick, bundled core-inside-pak so it survives NextUI updates.
 | Video | 84x48 1-bit PCD8544, reported natively, 7:4, square pixels, no border |
 | Grayscale | 4-level appearance by temporal blending of the library's dithered frames (see §6.4) |
 | Audio | Mono 44.1 kHz from Timer2/OC2B duty reconstruction + light low-pass |
-| EEPROM | 1 KB persistent per ROM, `$SAVES_PATH/GBUC/<rom>.eeprom` |
+| EEPROM | 1 KB persistent per ROM, `$SAVES_PATH/GBUC/<rom>.SAV` |
 | Save states | Full state serialize (`retro_serialize`) with version + ROM CRC header |
 | Input | dpad + left stick, GB A/B/C, `RETRO_DEVICE_JOYPAD` |
 | Core options | the §6.10 menu of 2026-11-28: LCD contrast, debug logging, step batch — the audio pair, the gray-blend depth and the RNG seed are code defaults (§12 **OD-14/OD-15/OD-17**); CPU % + turbo only as the §11/R1 perf contingency (turn #51) |
@@ -424,14 +424,23 @@ permitted (§4); the C is ours, the behaviour and opcode semantics are Simbuino'
 ### 6.6 `eeprom.c`
 - 1 KB array: port of Simbuino `EEPROM.cs` (honour `EEARH/EEARL` address registers and
   `EECR` write-enable/ready handshake so erase-then-write timing is realistic).
-- File: `<the frontend's save directory>/<rom basename>.eeprom` (turn #29). On tg5040 minarch
+- File: `<the frontend's save directory>/<rom basename>.SAV` (turn #29; the **extension is the
+  legacy wiki's own convention** — the loader "saves the contents of EEPROM into a &lt;GAME NAME&gt;.SAV
+  file on the SD card" and, before loading a game, "checks for a &lt;GAME NAME&gt;.SAV file, and writes the
+  contents to EEPROM if it is found", legacy.gamebuino.com/Memory §"How Game Switching Works"; renamed
+  from `.eeprom` 2026-11-29, §13, so our per-ROM dump carries exactly the name the loader gave the same
+  1024 bytes). On tg5040 minarch
   reports that directory as `$SAVES_PATH/$EMU_TAG` (measured, every device log: `save dir:
   /mnt/SDCARD/Saves/GBUC`, and EMU_TAG is `GBUC`), which is why the path reads
-  `$SAVES_PATH/GBUC/<rom>.eeprom`: **no extra subdirectory is added by the core and none is
+  `$SAVES_PATH/GBUC/<rom>.SAV`: **no extra subdirectory is added by the core and none is
   created by `launch.sh`** (§7). `gbuc_eeprom_path()` is `dir` + `/` + the ROM basename with
-  non-`[A-Za-z0-9]` dropped + `.eeprom`; it returns 0 when the frontend serves no save directory,
+  non-`[A-Za-z0-9]` dropped + `.SAV` (the constant is `GBUC_EE_EXT` in `src/eeprom.h`); it returns 0
+  when the frontend serves no save directory,
   and then nothing is persisted (log line says so). Create on first write; `0xFF`-initialised if
-  absent.
+  absent. **A `.eeprom` file left by an older pak is NOT read, and there is deliberately no migration
+  read** — measured 2026-11-29: a 1024 B `moumou.ino.eeprom` sitting at the derived path reports
+  `no file at /tmp/gbuc-ee-old/moumou.ino.SAV — the array keeps the reset fill (erased 0xFF)`, and the
+  same bytes copied to `moumou.ino.SAV` load (`loaded 1024 B … fnv1a 0x315C6DC5`).
 - Flush: on `retro_unload_context`, on `retro_serialize`, and every ~10 s of
   gameplay; write via temp file + rename.
 - EEPROM is *not* stored in the state file body twice: it is part of the state (so
@@ -1990,6 +1999,11 @@ and `moumou.ino` 10, over the 8-char base the owner states as the device's filen
 (§6.1 loads whatever path it is given); the only in-core consequence is the save name, `Saves/GBUC/<rom basename>.eeprom`
 (§6.6, `src/eeprom.c:445` drops the last extension): the two titles now write `BRAVERAT.eeprom` / `MOUMOU.eeprom`, so an
 existing `braverats.ino.eeprom` from an older pak is **not** picked up. Not measured on device.
+
+**Amended 2026-11-29 (§6.6, §13):** the save extension is now **`.SAV`**, the legacy wiki's name for the
+loader's per-game EEPROM dump, so the shipped pair writes **`BRAVERAT.SAV` / `MOUMOU.SAV`** — 8+3, matching
+the ROM names above. The non-pickup consequence of a rename is unchanged: `BRAVERAT.eeprom` / `MOUMOU.eeprom`
+files from an older pak are not read (measured on host, §6.6).
 
 `make-pakz.sh` carries the ship list as `<source>:<shipped name>` pairs and gained a **Roms whitelist** mirroring the
 pak-file rule (§7 hygiene): every file in the staging dir not on the ship list is deleted before packing, so a
@@ -3773,3 +3787,45 @@ F18 stays gated content-independently by `tests/cpu_test` stages 13/14/15.
   loop (`publish: unknown argument '/tmp/pak-test'`), and `prev` was unset under `set -u`; both fixed and exercised.
   `doc/publishing.md` rule 8 is rewritten from "done by generation" to "owned by the publishing repo", and its
   §2 copy list no longer names a generated `README.md`.
+
+- 2026-11-29 (host, §1 **EEPROM** row + §6.6, owner: "change eeprom file extension to .SAV by
+  convention in legacy.gamebuino.com/Memory.html"): **the per-ROM EEPROM save file is
+  `<save dir>/<rom basename>.SAV`, not `.eeprom`.** The authority is the legacy wiki's own words on
+  the loader's save convention — "it saves the contents of EEPROM into a <GAME NAME>.SAV file on the
+  SD card", "it checks for a <GAME NAME>.SAV file, and writes the contents to EEPROM if it is found.
+  If not, it clears the EEPROM" (legacy.gamebuino.com/Memory, §"How Game Switching Works"; the same
+  page states the 1024-byte size and that EEPROM persists over power-down). GBUC never writes the card
+  (§12 OD-8/OD-11 closed it), so what changes is only **the name we give the same 1024 bytes in the
+  frontend's save directory**: the name is now the one the real loader used for the same bytes, and for
+  the two shipped samples (§12 OD-19) it is 8+3 like the ROM — `MOUMOU.HEX` → `MOUMOU.SAV`,
+  `BRAVERAT.HEX` → `BRAVERAT.SAV`.
+  Change: `GBUC_EE_EXT "SAV"` (`src/eeprom.h`) + the one `snprintf` in `gbuc_eeprom_path()`
+  (`src/eeprom.c`), comments in `src/eeprom.{c,h}`, `src/libretro.c`, `src/ctx.c`, `src/ihex.c`
+  (its "an .eeprom export?" message is now "an EEPROM .hex export?", so it cannot be read as the save
+  name), `tests/board_test.c` stage 15 (the 12-case path table + every path string), `tests/ihex_test.c`
+  and `tests/probe_restart.c` comments. **No knob, no menu entry** (§6.10, §12 OD-14: the extension is a
+  naming convention, its A/B is the file name in the log, not an axis to measure).
+  Measured (host, `rm -rf build/obj && make -j8` = **0 warnings**, `./tests/run-tests.sh` rc=1 = the same
+  pre-existing **stage 21** owner's-call census FAIL, `board_test: 519 checks, 1 failures` = check-count
+  parity with `HEAD` (proved by re-running `board_test` on a stashed tree: same single failure at the same
+  line), `ihex_test 129/0`, `cpu_test 418/0`, corpus all `halts=0`):
+  (1) stage 15 green **on the new name** — the 12-case path table (`moumou.ino.hex` →
+  `moumou.ino.SAV`, `../evil.hex` → `evil.SAV`, `noext` → `noext.SAV` …), create-on-first-write, the
+  1024 B round trip into a fresh machine (`saved 1024 B to …/unit.SAV` then `loaded 1024 B from
+  …/unit.SAV (fnv1a 0x03FD6001)`), both size refusals (`trunc.SAV` 7 B, `long.SAV` 1025 B), the `.tmp`
+  name gone after the save, the tick, the `mkdir` recovery (`nodir/tick.SAV`), and §9 M2 on the real
+  board; census line `load ok=0 missing=1 reject=0 save ok=1 fail=0 tick=0 skip=0 bytes=1024`.
+  (2) **the old name is not read, and no migration was added** (said plainly because it is the user-visible
+  cost of a rename): `tests/probe_restart tests/games/moumou.ino.hex 600 0=256 12=0 24=16 36=32 48=64
+  60=128 72=256 84=1 96=512 108=0 --savedir=/tmp/gbuc-ee-old` with a 1024 B `moumou.ino.eeprom`
+  already in that directory → `no file at /tmp/gbuc-ee-old/moumou.ino.SAV — the array keeps the reset
+  fill (erased 0xFF)`; copy the same bytes to `moumou.ino.SAV` and the same command →
+  `loaded 1024 B from /tmp/gbuc-ee-old/moumou.ino.SAV (fnv1a 0x315C6DC5)`. So an upgrade leaves the old
+  `*.eeprom` files orphaned in `Saves/GBUC/` (NextUI merges and never deletes, §12 OD-19); README says so.
+  (3) The §6.6 A/B of 2026-11-25 (`lit 571 → 614`, fnv1a `0xEEC126D2`) was **not reproduced**: on this
+  machine the moumou key sequence in `tests/probe_restart` reaches `eeprom w=3 ok=0`, not the stage-8
+  `w=123 ok=13` that board_test still reports, so the probe's key path no longer reproduces that
+  measurement (the score-on-screen A/B needs `tests/board_test` stage 8's frame-by-frame key driver).
+  Booked, not fixed here — the file name moves no emulated cycle, and stage 15 owns the persistence axis.
+  Open (device): the M2 run of §6.6 / `doc/device_runs.md` now lands on `MOUMOU.SAV`; the old
+  `Saves/GBUC/MOUMOU.eeprom` on a card is orphaned by design.

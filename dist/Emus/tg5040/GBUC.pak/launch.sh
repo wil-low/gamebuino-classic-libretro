@@ -17,7 +17,8 @@ ROM="$1"
 mkdir -p "$BIOS_PATH/$EMU_TAG"
 mkdir -p "$CHEATS_PATH/$EMU_TAG"
 # The core writes its EEPROM file into the save directory minarch reports, as
-# <save dir>/<rom basename>.eeprom (plan.md §6.6). On tg5040 minarch reports the save
+# <save dir>/<rom basename>.SAV (plan.md §6.6 — the extension is the legacy loader's own
+# convention, legacy.gamebuino.com/Memory, adopted 2026-11-29). On tg5040 minarch reports the save
 # directory as $SAVES_PATH/$EMU_TAG (measured: "save dir: /mnt/SDCARD/Saves/GBUC") and the
 # system directory as $BIOS_PATH/$EMU_TAG — so NO extra subdirectory belongs here.
 mkdir -p "$SAVES_PATH/$EMU_TAG"

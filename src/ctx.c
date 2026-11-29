@@ -356,7 +356,7 @@ void gbuc_ctx_set_active(struct gbuc_ctx *ctx, int on)
  * touch EEPROM (ClearEEPROM is constructor-only, EEPROM.cs) — the EEPROM array is
  * refilled here on every reset, ERASED (0xFF) by default (plan2-port §3 P0.3 item 3,
  * closed with the P2 model), and the plan.md §6.6 EEPROM model loads the persisted
- * $SAVES_PATH/GBUC/<rom>.eeprom bytes *after* the reset when persistence lands
+ * $SAVES_PATH/GBUC/<rom>.SAV bytes *after* the reset when persistence lands
  * (plan2-port §4 P2's second unit).
  *
  * What it does NOT clear: the bus hook tables. AtmelContext wires its hooks in the

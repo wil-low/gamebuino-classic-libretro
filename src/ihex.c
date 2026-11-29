@@ -239,7 +239,7 @@ int ihex_load(const char *text, size_t len, uint8_t *flash, size_t flash_size,
 					 * (byte 0x7FFC) inside this section. The identity census
 					 * (min/max/size/crc32) deliberately stays app-only, so a
 					 * with-bootloader export keeps the same ROM identity as the plain
-					 * .hex (§6.11 header, the .eeprom/.SAV names). */
+					 * .hex (§6.11 header, the .SAV save name). */
 					if (st.keep_boot) {
 						flash[addr] = data[i];
 						if (!st.have_boot)
@@ -325,7 +325,7 @@ int ihex_load(const char *text, size_t len, uint8_t *flash, size_t flash_size,
 		if (st.bytes_dropped_far)
 			snprintf(st.error, sizeof(st.error),
 				"not a Gamebuino game .hex: %u data bytes outside the %u byte "
-				"flash window (an .eeprom export?)",
+				"flash window (an EEPROM .hex export?)",
 				(unsigned)st.bytes_dropped_far, (unsigned)flash_size);
 		else
 			snprintf(st.error, sizeof(st.error),

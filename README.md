@@ -46,8 +46,9 @@ the ATmega decoder (`src/cpu.c`) is the rest of this M1 unit.
    **Updating from an older pak:** NextUI's boot script merges the archive, it does not delete, so
    remove the old `blocks.hex`, `a2k.hex`, `sndfx.ino.hex`, `braverats.ino.hex`, `moumou.ino.hex`
    from `Roms/Gamebuino Classic (GBUC)/` yourself — a game's EEPROM file is named after the ROM
-   (plan.md §6.6), so the renamed titles start from a fresh `Saves/GBUC/BRAVERAT.eeprom` /
-   `MOUMOU.eeprom` and the old save files are left behind.
+   (plan.md §6.6, `Saves/GBUC/<rom>.SAV`), so the renamed titles start from a fresh
+   `Saves/GBUC/BRAVERAT.SAV` / `MOUMOU.SAV`, and the old save files (`*.eeprom`, the name this core
+   used before 2026-11-29, and the long-named ones) are left behind unread.
 4. Exit a game with the **Menu** button (NextUI handles the exit; the core adds
    nothing, plan.md §3 turn #18).
 
@@ -69,7 +70,7 @@ NextUI — no reboot round-trip.
 - **No SD card emulation (read *and* write).** Deferred by decision (plan.md §12 **OD-8**, 2026-11-26):
   no shipped title drives the card-select pin (PB2) active, and the `.SAV` files a card would hold are the
   LOADER's EEPROM dumps — the app that writes them is not part of this pak. Game saves are covered by the
-  per-ROM `.eeprom` file and by savestates. What the core does today with PB2 is **count** it (the
+  per-ROM `.SAV` file and by savestates. What the core does today with PB2 is **count** it (the
   `sd cs=… active=…` column of its log line); §6.7's freeze notice is specified but not built. Design and
   the reopen triggers: `doc/sdcard.md`.
 - No battery/ADC telemetry, no I2C/TWI, no USART, no backlight control

@@ -382,7 +382,7 @@ static void apply_step_batch(void)
 
 /* minarch serves $SAVES_PATH/GBUC as the save directory (measured on tg5040:
  * "save dir: /mnt/SDCARD/Saves/GBUC", doc/device-logs/GBUC-blocks.txt), and
- * launch.sh creates it (plan.md §7), so the file is <that>/<rom basename>.eeprom.
+ * launch.sh creates it (plan.md §7), so the file is <that>/<rom basename>.SAV.
  * A frontend that serves no save directory falls back to the system directory; a
  * frontend that serves neither gets the "not persisted" WARN and nothing else. */
 static const char *eeprom_dir(void)

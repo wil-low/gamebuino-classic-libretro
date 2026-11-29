@@ -2,7 +2,8 @@
 
 **2026-11-26 addendum (ratified, `plan.md §12` **OD-11**): the card is no longer a deferred feature — it has no
 consumer.** The owner's ruling is that GBUC does not support `change_game()` (game switching is the frontend's job,
-persistence is `plan.md §6.6`'s per-ROM `.eeprom`, measured in the gate as moumou `eeprom w=123 r=41 ok=13`). With
+persistence is `plan.md §6.6`'s per-ROM `.SAV` (the name is the loader's own convention, see below; it was
+`.eeprom` until 2026-11-29), measured in the gate as moumou `eeprom w=123 r=41 ok=13`). With
 that out of scope, nothing in a game touches the card: the 2015 library tree has **no SD code at all** —
 `grep -n "sd\." ~/Arduino/libraries/Gamebuino/Gamebuino.cpp` returns only two printed strings, `:136` the title
 screen's `"\27SD"` glyph (no card detection) and `:516` "No SD card or no LOADER.HEX" — and `write_flash_page`
@@ -27,8 +28,9 @@ Why deferred (every row has its command in the §Repro block at the end):
 3. **No shipped title enables CS**: `sd cs=170..183 active=no` on all five corpus titles at 120 frames, and
    the three OS apps are `active=no` too. plan2 §2 D8's condition ("card only if a title needs it") is not
    met, and it has now been measured on the OS apps as well as the corpus.
-4. **The persistence need is already met**: `<save dir>/<rom basename>.eeprom` (plan.md §6.6, `GBUC_EE_FILE`,
-   P2 unit 2 — `/mnt/SDCARD/Saves/GBUC/<rom>.eeprom` on tg5040, measured on device) is the same 1024 bytes
+4. **The persistence need is already met**: `<save dir>/<rom basename>.SAV` (plan.md §6.6, `GBUC_EE_FILE`,
+   P2 unit 2 — `/mnt/SDCARD/Saves/GBUC/<rom>.SAV` on tg5040; the file name is the loader's own
+   convention, adopted 2026-11-29) is the same 1024 bytes
    the `.SAV` holds, and the save-state slots (plan.md §6.11, P5, 7 890 B, version 2) carry the array +
    model and re-sync that file on restore. A card would add a second representation of the same bytes.
 
@@ -68,7 +70,7 @@ sed -n '40,70p' ~/Arduino/Gamebuino-master/libraries/Gamebuino/examples/4.Utilit
 | The games write **EEPROM**, never SD | moumou `ui.cpp:925-949` `UI::writeEeprom(bool saveGame)`/`savePile`, braverats `ui.cpp:731`; the "Save for later" menu entry (`ui.cpp:198/182`) goes to EEPROM |
 | Other card files in the real workflow | `Loader.ino:308` `<NAME>.INF`; `Battery_logger.ino:33` `BATTERY.TXT` (an app **write**); games themselves live on the card as `.HEX` (`A2K.HEX PHYSICS.HEX LOADER.HEX SETTINGS.HEX` in `~/Arduino/libraries`) |
 
-So a `.SAV` and our §6.6 file are the **same 1 KB in two representations**: `<save dir>/<rom basename>.eeprom` (ours, raw) vs `/<8.3 ROM NAME>.SAV` inside the card's FAT16.
+So a `.SAV` and our §6.6 file are the **same 1 KB in two representations**: `<save dir>/<rom basename>.SAV` (ours, raw, in the frontend's save directory) vs `/<8.3 ROM NAME>.SAV` inside the card's FAT16 — the same name since 2026-11-29; only the container differs (a plain file in `Saves/GBUC/` vs a FAT16 directory entry the loader created).
 
 Corpus/OS census (this turn, `./tests/probe_restart <hex> 120 8=256 20=0`):
 

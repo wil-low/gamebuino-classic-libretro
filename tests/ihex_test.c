@@ -348,7 +348,7 @@ static void stage_records(void)
 			f[0x7FFC], f[0x7FFD]);
 	}
 
-	/* data above the flash window (an .eeprom-style export) */
+	/* data above the flash window (an EEPROM .hex-style export) */
 	mk_record(l0, sizeof(l0), GBUC_IHEX_EXT_LIN_ADDR, 0, far, 2);
 	mk_record(l1, sizeof(l1), GBUC_IHEX_DATA, 0x0000, junk, 4);
 	eof_record(l2);

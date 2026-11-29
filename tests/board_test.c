@@ -1824,7 +1824,10 @@ static void test_eeprom(void)
  *
  * The file is the half of plan.md §6.6 that has no Simbuino counterpart at all
  * (EEPROM.cs keeps its array in memory only), so the expectations are plan.md's own
- * words: the path `$SAVES_PATH/GBUC/<rom basename>.eeprom`, "Create on first write",
+ * words: the path `$SAVES_PATH/GBUC/<rom basename>.SAV` (the extension is the legacy
+ * wiki's name for the loader's EEPROM dump, "<GAME NAME>.SAV",
+ * legacy.gamebuino.com/Memory §"How Game Switching Works" — plan.md §6.6, 2026-11-29),
+ * "Create on first write",
  * "0xFF-initialised if absent", "every ~10 s of gameplay", "write via temp file +
  * rename" — plus plan.md §9 M2's acceptance "EEPROM survives reboot (high score
  * kept)", which is the save -> reset -> load round trip of src/libretro.c's
@@ -1875,17 +1878,17 @@ static void test_eeprom_file(void)
 		const char *rom;
 		const char *want;
 	} name[] = {
-		{ "Saves/GBUC", "moumou.ino.hex", "Saves/GBUC/moumou.ino.eeprom" },
+		{ "Saves/GBUC", "moumou.ino.hex", "Saves/GBUC/moumou.ino.SAV" },
 		{ "/mnt/SDCARD/Saves/GBUC", "/mnt/SDCARD/ROMs/moumou.ino.hex",
-		  "/mnt/SDCARD/Saves/GBUC/moumou.ino.eeprom" },
-		{ "d", "x y!z.hex", "d/x_y_z.eeprom" },            /* junk becomes '_' */
-		{ "d", "../evil.hex", "d/evil.eeprom" },           /* cannot escape the dir */
-		{ "d", "a/b/c.hex", "d/c.eeprom" },                /* basename only */
-		{ "d", ".hidden.hex", "d/hidden.eeprom" },         /* no leading dots */
-		{ "d", "noext", "d/noext.eeprom" },
-		{ "d", "trailing.dot.", "d/trailing.eeprom" },     /* last extension only */
-		{ "d", NULL, "d/game.eeprom" },
-		{ "d", "", "d/game.eeprom" },
+		  "/mnt/SDCARD/Saves/GBUC/moumou.ino.SAV" },
+		{ "d", "x y!z.hex", "d/x_y_z.SAV" },            /* junk becomes '_' */
+		{ "d", "../evil.hex", "d/evil.SAV" },           /* cannot escape the dir */
+		{ "d", "a/b/c.hex", "d/c.SAV" },                /* basename only */
+		{ "d", ".hidden.hex", "d/hidden.SAV" },         /* no leading dots */
+		{ "d", "noext", "d/noext.SAV" },
+		{ "d", "trailing.dot.", "d/trailing.SAV" },     /* last extension only */
+		{ "d", NULL, "d/game.SAV" },
+		{ "d", "", "d/game.SAV" },
 		{ NULL, "x.hex", NULL },                           /* no save dir at all */
 		{ "", "x.hex", NULL },
 	};
@@ -1927,9 +1930,9 @@ static void test_eeprom_file(void)
 #if GBUC_EE_FILE
 	/* ---- B1. Open with no file: plan.md §6.6 "0xFF-initialised if absent". */
 	r = gbuc_eeprom_file_open(&e, &ctx, dir, "unit.hex");
-	snprintf(path, sizeof(path), "%s/unit.eeprom", dir);
+	snprintf(path, sizeof(path), "%s/unit.SAV", dir);
 	CHECK(r == 0, "no file at the path: the array keeps the reset fill");
-	CHECK(strcmp(e.path, path) == 0, "path = <save dir>/<rom basename>.eeprom");
+	CHECK(strcmp(e.path, path) == 0, "path = <save dir>/<rom basename>.SAV");
 	CHECK(e.load_missing == 1u && e.load_ok == 0u, "census: a missing file is counted as missing");
 	CHECK(e.ever_dirty == 0u && e.dirty == 0u, "clean at open: nothing to write yet");
 	CHECK(ctx.eeprom[9] == erased && ctx.eeprom[10] == erased, "the slots read the erased level");
@@ -1951,9 +1954,9 @@ static void test_eeprom_file(void)
 	CHECK(ee_exists(path, NULL), "the file exists after the first write");
 	CHECK(ee_exists(path, &size) && (size_t)size == GBUC_EEPROM_SIZE,
 	      "the file is exactly the 1 KB array");
-	snprintf(path, sizeof(path), "%s/unit.eeprom.tmp", dir);
+	snprintf(path, sizeof(path), "%s/unit.SAV.tmp", dir);
 	CHECK(!ee_exists(path, NULL), "the .tmp name is GONE: rename(2) is the commit (plan.md §6.6)");
-	snprintf(path, sizeof(path), "%s/unit.eeprom", dir);
+	snprintf(path, sizeof(path), "%s/unit.SAV", dir);
 
 	/* ---- B4. A flush with nothing dirty costs a write to nobody. */
 	{
@@ -1986,7 +1989,7 @@ static void test_eeprom_file(void)
 
 	/* ---- B7. The refusals: a short file and a long file are both refused, and the
 	 * array is left exactly as the reset left it. */
-	snprintf(path, sizeof(path), "%s/trunc.eeprom", dir);
+	snprintf(path, sizeof(path), "%s/trunc.SAV", dir);
 	CHECK(ee_spill(path, 0x5Au, 7u) == 0, "wrote a 7 B decoy");
 	memset(&ctx, 0, sizeof(ctx));
 	memset(&e, 0, sizeof(e));
@@ -1995,7 +1998,7 @@ static void test_eeprom_file(void)
 	r = gbuc_eeprom_file_open(&e, &ctx, dir, "trunc.hex");
 	CHECK(r == 0 && e.load_reject == 1u, "a 7 B file is refused");
 	CHECK(ctx.eeprom[0] == erased, "a refused file does not touch the array");
-	snprintf(path, sizeof(path), "%s/long.eeprom", dir);
+	snprintf(path, sizeof(path), "%s/long.SAV", dir);
 	CHECK(ee_spill(path, 0x5Au, GBUC_EEPROM_SIZE + 1u) == 0, "wrote a 1025 B decoy");
 	memset(&ctx, 0, sizeof(ctx));
 	memset(&e, 0, sizeof(e));
@@ -2004,7 +2007,7 @@ static void test_eeprom_file(void)
 	r = gbuc_eeprom_file_open(&e, &ctx, dir, "long.hex");
 	CHECK(r == 0 && e.load_reject == 1u, "a 1025 B file is refused too (the +1 read detects it)");
 	(void)unlink(path);
-	snprintf(path, sizeof(path), "%s/trunc.eeprom", dir);
+	snprintf(path, sizeof(path), "%s/trunc.SAV", dir);
 	(void)unlink(path);
 
 	/* ---- B8. The ~10 s tick of plan.md §6.6, counted on the MACHINE clock. */
@@ -2038,7 +2041,7 @@ static void test_eeprom_file(void)
 	gbuc_io_write(&ctx, GBUC_IO_EECR, EEMPE);
 	gbuc_io_write(&ctx, GBUC_IO_EECR, (uint8_t)(EEMPE | EEPE));
 	CHECK(gbuc_eeprom_file_save(&e) == 1, "the first save creates the missing directory and lands");
-	snprintf(path, sizeof(path), "%s/nodir/tick.eeprom", dir);
+	snprintf(path, sizeof(path), "%s/nodir/tick.SAV", dir);
 	CHECK(ee_exists(path, NULL), "the save landed in the directory it created");
 	(void)unlink(path);
 	snprintf(path, sizeof(path), "%s/nodir", dir);
@@ -2067,9 +2070,9 @@ static void test_eeprom_file(void)
 	r = gbuc_eeprom_file_open(gbuc_board_eeprom(&board), &board.ctx, dir, "moumou.ino.hex");
 	CHECK(r == 1 && board.ctx.eeprom[20] == 0x73u,
 	      "high score survives the reboot (plan.md §9 M2)");
-	snprintf(path, sizeof(path), "%s/moumou.ino.eeprom", dir);
+	snprintf(path, sizeof(path), "%s/moumou.ino.SAV", dir);
 	CHECK(ee_exists(path, NULL),
-	      "board: moumou.ino.hex -> moumou.ino.eeprom (only the LAST extension is dropped)");
+	      "board: moumou.ino.hex -> moumou.ino.SAV (only the LAST extension is dropped)");
 
 	printf("  ok: %s | load ok=%llu missing=%llu reject=%llu save ok=%llu fail=%llu "
 	       "tick=%llu skip=%llu bytes=%llu fnv=0x%08X | GBUC_EE_FILE=%d dir=%s\n",
@@ -2081,16 +2084,16 @@ static void test_eeprom_file(void)
 	       (unsigned)e.fingerprint, GBUC_EE_FILE, dir);
 
 	(void)unlink(path);
-	snprintf(path, sizeof(path), "%s/unit.eeprom", dir);
+	snprintf(path, sizeof(path), "%s/unit.SAV", dir);
 	(void)unlink(path);
-	snprintf(path, sizeof(path), "%s/tick.eeprom", dir);
+	snprintf(path, sizeof(path), "%s/tick.SAV", dir);
 	(void)unlink(path);
 	(void)rmdir(dir);
 #else
 	/* GBUC_EE_FILE = 0: the axis is inert. The path is derived (so the log can name
 	 * what was deliberately not touched) and NO file is opened, read or written —
 	 * proven with a real 1024 B file sitting at that exact path. */
-	snprintf(path, sizeof(path), "%s/unit.eeprom", dir);
+	snprintf(path, sizeof(path), "%s/unit.SAV", dir);
 	CHECK(ee_spill(path, 0x5Au, GBUC_EEPROM_SIZE) == 0, "knob 0: a 1024 B file is placed at the path");
 	r = gbuc_eeprom_file_open(&e, &ctx, dir, "unit.hex");
 	CHECK(r == 0, "knob 0: open reads nothing");

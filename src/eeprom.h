@@ -121,7 +121,10 @@
  * gbuc_eeprom_file_open() / gbuc_eeprom_file_save() / gbuc_eeprom_maybe_flush()
  * below. It is NOT a Simbuino port — EEPROM.cs has no file at all (its EEPROM array
  * lives only as long as the process), so the authority for this part is plan.md
- * §6.6 alone: path `$SAVES_PATH/GBUC/<rom basename>.eeprom`, "create on first
+ * §6.6 alone: path `$SAVES_PATH/GBUC/<rom basename>.SAV` — the extension is the legacy
+ * wiki's convention for the loader's EEPROM dump, "<GAME NAME>.SAV"
+ * (legacy.gamebuino.com/Memory §"How Game Switching Works"), renamed from `.eeprom`
+ * 2026-11-29. "create on first
  * write", "0xFF-initialised if absent", flush "on retro_unload_context, on
  * retro_serialize, and every ~10 s of gameplay", "write via temp file + rename".
  * The array itself stays in struct gbuc_ctx (ctx.h); the file functions read and
@@ -177,7 +180,12 @@ struct gbuc_diag;
 #define GBUC_EE_FLUSH_CYCLES 160000000u
 #endif
 
-/* Path buffer: <save dir>/<sanitized rom basename>.eeprom. */
+/* The save file's extension, plan.md §6.6: the legacy Gamebuino wiki names the
+ * loader's EEPROM dump "<GAME NAME>.SAV" (legacy.gamebuino.com/Memory,
+ * §"How Game Switching Works"), so the per-ROM dump uses that name. */
+#define GBUC_EE_EXT "SAV"
+
+/* Path buffer: <save dir>/<sanitized rom basename>.SAV. */
 #define GBUC_EE_PATH_MAX 192
 
 /* Register bit numbers, per the datasheet Register Summary and avr/iom328p.h
@@ -258,9 +266,9 @@ void gbuc_eeprom_flush(struct gbuc_eeprom *e, struct gbuc_ctx *ctx);
 
 /* The path rule of plan.md §6.6, spelled out so the unit stage can test it
  * directly: <dir>/<sanitized basename of rom_path with its last extension
- * dropped>.eeprom. The basename is everything after the last '/' or '\\'; every
+ * dropped>.SAV. The basename is everything after the last '/' or '\\'; every
  * character outside [A-Za-z0-9._-] becomes '_', and leading '.' are dropped, so a
- * ROM path can never escape the save directory ("../evil.hex" -> "evil.eeprom").
+ * ROM path can never escape the save directory ("../evil.hex" -> "evil.SAV").
  * A NULL/empty dir yields an empty string (no persistence target), a NULL
  * rom_path yields "game". Returns the length written, 0 for "no target". */
 size_t gbuc_eeprom_path(char *out, size_t n, const char *dir, const char *rom_path);

@@ -357,8 +357,10 @@ void gbuc_eeprom_attach(struct gbuc_eeprom *e, struct gbuc_ctx *ctx,
  *
  * NOT a Simbuino port: EEPROM.cs has no file at all — its array lives exactly as
  * long as the process. The authority for everything below is plan.md §6.6 alone
- * (turn #29): path `$SAVES_PATH/GBUC/<rom basename>.eeprom`, "Create on first
- * write", "0xFF-initialised if absent", flush "on retro_unload_context, on
+ * (turn #29): path `$SAVES_PATH/GBUC/<rom basename>.SAV` — the extension is the
+ * legacy wiki's own convention for the loader's EEPROM dump, "<GAME NAME>.SAV"
+ * (legacy.gamebuino.com/Memory, "How Game Switching Works"); renamed from `.eeprom`
+ * 2026-11-29. "Create on first write", "0xFF-initialised if absent", flush "on retro_unload_context, on
  * retro_serialize, and every ~10 s of gameplay", "write via temp file + rename".
  * libc only (plan.md §8): fopen/fwrite/fclose/rename/remove/mkdir/strerror.
  */
@@ -442,13 +444,13 @@ size_t gbuc_eeprom_path(char *out, size_t n, const char *dir, const char *rom_pa
 		char *dot = strrchr(name, '.');
 
 		if (dot != NULL && dot != name) {
-			*dot = '\0';   /* "<rom basename>.eeprom": drop the last extension only */
+			*dot = '\0';   /* "<rom basename>.SAV": drop the last extension only */
 		}
 	}
 	if (name[0] == '\0') {
 		snprintf(name, sizeof(name), "game");
 	}
-	snprintf(out, n, "%s/%s.eeprom", dir, name);
+	snprintf(out, n, "%s/%s." GBUC_EE_EXT, dir, name);
 	return strlen(out);
 }
 

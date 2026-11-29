@@ -42,7 +42,7 @@
  *   an instruction whose stack effect in the engine is not what the ISA says, plus the
  *   guest's own SPL/SPH writes. F14: the base-0 chain starts with a `pop r29` whose
  *   slot holds 0x00 where frame 0 held 0x08.) --savedir=<dir> (plan.md §6.6 EEPROM file: open
- *   <dir>/<rom basename>.eeprom at start, tick the ~10 s flush per frame, save at
+ *   <dir>/<rom basename>.SAV at start, tick the ~10 s flush per frame, save at
  *   the end — the A/B of the GBUC_EE_FILE knob and of "the save comes back").
  *   --settings=defaults|erased (the OD-12 settings page written at load, as retro_load_game()
  *   does = the machine the device runs; `erased` is the probe's own default and the machine the
