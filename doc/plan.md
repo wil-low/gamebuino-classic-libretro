@@ -4007,3 +4007,21 @@ F18 stays gated content-independently by `tests/cpu_test` stages 13/14/15.
   reproduces the **pre-batch** slow condition, and `doc/device_runs.md` carries a dated "superseded reason" note:
   the 2026-11-23 parking was justified by "60 s wall = 22 s gameplay", which the shipped machine no longer
   exhibits — **lifting the parking stays the owner's call**, and the next run owes OD-18's A/B.
+
+- 2026-11-29 (host, docs, owner: "Install (NextUI tg5040 — Trimui Smart Pro / Trimui Brick) — remove sentences
+  about other corpus HEXes and older pak"): **the Install steps stop talking about the gate corpus and about
+  migrating from an older pak.** Install step 3 is now: the two shipped samples (`BRAVERAT.HEX`, `MOUMOU.HEX`,
+  8+3 names, OD-19), "add your own `.hex` to `Roms/Gamebuino Classic (GBUC)/`, keep 8+3", the legacy games
+  catalogue link, and one line on the save path (`Saves/GBUC/<rom>.SAV`, §6.6). Gone from the published text:
+  the `blocks.hex`/`a2k.hex`/`sndfx.ino.hex` "gate titles, not shipped" sentence and the whole
+  **Updating from an older pak** paragraph (NextUI merges and never deletes → delete the old long-named `.hex`
+  by hand; the renamed titles start from a fresh `.SAV`; `*.eeprom` files are left behind unread).
+  **The record keeps both facts** — §12 OD-19 states the merge-and-never-delete consequence, §6.6 states that a
+  `.eeprom` from an older pak is deliberately not read (no migration read, measured 2026-11-29), §10.4 is the
+  gate-corpus census, and the brands bullet inside the INSTALL block still says the other corpus titles belong
+  to their authors and are not shipped (licence-relevant, so it stays). A first-time installer does not need
+  the migration story; the one line about the save path is what a first-time installer does need.
+  Measured: `./make-pakz.sh` regenerated the pak `README.txt` and `./publish.sh --seed-readme` regenerated the
+  storefront README — both now carry exactly one `blocks.hex` mention (the brands bullet);
+  `./publish.sh --dry-run` → every gate passed (gate 6's legs: download link, archive + `.sha256`, licence row,
+  v1 caveats, citations — none of them depended on the removed sentences).

@@ -38,20 +38,13 @@ the ATmega decoder (`src/cpu.c`) is the rest of this M1 unit.
 2. Reboot the device. NextUI's boot script unzips every `*.pakz` on the SD root,
    writes its log to `.userdata/tg5040/logs/GBUC.txt`, and deletes the archive.
 3. Games appear under `Games → tg5040 → Gamebuino Classic (GBUC)`.
-   The pak ships **two samples**: `BRAVERAT.HEX` and `MOUMOU.HEX` — the test-corpus titles
-   `braverats.ino.hex` / `moumou.ino.hex`, copied byte-for-byte under **8+3 (DOS) names**,
-   which is the device's filename limit (plan.md §12 **OD-19**). Add your own `.hex` files to
-   `Roms/Gamebuino Classic (GBUC)/` on the SD card, and keep those names 8+3 too — the legacy catalogue of
-   downloadable Gamebuino Classic games is http://legacy.gamebuino.com/classic_games/index.html, and a
-   `.hex` from there is exactly what this core runs (the games belong to their authors, plan.md §4). The other
-   corpus titles (`blocks.hex`, `a2k.hex`, `sndfx.ino.hex`) are **gate titles, not shipped**
-   (plan.md §10.4): the shipped samples are no longer the corpus.
-   **Updating from an older pak:** NextUI's boot script merges the archive, it does not delete, so
-   remove the old `blocks.hex`, `a2k.hex`, `sndfx.ino.hex`, `braverats.ino.hex`, `moumou.ino.hex`
-   from `Roms/Gamebuino Classic (GBUC)/` yourself — a game's EEPROM file is named after the ROM
-   (plan.md §6.6, `Saves/GBUC/<rom>.SAV`), so the renamed titles start from a fresh
-   `Saves/GBUC/BRAVERAT.SAV` / `MOUMOU.SAV`, and the old save files (`*.eeprom`, the name this core
-   used before 2026-11-29, and the long-named ones) are left behind unread.
+   The pak ships **two samples**: `BRAVERAT.HEX` and `MOUMOU.HEX`, copied byte-for-byte under
+   **8+3 (DOS) names**, which is the device's filename limit (plan.md §12 **OD-19**). Add your own `.hex`
+   files to `Roms/Gamebuino Classic (GBUC)/` on the SD card, and keep those names 8+3 too — the legacy
+   catalogue of downloadable Gamebuino Classic games is
+   http://legacy.gamebuino.com/classic_games/index.html, and a `.hex` from there is exactly what this core
+   runs (the games belong to their authors, plan.md §4).
+   Saves live in `Saves/GBUC/<rom>.SAV`, one file per game, named after the ROM (plan.md §6.6).
 4. Exit a game with the **Menu** button (NextUI handles the exit; the core adds
    nothing, plan.md §3 turn #18).
 
