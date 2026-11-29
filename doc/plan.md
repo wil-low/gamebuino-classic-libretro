@@ -2107,6 +2107,16 @@ Found and fixed on the way: `publish.sh`'s **documented space-form flags** (`--p
 could consume it (`publish: unknown argument '/tmp/pak-test'`); the loop now takes a value after those four flags,
 with `prev` initialised (`set -u` had made it `prev: parameter not set`).
 
+**Amended 2026-11-29 (owner: "do we need this line? Looks excessive" → "Drop the whole footer line"): gate 6 has
+no footer leg.** The generated footer `Published version: … · core commit … · archive ….sha256` is gone from the
+seed generator and its checks from gate 6. Why it is safe to drop: the version is already the
+`pak.json == tag == release_filename` chain (gate 1 + the store's daily `verify_releases`), the archive name and its
+`.sha256` are required by leg 1 in the download paragraph, and `core commit <sha>` cites a repository a reader may
+not be able to open (the source repo may stay private — §13 2026-11-29). What is **lost**, said plainly: a
+hand-owned README naming a stale version is no longer caught by our gate. Measured: a README reading
+`Published version: 0.0.1 · core commit deadbee` now passes gate 6, while removing the download link still
+REFUSEs; the real repo's README (footer deleted) validates with no WARN.
+
 ## 13. Appendix — evidence and references
 
 Local material
@@ -3877,3 +3887,21 @@ F18 stays gated content-independently by `tests/cpu_test` stages 13/14/15.
   Docs: README (+ regenerated `dist/…/README.txt`), `THIRD-PARTY.md` §4a/§4b/§7, §4 bullet, §12 OD-19
   amendment, this row, `progress.txt`; the publishing repo's hand-owned `README.md` gains the same brand
   section (validated by gate 6, `./publish.sh --dry-run`). No source file, no gate, no artefact changed.
+
+- 2026-11-29 (host, §7 publishing + §12 **OD-22**, owner: "Published version: `1.0.0` · core commit `9000584` ·
+  archive `GBUC.pakz.sha256`. — do we need this line? Looks excessive" → "Drop the whole footer line"):
+  **the publishing README has no footer, and gate 6 has no footer leg.** `publish.sh`'s seed generator no longer
+  writes the `--- / Published version … · core commit … · archive ….sha256` block, and gate 6 drops the footer
+  version REFUSE plus both core-commit WARN legs (its final line now prints holder/caveats/licence set, no
+  `footer 1.0.0`); the header comment says so. `nextui-gbuc-pak/README.md` loses the block (staged, not
+  committed — that repo has no commits yet).
+  Why dropping it costs nothing: the published version is the `pak.json == tag == release_filename == asset`
+  chain, proven by gates 1-4 and by the store's own daily `verify_releases`
+  (`<repo>/releases/download/<version>/<release_filename>`); the archive name and its `.sha256` are already
+  required by leg 1, in the download paragraph a user reads; and `core commit <sha>` cites a repository a reader
+  may not be able to open (the source repo may stay private, §13 2026-11-29).
+  Measured: `./publish.sh --dry-run` → every gate passed, gate 6 `validated as the publishing repo's own file:
+  holder 'Andrii Ivushkin', caveats, licence set`, **no WARN**; on a copy (`--pakrepo /tmp/pakrepo-test`) removing
+  the `[latest release](…/releases/latest)` link still REFUSEs (`no [latest release] … download link`); and the
+  **loss is recorded**: the same copy with an added `Published version: 0.0.1 · core commit deadbee` now PASSES —
+  gate 6 no longer catches a hand-owned README naming a stale version.

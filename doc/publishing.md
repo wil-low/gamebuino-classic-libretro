@@ -159,9 +159,14 @@ Missing, in dependency order (status 2026-11-28, after `./publish.sh` landed):
    `release_filename` (or its `.sha256` unmentioned); a Licence row that does not name the holder `LICENSE`
    names, or missing `Simbuino` / `NOTICE` / `THIRD-PARTY.md`; incomplete v1 caveats (`v1 caveats`,
    `SD card emulation`, `tg5050`); no `plan.md` citation note / no source-repo pointer (rule: a slim tree
-   must not create dead links); a footer whose version != the version being published; and a `README.md`
-   that is not tracked in git. A footer naming a stale `core commit` is a **WARN**, not a refusal — the
-   artifact gates prove the artifact. Bootstrap/refresh is explicit: `./publish.sh --seed-readme` writes the
+   must not create dead links); and a `README.md` that is not tracked in git. **There is no footer leg**
+   (removed 2026-11-29, plan.md §13): the footer line `Published version: … · core commit … · archive …`
+   was storefront noise — the version is the `pak.json` == tag == asset chain (gates 1-4 + the store's daily
+   `verify_releases`), the archive name and its `.sha256` are required by leg 1 in the download paragraph, and
+   the core commit is a hash of a repository a reader may not be able to open. Consequence stated plainly: a
+   hand-owned README that names a stale version is **no longer caught by our gate** (measured: a README
+   reading `Published version: 0.0.1 · core commit deadbee` passes gate 6 today; removing the download link
+   still REFUSEs). Bootstrap/refresh is explicit: `./publish.sh --seed-readme` writes the
    file once from the core README's `BEGIN/END INSTALL` section (with an OWNED-BY-THIS-REPO marker at the
    top) and the file is hand-owned again immediately after.
 9. **Not published**: `doc/device-logs/`, `doc/artifacts/`, corpus `.hex` — release **assets**

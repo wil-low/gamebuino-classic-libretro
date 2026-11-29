@@ -24,8 +24,8 @@
 #   6. the publishing repo's own `README.md` (owned there, **not generated here** — owner ruling
 #      2026-11-29, plan.md §12 **OD-22**) carries the store contract: the `releases/latest` download
 #      link named exactly `release_filename`, the v1 caveats, the licence row naming the holder
-#      `LICENSE` names, a source-repo pointer for the `plan.md §N` citations, and a footer whose
-#      version equals the version being published. `--seed-readme` regenerates it from the core
+#      `LICENSE` names, a source-repo pointer for the `plan.md §N` citations. There is no footer
+#      requirement: the version is the tag == asset == pak.json chain, checked by the gates below. `--seed-readme` regenerates it from the core
 #      README's INSTALL section once; the file is then hand-maintained in the publishing repo.
 #
 # Publishing-repo hygiene it enforces: version/tag/asset are one chain (the store's daily
@@ -278,12 +278,7 @@ point into that source repository.
 
 {install}
 """
-footer = f"""
----
-
-Published version: `{version}` · core commit `{sha}` · archive `{name}.sha256`.
-"""
-pathlib.Path(out_md).write_text(header + "\n" + footer)
+pathlib.Path(out_md).write_text(header)
 EOF
 	fi
 	log "README.md SEEDED into $PAKREPO from README.md's INSTALL section (one shot; it is hand-owned from now on)"
@@ -330,25 +325,11 @@ if "plan.md" not in t:
     die("no `plan.md` citation note", "a sentence saying where plan.md §N citations live")
 if src_repo.startswith("http") and src_repo not in t:
     die("no pointer to the source repository %s" % src_repo, "a link to %s" % src_repo)
-# 5. the footer carries the version being published (version == tag == asset == footer)
-foot = re.search(r"Published version:\s*`([^`]+)`", t)
-bt = chr(96)   # backtick, spelled in code so no escape sequences live in this heredoc
-if not foot:
-    die("no Published-version footer line",
-        "Published version: %s%s%s \u00b7 core commit \u00b7 archive %s%s.sha256" % (bt, version, bt, name, bt))
-if foot.group(1) != version:
-    die("the footer says %r, this run publishes %r" % (foot.group(1), version),
-        "Published version: %s%s%s \u00b7 core commit %s%s%s \u00b7 archive %s%s.sha256"
-        % (bt, version, bt, bt, sha, bt, name, bt))
-core = re.search(r"core commit\s*`([^`]+)`", t)
-if not core:
-    print("[publish WARN] README.md footer names no core commit (expected one naming %s)" % sha)
-elif core.group(1) != sha:
-    print("[publish WARN] README.md footer names core commit %s, this artifact is built from %s"
-          " (hand-owned file \u2014 update it if you want the README to cite the shipped core)"
-          % (core.group(1), sha))
-print("[publish] README.md validated as the publishing repo's own file: holder %r, caveats, licence set, footer %s"
-      % (holder, version))
+# 5. no footer leg (plan.md §13, 2026-11-29): the version is the tag == asset == pak.json chain,
+#    proven by gates 1-4 and by the store's own verify_releases; a README line repeating it is
+#    storefront noise, and the archive name + its .sha256 are already required by leg 1.
+print("[publish] README.md validated as the publishing repo's own file: holder %r, caveats, licence set"
+      % holder)
 EOF
 	log "README.md validated as owned by $PAKREPO (gate 6, plan.md §12 OD-22; --seed-readme to re-pull the core text)"
 fi
