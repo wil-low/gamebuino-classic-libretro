@@ -146,7 +146,10 @@ fi
 VER="$(sed -n 's/^#define GBUC_CORE_VERSION[[:space:]]*"\([^"]*\)".*/\1/p' "$CORE/src/libretro.c" | head -1)"
 [ -n "$VER" ] || die "no GBUC_CORE_VERSION string in src/libretro.c"
 [ -n "$VERSION_OVERRIDE" ] && { log "version override: $VER -> $VERSION_OVERRIDE"; VER="$VERSION_OVERRIDE"; }
-VERSION="$(printf '%s' "$VER" | sed 's/^[vV]/v/')"
+# Tag naming is v-prefixed: GBUC_CORE_VERSION "1.0.0" -> version == tag "v1.0.0" (measured 2026-11-30:
+# the published release IS v1.0.0, so the store's daily HEAD-check path is
+# <repo>/releases/download/v1.0.0/GBUC.pakz; an un-prefixed tag breaks that chain).
+VERSION="v$(printf '%s' "$VER" | sed 's/^[vV]//')"
 BARE="$(printf '%s' "$VER" | sed 's/^[vV]//')"
 python3 - "$VERSION" <<'EOF' || exit 1
 import re, sys
