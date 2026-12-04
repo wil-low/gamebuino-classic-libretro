@@ -192,3 +192,7 @@ Addendum 2 (2026-12-04, owner: "don't add README.txt into GBUC.pak folders"): th
 `launch.sh` + `default.cfg` + `gbuc_libretro.so` only — the pak-local `README.txt` listed as
 "Already right" above is **gone**; the install text lives in the core README and the storefront
 README (§12 OD-22). Both contract whitelists enforce it, so stale staged copies are deleted.
+Addendum 3 (2026-12-04, owner: "Move the canonical pair out of dist/"): the tracked payload pair is
+`pak/{launch.sh,default.cfg}` in the core repo, not `dist/Emus/tg5040/GBUC.pak/` — `dist/` is fully
+gitignored artifacts from now on. Part 2's dist paths (and the rule-5 line's `dist/**/*.so`) read
+as history.

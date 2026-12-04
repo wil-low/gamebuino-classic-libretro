@@ -83,13 +83,11 @@ done
 # --- stage the pak
 mkdir -p "$DIST/$PAK" "$DIST/Bios/$TAG"   # plan.md §12 OD-11: the core reads NOTHING here -
 # the directory is the pak's convention only, the loader file it once invited is out of scope
-# plan.md §7 contract files: launch.sh + default.cfg are the tracked sources under the canonical
-# tg5040 pak dir (publish.sh gate 6 diffs the payload against exactly those). Every other target
-# gets a copy, so a cross_all archive carries the same contract.
-PAK_SRC="$HERE/dist/Emus/tg5040/GBUC.pak"
-if [ "$PAK_SRC" != "$DIST/$PAK" ]; then
-	cp -f "$PAK_SRC/launch.sh" "$PAK_SRC/default.cfg" "$DIST/$PAK/"
-fi
+# plan.md §7 contract files: the tracked payload pair pak/{launch.sh,default.cfg} (moved out of the
+# staging tree on 2026-12-04 so dist/ is 100 % artifacts; publish.sh gate 5 diffs the payload
+# against exactly those). Every platform's pak — tg5040 included — is staged from this ONE source.
+PAK_SRC="$HERE/pak"
+cp -f "$PAK_SRC/launch.sh" "$PAK_SRC/default.cfg" "$DIST/$PAK/"
 cp "$CROSS" "$DIST/$PAK/${EXE}_libretro.so"
 chmod 755 "$DIST/$PAK/launch.sh"
 chmod 644 "$DIST/$PAK/${EXE}_libretro.so" "$DIST/$PAK/default.cfg"

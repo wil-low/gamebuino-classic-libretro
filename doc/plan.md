@@ -4085,3 +4085,15 @@ F18 stays gated content-independently by `tests/cpu_test` stages 13/14/15.
   `make cross_all` (all four §8 audits PASS, md5s unchanged: tg5040/h700 56c0a09a…,
   tg5050 e667cfd5…, my355 865d4348…). `README.txt` was never tracked in git, so no file removal
   was needed.
+
+- 2026-12-04 (host, pak payload sources, owner: "Move the canonical pair out of dist/"): **the
+  tracked payload pair is now `pak/{launch.sh,default.cfg}` in the core repo; `dist/` is 100 %
+  artifacts and fully gitignored.** `git mv` moved the pair out of `dist/Emus/tg5040/GBUC.pak/`
+  (the dir §7 and several §13 entries cite by that old path — history keeps its wording, this
+  entry is the rename); `make-pakz.sh` stages every platform's pak, tg5040 included, from
+  `pak/` (one `cp -f`, no same-dir guard); `publish.sh` gate 5 diffs every payload against
+  `$CORE/pak/…`; `.gitignore` collapses six `dist/**` file rules into one `dist/` line, which
+  ends the `?? dist/Emus/<platform>/` litter the cross_all staging produced. Measured:
+  `./make-pakz.sh cross_all` → rc=0, 20-entry combined archive, `git status` shows no `dist/`;
+  `./publish.sh --dry-run` (no FORCE — tracked tree clean) → every gate passed, asset sha256
+  3e6ea3bf…, cores built from core@1abc9dd.

@@ -76,11 +76,11 @@ EXE=gbuc
 NAME="${GBUC_PUBLISH_NAME:-GBUC.pakz}"
 PAKZ="$CORE/out/nextui.gbuc.all.pakz"   # combined multi-platform archive (./make-pakz.sh cross_all)
 ROMS_SUB="Roms/Gamebuino Classic ($TAG)"
-# ONE tracked payload pair (gate 5): dist/Emus/tg5040/GBUC.pak/{launch.sh,default.cfg}. make-pakz.sh
-# copies the identical pair into every platform's pak, so every payload diffs against this source.
-PAK_CANON="Emus/tg5040/$TAG.pak"
-SRC_LAUNCH="$CORE/dist/$PAK_CANON/launch.sh"
-SRC_CFG="$CORE/dist/$PAK_CANON/default.cfg"
+# ONE tracked payload pair (gate 5): pak/{launch.sh,default.cfg} in this repo — moved out of the
+# dist staging tree on 2026-12-04, so dist/ is 100 % artifacts. make-pakz.sh stages the identical
+# pair into every platform's pak, so every payload diffs against this source.
+SRC_LAUNCH="$CORE/pak/launch.sh"
+SRC_CFG="$CORE/pak/default.cfg"
 SRC_SHOTS="$CORE/screenshots"
 
 MODE=stage
