@@ -4,8 +4,14 @@
 # MIT — Gamebuino Classic (GBUC) libretro core, Copyright (c) 2026 Andrii Ivushkin.
 # See LICENSE, NOTICE, THIRD-PARTY.md.
 #
-# What this is: the core repo builds (./build-tg5040.sh, ./make-pakz.sh — **by hand, always**),
-# and the publishing repo (nextui-gbuc-pak) carries only what the Pak Store reads:
+# What this is: the core repo builds (./build.sh <platform>, ./make-pakz.sh cross_all — **by hand,
+# always**), and ONE release asset carries ALL publish targets (plan.md §13, 2026-12-04, owner naming):
+#   tg5040 = Trimui Smart Pro / Brick / Brick Pro   tg5050 = Trimui Smart Pro S
+#   my355  = Miyoo Flip                             h700   = Anbernic RG XX (H700)
+# The shape is the arduboy model of doc/publishing.md Part 2: one release_filename, a pak.json
+# platforms list, and Emus/<platform>/GBUC.pak for every target inside the .pakz (a .pakz unzips at
+# the SD root, so each device picks up its own Emus dir).
+# The publishing repo (nextui-gbuc-pak) carries only what the Pak Store reads:
 # pak.json, README.md, the licence set, the pak payload sources, and the screenshots.
 # The .pakz is a GitHub **release asset**, never a committed file (measured:
 # LoveRetro/nextui-pak-store README + amayer5125/nextui-arduboy-pak + usasha/nextui-gw-mame-pak
@@ -15,10 +21,10 @@
 # This script never builds a .so. It REFUSES to publish anything it cannot prove:
 #   1. the version published == `GBUC_CORE_VERSION` in src/libretro.c, and that string is
 #      present in the cross .so (so the artifact is the version we announce);
-#   2. the cross .so passes the plan.md §8 audits (tools/audit-so.sh);
-#   3. out/*.pakz is newer than that .so (a stale archive cannot ship a new core);
-#   4. the .so INSIDE the .pakz is the audited .so (md5), and the pak carries exactly the
-#      plan.md §7 contract;
+#   2. every publish-target cross .so passes the plan.md §8 audits (tools/audit-so.sh);
+#   3. out/*.pakz is newer than every one of those .so (a stale archive cannot ship a new core);
+#   4. per target, the .so INSIDE the .pakz is the audited .so (md5), and the pak carries exactly
+#      the plan.md §7 contract;
 #   5. launch.sh / default.cfg in the publishing repo are byte-identical to the payload
 #      INSIDE the .pakz (the publishing repo's copies must never drift);
 #   6. the publishing repo's own `README.md` (owned there, **not generated here** — owner ruling
@@ -44,6 +50,9 @@
 #   ./publish.sh --release                --tag + push main + push tag + gh release create
 #                                         (needs gh **authenticated**: checked before any push)
 #   ./publish.sh --pakrepo PATH           publishing repo (env GBUC_PAKREPO)
+#   Publish targets: tg5040 tg5050 my355 h700 — all of them, in ONE asset
+#   (the combined out/nextui.gbuc.all.pakz from ./make-pakz.sh cross_all).
+#   Narrow with env GBUC_PUBLISH_PLATFORMS="tg5040 tg5050" (development only).
 #   ./publish.sh --name GBUC.pakz         release_filename (env GBUC_PUBLISH_NAME)
 #   ./publish.sh --no-audit               skip the §8 audit (development only, says so loudly)
 #   ./publish.sh --seed-readme            (re)generate the publishing README.md from the core
@@ -58,16 +67,20 @@ set -eu
 # --- paths ---------------------------------------------------------------------
 CORE="$(cd "$(dirname "$0")" && pwd)"
 PAKREPO="${GBUC_PAKREPO:-/home/willow/prj/nextui/nextui-gbuc-pak}"
-PLATFORM=tg5040
+# Publish targets (plan.md §13, 2026-12-04; owner-supplied device names): tg5040 = Trimui Smart
+# Pro / Brick / Brick Pro, tg5050 = Trimui Smart Pro S, my355 = Miyoo Flip, h700 = Anbernic RG XX.
+CROSS_PLATFORMS="tg5040 tg5050 my355 h700"
+PLATFORMS="${GBUC_PUBLISH_PLATFORMS:-$CROSS_PLATFORMS}"
 TAG=GBUC
 EXE=gbuc
 NAME="${GBUC_PUBLISH_NAME:-GBUC.pakz}"
-PAK_SUB="Emus/$PLATFORM/$TAG.pak"
+PAKZ="$CORE/out/nextui.gbuc.all.pakz"   # combined multi-platform archive (./make-pakz.sh cross_all)
 ROMS_SUB="Roms/Gamebuino Classic ($TAG)"
-SO="$CORE/build/cross/$PLATFORM/${EXE}_libretro.so"
-PAKZ="$CORE/out/nextui.gbuc.$PLATFORM.pakz"
-SRC_LAUNCH="$CORE/dist/$PAK_SUB/launch.sh"
-SRC_CFG="$CORE/dist/$PAK_SUB/default.cfg"
+# ONE tracked payload pair (gate 5): dist/Emus/tg5040/GBUC.pak/{launch.sh,default.cfg}. make-pakz.sh
+# copies the identical pair into every platform's pak, so every payload diffs against this source.
+PAK_CANON="Emus/tg5040/$TAG.pak"
+SRC_LAUNCH="$CORE/dist/$PAK_CANON/launch.sh"
+SRC_CFG="$CORE/dist/$PAK_CANON/default.cfg"
 SRC_SHOTS="$CORE/screenshots"
 
 MODE=stage
@@ -125,7 +138,10 @@ for f in "$CORE/src/libretro.c" "$CORE/README.md" "$CORE/LICENSE" "$CORE/LICENSE
 	"$CORE/NOTICE" "$CORE/THIRD-PARTY.md" "$SRC_LAUNCH" "$SRC_CFG"; do
 	[ -f "$f" ] || die "core repo is missing $f"
 done
-[ "$PLATFORM" = tg5040 ] || die "v1 publishes tg5040 only (plan.md §1)"
+[ -n "$PLATFORMS" ] || die "GBUC_PUBLISH_PLATFORMS is empty"
+for p in $PLATFORMS; do
+	case " $CROSS_PLATFORMS " in *" $p "*) ;; *) die "unknown publish platform '$p' (known: $CROSS_PLATFORMS)" ;; esac
+done
 
 git -C "$PAKREPO" rev-parse --git-dir >/dev/null 2>&1 || die "$PAKREPO is not a git repo"
 DIRTY="clean"
@@ -165,47 +181,70 @@ log "version source: src/libretro.c GBUC_CORE_VERSION = \"$VER\" (one chain: ver
 
 # --- gate 2/3: the cross core and the archive exist, and the archive is fresh --
 if [ "$MAKE_PAKZ" = 1 ]; then
-	log "running ./make-pakz.sh $PLATFORM (it re-audits and re-stages; the .so stays a hand build)"
-	[ -f "$SO" ] || die "no cross core: $SO — run ./build-tg5040.sh $PLATFORM first"
-	( cd "$CORE" && ./make-pakz.sh "$PLATFORM" >"/tmp/gbuc-make-pakz.log" 2>&1 ) \
+	log "running ./make-pakz.sh cross_all (per-platform archives + the combined archive; the .so stays a hand build)"
+	for p in $PLATFORMS; do
+		[ -f "$CORE/build/cross/$p/${EXE}_libretro.so" ] \
+			|| die "no cross core for $p: build/cross/$p/${EXE}_libretro.so — run ./build.sh $p first"
+	done
+	( cd "$CORE" && ./make-pakz.sh cross_all >"/tmp/gbuc-make-pakz.log" 2>&1 ) \
 		|| { tail -30 "/tmp/gbuc-make-pakz.log" >&2; die "./make-pakz.sh failed"; }
 	log "./make-pakz.sh ok (log /tmp/gbuc-make-pakz.log)"
 fi
-[ -f "$SO" ]  || die "no cross core: $SO — run ./build-tg5040.sh $PLATFORM (by hand, by design)"
-[ -f "$PAKZ" ] || die "no archive: $PAKZ — run ./make-pakz.sh $PLATFORM (by hand, by design)"
+[ -f "$PAKZ" ] || die "no archive: $PAKZ — run ./make-pakz.sh cross_all (by hand, by design)"
 
-if [ "$AUDIT" = 1 ]; then
-	log "plan.md §8 audit: tools/audit-so.sh $(basename "$SO") 2.17"
-	"$CORE/tools/audit-so.sh" "$SO" 2.17 || die "§8 audit failed — this .so may not ship"
-else
-	log "§8 audit SKIPPED by --no-audit: the published core is unaudited (development only)"
-fi
-
-strings "$SO" | grep -qF "$BARE" \
-	|| die "the version string \"$BARE\" is not in $SO — the cross core predates the version you are publishing; rebuild"
-log "the cross .so carries version \"$BARE\""
-
-[ "$PAKZ" -nt "$SO" ] || die "$PAKZ is older than $SO — re-run ./make-pakz.sh $PLATFORM (an archive cannot ship a core built after it)"
+# --- per publish target: the core exists, passes the §8 audit, carries the version string, and ---
+# --- is not newer than the archive. MD5_LIST feeds gate 4 and the commit message.
+MD5_LIST=""
+for p in $PLATFORMS; do
+	SO="$CORE/build/cross/$p/${EXE}_libretro.so"
+	[ -f "$SO" ] || die "no cross core for $p: $SO — run ./build.sh $p (by hand, by design)"
+	if [ "$AUDIT" = 1 ]; then
+		"$CORE/tools/audit-so.sh" "$SO" 2.17 >/dev/null \
+			|| die "§8 audit failed for $p ($SO) — this .so may not ship"
+		log "$p: §8 audit PASS (${EXE}_libretro.so)"
+	else
+		log "$p: §8 audit SKIPPED by --no-audit: the published core is unaudited (development only)"
+	fi
+	strings "$SO" | grep -qF "$BARE" \
+		|| die "the version string \"$BARE\" is not in the $p core — it predates the version you are publishing; rebuild"
+	[ "$PAKZ" -nt "$SO" ] || die "$PAKZ is older than $SO — re-run ./make-pakz.sh cross_all (an archive cannot ship a core built after it)"
+	SO_MD5="$(md5sum "$SO" | awk '{print $1}')"
+	MD5_LIST="$MD5_LIST $p=$SO_MD5"
+	log "$p: version \"$BARE\" present in the .so, md5 $SO_MD5"
+done
 
 # --- gate 4/5: what is INSIDE the archive --------------------------------------
 STAGE="$(mktemp -d /tmp/gbuc-publish.XXXXXX)"
 trap 'rm -rf "$STAGE"' EXIT
 unzip -q "$PAKZ" -d "$STAGE" || die "cannot unzip $PAKZ"
 
-MD5_SO="$(md5sum "$SO" | awk '{print $1}')"
-MD5_PACKED="$(md5sum "$STAGE/$PAK_SUB/${EXE}_libretro.so" 2>/dev/null | awk '{print $1}')"
-[ -n "$MD5_PACKED" ] || die "no ${EXE}_libretro.so inside $PAKZ"
-[ "$MD5_SO" = "$MD5_PACKED" ] || die "md5 mismatch: .so in $PAKZ is $MD5_PACKED, the audited .so is $MD5_SO"
-log "core in the archive == audited core (md5 $MD5_SO)"
-
-for f in launch.sh default.cfg ${EXE}_libretro.so README.txt; do
-	[ -f "$STAGE/$PAK_SUB/$f" ] || die "plan.md §7 contract: $PAK_SUB/$f missing from $PAKZ"
+for p in $PLATFORMS; do
+	SO="$CORE/build/cross/$p/${EXE}_libretro.so"
+	SO_MD5="$(md5sum "$SO" | awk '{print $1}')"
+	PAK_SUB="Emus/$p/$TAG.pak"
+	MD5_PACKED="$(md5sum "$STAGE/$PAK_SUB/${EXE}_libretro.so" 2>/dev/null | awk '{print $1}')"
+	[ -n "$MD5_PACKED" ] || die "no ${EXE}_libretro.so inside $PAKZ at $PAK_SUB"
+	[ "$SO_MD5" = "$MD5_PACKED" ] || die "md5 mismatch ($p): .so in $PAKZ is $MD5_PACKED, the audited .so is $SO_MD5"
+	for f in launch.sh default.cfg ${EXE}_libretro.so; do   # no README.txt in the pak (owner 2026-12-04)
+		[ -f "$STAGE/$PAK_SUB/$f" ] || die "plan.md §7 contract: $PAK_SUB/$f missing from $PAKZ"
+	done
+	for f in "$STAGE/$PAK_SUB"/*; do
+		case "$(basename "$f")" in
+			launch.sh|default.cfg|${EXE}_libretro.so) ;;
+			*) die "non-contract pak file inside $PAKZ: $PAK_SUB/$(basename "$f")" ;;
+		esac
+	done
+	for pair in "launch.sh:$SRC_LAUNCH" "default.cfg:$SRC_CFG"; do
+		f="${pair%%:*}"; src="${pair##*:}"
+		cmp -s "$STAGE/$PAK_SUB/$f" "$src" \
+			|| die "$f inside $PAKZ ($p) differs from the tracked source $src — payload drift, re-run ./make-pakz.sh cross_all"
+	done
+	log "$p: core in the archive == audited core (md5 $SO_MD5), payload == tracked sources"
 done
-for f in "$STAGE/$PAK_SUB"/*; do
-	case "$(basename "$f")" in
-		launch.sh|default.cfg|${EXE}_libretro.so|README.txt) ;;
-		*) die "non-contract pak file inside $PAKZ: $(basename "$f")" ;;
-	esac
+for d in "$STAGE/Emus"/*; do
+	[ -d "$d" ] || continue
+	p="$(basename "$d")"
+	case " $PLATFORMS " in *" $p "*) ;; *) die "$PAKZ carries Emus/$p, which is not a publish target ($PLATFORMS)" ;; esac
 done
 [ -d "$STAGE/$ROMS_SUB" ] || die "$ROMS_SUB missing from $PAKZ (the system entry is how the game list appears)"
 for f in "$STAGE/$ROMS_SUB"/*; do
@@ -216,12 +255,7 @@ for f in "$STAGE/$ROMS_SUB"/*; do
 	esac
 done
 [ -d "$STAGE/Bios/$TAG" ] || log "note: $PAKZ has no Bios/$TAG entry (plan.md §12 OD-11: nothing is read there)"
-for pair in "launch.sh:$SRC_LAUNCH" "default.cfg:$SRC_CFG"; do
-	f="${pair%%:*}"; src="${pair##*:}"
-	cmp -s "$STAGE/$PAK_SUB/$f" "$src" \
-		|| die "$f inside $PAKZ differs from the tracked source $src — payload drift, re-run ./make-pakz.sh"
-done
-log "payload == tracked sources (launch.sh, default.cfg); archive = $(unzip -Z1 "$PAKZ" | wc -l) entries"
+log "payload == tracked sources for all targets; archive = $(unzip -Z1 "$PAKZ" | wc -l) entries, platforms: $PLATFORMS"
 
 SHA="$(cd "$CORE/out" && sha256sum "$(basename "$PAKZ")" | awk '{print $1}')"
 
@@ -257,7 +291,7 @@ begin, end = "<!-- BEGIN INSTALL -->", "<!-- END INSTALL -->"
 if begin not in text or end not in text:
     sys.exit("[publish REFUSE] core README.md has no BEGIN/END INSTALL markers")
 install = text.split(begin, 1)[1].split(end, 1)[0].strip()
-install = install.replace("nextui.gbuc.tg5040.pakz", name)
+install = install.replace("nextui.gbuc.tg5040.pakz", name).replace("nextui.gbuc.all.pakz", name)
 src_line = f" [{src_repo}]({src_repo})" if src_repo.startswith("http") else " (not published on GitHub yet)"
 header = f"""# Gamebuino Classic (GBUC) — NextUI pak
 
@@ -265,7 +299,8 @@ header = f"""# Gamebuino Classic (GBUC) — NextUI pak
      does not regenerate it. Re-pull the core INSTALL text on purpose with ./publish.sh --seed-readme. -->
 
 `GBUC.pak` runs Gamebuino Classic game images (`.hex`, ATmega328P + Nokia 5110 /
-PCD8544 84x48) on NextUI **tg5040** (Trimui Smart Pro / Trimui Brick) through
+PCD8544 84x48) on NextUI **tg5040** (Trimui Smart Pro / Brick / Brick Pro), **tg5050**
+(Trimui Smart Pro S), **my355** (Miyoo Flip) and **h700** (Anbernic RG XX (H700)) through
 `gbuc_libretro.so`, a C11 libretro core (libc + libm only, no SDL, no threads).
 
 **Download `{name}` from the [latest release]({repo_url}/releases/latest)** and unzip it at the
@@ -279,10 +314,10 @@ point into that source repository.
 | | |
 |---|---|
 | System / tag | [Gamebuino Classic](http://legacy.gamebuino.com/Main_Page.html) / `GBUC` |
-| Platform | tg5040 |
+| Platform | tg5040 (Trimui Smart Pro / Brick / Brick Pro) · tg5050 (Trimui Smart Pro S) · my355 (Miyoo Flip) · h700 (Anbernic RG XX (H700)) |
 | Content | `Roms/Gamebuino Classic (GBUC)/` — `.hex`, 8+3 (DOS) names |
-| Ships | `{name}` (release asset), `Emus/tg5040/GBUC.pak/`, two samples |
-| Debug log | `.userdata/tg5040/logs/GBUC.txt` |
+| Ships | `{name}` (release asset), `Emus/<platform>/GBUC.pak/` for every target, two samples |
+| Debug log | `.userdata/<platform>/logs/GBUC.txt` |
 | Licence | MIT, Copyright (c) 2026 Andrii Ivushkin, derived from Simbuino (MIT) — see `NOTICE`, `THIRD-PARTY.md` |
 
 {install}
@@ -324,11 +359,13 @@ for probe in ("Simbuino", "NOTICE", "THIRD-PARTY.md"):
     if probe not in t:
         die("the licence attribution is incomplete: %s missing" % probe,
             "derived-from-Simbuino + `NOTICE` + `THIRD-PARTY.md` in the Licence row")
-# 3. the v1 caveats plan.md §7 requires a README to state (the storefront must not oversell)
-for probe in ("v1 caveats", "sd card emulation", "tg5050"):
+# 3. the v1 caveats plan.md §7 requires a README to state (the storefront must not oversell).
+#    The old "tg5040-only" leg died with the multi-platform publish (plan.md §13, 2026-12-04):
+#    all four targets ship in one asset, so the caveats list only owes no-SD-card.
+for probe in ("v1 caveats", "sd card emulation"):
     if probe not in t.lower():
         die("the v1 caveats are incomplete: %r missing" % probe,
-            "a `v1 caveats` section naming no-SD-card and tg5040-only")
+            "a `v1 caveats` section naming no-SD-card")
 # 4. the citations in the text point into the core repo (a slim tree must not create dead links)
 if "plan.md" not in t:
     die("no `plan.md` citation note", "a sentence saying where plan.md §N citations live")
@@ -348,8 +385,8 @@ if [ "$DRY" = 1 ]; then
 	log "dry run: every gate passed"
 	log "  version    $VERSION   (from src/libretro.c GBUC_CORE_VERSION)"
 	log "  asset      $NAME  (sha256 $SHA)  ->  $REPO_URL/releases/tag/$VERSION"
-	log "  archive    $PAKZ"
-	log "  core       $SO  md5 $MD5_SO  built from core@$CORE_SHA"
+	log "  archive    $PAKZ  (platforms: $PLATFORMS)"
+	log "  cores      built from core@$CORE_SHA, md5 per target:$MD5_LIST"
 	log "  stage dir  $PAKREPO: pak.json, LICENSE, LICENSE.TXT, NOTICE, THIRD-PARTY.md, pak/{launch.sh,default.cfg}, $NAME, $NAME.sha256, .gitignore"
 	log "  README.md  validated as $PAKREPO's own file (gate 6, plan.md §12 OD-22 — not copied, not regenerated)"
 	log "  mode       stage only (--commit / --tag / --release to act)"
@@ -384,9 +421,9 @@ EOF
 
 # pak.json: the store reads this from the DEFAULT BRANCH, live, every storefront rebuild.
 # version == tag == asset name; changelog[version] must exist (the "What's new" panel).
-python3 - "$PAKREPO" "$NAME" "$VERSION" "$REPO_URL" "$AUTHOR" "$DESC" "$CHANGES" "$UPDATE_IGNORE" <<'EOF'
+python3 - "$PAKREPO" "$NAME" "$VERSION" "$REPO_URL" "$AUTHOR" "$DESC" "$CHANGES" "$UPDATE_IGNORE" "$PLATFORMS" <<'EOF'
 import json, pathlib, re, sys
-repo, name, version, url, author, desc, changes, ignore = sys.argv[1:9]
+repo, name, version, url, author, desc, changes, ignore, platforms = sys.argv[1:10]
 pj = pathlib.Path(repo) / "pak.json"
 old = {}
 if pj.exists():
@@ -423,7 +460,7 @@ pak = {
     "release_filename": name,             # a .pakz extension means "unzip at the SD card root"
     "changelog": {k: changelog[k] for k in sorted(changelog, key=key, reverse=True)},
     "screenshots": shots,                 # fetched from raw.githubusercontent main/<path>
-    "platforms": ["tg5040"],
+    "platforms": platforms.split(),
 }
 if ignore:
     pak["update_ignore"] = [p.strip() for p in ignore.split(":") if p.strip()]
@@ -480,7 +517,7 @@ CHANGES_MSG="${CHANGES:-$VERSION}"
 git -C "$PAKREPO" commit -q -m "GBUC $VERSION: publish $NAME
 
 core: gamebuino-classic-libretro @ $CORE_SHA
-core md5: $MD5_SO
+core md5 per target:$MD5_LIST
 archive sha256: $SHA
 changelog: $CHANGES_MSG
 Generated by ./publish.sh (gates: src/libretro.c version string in the .so, plan.md §8 audit,

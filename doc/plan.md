@@ -4035,3 +4035,53 @@ F18 stays gated content-independently by `tests/cpu_test` stages 13/14/15.
   remedy, `gbuc_cpu_speed`/`gbuc_turbo` unimplemented) and `doc/device_runs.md`. The one place in the core README
   that still uses the pre-batch number — the host-view `--dwell` sentence — is now explicit that it simulates the
   **`GBUC_STEP_BATCH = 1`** machine (33-37 %), so a reader cannot take it for the shipped machine.
+
+- 2026-12-04 (host, build, owner: "I've added more targets for build; add cross_all to the Makefile
+  and a cross_all param to make-pakz"): **the build+pack scripts cover four device targets —
+  tg5040 tg5050 h700 my355.** `build-tg5040.sh` became `build.sh [tg5040|tg5050|h700|my355]` (image
+  `ghcr.io/loveretro/<platform>-toolchain:latest`); the Makefile gained per-platform targets plus
+  **`cross_all`** (serial docker builds of all four — `-j` buys nothing against GB-sized images), and
+  `make-pakz.sh` gained a **`cross_all` param** that re-runs itself per platform, producing
+  `out/nextui.gbuc.<platform>.pakz` for each; an unknown platform is rc=1 with the platform list.
+  Non-tg5040 paks stage `launch.sh` + `default.cfg` as copies of the canonical tracked pair under
+  `dist/Emus/tg5040/GBUC.pak/`, so the §7 contract keeps **one source** (publish.sh gate 6 still
+  diffs against exactly that pair). **tg5040 remains the only published target** (§1; publish.sh is
+  unchanged and reads the tg5040 payload) — the other three are build/pack targets only; no engine
+  change was made, and the §2 non-goal line about tg5050/h700 *builds* now reads as history next to
+  this entry. Measured: `./make-pakz.sh cross_all` on the four existing cross cores → 4 archives,
+  9 entries each, every `.so` passing the §8 audit (NEEDED libc/libm only, max GLIBC_2.17,
+  25 `retro_*` exports, no avr_*/simavr symbols); `./make-pakz.sh foo` → rc=1.
+
+- 2026-12-04 (host, publish, owner: "publish.sh should include all targets" + device naming
+  "tg5040 Trimui Smart Pro / Brick / Brick Pro · tg5050 Trimui Smart Pro S · my355 Miyoo Flip ·
+  h700 Anbernic RG XX (H700)"): **publishing is multi-target — ONE release asset for all four
+  platforms.** This **supersedes the same-day "tg5040 remains the only published target" line** in
+  the cross_all entry above. Shape = the arduboy model of doc/publishing.md Part 2: one
+  `release_filename` (`GBUC.pakz`), a pak.json `platforms` list, and `Emus/<platform>/GBUC.pak/`
+  for every target inside one archive (a `.pakz` unzips at the SD root, so each device picks up
+  its own Emus dir). `./make-pakz.sh cross_all` now writes, beside the four per-platform archives,
+  the **combined `out/nextui.gbuc.all.pakz`** (4 pak dirs + shared `Roms/…` + `Bios/GBUC/`; nothing
+  new is built — it zips what the per-platform staging produced). `publish.sh` gates **per target**:
+  core exists, §8 audit, version string in each `.so`, archive newer than every `.so`, per-pak
+  core md5 == audited core, §7 contract files, payload == the ONE tracked launch.sh/default.cfg
+  pair (`dist/Emus/tg5040/GBUC.pak`, copied into every pak), no `Emus/<other>` directory in the
+  archive; `GBUC_PUBLISH_PLATFORMS` narrows the list (development only); gate 6 loses the
+  tg5040-only caveats leg (probes now `v1 caveats` + `sd card emulation`); the `--seed-readme`
+  template names the four devices. Measured: `./make-pakz.sh cross_all` → 24-entry archive;
+  `GBUC_PUBLISH_FORCE=1 ./publish.sh --dry-run` → every gate passed, cores
+  tg5040 md5 56c0a09a…, tg5050 e667cfd5…, my355 865d4348…, h700 56c0a09a… (tg5040 and h700 are
+  byte-identical: same toolchain image, same flags — a fact, not a collision bug).
+
+- 2026-12-04 (host, pak payload, owner: "don't add README.txt into GBUC.pak folders"): **the pak
+  payload is three files — `launch.sh`, `default.cfg`, `gbuc_libretro.so` — no on-device
+  `README.txt`.** `make-pakz.sh` no longer extracts the `BEGIN/END INSTALL` block into
+  `dist/…/GBUC.pak/README.txt` (the block keeps feeding the storefront README via
+  `publish.sh --seed-readme`; §12 OD-22 owns that file), and it is out of both contract whitelists
+  (`make-pakz.sh` cleanup loop, `publish.sh` gate 4), which is what deletes the stale staged copies.
+  Measured: the next `./make-pakz.sh cross_all` printed four "removing non-contract pak file:
+  …/README.txt" lines (tg5040/tg5050/my355/h700) and the combined archive went 24 → 20 entries;
+  `GBUC_PUBLISH_FORCE=1 ./publish.sh --dry-run` → every gate passed on the 20-entry archive
+  (asset sha256 39b54f40…). Cross cores: `build/` had been cleaned mid-session; rebuilt with
+  `make cross_all` (all four §8 audits PASS, md5s unchanged: tg5040/h700 56c0a09a…,
+  tg5050 e667cfd5…, my355 865d4348…). `README.txt` was never tracked in git, so no file removal
+  was needed.

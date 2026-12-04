@@ -176,3 +176,19 @@ Open (owner's call, all of it outside plan.md §1's v1 scope): ~~the version to 
 **answered 2026-11-29: `1.0.0`** (plan.md §12 **OD-21**), the asset name, whether the shipped samples
 belong in a store-updated `.pakz` at all (update-ignore vs. ship-nothing), CI on by default, and
 which screenshots.
+
+## Addendum 2026-12-04 (owner: "publish.sh should include all targets")
+
+Gap-list item 1's `platforms: ["tg5040"]` is **superseded**: publishing is multi-target in ONE
+asset — `platforms: ["tg5040","tg5050","my355","h700"]` (device names per owner: tg5040 = Trimui
+Smart Pro / Brick / Brick Pro, tg5050 = Trimui Smart Pro S, my355 = Miyoo Flip, h700 = Anbernic
+RG XX (H700)). The asset is the combined `out/nextui.gbuc.all.pakz` from `./make-pakz.sh cross_all`
+(`Emus/<platform>/GBUC.pak/` ×4 + shared `Roms/…` + `Bios/GBUC/`), i.e. the arduboy model this
+Part-2 read already measured (`zip -r ARDENS.pakz Emus`, one asset, CI matrix over the four).
+`publish.sh` gates per target (audit + version string + freshness + packed-core md5 + §7 contract
++ payload == the one tracked payload pair) and refuses an `Emus/<other>` dir. plan.md §13 carries
+the dated record.
+Addendum 2 (2026-12-04, owner: "don't add README.txt into GBUC.pak folders"): the pak payload is
+`launch.sh` + `default.cfg` + `gbuc_libretro.so` only — the pak-local `README.txt` listed as
+"Already right" above is **gone**; the install text lives in the core README and the storefront
+README (§12 OD-22). Both contract whitelists enforce it, so stale staged copies are deleted.

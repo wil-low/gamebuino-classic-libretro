@@ -5,7 +5,7 @@
 #
 # plan.md §8 build contract:
 #   host:  make -j$(nproc)            -> build/gbuc_libretro.so (+ tests/smoke when it exists)
-#   cross: ./build-tg5040.sh          -> build/cross/tg5040/gbuc_libretro.so + §8 audits
+#   cross: ./build.sh tg5040          -> build/cross/tg5040/gbuc_libretro.so + §8 audits
 #   gates: -Wall -Wextra with zero warnings; libc+libm only; no GPL code (§4)
 #
 # Flags: CFLAGS/CC/LDFLAGS use ?= so a command line can override them; pass extra
@@ -34,7 +34,7 @@ SMOKE_OBJS:= $(filter-out $(OBJDIR)/libretro.o,$(OBJS))
 IHTEST_C  := tests/ihex_test.c
 HOSTVIEW_C := tests/hostview.c
 
-.PHONY: all libretro smoke hostview audit tg5040 clean distclean
+.PHONY: all libretro smoke hostview audit cross_all tg5040 tg5050 h700 my355 clean distclean
 
 all: $(TARGET) $(if $(wildcard $(SMOKE_C)),tests/smoke,)
 
@@ -247,13 +247,30 @@ tests/hostview: $(HOSTVIEW_C) src/libretro.h | $(BUILDDIR)
 	$(CC) $(CFLAGS) -o $@ $(HOSTVIEW_C) $(LDLIBS) -ldl
 
 # §8 audits against the freshly built host object.
-# The GLIBC_2.17 symbol gate applies to the tg5040 artifact (build-tg5040.sh);
+# The GLIBC_2.17 symbol gate applies to the tg5040 artifact (build.sh tg5040);
 # the host .so is audited with `host`, which reports its symbol versions.
 audit: $(TARGET)
 	./tools/audit-so.sh $(TARGET) host
 
+# Cross builds (plan.md §8): each target runs ./build.sh <platform>, i.e. the docker toolchain
+# image + the GLIBC_2.17 audit. cross_all builds every supported device in one serial run:
+# one docker build at a time (the images are GB-sized; -j buys nothing here).
+CROSS_TARGETS := tg5040 tg5050 my355 h700
+
+cross_all:
+	for p in $(CROSS_TARGETS); do ./build.sh $$p || exit 1; done
+
 tg5040:
-	./build-tg5040.sh tg5040
+	./build.sh tg5040
+
+tg5050:
+	./build.sh tg5050
+
+h700:
+	./build.sh h700
+
+my355:
+	./build.sh my355
 
 clean:
 	rm -rf $(BUILDDIR) tests/smoke tests/ihex_test tests/cpu_test tests/board_test \

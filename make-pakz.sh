@@ -1,5 +1,5 @@
 #!/bin/sh
-# GBUC — assemble the NextUI pak and pack it as out/nextui.gbuc.tg5040.pakz
+# GBUC — assemble the NextUI pak and pack it as out/nextui.gbuc.<platform>.pakz
 #
 # MIT — Gamebuino Classic (GBUC) libretro core, Copyright (c) 2026 Andrii Ivushkin.
 # See LICENSE, NOTICE, THIRD-PARTY.md.
@@ -11,13 +11,19 @@
 # The core lives INSIDE the pak: .system/cores is wiped on every NextUI update,
 # pak-local cores survive (plan.md §7, turns #4/#17).
 #
-# Usage: ./make-pakz.sh [tg5040]
+# Usage: ./make-pakz.sh [tg5040|tg5050|h700|my355|cross_all]
+#   cross_all = every supported platform: one .pakz per platform (nextui.gbuc.<platform>.pakz)
+#   PLUS the combined multi-platform archive out/nextui.gbuc.all.pakz that publish.sh ships
+#   (build each core first: make cross_all).
 set -e
 
 PLATFORM="${1:-tg5040}"
-[ "$PLATFORM" = tg5040 ] || { echo "v1 ships tg5040 only (plan.md §1)" >&2; exit 1; }
-
+CROSS_PLATFORMS="tg5040 tg5050 my355 h700"
 HERE="$(cd "$(dirname "$0")" && pwd)"
+case " $CROSS_PLATFORMS cross_all " in
+	*" $PLATFORM "*) ;;
+	*) echo "unknown platform '$PLATFORM' (use: $CROSS_PLATFORMS cross_all)" >&2; exit 1 ;;
+esac
 DIST="$HERE/dist"
 OUT="$HERE/out"
 TAG=GBUC
@@ -34,10 +40,28 @@ ROMS="Roms/Gamebuino Classic ($TAG)"
 # README.md goes with it — see plan.md §10.4 for the fact itself).
 SHIPSPECS="braverats.ino.hex:BRAVERAT.HEX moumou.ino.hex:MOUMOU.HEX"
 
+if [ "$PLATFORM" = cross_all ]; then
+	for p in $CROSS_PLATFORMS; do "$HERE/make-pakz.sh" "$p" || exit 1; done
+	# Combined multi-platform archive — the publishing shape (plan.md §13, 2026-12-04; the arduboy
+	# model in doc/publishing.md Part 2: ONE release asset, platforms list, Emus/<platform>/GBUC.pak
+	# for every target). A .pakz unzips at the SD root, so each device picks up its own Emus dir.
+	# The per-platform staging above is what gets zipped; nothing new is built here.
+	PAKS=""
+	for p in $CROSS_PLATFORMS; do PAKS="$PAKS Emus/$p/$TAG.pak"; done
+	cd "$DIST"
+	rm -f "$OUT/nextui.gbuc.all.pakz"
+	# shellcheck disable=SC2086  # PAKS is a word-separated list of relative paths, by design
+	zip -rX -q "$OUT/nextui.gbuc.all.pakz" $PAKS "$ROMS" "Bios/$TAG"
+	echo
+	echo "wrote $OUT/nextui.gbuc.all.pakz (all platforms in one archive)"
+	unzip -Z -l "$OUT/nextui.gbuc.all.pakz"
+	exit 0
+fi
+
 # --- gate: the cross core must exist and pass the §8 audits
 [ -f "$CROSS" ] || {
 	echo "no cross core: $CROSS" >&2
-	echo "run ./build-tg5040.sh $PLATFORM first (plan.md §8)" >&2
+	echo "run ./build.sh $PLATFORM first (plan.md §8)" >&2
 	exit 1
 }
 "$HERE/tools/audit-so.sh" "$CROSS" 2.17
@@ -59,15 +83,20 @@ done
 # --- stage the pak
 mkdir -p "$DIST/$PAK" "$DIST/Bios/$TAG"   # plan.md §12 OD-11: the core reads NOTHING here -
 # the directory is the pak's convention only, the loader file it once invited is out of scope
+# plan.md §7 contract files: launch.sh + default.cfg are the tracked sources under the canonical
+# tg5040 pak dir (publish.sh gate 6 diffs the payload against exactly those). Every other target
+# gets a copy, so a cross_all archive carries the same contract.
+PAK_SRC="$HERE/dist/Emus/tg5040/GBUC.pak"
+if [ "$PAK_SRC" != "$DIST/$PAK" ]; then
+	cp -f "$PAK_SRC/launch.sh" "$PAK_SRC/default.cfg" "$DIST/$PAK/"
+fi
 cp "$CROSS" "$DIST/$PAK/${EXE}_libretro.so"
 chmod 755 "$DIST/$PAK/launch.sh"
 chmod 644 "$DIST/$PAK/${EXE}_libretro.so" "$DIST/$PAK/default.cfg"
 
-# pak-local README: the install section of README.md, so the caveats travel
-# with the pak and are readable on the device.
-sed -n '/^<!-- BEGIN INSTALL -->$/,/^<!-- END INSTALL -->$/p' "$HERE/README.md" \
-	| grep -v '^<!--' > "$DIST/$PAK/README.txt"
-[ -s "$DIST/$PAK/README.txt" ] || { echo "README.md install section is empty" >&2; exit 1; }
+# NO README.txt in the pak (owner ruling 2026-12-04): the install text lives in the core README
+# and in the storefront README of the publishing repo; nothing is staged next to the core. The
+# cleanup loop below deletes any README.txt left over from the older staging shape.
 
 # --- gate: the pak carries exactly the plan.md §7 contract, nothing else.
 # A device log copied next to the core for inspection used to ride along into the
@@ -75,7 +104,7 @@ sed -n '/^<!-- BEGIN INSTALL -->$/,/^<!-- END INSTALL -->$/p' "$HERE/README.md" 
 # user's SD card). Anything not on this list is deleted from the staging dir.
 for f in "$DIST/$PAK"/*; do
 	case "$(basename "$f")" in
-		launch.sh|default.cfg|${EXE}_libretro.so|README.txt) ;;
+		launch.sh|default.cfg|${EXE}_libretro.so) ;;
 		*) echo "removing non-contract pak file: $f" >&2; rm -rf "$f" ;;
 	esac
 done

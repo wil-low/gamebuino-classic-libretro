@@ -1,5 +1,5 @@
 #!/bin/sh
-# GBUC — cross-compile gbuc_libretro.so for tg5040 and run the plan.md §8 audits.
+# GBUC — cross-compile gbuc_libretro.so for selected platform and run the plan.md §8 audits.
 #
 # MIT — Gamebuino Classic (GBUC) libretro core, Copyright (c) 2026 Andrii Ivushkin.
 # See LICENSE, NOTICE, THIRD-PARTY.md.
@@ -8,17 +8,17 @@
 # gcc 8.3, symbol versions <= GLIBC_2.17), so the result matches the cores NextUI
 # ships. Same shape as /home/willow/prj/nextui/zxspectrum/build-fuse-tg5040.sh.
 #
-# Usage: ./build-tg5040.sh [tg5040] [--no-audit]
+# Usage: ./build.sh [tg5040|tg5050|h700|my355] [--no-audit]
 # Image pulls are slow: run it in the background and poll the log, e.g.
-#   nohup ./build-tg5040.sh tg5040 > /tmp/gbuc-build.log 2>&1 &
+#   nohup ./build.sh tg5040 > /tmp/gbuc-build.log 2>&1 &
 set -e
 
 PLATFORM="${1:-tg5040}"
 AUDIT=1
 for a in "$@"; do [ "$a" = "--no-audit" ] && AUDIT=0; done
-[ "$PLATFORM" = tg5040 ] || { echo "v1 ships tg5040 only (plan.md §1)" >&2; exit 1; }
+# [ "$PLATFORM" = tg5040 ] || { echo "v1 ships tg5040 only (plan.md §1)" >&2; exit 1; }
 
-IMAGE="ghcr.io/loveretro/tg5040-toolchain:latest"
+IMAGE="ghcr.io/loveretro/$PLATFORM-toolchain:latest"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 OUT="$HERE/build/cross/$PLATFORM"
 SO="$OUT/gbuc_libretro.so"
@@ -76,4 +76,4 @@ if [ "$AUDIT" = 1 ]; then
 fi
 
 echo
-echo "next: ./make-pakz.sh tg5040   (uses build/cross/$PLATFORM/gbuc_libretro.so)"
+echo "next: ./make-pakz.sh $PLATFORM   (uses build/cross/$PLATFORM/gbuc_libretro.so)"
