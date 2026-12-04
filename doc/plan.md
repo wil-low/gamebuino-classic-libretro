@@ -4097,3 +4097,21 @@ F18 stays gated content-independently by `tests/cpu_test` stages 13/14/15.
   `./make-pakz.sh cross_all` → rc=0, 20-entry combined archive, `git status` shows no `dist/`;
   `./publish.sh --dry-run` (no FORCE — tracked tree clean) → every gate passed, asset sha256
   3e6ea3bf…, cores built from core@1abc9dd.
+
+- 2026-12-04 (host, gate refreezes + version 1.0.1, owner: "B - refreeze"): **two refreezes, one
+  owner ruling.** (1) `tests/board_test` stage 20 census: the assertion moved from the measured
+  2026-11-26 shape *(panel identical on 4, audio moves on 4, sndfx's panel moving)* to today's
+  **(5,5)** — all five titles panel IDENTICAL, audio MOVED; the sndfx panel hash no longer moves
+  (first diff frame 1, cycles +13, 552/600 frames differ in PC/audio). (2) `tests/golden/hashes.txt`
+  (§10.1) re-frozen through `tools/freeze-golden.sh --approve=...` (generated, never hand-written):
+  **all 10 rows** (5 titles × 2 machines) moved off the 2026-11-30 freeze `619da1d` ("audio column
+  only"), which predates the shipped engine changes `b418b77/bb7a8de/ae4ae6a` (OD-16/16a/16b early
+  enable), `d1ac83d` (OD-18 batch 16), OD-17 code defaults and `9000584` (.SAV rule): cycles
+  +2..+44, audio_rms −1..−169, `fbhash` moves on blocks (both machines), braverats (both) and
+  sndfx (page only), `fnv1a` on blocks only, moumou unchanged. Pre-existence of both failures was
+  proven by building HEAD `7e24af1` in a clean worktree (identical 519/1 and the same sndfx row).
+  **`GBUC_CORE_VERSION` is now `1.0.1`** (owner: publish "Added binaries for tg5050, my355, h700
+  (untested)"): four cores rebuilt (`make cross_all`, §8 audits PASS, md5 tg5040/h700 2cce4a2f…,
+  tg5050 5e2f4b7c…, my355 678e5fd2…), packed, `./publish.sh --dry-run --changes '...'` → every
+  gate passed, asset sha256 ad7579fa…. Measured gate after the refreezes: `./tests/run-tests.sh`
+  rc=0 — ihex 129/0, cpu 418/0, board 519/0, all golden hashes match (both machines).

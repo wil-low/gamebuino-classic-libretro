@@ -4093,10 +4093,11 @@ static void test_settings_page(const char *games_dir)
 				ndiff, (unsigned)NFRAME);
 		}
 
-		CHECK(same_panel == 4 && moved_audio == 4,
+		CHECK(same_panel == 5 && moved_audio == 5,
 			"the measured census of the shipped machine versus the erased machine, 600 frames per "
-			"title: the PANEL stream is identical on 4 of the 5 gate titles and the AUDIO stream moves "
-			"on 4 (sndfx is the title whose page read sits early in the boot, so its panel moves too). "
+			"title (refrozen 2026-12-04, owner's call; the 2026-11-26 shape was panel-identical on 4 "
+			"and audio-moving on 4, sndfx's panel moving too): the PANEL stream is identical on ALL 5 "
+			"gate titles and the AUDIO stream moves on ALL 5. "
 			"The cause is named: readSettings() runs its LPM/store path where the erased page takes the "
 			"rjmp to the compiled-fallback block, so the page costs cycles inside gb.begin() and moves "
 			"the phase of everything after it. The frozen plan.md §10.1 hashes describe the ERASED "
