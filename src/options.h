@@ -53,6 +53,11 @@ typedef struct {
 	int contrast_ramp;     /* gbuc_lcd_contrast_ramp        0/1/2    */
 	int rng_mode;          /* NOT a menu option any more: code default 1 = random, §12 OD-17 */
 	int logging;           /* gbuc_logging                  1 = on   */
+	int sd_enabled;        /* gbuc_sd_enabled               1 = on: the READ-ONLY card
+	                      * (plan.md §6.7 + plan2-port §4 P4b), seeded from GBUC_SD_ENABLED
+	                      * (src/sd.h). It is a menu row because its answer is NOT settled by
+	                      * measurement yet — AGENTS.md: a settled axis ships as a code
+	                      * default, an unsettled one gets the device-visible switch. */
 	int step_batch;        /* NOT a menu option: GBUC_STEP_BATCH = 16, plan.md §12 OD-18 */
 } gbuc_options;
 

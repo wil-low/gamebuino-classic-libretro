@@ -36,6 +36,10 @@
 #     PC3/PC4/PC5 (pre-R2 wiring), which plan.md §2 assigns to BTN C / SDA / SCL,
 #     so under the frozen pin map its MOSI bytes are ignored (plan.md §10.4
 #     substitution candidate, recorded in progress.txt and README).
+# 3e. read-only SD card (tests/sd_test, plan2-port §4 P4b, doc/sdcard.md): the PB2 CS gate
+#     (DDRB rule), plan.md §6.7's off branch, the SdFat v1 byte protocol through the golden
+#     decoder (CMD0/8/16/55/58 + ACMD41), CMD17 byte parity against the image file, the EOF
+#     zeros shape, the Received[10] guard's reachability, and that the image is never written.
 # 4. §10.1 frame hashes: run tests/smoke over the corpus and diff against
 #    tests/golden/hashes.txt. Golden hashes are self-generated after eyeball
 #    approval (§10.1), so an unfrozen golden is a FAILURE once tests/smoke exists.
@@ -134,7 +138,12 @@ if [ -f "$HERE/tests/hostview.c" ] && [ -f "$CORE" ]; then
 			fail "SET_CORE_OPTIONS_V2 sent categories == NULL: minarch dereferences it and SEGFAULTS"
 		fi
 		N="$(echo "$OUT" | sed -n 's/^core options seen: //p' | head -1)"
-		# 2 = the §6.10 table as shipped: contrast, logging. gbuc_step_batch left on the owner's
+		# 3 = the §6.10 table as shipped: contrast, logging, gbuc_sd_enabled. The card row is the
+		# device-visible switch plan2-port §4 P4b ships with (AGENTS.md "new features get a
+		# device-visible switch"): read-only SD is a NEW axis with no measurement that settled it
+		# on the corpus (the corpus never drives PB2 active, plan.md §6.7), so it is a menu option,
+		# not a settled axis -> not a build knob.
+		# 2 was the count up to the card: contrast, logging. gbuc_step_batch left on the owner's
 		# ruling of 2026-11-28 (plan.md §12 **OD-18**: "make 16 as define in code, remove Step batch
 		# emulator option") — the machine runs GBUC_STEP_BATCH = 16 and the curve of §12 OD-9 (b) is
 		# measured, so the axis has no player-facing answer left; it is a build knob
@@ -158,9 +167,9 @@ if [ -f "$HERE/tests/hostview.c" ] && [ -f "$CORE" ]; then
 		# This constant is the option COUNT, not a behaviour: adding an option to the menu
 		# moves it, and the check's point is that all three wire formats register the SAME
 		# count the core table holds.
-		if [ "$N" != "2" ]; then
+		if [ "$N" != "3" ]; then
 			rm -rf "$OPT_TMP"
-			fail "frontend core options version $v registered ${N:-0} options (want 2)"
+			fail "frontend core options version $v registered ${N:-0} options (want 3)"
 		fi
 		if ! echo "$OUT" | grep -q "core options registered: "; then
 			rm -rf "$OPT_TMP"
@@ -245,6 +254,17 @@ if [ -f "$HERE/tests/lcd_test.c" ]; then
 	echo "  ok: command table + addressing + RST/CE/DC + SPI delivery + compose + library frame"
 else
 	echo "  SKIP: tests/lcd_test.c not present"
+fi
+
+# ------------------------------------------------------- 3e. read-only SD (§6.7, plan2-port P4b)
+echo "== read-only SD card model (plan.md §6.7 + plan2-port §4 P4b, doc/sdcard.md)"
+if [ -f "$HERE/tests/sd_test.c" ]; then
+	[ -x "$HERE/tests/sd_test" ] || fail "tests/sd_test not built (run make)"
+	"$HERE/tests/sd_test" "$HERE/Saves/GBUC/SDCARD.IMG" \
+		|| fail "read-only SD card model test failed"
+	echo "  ok: CS gate (PB2/DDRB) + off branch + CMD0/8/16/55/58 + ACMD41 + CMD17 byte parity + EOF zeros + read-only"
+else
+	echo "  SKIP: tests/sd_test.c not present"
 fi
 
 # ------------------------------------------------------- 4. frame hashes

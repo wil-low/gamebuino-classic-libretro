@@ -93,6 +93,22 @@ struct gbuc_diag {
 	int      sd_seen;
 	uint32_t sd_pc;
 
+	/* The READ-ONLY card model of plan2-port §4 P4b (src/sd.c, doc/sdcard.md). Fed by the
+	 * model, which owns NO register (it is a SPI subscriber, SdDevice.cs:34), so diag has
+	 * no hook on its behalf anywhere. sd_cmd[] is the enum gbuc_sd_cmd order (src/sd.h):
+	 * cmd0, cmd8, cmd16, cmd17, cmd23, cmd55, cmd58, acmd41, filler(0xFF), other
+	 * (every command we do not answer, every WRITE command included). */
+	uint64_t sd_cmd[10];
+	uint64_t sd_gate;    /* MOSI bytes dropped: CS not active (the panel's traffic) */
+	uint64_t sd_off;     /* MOSI bytes dropped: model off / no card = plan.md §6.7 */
+	uint64_t sd_reads;   /* CMD17 blocks answered from the image */
+	uint64_t sd_zeros;   /* bytes answered as zeros (golden's catch, SdDevice.cs:136) */
+	uint64_t sd_range;   /* CMD17 with an offset past THIS card's end */
+	uint64_t sd_bytes;   /* bytes published to MISO */
+	uint64_t sd_wrap;    /* the Received[10] overflow guard (upstream runs off the end) */
+	int      sd_present; /* a card image is open */
+	uint64_t sd_blocks;  /* its size in 512-byte blocks */
+
 	/* USART TX (§6.8 + plan2-port §4 P1): the characters the game printed, the UCSR0A
 	 * reads that poll it, the control-register writes, the writes ctx->active refused,
 	 * and the first touch (frame + PC). Fed by src/usart.c, which owns UDR0/UCSR0A/
@@ -185,6 +201,18 @@ void gbuc_diag_spi_read(struct gbuc_diag *d, uint8_t miso);
 void gbuc_diag_spi_rx(struct gbuc_diag *d, uint8_t value);
 void gbuc_diag_spi_bitbang(struct gbuc_diag *d, uint8_t byte);
 
+/* Feed the SD census from the read-only card model of plan2-port §4 P4b (src/sd.c
+ * owns no register, so diag has no hook for it — the spi.c/usart.c precedent).
+ * gbuc_sd_cmd ids are in src/sd.h; an id out of range is ignored, never clamped
+ * (a new command must be added to the enum, not squeezed into a counter). */
+void gbuc_diag_sd_cmd(struct gbuc_diag *d, unsigned id);
+void gbuc_diag_sd_gate(struct gbuc_diag *d);
+void gbuc_diag_sd_off(struct gbuc_diag *d);
+void gbuc_diag_sd_bytes(struct gbuc_diag *d, unsigned n);
+void gbuc_diag_sd_read(struct gbuc_diag *d, int out_of_range, unsigned bytes_read);
+void gbuc_diag_sd_wrap(struct gbuc_diag *d);
+void gbuc_diag_sd_card(struct gbuc_diag *d, int present, uint64_t blocks);
+
 /* Feed the audio census from the audio.c model (it owns OCR2B, diag.h): one call
  * per guest OCR2B write (with the byte), one per emitted frame with the frame's
  * numbers (samples, muted samples, lost writes, the run's peak, this frame's RMS). */
@@ -216,8 +244,10 @@ void gbuc_diag_usart_ucsr0b_w(struct gbuc_diag *d);
  * the P3 audio column: `tests/probe_audio tests/games/<title>.hex 600 8=256 20=0`
  * (the `diag:` line), number in progress.txt. snprintf truncates safely, so a short
  * buffer shortens the line and never overflows; growing this constant is the fix for
- * a line that reaches it. */
-#define GBUC_DIAG_SUMMARY_LEN 576
+ * a line that reaches it. Grown again for the P4b `sd` command census (the same
+ * command, moumou.ino.hex, 600 frames: the length is measured at run-tests time by
+ * tests/board_test's sd stage, which prints the summary it produced). */
+#define GBUC_DIAG_SUMMARY_LEN 768
 void gbuc_diag_summary(const struct gbuc_diag *d, char *buf, size_t len);
 
 /* Called once per watched frame (every 60 frames from libretro.c).

@@ -84,6 +84,7 @@
 #include "../src/input.h"
 #include "../src/lcd.h"
 #include "../src/settings.h"
+#include "../src/sd.h"   /* plan2-port §4 P4b: --sdimg= / --sd= drive the read-only card */
 #include "../src/state.h"
 #include "../src/timer.h"
 
@@ -575,6 +576,8 @@ int main(int argc, char **argv)
 	 * 0x08DB -> 0x00DB, i.e. the frame pointer's high byte going to 0 with the low byte
 	 * kept: this leg catches that root event with its prev chain. */
 	const char *save_dir = NULL;   /* --savedir=: the plan.md §6.6 EEPROM file A/B */
+	const char *sd_img = NULL;     /* --sdimg=PATH: the read-only card image (P4b) */
+	int sd_on = -1;                /* --sd=on|off: gbuc_sd_enabled for this run */
 	/* plan2-port §4 P5: the save-state A/B. `--state=FILE` writes the §6.11 blob at
 	 * frame `--stateframe=N`, `--restore=FILE` reads it back at the same frame, and
 	 * `--panelhash` prints the per-frame panel fingerprint so the two streams are
@@ -828,6 +831,11 @@ int main(int argc, char **argv)
 			continue;
 		}
 	if (!strncmp(argv[i], "--savedir=", 10)) { save_dir = argv[i] + 10; continue; }
+	if (!strncmp(argv[i], "--sdimg=", 8)) { sd_img = argv[i] + 8; continue; }
+	if (!strncmp(argv[i], "--sd=", 5)) {
+		sd_on = (strcmp(argv[i] + 5, "off") == 0) ? 0 : 1;
+		continue;
+	}
 		if (!strncmp(argv[i], "--state=", 8)) { state_file = argv[i] + 8; continue; }
 		if (!strncmp(argv[i], "--restore=", 10)) { restore_file = argv[i] + 10; continue; }
 		if (!strncmp(argv[i], "--stateframe=", 13)) { stateframe = (unsigned)atoi(argv[i] + 13); continue; }
@@ -972,6 +980,18 @@ int main(int argc, char **argv)
 
 
 	(void)gbuc_eeprom_file_open(gbuc_board_eeprom(&b), &b.ctx, save_dir, argv[1]);
+	/* plan2-port §4 P4b, doc/sdcard.md: --sdimg= is the probe's card slot. tg5040 has no
+	 * stdin, so the path can only come from argv; in the core the same file is
+	 * <save dir>/SDCARD.IMG (src/libretro.c's sd_file_open). --sd=off is plan.md §6.7's
+	 * measuring stick: the model publishes nothing and MISO stays 0xFF. */
+	if (sd_on >= 0)
+		gbuc_sd_set_enabled(gbuc_board_sd(&b), sd_on);
+	{
+		int sd_r = gbuc_sd_set_path(gbuc_board_sd(&b), sd_img);
+		fprintf(stderr, "census: sd %s (enabled=%d, blocks=%u)\n",
+			sd_r == 1 ? "image open" : (sd_r == 0 ? "no --sdimg= (no card)" : "refused"),
+			gbuc_sd_enabled(gbuc_board_sd(&b)), (unsigned)gbuc_sd_blocks(gbuc_board_sd(&b)));
+	}
 	/* --poke=: seed guest RAM after the flash decode, before frame 0 (probe-only, see the header). */
 	for (i = 0u; i < n_pokes; i++) {
 		gbuc_mem_write(&b.ctx, pokes[i].addr, pokes[i].val);

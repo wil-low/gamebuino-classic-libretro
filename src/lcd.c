@@ -474,7 +474,14 @@ void gbuc_lcd_mosi(struct gbuc_lcd *l, uint8_t data)
 		return;
 	}
 	if (l->ce) {
-		l->bytes_ce_high++;   /* the discrete-module gate would have dropped this */
+		l->bytes_ce_high++;   /* the CE axis of the byte (plan2-port D5, lcd.h) */
+#if GBUC_LCD_CE_GATE
+		/* The PCD8544's own gate, and the reason the read-only card (plan2-port §4 P4b)
+		 * can coexist with the panel on the same SPI bus: a card session runs with CE
+		 * high, and the chip drops those bytes. Inert on the corpus (ce_high = 0 ×5). */
+		l->bytes_ignored++;
+		return;
+#endif
 	}
 	if (l->dc) {
 		l->bytes_dc_high++;   /* §F17 device census: how many MOSI bytes were taken as DISPLAY DATA

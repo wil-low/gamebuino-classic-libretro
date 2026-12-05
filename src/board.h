@@ -27,12 +27,14 @@
  *     model, the panel, the SPI model and diag's counters each subscribe to the
  *     port bytes they need; board.c attaches its own mirror first and is no longer
  *     a fan-out dispatcher. See THIRD-PARTY.md.
- * What is NOT in board.c: the PB2/SD CS freeze watch (§6.7, plan2-port P4) and the
- * §6.11 state body (plan2-port P5). The EEPROM **file** (§6.6, plan2-port §4 P2 unit 2)
+ * What is NOT in board.c: the §6.11 state body (plan2-port P5). The EEPROM **file** (§6.6, plan2-port §4 P2 unit 2)
  * lives in src/eeprom.c + src/libretro.c, not here. What IS attached here: the ADC stub
  * (§6.8), the USART0/Serial model (§6.8, plan2-port P1), the EEPROM model (§6.6, P2),
  * the audio model (§6.5, plan2-port §4 P3 unit 1: it subscribes to OCR2B and drains in
- * the host's frame loop) and the PCD8544 panel + SPI model (plan2-port P0.1).
+ * the host's frame loop) and the PCD8544 panel + SPI model (plan2-port P0.1). The
+ * read-only SD card (plan.md §6.7 + plan2-port §4 P4b) is HERE as a second SPI
+ * subscriber with its own PB2/DDRB hooks: upstream's SdDevice subscribes to the same
+ * event list (SdDevice.cs:34) and reads its own CS bit (SdDevice.cs:57).
  */
 #ifndef GBUC_BOARD_H
 #define GBUC_BOARD_H
@@ -46,6 +48,7 @@
 #include "spi.h"    /* struct gbuc_spi, the SPI model (plan2-port P0.1) */
 #include "usart.h"  /* struct gbuc_usart, the USART0/Serial model (plan2-port §4 P1) */
 #include "eeprom.h" /* struct gbuc_eeprom, the EEPROM model (plan.md §6.6, plan2-port §4 P2) */
+#include "sd.h"     /* struct gbuc_sd, the READ-ONLY card (plan.md §6.7, plan2-port §4 P4b) */
 #include "audio.h"  /* struct gbuc_audio, the OCR2B sound model (plan.md §6.5, plan2-port §4 P3) */
 #include "settings.h" /* the SETTINGS_PAGE 0x7780..0x77FF (plan.md §12 OD-12, plan2-port §2 D32) */
 
@@ -90,6 +93,8 @@ struct gbuc_board {
 	struct gbuc_usart usart;  /* USART0: UCSR0A/UCSR0B/UDR0 + the TX log (usart.h) */
 	struct gbuc_eeprom eeprom; /* EEPROM: EECR handshake + the 1 KB array (eeprom.h) */
 	struct gbuc_audio audio;  /* audio: the OCR2B write stream -> 735 samples/frame */
+	struct gbuc_sd sd;      /* the read-only SD card: PB2 CS + the image blocks
+	                     * (plan.md §6.7, plan2-port §4 P4b, doc/sdcard.md) */
 	struct gbuc_diag diag;    /* counters only: EEPROM/ADC/SD CS/USART touches */
 
 	/* Frame/clock counters. cycles_ran is the plan.md §10.2 perf numerator:
@@ -238,6 +243,12 @@ struct gbuc_usart *gbuc_board_usart(struct gbuc_board *b);
 /* The EEPROM model (plan.md §6.6, plan2-port §4 P2): the read strobes, the writes
  * that landed, the EEMPE-guard rejections, the busy polls and the EERDY raises. */
 struct gbuc_eeprom *gbuc_board_eeprom(struct gbuc_board *b);
+
+/* The read-only card model (plan2-port §4 P4b). src/libretro.c points it at
+ * <save dir>/SDCARD.IMG (plan.md §6.6's directory, doc/sdcard.md's shared-image
+ * shape) and pushes the gbuc_sd_enabled switch onto it; tests/probe_* use
+ * --sdimg= for the same thing through gbuc_sd_set_path(). */
+struct gbuc_sd *gbuc_board_sd(struct gbuc_board *b);
 
 /* plan2-port §4 P5 (plan.md §6.11): re-attach every model's bus hooks WITHOUT resetting
  * a model. A save-state restore needs exactly this: the payload carries no pointers

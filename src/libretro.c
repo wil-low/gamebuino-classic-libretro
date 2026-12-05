@@ -177,6 +177,8 @@ static uint64_t g_perf_c_base;
  * definition sits with the reset/load paths; the prototype is here because
  * retro_set_environment is the first caller. */
 static void apply_step_batch(void);
+static void apply_sd_enabled(void);
+static void sd_file_open(void);
 
 static double wall_seconds(void)
 {
@@ -357,9 +359,10 @@ void retro_set_environment(retro_environment_t cb)
 	gbuc_options_read(cb);
 	TRACE("retro_set_environment: gbuc_options_read done");
 	apply_step_batch();
-	LOGI("options: contrast=%d logging=%d | code defaults: "
+	apply_sd_enabled();   /* plan2-port §4 P4b: the gbuc_sd_enabled switch */
+	LOGI("options: contrast=%d logging=%d sd=%s | code defaults: "
 		"batch=%d gray=%d rng=random audio=%d vol=%d dcblock=%d loader=%s pacing=off (%d stereo frames/frame)",
-		gbuc_opt.contrast_ramp, gbuc_opt.logging,
+		gbuc_opt.contrast_ramp, gbuc_opt.logging, gbuc_opt.sd_enabled ? "on" : "off",
 		(int)gbuc_cpu_step_batch(&g_board.ctx),
 		gbuc_opt.gray_blend, GBUC_AUDIO_ENABLED, GBUC_AUDIO_VOLUME,
 		GBUC_AUDIO_DCBLOCK, GBUC_LOADER_SHIM ? "shim" : "off",
@@ -376,6 +379,14 @@ void retro_set_environment(retro_environment_t cb)
 static void apply_step_batch(void)
 {
 	gbuc_cpu_set_step_batch(&g_board.ctx, gbuc_opt.step_batch);
+}
+
+/* plan.md §6.7 + plan2-port §4 P4b: push the menu switch onto the card model, the same
+ * shape as apply_step_batch (a setting; every path that (re)builds the machine
+ * re-applies it). Off reproduces §6.7: the model publishes nothing, MISO stays 0xFF. */
+static void apply_sd_enabled(void)
+{
+	gbuc_sd_set_enabled(gbuc_board_sd(&g_board), gbuc_opt.sd_enabled);
 }
 
 /* -------------------------------------------------- EEPROM file (plan.md §6.6) */
@@ -414,6 +425,26 @@ static void eeprom_file_flush(const char *why)
 {
 	if (gbuc_eeprom_file_save(gbuc_board_eeprom(&g_board)) < 0)
 		LOGW("eeprom: flush on %s failed (plan.md §6.6)", why);
+}
+
+/* The card image of plan2-port §4 P4b: the SAME directory §6.6 measured
+ * (/mnt/SDCARD/Saves/GBUC on tg5040, launch.sh creates it) and the shared file name
+ * doc/sdcard.md settled (SDCARD.IMG: one card per machine, not a folder, not per-ROM —
+ * the LOADER's own job is reading and writing the files of OTHER titles).
+ * Read-only: gbuc_sd_file_open() opens O_RDONLY and nothing in src/sd.c writes. */
+static void sd_file_open(void)
+{
+	struct gbuc_sd *sd = gbuc_board_sd(&g_board);
+	const char *dir = eeprom_dir();
+	int r = gbuc_sd_file_open(sd, dir);
+
+	LOGI("sd image: %s (dir=%s, GBUC_SD_ENABLED=%d, enabled=%d, path=%s, blocks=%llu)",
+		r == 1 ? "read-only card in the slot"
+			: (r == 0 ? "no target: plan.md §6.7's no-card branch (MISO answers 0xFF)"
+				   : "target would not open"),
+		dir ? dir : "none", GBUC_SD_ENABLED, gbuc_opt.sd_enabled,
+		sd->path[0] ? sd->path : "<none>",
+		(unsigned long long)gbuc_sd_blocks(sd));
 }
 
 void retro_set_video_refresh(retro_video_refresh_t cb)
@@ -535,7 +566,9 @@ void retro_reset(void)
 	eeprom_file_flush("reset");
 	gbuc_board_reset(&g_board);
 	apply_step_batch();   /* the reset re-seeded GBUC_STEP_BATCH (plan.md §12 OD-9 (b)) */
+	apply_sd_enabled();
 	eeprom_file_open();
+	sd_file_open();   /* plan2-port §4 P4b: a reboot re-reads the card, like §6.6's file */
 	g_frame = 0;
 	g_audio_warn = 0;
 	LOGI("reset: PC=0, SP=0x%X", (unsigned)g_board.ctx.sp);
@@ -738,6 +771,10 @@ bool retro_load_game(const struct retro_game_info *game)
 	/* plan.md §6.6: the saved EEPROM array comes back AFTER the reset the flash load
 	 * just did (the reset erases it), and BEFORE the first retro_run. */
 	eeprom_file_open();
+	apply_sd_enabled();
+	sd_file_open();   /* plan2-port §4 P4b: the card is per-MACHINE (doc/sdcard.md: the
+	                 * loader's job needs one shared card), so a game switch re-points the
+	                 * same image instead of picking a per-ROM one. */
 
 	/* A new game is a new measurement: restart the speed window and the stub
 	 * counters so a log line can be read as "this game did this". */
@@ -758,6 +795,7 @@ void retro_unload_game(void)
 	TRACE("retro_unload_game");
 	if (g_have_rom)
 		eeprom_file_flush("unload");   /* plan.md §6.6, before the machine is wiped */
+	gbuc_sd_file_close(gbuc_board_sd(&g_board));   /* P4b: the fd is per machine, close it */
 	g_have_rom = 0;
 	g_rom_size = 0;
 	g_rom_crc32 = 0;
@@ -873,6 +911,19 @@ bool retro_unserialize(const void *data, size_t size)
 	gbuc_board_hooks_attach(&g_board);
 	gbuc_eeprom_file_sync(gbuc_board_eeprom(&g_board), &g_board.ctx, eeprom_dir(),
 						   g_have_rom ? g_rom_path : NULL);
+	/* plan2-port §4 P4b: the restored block carries the image PATH, not the fd (a handle
+	 * is in the pointer class state.h excludes), so the restore opens it here. A card
+	 * that is gone by restore time leaves the model in plan.md §6.7's no-card branch. */
+	{
+		struct gbuc_sd *sd = gbuc_board_sd(&g_board);
+		int sr = gbuc_sd_set_path(sd, sd->path[0] ? sd->path : NULL);
+
+		TRACE("retro_unserialize: sd image %s (path=%s, blocks=%llu)",
+			sr == 1 ? "re-opened" : (sr == 0 ? "no path in the state" : "would not open"),
+			sd->path[0] ? sd->path : "<none>",
+			(unsigned long long)gbuc_sd_blocks(sd));
+		(void)gbuc_diag_sd_card(gbuc_board_diag(&g_board), sd->present, sd->blocks);
+	}
 	gbuc_board_set_keys(&g_board, &g_keys);
 	c = gbuc_state_census();
 	TRACE("retro_unserialize: restored %u B (fnv1a 0x%08X, loads=%llu, refused=%llu, "
@@ -958,9 +1009,11 @@ void retro_run(void)
 	if (g_env(RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE, &updated) && updated) {
 		if (gbuc_options_read(g_env)) {
 			apply_step_batch();   /* plan.md §12 OD-9 (b): the machine follows the code default */
-			LOGI("options: contrast=%d logging=%d | code defaults: "
+			apply_sd_enabled();   /* plan2-port §4 P4b: the card switch follows the menu */
+			LOGI("options: contrast=%d logging=%d sd=%s | code defaults: "
 				"batch=%d gray=%d rng=random audio=%d vol=%d dcblock=%d loader=%s pacing=off (%d stereo frames/frame)",
 				gbuc_opt.contrast_ramp, gbuc_opt.logging,
+				gbuc_opt.sd_enabled ? "on" : "off",
 				(int)gbuc_cpu_step_batch(&g_board.ctx),
 				gbuc_opt.gray_blend,
 				GBUC_AUDIO_ENABLED, GBUC_AUDIO_VOLUME,

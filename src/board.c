@@ -185,6 +185,14 @@ static void board_spi_lcd_sink(void *user, uint8_t byte)
 	gbuc_lcd_mosi((struct gbuc_lcd *)user, byte);
 }
 
+/* The card is the second SPI subscriber (SdDevice.cs:34 `spi.OnReceivedByte +=`):
+ * one MOSI byte goes to the panel AND to the card, and each device gates itself —
+ * the panel on CE/RST/DC (plan.md §6.4), the card on PB2 CS (plan.md §6.7, sd.h). */
+static void board_spi_sd_sink(void *user, uint8_t byte)
+{
+	gbuc_sd_mosi(user, byte);
+}
+
 /* Attach the ioport model to the three ports (9 write hooks, 3 read hooks), the
  * SPI model to SPDR (plan2-port P0.1) with the panel on its subscriber list, the
  * panel to the PORTC control-line chain entry (gbuc_lcd_attach, P0.2) and the
@@ -224,6 +232,10 @@ void gbuc_board_hooks_attach(struct gbuc_board *b)
 	if (gbuc_spi_subscribe(&b->spi, board_spi_lcd_sink, &b->lcd) != 0) {
 		LOGE("spi: the panel subscriber was refused — the subscriber list is full");
 	}
+	gbuc_sd_attach(&b->sd, &b->ctx, &b->spi, &b->diag);   /* PB2/DDRB (sd.h) */
+	if (gbuc_spi_subscribe(&b->spi, board_spi_sd_sink, &b->sd) != 0) {
+		LOGE("spi: the SD subscriber was refused — the subscriber list is full");
+	}
 	gbuc_adc_attach(&b->ctx, &b->diag);     /* §6.8: ADCSRA + ADCL/ADCH */
 	gbuc_usart_attach(&b->usart, &b->ctx, &b->diag);   /* §6.8 + plan2-port P1:
 	                                     * UCSR0A read+write, UCSR0B, UDR0 */
@@ -241,12 +253,16 @@ void gbuc_board_hooks_attach(struct gbuc_board *b)
 	}
 }
 
-/* From scratch: reset the panel and the sound stream, then the hook list. Called by
- * gbuc_board_init()/gbuc_board_load_flash()/gbuc_board_reset(). */
+/* From scratch: reset the panel, the sound stream and the card session, then the hook
+ * list. Called by gbuc_board_init()/gbuc_board_load_flash()/gbuc_board_reset(). */
 static void models_attach(struct gbuc_board *b)
 {
 	gbuc_lcd_init(&b->lcd);
 	gbuc_audio_reset(&b->audio);
+	gbuc_sd_init(&b->sd);   /* plan2-port §4 P4b: from scratch only — a state restore
+	                     * calls gbuc_board_hooks_attach() directly, and the card session
+	                     * (command index, queued response, the open fd) is restored
+	                     * from the blob, not reset here. */
 	gbuc_board_hooks_attach(b);
 }
 
@@ -539,6 +555,11 @@ struct gbuc_usart *gbuc_board_usart(struct gbuc_board *b)
 struct gbuc_eeprom *gbuc_board_eeprom(struct gbuc_board *b)
 {
 	return b ? &b->eeprom : NULL;
+}
+
+struct gbuc_sd *gbuc_board_sd(struct gbuc_board *b)
+{
+	return b ? &b->sd : NULL;   /* plan2-port §4 P4b: the read-only card */
 }
 
 struct gbuc_audio *gbuc_board_audio(struct gbuc_board *b)

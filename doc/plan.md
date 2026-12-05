@@ -2151,6 +2151,76 @@ others); GBUC has no `CONTRIBUTING.md` and accepts no PRs yet (§8 "Pull request
 phase"), so the disclosure sentence in the README is all there is for now. Add a `CONTRIBUTING.md` policy when
 the repo opens for contributions.
 
+**OD-25 — RATIFIED 2026-12-05 (owner: “One SPI bus, now two subscribers - make changes to support both lcd and sd card”): the CE axis is a per-device chip-select gate, and the shipped machine gates.**
+plan2-port **D5** ratified "CE is a record, not a gate" (2026-11-24) in a machine with **one** SPI
+subscriber; plan2-port **D8** pinned it in `tests/lcd_test` (lines 118/121/328/1061). P4b put a second
+subscriber on the same bus (`src/board.c` subscribes `gbuc_sd_mosi()`, the shape `SdDevice.cs:227`
+attaches). A card session therefore runs while the panel's CE is high, and the PCD8544 datasheet
+behaviour is that a high CE makes the chip ignore MOSI: measured on the P4b app (`sd_read_test.hex`,
+120 frames), the record-only shape feeds the card's stream to the panel decoder
+(`ce_high=2156`, `cmd=2928` vs `cmd=772`, 0x21 = Power Down among them) and the panel's final frame
+moves; the gated shape leaves the panel clean. `src/lcd.h` carries `GBUC_LCD_CE_GATE` for the axis
+(**1 = gate**, the chip's behaviour, the shipped default of the P4b build; **0 = D5's record-only
+shape**). Both settings are corpus-inert (all 10 §10.1 rows MATCH; `ce_high = 0` on all five titles,
+§6.7). It was RED on the four D8 assertions plus the three SPI subscriber-count assertions
+(373/431/433) for the day it took to measure both sides; it is green now (the record of the change is
+the §13 entry of the same date, and the four assertions are the axis, not one side of it).
+**Ratified as (a): each device gates itself on its own chip select - the panel on CE/PC1
+(`GBUC_LCD_CE_GATE = 1`, the PCD8544's datasheet behaviour), the card on CS/PB2 (`src/sd.c:cs_active`,
+`GBUC_SD_CS_DDR = 1`).** D5's record-only shape is not deleted: it is `-DGBUC_LCD_CE_GATE=0`, and the
+axis is now asserted **on both knobs** - `tests/lcd_test` (the four D8 sites + the fan-out width) and
+`tests/sd_test` leg 14 (the coexistence leg on a real board) - so the gate is measurable inside the
+gate, not only in a probe. The three subscriber-count assertions moved to 3 because `src/board.c`
+registers the card next to the panel (`SdDevice.cs:34`'s `spi.OnReceivedByte +=`): the fan-out the
+machine always had, one device wider. Measured on the app after the decoder fix, what the gate
+changes is **what the panel decodes**, not whether the card works: `cmd=772 ignored=2156`,
+`fbhash A3CDC0C97AB0235F` (gate 1) vs `cmd=2928 ignored=32`, `fbhash 7A60BBC3FED2DD8B` (gate 0),
+with `cmd0=1 cmd8=1 cmd55=1 acmd41=1 cmd17=4` on both. Gate `rc=0`: ihex 129/0, cpu 418/0, board
+519/0, lcd_test all pass, sd_test 72/0, all 10 §10.1 rows match. **Unmodelled and named:** MISO
+contention when both chip selects are active (two drivers on one wire) - `tests/sd_test` leg 14(d)
+pins the deterministic part (both devices consume the same byte) and names the rest.
+
+
+- 2026-12-05 (host, plan.md §12 **OD-25 RATIFIED**, owner: "One SPI bus, now two subscribers —
+  make changes to support both lcd and sd card"): **the coexistence ruling is the machine** — each
+  device gates itself on its own chip select, and the axis is asserted on **both** knobs.
+  *Code*: `src/lcd.c`'s gate is unchanged from the P4b leg (it was written there, unratified);
+  `src/lcd.h`'s knob comment is rewritten with the honest numbers; `GBUC_LCD_CE_GATE = 1` is the
+  shipped default and `src/sd.c`'s CS gate (`cs_active`, `GBUC_SD_CS_DDR = 1`) is its mirror;
+  `src/board.c` keeps panel + card on one SPDR subscriber list (the fan-out, `spi.c` = `SPI.cs`).
+  *`tests/lcd_test`*: the five sites that pinned D5's record-only shape (118/121/328/1061 = the CE
+  axis, 373/431/433 = the fan-out width) now assert the axis, not one side of it:
+  `extended == GBUC_LCD_CE_GATE ? 0 : 1`; `bytes_ce_high` counted on both knobs;
+  `bytes_ignored == gate ? 1 : 0`; the subscriber list is panel + card + sink = 3, and a new
+  assertion pins that the **same 0x21 is a command the moment CE goes low** — the gate is the
+  line, not the byte. **Both knobs pass**: `-DGBUC_LCD_CE_GATE=0` runs the suite green (wiped
+  `build/obj`, the AGENTS.md knob rule); on the shipped knob the upstream `LcdDevice.cs` comparison
+  leg reads as upstream parity, on the knob as the D8 divergence.
+  *`tests/sd_test` leg 14* is the new proof, on a **real `gbuc_board`** — board.c's subscriber
+  list, `gbuc_io_write(SPDR)` in, `gbuc_io_read(SPDR)` out, the control lines driven through
+  PORTC/PORTB/DDRB like the library drives them, 22 assertions: (a) a panel session (CE low, PB2
+  high) moves panel `bytes_cmd` +3, `bytes_data` +2 and page RAM, moves **no** card counter,
+  `cs_gate` +5, and `SPDR` reads keep answering 0xFF — the card never drives MISO when deselected;
+  (b) a card session (CE high, PB2 low) decodes CMD0 + CMD17, streams the 0x00 + 0xFE token pair and
+  image block 1 byte for byte, drains its 516-byte queue, and moves **no** panel command/data byte
+  — all 19 clocks recorded `ce_high` and dropped `bytes_ignored` on the shipped knob; on `=0` the
+  leg asserts the drowning instead (`bytes_cmd` moves; the drops there are the D/C rule OD-13 —
+  11 of 19 decoded, 8 dropped — recorded so nobody reads `bytes_ignored` as "CE dropped it" on
+  that knob); (c) after the card session the panel answers again and the byte it draws lands at the
+  cursor in page RAM; (d) the collision case (PB2 low **and** CE low) is pinned as what it is —
+  both devices decode the same 6 bytes, and **MISO contention is UNMODELLED** (two drivers, one wire).
+  Measured on the way, and worth keeping: the first run of this leg "deselected" the card by
+  **asserting** it (a CS polarity trap), which reads exactly like a dead card — the key-mask
+  rule's shape (AGENTS.md); the helper is now `b_cs_sel(selected)` for that reason.
+  *The honest number for the CE axis on the app*: the P4b record's "panel drowned by card traffic,
+  `lit=0`, `data=504`" sentence was the **CMD55/CMD58 decoder bug**, not the CE axis, and is
+  corrected in `src/lcd.h` and `doc/sdcard.md` §4. With the fixed decoder, `sd_read_test.hex` 120
+  frames, card in slot: gate 1 → `cmd=772 ignored=2156 fbhash A3CDC0C97AB0235F`; gate 0 →
+  `cmd=2928 ignored=32 fbhash 7A60BBC3FED2DD8B`; the card answers `cmd0=1 cmd8=1 cmd55=1 acmd41=1
+  cmd17=4` on **both**, so the gate decides what the panel decodes, not whether the card works.
+  *Gate*: `./tests/run-tests.sh` **rc=0** — ihex 129/0, cpu 418/0, board 519/0, lcd_test all pass,
+  sd_test 72/0, all golden hashes match (both machines), step-batch invariance on all five titles.
+
 ## 13. Appendix — evidence and references
 
 Local material
@@ -4115,3 +4185,67 @@ F18 stays gated content-independently by `tests/cpu_test` stages 13/14/15.
   tg5050 5e2f4b7c…, my355 678e5fd2…), packed, `./publish.sh --dry-run --changes '...'` → every
   gate passed, asset sha256 ad7579fa…. Measured gate after the refreezes: `./tests/run-tests.sh`
   rc=0 — ihex 129/0, cpu 418/0, board 519/0, all golden hashes match (both machines).
+- 2026-12-05 (host, plan2-port §4 **P4b**, owner: "I want to add readonly SD card support into
+  this project; Create Saves/GBUC/SDCARD.IMG with mtools or similar and put a file into it. No
+  write support so far; use /home/willow/prj/nextui/eeprom_test/ as build reference; use
+  ~/Arduino/CardInfo to write a simple test app that reads a file from SDCARD.IMG"):
+  **the read-only card model runs a real SdFat v1 session end to end**, and the measurement of
+  the byte protocol is what closed it.
+  *Image.* `tools/mksdimg.sh` (mtools: `mformat -T 16384 -h 2 -s 32 -c 2 -r 32` + `mmdotdir` +
+  `mcopy`) → `Saves/GBUC/SDCARD.IMG`, 8 MiB, FAT16, one shared card per machine
+  (doc/sdcard.md; the shape §12 **OD-8** settled), `HELLO.TXT` seeded, `Saves/` now gitignored
+  (the generator is committed, the 8 MiB image is not). Geometry lesson: `mformat -T 16384 -c 1`
+  gives 3961 clusters = **FAT12**, which SdFat v1 refuses (`FAT12_SUPPORT=0`); `-c 2` gives 8143
+  clusters = FAT16. `mformat` needs `mtools.conf` `floppy_image`-style `-i image` usage, not a
+  device node.
+  *Test app.* `~/prj/nextui/sd_read_test/{sd_read_test.ino,Makefile}` — the `eeprom_test`
+  Makefile shape (arduino-cli, `arduino:avr:uno` + the Gamebuino library), `<SdFat.h>` from
+  `~/Arduino/libraries/SdFat` (20141111, the driver the 2015 LOADER used; `<SD.h>` is not
+  installed on this host), `sd.begin(10, SPI_HALF_SPEED)` with CS = **pin 10 = PB2 = SD ENABLE**
+  (plan.md §2), then `file.open("HELLO.TXT", O_READ)` + `fgets`, printed to the panel.
+  *The byte protocol, measured (this is the part the C# reading did not give).* SdFat v1
+  `Sd2Card.cpp`/`SdSpi.h`: `send(b)` = `SPDR=b; wait SPIF`; **`receive() = SPDR=0xFF; wait SPIF;
+  return SPDR`** — every poll is one MORE clock byte, so a 6-byte command costs 6 transfers and
+  the response poll costs one per try. `cardCommand()` sends `cmd | 0x40`, 4 argument bytes, then
+  the CRC byte (`0x95` for CMD0, `0x87` otherwise), then polls until bit7 clears.
+  *Two port defects found by that measurement, both in `src/sd.c` (golden's rows are
+  `case 0x40 + N`, `SdDevice.js:53-191`):* CMD55 was written `case 0x59` (= 0x40+25) and CMD58
+  `case 0x5A` (= 0x40+26), so the master's real `0x77`/`0x7A` frames fell to the default row
+  (`Status = 0x04` ILLEGAL_COMMAND). With the 0x59 row, `app_command` never latched, ACMD41 never
+  ran, and `while (cardAcmd(ACMD41, arg) != R1_READY_STATE)` never exited: the driver burned the
+  whole frame budget in the retry loop (measured `other=515498`, panel `data=504` of ONE frame,
+  `lit=0`). Fixed to `0x77`/`0x7A`; `tests/sd_test.c` legs 6 and 8 are that measurement.
+  *Third knob defect, measured by the knob A/B itself:* `gbuc_sd_init()` carried a literal
+  `sd->enabled = 1`, so `-DGBUC_SD_ENABLED=0` ran the card anyway (the A/B compared a machine
+  against itself). It now starts at `GBUC_SD_ENABLED`.
+  *CMD17 stream (what SdFat's `readStart()/readData()` waits for):* the frame publishes
+  `Status 0x01` on its own CRC byte, then the queue `0x00`, `0xFE` (the data token), the 512
+  image bytes, `0x00 0x00` (the two CRC bytes) = **516 streamed bytes per block**.
+  *End-to-end numbers* (`tests/probe_sdcensus`, the new session census probe; app 120 frames,
+  `8=256 20=0`, `--settings=defaults`, card in the slot): `cs_sessions=5`,
+  `cmd0=1 cmd8=1 cmd55=1 acmd41=1 cmd58=1 cmd17=4 other=9`, `bytes_sent=2141`,
+  `spdr_writes=32664`, panel `data=29736 lit=500`. With the switch off (`--sd=off`):
+  `cs_sessions=1`, every command counter 0, `off=1044015` (the driver's retry loop eats every
+  SPDR write), `spdr_writes=1044015`, and the panel's final frame differs
+  (`fbhash A3CDC0C97AB0235F` on / `ED4C0F5237630C47` off) — the app's own OK/FAIL text is the
+  device-visible half of the A/B. `tools/mksdimg.sh` + `tests/sd_test` (48 checks, 0 failures:
+  CS gate, off branch, CMD0/8/16/55/58, ACMD41, CMD17 byte parity vs the file, EOF zeros, the
+  `Received[10]` guard measured unreachable — every row closes at Index 6 — and the image
+  unchanged after every read) are gate members.
+  *Knob A/B, all five, wiped `build/obj` on both sides, corpus = all 10 §10.1 rows MATCH in
+  every leg* (the corpus never drives PB2 active, §6.7, so the whole feature is inert there):
+  `-DGBUC_SD_CMD8_GOLDEN=1` (the C# answer `0x04`) → the driver retries CMD8 forever
+  (`cmd8=54491`, `other=272456`, `lit=0`): **the C# row is not what a real card session needs**;
+  `-DGBUC_SD_CMD58_LEN=1` (C# one byte) → init still succeeds, one block less read (`cmd17=3`,
+  `lit=228`); `-DGBUC_SD_CS_DDR=0` (PORTB-only CS test) → app unchanged, `tests/sd_test` 2
+  failures by design; `-DGBUC_SD_ENABLED=0` → the off branch above.
+  *OPEN, owner's call (the gate is red on 7 `tests/lcd_test` assertions, 43 `ok`):* the card and
+  the panel share ONE SPI bus, so a card session runs with the panel's CE high, and with plan2-port
+  D5's ratified "CE is a record, not a gate" the panel decodes the card's bytes as its own
+  commands (`ce_high=2156`, 0x21 = Power Down in that stream). `src/lcd.h` gained
+  `GBUC_LCD_CE_GATE` (default 1 = the PCD8544's gate): the app panel is clean (`data=29736`,
+  `cmd=772`), corpus unchanged. `tests/lcd_test` lines 118/121/328/1061 assert the record-only
+  side, so they fail by design until the owner ratifies the new default (they are the axis's
+  `=0` leg, and the 3 subscriber-count assertions (373/431/433) need "panel + card + sink = 3"
+  because `src/board.c` now subscribes `gbuc_sd_mosi` to the SPI list). Changing what a gate
+  accepts is the owner's call (AGENTS.md), so nothing was weakened and no assertion was edited.

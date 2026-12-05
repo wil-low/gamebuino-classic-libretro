@@ -99,7 +99,9 @@ state.c` do not exist). The licence baseline is OD-1 Option A: MIT→MIT transla
   stays 3 in code — inert, no consumer — and the RNG mode stays `random`; `gbuc_options_read()` asks for
   neither key, so a stale `minarch.cfg` cannot move the machine) → **2** (plan.md §12 **OD-18**, 2026-11-28:
   the step batch left the menu as `GBUC_STEP_BATCH = 16` in `src/ctx.h`, because the measured curve saturates
-  and 16 is the smallest value the device anchors put over the 16 M cycles/s gate). Adding an option moves
+  and 16 is the smallest value the device anchors put over the 16 M cycles/s gate) → **3** (plan2-port §4 P4b,
+  2026-12-05: `gbuc_sd_enabled` joined the menu — the one axis the measurements have **not** settled, so it is a
+  switch and not a code default; no shipped title is known to drive CS active). Adding an option moves
   stage 2b's count constant, and an axis with no consumer gets no knob either (there is nothing to A/B).
 - **No bootloader, no loader (plan.md §12 OD-11, menu closed by **OD-14**):** the core ships and reads **no**
   `gamebuino_boot.hex`; word `0x3FFE` is answered by our own `ret` — `GBUC_LOADER_SHIM = 1` in `src/board.h` is the
@@ -107,7 +109,14 @@ state.c` do not exist). The licence baseline is OD-1 Option A: MIT→MIT transla
   stage 20), so GBUC *is* a console with no card and no
   `LOADER.HEX` (the library's own documented fallback: pressing C shows "No SD card or no LOADER.HEX"). SPM
   self-programming, the WDT reset, the `SP=RAMEND-9` repoint and SD/FAT16 are out of scope and stay named as such.
-  SD work (OD-8/P4) is closed; do not restart it without the owner.
+  SD work: **P4b (read-only card) is built** (plan2-port §4 P4b, 2026-12-05: `src/sd.c`, the shared
+  `Saves/GBUC/SDCARD.IMG`, the `gbuc_sd_enabled` menu row, `tools/mksdimg.sh`, `tests/sd_test`), **P4c
+  (writes) and P5 (the loader's `.SAV` path) stay closed** — do not restart them without the owner. The
+  The **CE-axis ruling is RATIFIED** (plan.md §12 **OD-25**, 2026-12-05: "One SPI bus, now two
+  subscribers — make changes to support both lcd and sd card"): each device gates itself on its own
+  chip select — panel on CE/PC1 (`GBUC_LCD_CE_GATE = 1`), card on CS/PB2 — with D5's record shape kept
+  as `-DGBUC_LCD_CE_GATE=0` and asserted on both knobs. MISO contention with both selects active is
+  unmodelled and named (`tests/sd_test` leg 14d).
 - **Fidelity order:** real hardware > golden engine > invent. Unmodelled says so in code and docs;
   datasheet facts bind even when golden ignores them (11-bit SP via `GBUC_SP_MASK`, today 0xFFF —
   plan2 D3; non-atomic `out SPL/SPH`, SRAM < 0x0100 = register file, 0xFFFF = erased flash).

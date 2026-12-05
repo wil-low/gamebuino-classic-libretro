@@ -93,6 +93,24 @@ tests/lcd_test: tests/lcd_test.c $(filter-out $(OBJDIR)/libretro.o,$(OBJS)) | $(
 	    $(filter-out $(OBJDIR)/libretro.o,$(OBJS)) $(LDLIBS)
 endif
 
+# Read-only SD card model unit stage (plan2-port §4 P4b, tests/sd_test.c): drives
+# src/sd.c through gbuc_sd_mosi() on a real ctx + SPI model — CS gate, response queue,
+# command decoder, image read, MISO publisher — with no CPU and no game. Gate member.
+ifneq ($(wildcard tests/sd_test.c),)
+tests/sd_test: tests/sd_test.c $(filter-out $(OBJDIR)/libretro.o,$(OBJS)) | $(BUILDDIR)
+	$(CC) $(CFLAGS) -o $@ tests/sd_test.c \
+	    $(filter-out $(OBJDIR)/libretro.o,$(OBJS)) $(LDLIBS)
+endif
+
+# Dev-only SD session census probe (tests/probe_sdcensus.c): per PB2-CS session, the
+# SPDR bytes the card model and the panel each heard on the one SPI bus. Outside `all`,
+# never a gate.
+ifneq ($(wildcard tests/probe_sdcensus.c),)
+tests/probe_sdcensus: tests/probe_sdcensus.c $(filter-out $(OBJDIR)/libretro.o,$(OBJS)) | $(BUILDDIR)
+	$(CC) $(CFLAGS) -o $@ tests/probe_sdcensus.c \
+	    $(filter-out $(OBJDIR)/libretro.o,$(OBJS)) $(LDLIBS)
+endif
+
 # Dev-only halt trace probe (NOT part of `all`, never a gate): runs the board on
 # one .hex and prints the last N steps (PC/opcode/SP/SREG), register and timer
 # state, or a full trace (`trace` as argv[4]) / state dumps at given PCs. This is
@@ -274,9 +292,10 @@ my355:
 
 clean:
 	rm -rf $(BUILDDIR) tests/smoke tests/ihex_test tests/cpu_test tests/board_test \
-	       tests/lcd_test tests/hostview tests/probe_halt tests/probe_stall \
+	       tests/lcd_test tests/sd_test tests/hostview tests/probe_halt tests/probe_stall \
 	       tests/probe_draw tests/probe_lcdpins tests/probe_union tests/probe_lpm \
-	       tests/probe_restart tests/probe_audio tests/probe_batchspeed
+	       tests/probe_restart tests/probe_audio tests/probe_batchspeed \
+	       tests/probe_sdcensus
 
 distclean: clean
 	rm -rf out tests/games

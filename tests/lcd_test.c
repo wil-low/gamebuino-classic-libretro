@@ -105,25 +105,38 @@ static void stage_panel_state(void)
 	gbuc_lcd_port_write(&l, GBUC_LCD_BIT_RST);            /* rising edge ends it */
 	CHECK_EQ(l.in_reset, 0u, "the RST rising edge ends the reset");
 
-	/* Divergence D8: CE(PC1) high does not gate the byte. Upstream LcdDevice.cs
-	 * drops MOSI while CE is high - correct for a bare 5110 module, wrong for this
-	 * console, where SCE is tied low and CS is a formality the library pulses
-	 * around each transfer (src/lcd.c:gbuc_lcd_mosi, plan.md §2/§6.4). The byte is
-	 * taken and counted in bytes_ce_high, so the census still shows the shape. */
+	/* The CE axis of a bus that now carries TWO devices (plan.md §12 **OD-25**, ratified
+	 * 2026-12-05, owner: "One SPI bus, now two subscribers - make changes to support both lcd
+	 * and sd card"; the axis plan2-port D5/D8 pinned). Upstream LcdDevice.cs drops MOSI while
+	 * CE is high. In a one-device machine that read as a divergence, because SCE is tied low
+	 * and CS is a formality the library pulses. With the read-only card on the same wire
+	 * (plan2-port §4 P4b; src/board.c subscribes gbuc_sd_mosi next to the panel, the
+	 * SdDevice.cs:34 shape), each device gates itself on its OWN chip select: the panel on
+	 * CE/PC1, the card on CS/PB2 (src/sd.c:cs_active). GBUC_LCD_CE_GATE = 1 is the PCD8544's
+	 * gate and the shipped machine: a byte with CE high is recorded in bytes_ce_high AND
+	 * dropped into bytes_ignored, which is what lets a card session coexist with the panel.
+	 * = 0 keeps D5's record-only shape as the measuring stick (-DGBUC_LCD_CE_GATE=0); on that
+	 * knob a card session is decoded by the panel, i.e. the drowning the P4b census measured
+	 * (plan.md §13 2026-12-05: ce_high=2156, cmd 772 -> 2928, panel hash moves). */
 	{
 		uint64_t ce0 = l.bytes_ce_high, ig0 = l.bytes_ignored;
 
 		gbuc_lcd_port_write(&l, GBUC_LCD_BIT_RST | GBUC_LCD_BIT_CE);
 		gbuc_lcd_mosi(&l, 0x21u);
-		CHECK_EQ(l.extended, 1u, "CE high: the byte still reaches the panel (D8)");
+		CHECK_EQ(l.extended, GBUC_LCD_CE_GATE ? 0u : 1u,
+			 GBUC_LCD_CE_GATE ? "CE high: the gate keeps the byte off the decoder (OD-25)"
+					    : "CE high: the record knob still decodes it (D8)");
 		CHECK_EQ(l.bytes_ce_high - ce0, 1u,
-		       "CE high: accepted and counted, not dropped (D8)");
-		CHECK_EQ(l.bytes_ignored - ig0, 0u,
-		       "CE high is not an ignore reason (D8)");
+		       "CE high: the byte is counted on BOTH knobs (the census keeps the shape)");
+		CHECK_EQ(l.bytes_ignored - ig0, GBUC_LCD_CE_GATE ? 1u : 0u,
+			 GBUC_LCD_CE_GATE ? "CE high: dropped and counted in bytes_ignored (OD-25)"
+					    : "CE high is not an ignore reason on the record knob (D8)");
 		ce0 = l.bytes_ce_high;
 		gbuc_lcd_port_write(&l, GBUC_LCD_BIT_RST);
 		gbuc_lcd_mosi(&l, 0x21u);
 		CHECK_EQ(l.bytes_ce_high - ce0, 0u, "CE low window: no new CE-high byte");
+		CHECK_EQ(l.extended, 1u,
+		       "the same 0x21 is a command the moment CE is low: the gate is the line, not the byte");
 	}
 
 	/* Function Set (plan.md §6.4): bit0 V/V, bit1 PD, bit2 TD. */
@@ -324,9 +337,10 @@ static void stage_spi(void)
 		gbuc_io_write(ctx, GBUC_IO_PORTC, GBUC_LCD_BIT_RST | GBUC_LCD_BIT_CE);
 		gbuc_io_write(ctx, GBUC_IO_SPDR, 0x5Au);
 		CHECK_EQ(l->bytes_ce_high - ce0, 1u,
-		       "CE high: the SPDR write reaches the panel and is counted (D8)");
-		CHECK_EQ(l->bytes_ignored - ig0, 0u,
-		       "CE high: an SPDR write is never ignored (D8)");
+		       "CE high: the SPDR write reaches the panel's gate and is counted (OD-25)");
+		CHECK_EQ(l->bytes_ignored - ig0, GBUC_LCD_CE_GATE ? 1u : 0u,
+		       GBUC_LCD_CE_GATE ? "CE high: an SPDR write IS ignored - the card's bytes ride that same wire (OD-25)"
+					  : "CE high: an SPDR write is never ignored on the record knob (D8)");
 	}
 }
 
@@ -366,11 +380,14 @@ static void stage_spi_module(void)
 
 	/* Two subscribers see the same byte (plan2-port P0.1: upstream's
 	 * OnReceivedByte is a LIST, SPI.cs:12-13 + :68-69; the panel is one of
-	 * them, not the owner of SPDR). The panel is subscriber 1 here because
-	 * board.c registers it first and this test adds a second. */
+	 * them, not the owner of SPDR). The list now holds THREE: board.c registers
+	 * the panel, then the read-only card (plan2-port §4 P4b, SdDevice.cs:34's
+	 * `spi.OnReceivedByte +=`), and this test adds the sink. Each device gates
+	 * itself on its own chip select (plan.md §12 OD-25). */
 	CHECK_EQ(gbuc_spi_subscribe(s, sink_second, NULL), 0,
-	         "a second SPI subscriber is accepted (the list, not a slot)");
-	CHECK_EQ(s->sub_n, 2u, "the subscriber list holds the panel and the test sink");
+	         "a third SPI subscriber is accepted (the list, not a slot)");
+	CHECK_EQ(s->sub_n, 3u,
+	         "the subscriber list holds the panel, the card and the test sink (P4b)");
 
 	gbuc_io_write(ctx, GBUC_IO_PORTC, GBUC_LCD_BIT_RST);   /* out of reset, DC low */
 	gbuc_io_write(ctx, GBUC_IO_SPCR, 0x40u);               /* SPE = 1 */
@@ -428,9 +445,9 @@ static void stage_spi_module(void)
 	CHECK_EQ(s->writes, 2u, "census: two SPDR writes (one SPE=1, one SPE=0)");
 	CHECK_EQ(s->writes_active, 1u, "census: one of them was a transfer");
 	CHECK_EQ(s->delivered, 1u, "census: one byte broadcast");
-	CHECK_EQ(s->fanout, 2u, "census: two deliveries for that byte (fan-out)");
+	CHECK_EQ(s->fanout, 3u, "census: three deliveries for that byte (panel + card + sink, P4b)");
 	CHECK_EQ(b.diag.spi_delivered, 1u, "diag carries the broadcast byte count");
-	CHECK_EQ(b.diag.spi_sub_last, 2u, "diag carries the fan-out width");
+	CHECK_EQ(b.diag.spi_sub_last, 3u, "diag carries the fan-out width: three devices, one wire");
 	CHECK_EQ(s->bb_bytes, 0u, "no bit-bang byte without a clock");
 
 	/* The software-SPI bit-bang (SPI.cs:76-106), ported with its guard verbatim.
@@ -1048,8 +1065,11 @@ static void stage_upstream_parity(void)
 		CHECK_EQ(l.bytes_ignored - ig0, GBUC_LCD_RST_GATE ? 1u : 0u,
 		       "the drop is the knob's axis (D12)");
 
-		/* (iii) A byte delivered with CE high: upstream drops it, we record it
-		 * (divergence D8, the plan.md OD-6 record; stage 1 pins it too). */
+		/* (iii) A byte delivered with CE high: upstream drops it. On the shipped CE gate
+		 * (GBUC_LCD_CE_GATE = 1) we drop it too, which is upstream parity and the price of
+		 * sharing the wire with the card (plan.md §12 **OD-25**); on the record knob
+		 * (= 0) we take it, which is the D8 divergence plan2-port pinned. Stage 1 pins the
+		 * same axis. */
 		gbuc_lcd_init(&l);
 	gbuc_lcd_set_dc_rule(&l, 0u);   /* this suite is written against the loose decode; the shipped default is 2 (§12 OD-13) */
 		gbuc_lcd_port_write(&l, GBUC_LCD_BIT_RST);
@@ -1058,7 +1078,9 @@ static void stage_upstream_parity(void)
 		gbuc_lcd_mosi(&l, 0x21u);
 		up_byte(&u, 1, 0, 0x21u);
 		CHECK_EQ(u.ext, 0, "CE high: upstream dropped the byte");
-		CHECK_EQ(l.extended, 1, "CE high: we took it (D8 / plan.md OD-6)");
+		CHECK_EQ(l.extended, GBUC_LCD_CE_GATE ? 0u : 1u,
+			 GBUC_LCD_CE_GATE ? "CE high: the gate drops it, as upstream does (OD-25 parity)"
+					    : "CE high: we took it (D8, the record knob)");
 		CHECK_EQ(l.bytes_ce_high, 1u, "CE high: counted, not silently taken");
 	}
 }

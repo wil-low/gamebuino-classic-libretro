@@ -131,12 +131,24 @@ static uint64_t get64(const uint8_t **p)
 	+ 4u * 4u /* mean_frame, tone_hz100, chg_frame, chg_max */ \
 	+ 4u * 8u /* gap_min/max/sum/n */ + 8u + 4u)
 #define SB_SPI    (6u + 11u * 8u + 4u)
+/* The read-only card of plan2-port §4 P4b (src/sd.c): the golden command engine
+ * (Received[10] + Buffer[550] + Status/Index/BytesToSend/SendIndex/AppCommand,
+ * SdDevice.cs:23-28), the CS line bytes the gate reads, the card identity (path,
+ * size, blocks, enabled), and the census sd.c keeps. The fd is NOT here: a file
+ * handle is in the pointer class state.h already excludes (state.h's "hooks are
+ * pointers, never serializable"), so a restore re-opens the restored path —
+ * src/libretro.c's sd_file_open() after gbuc_board_hooks_attach(). */
+#define SB_SD     (10u + 550u + 1u + 3u * 4u + 4u /* engine */ \
+	+ 2u + 4u /* portb, ddrb, selected */ \
+	+ 4u + 8u + 8u + 4u /* present, bytes, blocks, enabled */ \
+	+ GBUC_SD_PATH_MAX /* the image path */ \
+	+ 10u * 8u + 6u * 8u + 4u /* census + logged */)
 #define SB_USART  (1u + 1u + 64u + 4u + 7u * 8u + 4u)
 #define SB_BOARD  (3u + 4u)
 
 #define GBUC_STATE_SIZE \
 	(SB_HEADER + SB_CPU + SB_IO + SB_SRAM + SB_EEPROM + SB_EEMOD + SB_FLASH \
-	+ SB_LCD + SB_AUDIO + SB_SPI + SB_USART + SB_BOARD)
+	+ SB_LCD + SB_AUDIO + SB_SPI + SB_SD + SB_USART + SB_BOARD)
 
 static const struct gbuc_state_block g_blocks[] = {
 	{ "header", SB_HEADER },
@@ -149,6 +161,7 @@ static const struct gbuc_state_block g_blocks[] = {
 	{ "lcd",    SB_LCD },
 	{ "audio",  SB_AUDIO },
 	{ "spi",    SB_SPI },
+	{ "sd",     SB_SD },
 	{ "usart",  SB_USART },
 	{ "board",  SB_BOARD }
 };
@@ -682,6 +695,80 @@ static size_t get_usart(struct gbuc_board *b, const uint8_t *src)
 	return (size_t)(p - src);
 }
 
+/* =========================================================== block: sd
+ * The read-only card of plan2-port §4 P4b. The command engine IS machine state: a
+ * state taken mid-CMD17 must keep the 516-byte response the card has queued, or the
+ * master's next clock gets a byte it never asked for. The fd is not (a handle, like
+ * the hook pointers state.h excludes); the path is, so the restore re-opens it. */
+static size_t put_sd(const struct gbuc_board *b, uint8_t *dst)
+{
+	const struct gbuc_sd *s = &b->sd;
+	uint8_t *p = dst;
+	unsigned i;
+
+	PUT_BYTES(&p, s->received, sizeof(s->received));
+	PUT_BYTES(&p, s->buffer, sizeof(s->buffer));
+	*p++ = s->status;
+	put32(&p, s->index);
+	put32(&p, s->bytes_to_send);
+	put32(&p, s->send_index);
+	put32(&p, (uint32_t)s->app_command);
+	*p++ = s->portb;
+	*p++ = s->ddrb;
+	put32(&p, (uint32_t)s->selected);
+	put32(&p, (uint32_t)s->present);
+	put64(&p, s->bytes);
+	put64(&p, s->blocks);
+	put32(&p, (uint32_t)s->enabled);
+	PUT_BYTES(&p, s->path, sizeof(s->path));
+	for (i = 0u; i < GBUC_SD_N_CMD; i++) {
+		put64(&p, s->cmd[i]);
+	}
+	put64(&p, s->cs_gate);
+	put64(&p, s->reads);
+	put64(&p, s->zeros);
+	put64(&p, s->out_of_range);
+	put64(&p, s->bytes_sent);
+	put64(&p, s->index_wrap);
+	PUT_INT(&p, s->logged);
+	return (size_t)(p - dst);
+}
+
+static size_t get_sd(struct gbuc_board *b, const uint8_t *src)
+{
+	struct gbuc_sd *s = &b->sd;
+	const uint8_t *p = src;
+	unsigned i;
+
+	GET_BYTES(&p, s->received, sizeof(s->received));
+	GET_BYTES(&p, s->buffer, sizeof(s->buffer));
+	s->status = *p++;
+	s->index = get32(&p);
+	s->bytes_to_send = (uint32_t)get32(&p);
+	s->send_index = (uint32_t)get32(&p);
+	s->app_command = (int)get32(&p);
+	s->portb = *p++;
+	s->ddrb = *p++;
+	s->selected = (int)get32(&p);
+	s->present = (int)get32(&p);
+	s->bytes = get64(&p);
+	s->blocks = get64(&p);
+	s->enabled = (int)get32(&p);
+	GET_BYTES(&p, s->path, sizeof(s->path));
+	for (i = 0u; i < GBUC_SD_N_CMD; i++) {
+		s->cmd[i] = get64(&p);
+	}
+	s->cs_gate = get64(&p);
+	s->reads = get64(&p);
+	s->zeros = get64(&p);
+	s->out_of_range = get64(&p);
+	s->bytes_sent = get64(&p);
+	s->index_wrap = get64(&p);
+	s->logged = GET_INT(&p);
+	s->fd = -1;   /* a restored handle is not a handle: gbuc_sd_set_path() opens it */
+	return (size_t)(p - src);
+}
+
 /* =========================================================== block: board
  * pin_level[] is the published PIN bytes (plan.md §6.3). The FRAME/CLOCK counters
  * (cycles_ran, frames_ran, slices_ran, stalls) are NOT here: board.c's own rule is
@@ -792,6 +879,8 @@ size_t gbuc_state_serialize(const struct gbuc_board *b, uint8_t *dst, size_t siz
 			p += put_audio(b, p);
 		} else if (strcmp(name, "spi") == 0) {
 			p += put_spi(b, p);
+		} else if (strcmp(name, "sd") == 0) {
+			p += put_sd(b, p);
 		} else if (strcmp(name, "usart") == 0) {
 			p += put_usart(b, p);
 		} else if (strcmp(name, "board") == 0) {
@@ -930,6 +1019,8 @@ int gbuc_state_deserialize(struct gbuc_board *b, const uint8_t *src, size_t size
 			p += get_lcd(b, p);
 		} else if (strcmp(name, "spi") == 0) {
 			p += get_spi(b, p);
+		} else if (strcmp(name, "sd") == 0) {
+			p += get_sd(b, p);
 		} else if (strcmp(name, "audio") == 0) {
 			p += get_audio(b, p);
 		} else if (strcmp(name, "usart") == 0) {
@@ -998,6 +1089,8 @@ int gbuc_state_layout_selftest(const struct gbuc_board *b,
 			got = put_audio(b, p);
 		} else if (strcmp(name, "spi") == 0) {
 			got = put_spi(b, p);
+		} else if (strcmp(name, "sd") == 0) {
+			got = put_sd(b, p);   /* plan2-port §4 P4b */
 		} else if (strcmp(name, "usart") == 0) {
 			got = put_usart(b, p);
 		} else if (strcmp(name, "board") == 0) {

@@ -6,6 +6,7 @@
 #include "options.h"
 #include "audio.h"   /* GBUC_AUDIO_ENABLED / GBUC_AUDIO_VOLUME, plan.md §12 OD-15 */
 #include "ctx.h"      /* GBUC_STEP_BATCH, the compiled default of gbuc_step_batch */
+#include "sd.h"       /* GBUC_SD_ENABLED, the compiled default of gbuc_sd_enabled (P4b) */
 #include "log.h"
 
 #include <stdio.h>
@@ -44,7 +45,7 @@ gbuc_options gbuc_opt;
  * `make EXTRA_CFLAGS=-DGBUC_STEP_BATCH=<n>` (object tree wiped) and tests/probe_batchspeed.
  * History of the count: 8 (2026-11-26) -> 7 (OD-14, 2026-11-30) -> 5 (OD-15, same day) ->
  * 3 (OD-17, 2026-11-28) -> 2 (OD-18, same host day). */
-#define GBUC_NOPTS 2
+#define GBUC_NOPTS 3
 #define GBUC_NSTR(x) #x
 #define GBUC_N(x) GBUC_NSTR(x)
 
@@ -121,6 +122,19 @@ static void build_defs(void)
 		"Write verbose lines to the log file ($LOGS_PATH/GBUC.txt).",
 		"On", "Off", NULL, NULL, NULL, "Off");
 
+	/* The READ-ONLY SD card (plan.md §6.7 + plan2-port §4 P4b, doc/sdcard.md): the card
+	 * model answers the SPI commands of a guest that drives PB2 CS, reading 512-byte
+	 * blocks out of $SAVES_PATH/GBUC/SDCARD.IMG (the shared-image shape doc/sdcard.md
+	 * settled: one card per machine, not a folder, not per-ROM). It has NO write path —
+	 * plan.md §2's "no SD writes" — so this row can never touch a file. It stays a menu
+	 * row because its answer is NOT settled by measurement: no shipped title is known to
+	 * drive CS active (doc/sdcard.md: five titles + the three OS apps, all active=no), so
+	 * "does a read-only card help a real title?" is the question the device A/B answers.
+	 * Count history: 8 -> 7 (OD-14) -> 5 (OD-15) -> 3 (OD-17) -> 2 (OD-18) -> 3 (P4b). */
+	set_opt(2, "gbuc_sd_enabled", "SD Card (Read-Only)",
+		"Answer SD commands from $SAVES_PATH/GBUC/SDCARD.IMG. Reads only - the core never writes the image.",
+		"On", "Off", NULL, NULL, NULL, "On");
+
 	/* No third row: gbuc_step_batch left the menu on the owner's ruling of 2026-11-28
 	 * (plan.md §12 **OD-18**). The machine runs GBUC_STEP_BATCH = 16 (src/ctx.h), the A/B is a
 	 * build knob, and gbuc_options_read() never asks for the key — see the GBUC_NOPTS comment
@@ -183,6 +197,10 @@ void gbuc_options_set_defaults(void)
 	gbuc_opt.contrast_ramp = 1; /* normal */
 	gbuc_opt.rng_mode      = 1; /* random  */
 	gbuc_opt.logging       = 0;
+	/* The read-only card switch (plan.md §6.7 + plan2-port §4 P4b): seeded from
+	 * src/sd.h so a knobbed build (-DGBUC_SD_ENABLED=0) shows its knob; the menu row can
+	 * move it, and gbuc_sd_set_enabled() is the machine-side answer. */
+	gbuc_opt.sd_enabled    = GBUC_SD_ENABLED;
 	/* Not a menu option any more (plan.md §12 **OD-18**, owner's ruling 2026-11-28: "make 16
 	 * as define in code, remove Step batch emulator option"): seeded from src/ctx.h so a
 	 * knobbed build (-DGBUC_STEP_BATCH=<n>) shows its knob, and never read from the frontend. */
@@ -293,6 +311,10 @@ bool gbuc_options_read(retro_environment_t env)
 	gbuc_opt.contrast_ramp = read_str(env, "gbuc_lcd_contrast_ramp", ramp, 3, 1);
 	n = read_str(env, "gbuc_logging", on_off, 2, 1);
 	gbuc_opt.logging       = (n == 0) ? 1 : 0;
+	/* The read-only card row (plan2-port §4 P4b): "On" is index 0, so the boolean is the
+	 * menu index directly (the logging toggle above is the inverse shape). */
+	n = read_str(env, "gbuc_sd_enabled", on_off, 2, GBUC_SD_ENABLED ? 0 : 1);
+	gbuc_opt.sd_enabled    = (n == 0) ? 1 : 0;
 
 	gbuc_log_set_verbose(gbuc_opt.logging);
 

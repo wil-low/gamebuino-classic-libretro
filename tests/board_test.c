@@ -985,26 +985,30 @@ static void test_bus_active(void)
 
 	/* --- 1. the chain census of a real board: fan-out exists, nothing is full.
 	 * Measured widths (models_attach order): PORTC = ioport mirror + panel + diag
-	 * counter = 3, PORTB/DDRB/PORTD = mirror + diag counter = 2, ADCSRA = adc
+	 * counter = 3, PORTB/DDRB = mirror + the SD model's CS subscription (plan2-port §4 P4b,
+ * SdDevice.cs:57 reads its own CS bit) + diag counter = 3, PORTD = mirror + diag counter
+ * + the audio model = 3, ADCSRA = adc
 	 * model + diag counter = 2, PINx = the mirror only, SPDR = the SPI model. */
 	CHECK(ctx->bus_attach_refused == 0u,
 	      "no subscriber of the board's own attach was refused");
 	CHECK(ctx->io_hook_w_n[GBUC_IO_PORTC] == 3u,
 	      "PORTC has three write listeners (ioport mirror + panel + diag counter)");
-	CHECK(ctx->io_hook_w_n[GBUC_IO_DDRB] == 2u,
-	      "DDRB has two write listeners (mirror + diag counter)");
+	CHECK(ctx->io_hook_w_n[GBUC_IO_DDRB] == 3u,
+	      "DDRB has three write listeners (mirror + the SD model's CS direction gate + diag counter)");
 	CHECK(ctx->io_hook_w_n[GBUC_IO_PORTD] == 3u,
 	      "PORTD has three write listeners on BOTH knob sides: ioport mirror, diag counter and the audio "
 	      "model's §6.5 static-level subscription (the golden axis attaches it and ignores those writes)");
 	CHECK(ctx->io_hook_w_n[GBUC_IO_ADCSRA] == 2u,
 	      "ADCSRA has two write listeners (adc model + diag counter)");
 #if GBUC_SPI_BITBANG
-	CHECK(ctx->io_hook_w_n[GBUC_IO_PORTB] == 3u,
-	      "with the bit-bang knob on, PORTB has three listeners: ioport mirror, "
-	      "diag counter and the SPI model's own clock subscription (SPI.cs:32)");
+	CHECK(ctx->io_hook_w_n[GBUC_IO_PORTB] == 4u,
+	      "with the bit-bang knob on, PORTB has four listeners and the chain is FULL: "
+	      "ioport mirror, the SPI model's own clock subscription (SPI.cs:32), the SD model's "
+	      "CS subscription (plan2-port §4 P4b) and diag counter");
 #else
-	CHECK(ctx->io_hook_w_n[GBUC_IO_PORTB] == 2u,
-	      "with the bit-bang knob off, PORTB has two listeners (mirror + counter)");
+	CHECK(ctx->io_hook_w_n[GBUC_IO_PORTB] == 3u,
+	      "with the bit-bang knob off, PORTB has three listeners (mirror + the SD model's "
+	      "CS gate + counter)");
 #endif
 	CHECK(ctx->io_hook_w_n[GBUC_IO_SPDR] == 1u && ctx->io_hook_r_n[GBUC_IO_SPDR] == 1u,
 	      "SPDR keeps one write and one read listener (the SPI model owns it)");

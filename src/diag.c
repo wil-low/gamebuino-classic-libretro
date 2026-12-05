@@ -232,9 +232,11 @@ static void port_write(void *user, struct gbuc_ctx *ctx, unsigned addr,
 		if (!d->sd_seen) {
 			d->sd_seen = 1;
 			d->sd_pc = ctx ? ctx->pc : 0u;
-			LOGI("diag: SD card enable (PB2) driven active at PC=0x%X — no SD "
-				"emulation in v1 (plan.md §6.7), so a card-probing loop will not "
-				"be answered", (unsigned)d->sd_pc);
+			LOGI("diag: SD card enable (PB2) driven active at PC=0x%X — %s",
+				(unsigned)d->sd_pc,
+				d->sd_present
+					? "the read-only card model answers it (plan2-port P4b, doc/sdcard.md)"
+					: "no card image, so MISO keeps answering 0xFF (plan.md §6.7)");
 		}
 	}
 }
@@ -457,6 +459,73 @@ void gbuc_diag_spi_bitbang(struct gbuc_diag *d, uint8_t byte)
 	(void)byte;
 }
 
+/* ------------------------------------------------------- the read-only card */
+/* Plan2-port §4 P4b (src/sd.c, doc/sdcard.md): the card model is a SPI subscriber
+ * (SdDevice.cs:34), so it owns no register and diag has no hook for it — the
+ * spi.c/usart.c precedent. Counters only, like every other diag leg. */
+
+void gbuc_diag_sd_cmd(struct gbuc_diag *d, unsigned id)
+{
+	if (d == NULL || id >= sizeof(d->sd_cmd) / sizeof(d->sd_cmd[0])) {
+		return;   /* an unknown id is a missing enum row, never a clamped counter */
+	}
+	d->sd_cmd[id]++;
+}
+
+void gbuc_diag_sd_gate(struct gbuc_diag *d)
+{
+	if (d == NULL) {
+		return;
+	}
+	d->sd_gate++;
+}
+
+void gbuc_diag_sd_off(struct gbuc_diag *d)
+{
+	if (d == NULL) {
+		return;
+	}
+	d->sd_off++;
+}
+
+void gbuc_diag_sd_bytes(struct gbuc_diag *d, unsigned n)
+{
+	if (d == NULL) {
+		return;
+	}
+	d->sd_bytes += n;
+}
+
+void gbuc_diag_sd_read(struct gbuc_diag *d, int out_of_range, unsigned bytes_read)
+{
+	if (d == NULL) {
+		return;
+	}
+	if (out_of_range) {
+		d->sd_range++;
+	}
+	if (bytes_read < 512u) {
+		d->sd_zeros += 512u - bytes_read;   /* golden's catch shape, SdDevice.cs:136 */
+	}
+}
+
+void gbuc_diag_sd_wrap(struct gbuc_diag *d)
+{
+	if (d == NULL) {
+		return;
+	}
+	d->sd_wrap++;
+}
+
+void gbuc_diag_sd_card(struct gbuc_diag *d, int present, uint64_t blocks)
+{
+	if (d == NULL) {
+		return;
+	}
+	d->sd_present = present;
+	d->sd_blocks = blocks;
+}
+
 /* ------------------------------------------------------------------ wiring */
 
 void gbuc_diag_attach(struct gbuc_diag *d, struct gbuc_ctx *ctx)
@@ -523,7 +592,9 @@ void gbuc_diag_summary(const struct gbuc_diag *d, char *buf, size_t len)
 		"eeprom w=%llu r=%llu ok=%llu no=%llu busy=%llu held=%llu eardy=%llu "
 		"EEPE=%d EEMPE=%d EERIE=%d addr=0x%02X%02X pc=0x%X"
 		" | adc w=%llu r=%llu ADSC=%d conv=%llu adcsra w=%llu held=%llu mux=0x%02X pc=0x%X"
-		" | sd cs=%llu active=%s pc=0x%X"
+		" | sd cs=%llu active=%s pc=0x%X card=%s blocks=%llu cmd0=%llu cmd8=%llu "
+		"cmd16=%llu cmd17=%llu cmd23=%llu cmd55=%llu cmd58=%llu acmd41=%llu other=%llu "
+		"filler=%llu rd=%llu zero=%llu oob=%llu bytes=%llu gated=%llu off=%llu wrap=%llu"
 		" | usart tx=%llu rd=%llu w=%llu/%llu ubrr=%llu held=%llu last=0x%02X f%u@0x%X"
 		" | spi w=%llu active=%llu r=%llu bytes=%llu rx=%llu held=%llu bitbang=%llu sub=%u"
 		" | ports c=%llu d=%llu"
@@ -541,6 +612,16 @@ void gbuc_diag_summary(const struct gbuc_diag *d, char *buf, size_t len)
 		(unsigned long long)d->adcsra_w, (unsigned long long)d->adc_held,
 		(unsigned)d->admux_last, (unsigned)d->adc_pc,
 		(unsigned long long)d->sd_cs_w, d->sd_cs_active ? "yes" : "no", (unsigned)d->sd_pc,
+			d->sd_present ? "read-only" : "none", (unsigned long long)d->sd_blocks,
+			(unsigned long long)d->sd_cmd[0], (unsigned long long)d->sd_cmd[1],
+			(unsigned long long)d->sd_cmd[2], (unsigned long long)d->sd_cmd[3],
+			(unsigned long long)d->sd_cmd[4], (unsigned long long)d->sd_cmd[5],
+			(unsigned long long)d->sd_cmd[6], (unsigned long long)d->sd_cmd[7],
+			(unsigned long long)d->sd_cmd[8], (unsigned long long)d->sd_cmd[9],
+			(unsigned long long)d->sd_reads, (unsigned long long)d->sd_zeros,
+			(unsigned long long)d->sd_range, (unsigned long long)d->sd_bytes,
+			(unsigned long long)d->sd_gate, (unsigned long long)d->sd_off,
+			(unsigned long long)d->sd_wrap,
 		(unsigned long long)d->usart_tx, (unsigned long long)d->usart_rd,
 		(unsigned long long)d->usart_ucsr0a_w, (unsigned long long)d->usart_ucsr0b_w,
 		(unsigned long long)d->usart_ubrr_w, (unsigned long long)d->usart_held,

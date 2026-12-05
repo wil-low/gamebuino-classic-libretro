@@ -1,5 +1,15 @@
 # SD card emulation — design study + **CLOSED / out of scope** (2026-11-26)
 
+**2026-12-05 status: P4b (read-only card) is BUILT and measured — the owner's "I want to add readonly SD
+card support into this project".** Read the **Addendum at the end of this file** first: the image geometry
+that SdFat v1 accepts, the byte protocol (`receive()` = `SPDR=0xFF` + wait SPIF, i.e. every poll is one more
+clock), the two command rows the port had wrong (CMD55 `0x77`, CMD58 `0x7A`), the CMD17 stream
+(token + 512 + 2 CRC = 516 bytes), the end-to-end numbers, and §4's **CE-axis ruling, ratified the same day as
+plan.md §12 OD-25** (each device gates itself on its own chip select; D5's record shape is `-DGBUC_LCD_CE_GATE=0`).
+What stays closed: **P4c (writes)** and **P5 (the LOADER's `.SAV` path)** — no shipped title drives CS active, we
+ship no LOADER.HEX, and persistence remains plan.md §6.6's per-ROM `.SAV`. Everything below this paragraph is
+the paper design that P4b started from; it is unchanged.
+
 **2026-11-26 addendum (ratified, `plan.md §12` **OD-11**): the card is no longer a deferred feature — it has no
 consumer.** The owner's ruling is that GBUC does not support `change_game()` (game switching is the frontend's job,
 persistence is `plan.md §6.6`'s per-ROM `.SAV` (the name is the loader's own convention, see below; it was
@@ -158,3 +168,77 @@ avr-objdump -b binary -m avr5 -D --start-address=0 --stop-address=16 /tmp/LOADER
 
 No gate, no corpus number and no `src/` file moved in this study: the five 600-frame numbers and the
 two by-design `PC=0x3FFE` stalls are the P5 record, untouched.
+---
+
+# Addendum, 2026-12-05 — P4b built and measured: what a real SdFat v1 session needs
+
+The study above is the design; this is the part only a running driver teaches. Repro:
+
+```
+tools/mksdimg.sh                                                   # Saves/GBUC/SDCARD.IMG
+cd ~/prj/nextui/sd_read_test && make                               # SdFat v1 app, CS = pin 10 = PB2
+tests/probe_sdcensus ~/prj/nextui/sd_read_test/bin/sd_read_test.hex 120 8=256 20=0 \
+    --sdimg=Saves/GBUC/SDCARD.IMG --settings=defaults --sess=5 --fbhash   # per-CS-session census
+tests/sd_test Saves/GBUC/SDCARD.IMG                                # 48 assertions, the byte protocol
+```
+
+## 1. Image geometry (mtools), measured
+
+`mformat -T 16384 -h 2 -s 32 -c 2 -r 32` = 8 MiB, 16 heads × 32 sectors × 16384 cylinders,
+2 reserved sectors, 32 root entries, **cluster size 2 sectors → 8143 clusters = FAT16**.
+`-c 1` (4 sec/cluster) yields 3961 clusters = **FAT12**, which SdFat v1 refuses
+(`FAT12_SUPPORT = 0` in its `SdFatConfig.h`): the card is present and the driver says no.
+`mtools` addresses the image with `-i Saves/GBUC/SDCARD.IMG`, no device node, no partition table.
+
+## 2. The byte protocol (SdFat v1 = the driver the 2015 LOADER used)
+
+`send(b)` is `SPDR=b; wait SPIF`. **`receive()` is `SPDR=0xFF; wait SPIF; return SPDR`** — a poll
+is a clocked byte, so the driver never reads MISO "for free". `cardCommand()` =
+`0x40|cmd`, arg MSB..LSB, CRC (`0x95` for CMD0, `0x87` otherwise), then polls until bit7 clears.
+So a command is 6 transfers + one per poll, and CMD17 costs 6 + 1 + 516 transfers.
+
+Golden's decoder rows are `case 0x40 + N` (`SdDevice.js:53-191`): CMD55 = **0x77**, CMD58 = **0x7A**.
+Our port had `0x59` and `0x5A` (the decimal digits read as hex). That is not cosmetic: with the
+0x59 row `app_command` never latches, ACMD41 falls to the default row (`0x04` ILLEGAL_COMMAND) and
+`while (cardAcmd(ACMD41, arg) != R1_READY_STATE)` never exits — measured `other=515498`, panel
+`data=504` of one frame, `lit=0`. `tests/sd_test.c` legs 6 and 8 pin both rows.
+
+## 3. CMD17's stream, byte for byte
+
+The frame publishes `Status 0x01` on its own CRC byte; the queue is `0x00`, `0xFE` (the data token
+`readData()` polls for), 512 image bytes, `0x00 0x00` (the two CRC bytes) = **516 bytes**. Reads
+are at a **byte offset** (`SdDevice.cs:129`), and everything the image cannot serve answers 512
+zeros, counted (`zero=`, `oob=`).
+
+## 4. CE and the shared bus — **ratified 2026-12-05 (plan.md §12 OD-25)**
+
+One SPI bus, two subscribers (`src/spi.c`'s list: panel + card, `src/board.c` registers both).
+The ruling the owner gave — "One SPI bus, now two subscribers — make changes to support both lcd
+and sd card" — is the datasheet answer: **every device gates itself on its own chip select**. The
+panel gates on CE/PC1 (`GBUC_LCD_CE_GATE = 1`, the PCD8544's behaviour), the card gates on CS/PB2
+(`sd.c:cs_active`, `GBUC_SD_CS_DDR = 1`). plan2-port **D5**'s "CE is a record, not a gate" survives
+as `-DGBUC_LCD_CE_GATE=0`, the measuring stick, and both knobs are asserted inside the gate
+(`tests/lcd_test`'s five sites, `tests/sd_test` leg 14).
+
+What the axis changes, measured on the P4b app with a healthy decoder (`sd_read_test.hex`,
+120 frames, card in slot): gate 1 → panel `cmd=772`, `ignored=2156` (every card clock),
+`fbhash A3CDC0C97AB0235F`; gate 0 → `cmd=2928`, `ignored=32`, `fbhash 7A60BBC3FED2DD8B`. The card
+answers `cmd0=1 cmd8=1 cmd55=1 acmd41=1 cmd17=4` on **both** knobs, so the gate decides **what the
+panel decodes**, not whether the card works. The corpus is inert on both: `ce_high = 0` ×5 and all
+10 §10.1 rows MATCH.
+
+Correction to the first version of this addendum, kept on the record: its "the screen dies,
+`lit=0`, `data=504` of one frame, `cmd=527 580`" sentence was **not** the CE axis — it was the
+CMD55/CMD58 decoder bug of §2 (the driver spinning in its retry loop). With the decoder fixed the
+CE axis moves the panel's decode state and its final frame hash, not the light.
+
+## 5. What the switch is worth, measured
+
+| leg | CS sessions | cmd0/8/55/acmd41/58 | CMD17 | panel `lit` | fbhash (frame 120) |
+|---|---|---|---|---|---|
+| card in the slot (`gbuc_sd_enabled=On`) | 5 | 1 / 1 / 1 / 1 / 1 | 4 | 500 | `A3CDC0C97AB0235F` |
+| `--sd=off` (plan.md §6.7's shipped answer) | 1 | 0 / 0 / 0 / 0 / 0 | 0 | 0 | `ED4C0F5237630C47` |
+
+`--sd=off` is also what `-DGBUC_SD_ENABLED=0` builds (measured: `off=1044015` — the driver's
+retry loop consumes every SPDR write of every frame). The app prints its own OK/FAIL line, so the
+panel hash is the device-visible half of the A/B (AGENTS.md's switch rule).

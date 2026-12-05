@@ -82,6 +82,27 @@ struct gbuc_ctx;
 #define GBUC_LCD_RST_GATE 1
 #endif
 
+/* --- Knob: does SCE high mask a MOSI byte? (the CE half of plan2-port D5/D12, the
+ * axis plan.md §12 OD-25 ratified on 2026-12-05: "One SPI bus, now two subscribers -
+ * make changes to support both lcd and sd card").
+ * 1 (default, the PCD8544's own gate): the panel ignores SPI bytes while CE is high, and
+ *   counts them in bytes_ce_high + bytes_ignored. The LCD and the read-only card share ONE
+ *   SPI bus (plan.md §2 pin map, §6.4; src/board.c subscribes both to the same SPDR list),
+ *   so a card session runs with the panel's CE high and the card's bytes ride the panel's
+ *   wire. Measured on tests/probe_sdcensus sd_read_test.hex 120 8=256 20=0
+ *   --sdimg=Saves/GBUC/SDCARD.IMG --settings=defaults: gate 1 → panel cmd=772, ignored=2156
+ *   (every card clock), fbhash A3CDC0C97AB0235F; gate 0 → cmd=2928, ignored=32, the same 2156
+ *   clocks are fed to the panel's command decoder and the final panel frame moves
+ *   (fbhash 7A60BBC3FED2DD8B). The corpus is INERT on both: `ce_high = 0` on all five titles
+ *   (plan2-port D5), and all 10 §10.1 rows match on both knobs.
+ * 0 (plan2-port D5's ratified 2026-11-24 shape): CE is a record, not a gate, every MOSI
+ *   byte is decoded — the measuring stick, and the shape a card session shares the panel with.
+ * The same axis on the card side is src/sd.h's GBUC_SD_CS_DDR: each device gates itself on
+ * its own chip select, which is the whole coexistence story (tests/sd_test leg 14). */
+#ifndef GBUC_LCD_CE_GATE
+#define GBUC_LCD_CE_GATE 1
+#endif
+
 /* Command-group census (plan2-port P0.6): which decode branch each command byte
  * took. Upstream decodes four groups out of 256 (NOP, Function Set, and in H==0
  * only: Set Y and Set X) and ignores the rest, its H==1 branch is empty
@@ -147,9 +168,11 @@ struct gbuc_lcd {
 	uint64_t bytes_data;        /* MOSI bytes taken as display data */
 	uint64_t bytes_cmd;         /* MOSI bytes taken as commands */
 	uint64_t bytes_ignored;     /* MOSI bytes dropped: the panel is in reset */
-	uint64_t bytes_ce_high;     /* MOSI bytes taken with CE high (divergence D8):
-	                             * count only - the discrete-module gate upstream
-	                             * applies here, the Gamebuino's panel does not. */
+	uint64_t bytes_ce_high;     /* MOSI bytes seen with CE high. At GBUC_LCD_CE_GATE = 1
+	                             * (default, the chip's gate) they are DROPPED here; at 0
+	                             * (plan2-port D5's record-only shape) they are taken.
+	                             * The census is the same number on both sides of the knob
+	                             * for the corpus: 0 on all five titles. */
 	uint64_t bytes_rst_low;     /* MOSI bytes delivered while RST was low
 	                             * (plan2-port P0.6): at GBUC_LCD_RST_GATE = 1 they
 	                             * are the ignored ones, at 0 they are accepted and

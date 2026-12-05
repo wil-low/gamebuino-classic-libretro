@@ -181,13 +181,21 @@ is the contract on both the fast and the slow side).
 
 ## Core options (plan.md §6.10)
 
-minarch shows **two** options under **Emulator → Options** (they persist in
+minarch shows **three** options under **Emulator → Options** (they persist in
 `.userdata/tg5040/GBUC-gbuc/minarch.cfg`):
 
 | Option | Values | Default (menu preselect) |
 |---|---|---|
 | `gbuc_lcd_contrast_ramp` | Low / Normal / High | **Low** |
 | `gbuc_logging` | On / Off | Off |
+| `gbuc_sd_enabled` | On / Off | **On** |
+
+`gbuc_sd_enabled` (plan2-port §4 P4b) answers SD commands from the read-only card image
+`$SAVES_PATH/GBUC/SDCARD.IMG` (`/mnt/SDCARD/Saves/GBUC/SDCARD.IMG` on tg5040, the directory
+plan.md §6.6 measured; `tools/mksdimg.sh` builds the image, doc/sdcard.md). It has **no write
+path**: the core opens the image `O_RDONLY` and never writes it. The row is a menu option rather
+than a code default because the axis is not settled by measurement — no shipped title is known to
+drive CS active (doc/sdcard.md's census), so the device A/B is what answers it.
 
 Contrast is the panel's VOP ramp (`Low` = 0, `Normal` = 1, `High` = 2); the core's own code default stays
 `Normal`, so a frontend that answers nothing still runs Normal — the preselect is what the device menu

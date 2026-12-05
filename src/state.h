@@ -68,10 +68,17 @@
  *     numerator, deliberately cumulative across a restore (board.c's own rule).
  *   - the SPI subscriber list: pointers, re-attached (board.c's panel sink).
  *
- * Version: 2. Version 1 is the M0 blob the shipped core wrote: the 16-byte header
+ * Version: 3 (plan2-port §4 P4b). Version 2 is the 12-block body the 1.0.x core wrote,
+ * with no SD row: it is refused with a message naming both versions, the same rule that
+ * moved 1 -> 2. Version 1 is the M0 blob the shipped core wrote: the 16-byte header
  * only, no body (src/libretro.c's "M0 ships the header only" comment). It is refused
  * with a message naming both versions — plan.md §6.11's "reject … with a clear
  * message", and the reason the version number moved rather than the meaning of 1.
+ *
+ * The 13th block, "sd": the read-only card of plan2-port §4 P4b. Its command engine is
+ * machine state (a state taken mid-CMD17 has a 516-byte response queued), the image
+ * path is, and the fd is NOT (a handle is in the pointer class the bullet above
+ * excludes) — a restore re-opens the restored path (src/libretro.c).
  */
 #ifndef GBUC_STATE_H
 #define GBUC_STATE_H
@@ -84,7 +91,7 @@
 /* The header, §6.11's first line. */
 #define GBUC_STATE_MAGIC     "GBUC"
 #define GBUC_STATE_MAGIC_LEN 4u
-#define GBUC_STATE_VERSION   2u
+#define GBUC_STATE_VERSION   3u
 #define GBUC_STATE_V1_HEADER 1u   /* the M0 blob: header only, no body */
 #define GBUC_STATE_HEADER_SIZE 16u
 

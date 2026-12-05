@@ -76,3 +76,15 @@ tests/probe_audio
 # the SOURCE tests/smoke.c is committed, the binary is a dev tool like the probes)
 tests/smoke
 gmon.out
+
+# the card image the read-only SD model reads (plan2-port §4 P4b, doc/sdcard.md): an 8 MiB
+# mtools artifact built by tools/mksdimg.sh, per-machine, lives in the frontend's save dir on
+# the device (/mnt/SDCARD/Saves/GBUC/SDCARD.IMG). The generator is committed, the image is not.
+Saves/
+
+# read-only SD card model unit stage binary (tests/sd_test.c, gate member: the SOURCE is
+# committed, the binary is a dev tool like every other test binary — never committed)
+tests/sd_test
+
+# SD session census probe binary (tests/probe_sdcensus.c, Makefile target outside `all`)
+tests/probe_sdcensus
