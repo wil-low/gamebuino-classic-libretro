@@ -40,6 +40,12 @@
 #     (DDRB rule), plan.md §6.7's off branch, the SdFat v1 byte protocol through the golden
 #     decoder (CMD0/8/16/55/58 + ACMD41), CMD17 byte parity against the image file, the EOF
 #     zeros shape, the Received[10] guard's reachability, and that the image is never written.
+# 3f. self-programming (tests/spm_test, plan.md §12 OD-26, doc/simulation-flaws.md §F20): the pair/pointer
+#     shapes our boot routine leans on, the installed section word for word, the whole call (erase + 64
+#     page-buffer loads + write commit + lock byte) through our own MIT routine in the erased boot section,
+#     the 4.6 ms internal write time with the CPU on standby (no instruction, no vector), the lock byte,
+#     and the refusals the data sheet names (privilege by PC, EEPROM-busy SPMEE rule, SPMEN clear, the
+#     4-cycle self-timeout window). No bootloader image is read or shipped (owner ruling 2026-12-05).
 # 4. §10.1 frame hashes: run tests/smoke over the corpus and diff against
 #    tests/golden/hashes.txt. Golden hashes are self-generated after eyeball
 #    approval (§10.1), so an unfrozen golden is a FAILURE once tests/smoke exists.
@@ -265,6 +271,16 @@ if [ -f "$HERE/tests/sd_test.c" ]; then
 	echo "  ok: CS gate (PB2/DDRB) + off branch + CMD0/8/16/55/58 + ACMD41 + CMD17 byte parity + EOF zeros + read-only"
 else
 	echo "  SKIP: tests/sd_test.c not present"
+fi
+
+# --------------------------------------------- 3f. self-programming (§12 OD-26, plan2-port P0)
+echo "== self-programming: boot-section routine + SPM model (plan.md §12 OD-26)"
+if [ -f "$HERE/tests/spm_test.c" ]; then
+	[ -x "$HERE/tests/spm_test" ] || fail "tests/spm_test not built (run make)"
+	"$HERE/tests/spm_test" || fail "self-programming test failed"
+	echo "  ok: movw/ld-X+/adiw + 48 words installed at 0x3E80 (entry 0x3FFD) + erase/load64/write/lock + 3x4.6 ms standby + lock byte + refusals"
+else
+	echo "  SKIP: tests/spm_test.c not present"
 fi
 
 # ------------------------------------------------------- 4. frame hashes

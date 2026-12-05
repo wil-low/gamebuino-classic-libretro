@@ -165,6 +165,13 @@ void gbuc_io_write(struct gbuc_ctx *ctx, uint8_t addr, uint8_t value)
 	} else if (addr == GBUC_SREG_ADDR) {
 		oldv = ctx->sreg;
 		gbuc_sreg_set(ctx, value);
+	} else if (addr == GBUC_IO_SPMCSR) {
+		/* plan.md §12 OD-26: writing SPMEN arms the data sheet's 4-cycle self-timeout (DS40011 §7.6.1);
+		 * gbuc_cpu_exec() spends it per instruction and clears SPMEN on expiry. Clearing SPMEN by hand
+		 * disarms it. */
+		oldv = ctx->io[addr];
+		ctx->io[addr] = value;
+		ctx->spm_window = (value & GBUC_SPMCSR_SPMEN) ? 4u : 0u;
 	} else {
 		oldv = ctx->io[addr];
 		ctx->io[addr] = value;
@@ -388,6 +395,20 @@ void gbuc_ctx_reset(struct gbuc_ctx *ctx)
 	ctx->illegal_count = 0;
 	ctx->illegal_tag = 0u;
 	ctx->spm_writes = 0u;
+	/* plan.md §12 OD-26: the self-programming state. flash_op_cycles is the internal write time still
+	 * owed (the CPU is on standby while it drains), spm_window the 4-cycle self-timeout armed by the
+	 * SPMCSR write; the counters are the census the gate reports (doc/simulation-flaws.md §F20). */
+	ctx->flash_op_cycles = 0u;
+	ctx->spm_cycles = 0u;
+	ctx->spm_loads = 0u;
+	ctx->spm_erases = 0u;
+	ctx->spm_pages = 0u;
+	ctx->spm_fuses = 0u;
+	ctx->spm_priv_fail = 0u;
+	ctx->spm_ee_block = 0u;
+	ctx->spm_noenable = 0u;
+	ctx->spm_window_expired = 0u;
+	ctx->spm_window = 0u;
 	ctx->timer0 = 0u;
 	ctx->timer1 = 0u;
 	ctx->t0_ocf = 0u;

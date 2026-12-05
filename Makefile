@@ -21,7 +21,7 @@ CC        ?= cc
 STD       ?= -std=c11
 WARN      ?= -Wall -Wextra -Wpedantic -Wshadow -Wstrict-prototypes -Wmissing-prototypes \
             -Wnested-externs -Wcast-align -Wpointer-arith -Wwrite-strings
-CFLAGS    ?= -O2 -g $(STD) $(WARN) -D_GNU_SOURCE -fPIC -MMD -MP
+CFLAGS    ?= -O2 -g $(STD) $(WARN) -D_GNU_SOURCE -fPIC -MMD -MP -Isrc -Ibios
 CFLAGS    += $(EXTRA_CFLAGS) $(GBUC_EXTRA_CFLAGS)   # GBUC_EXTRA_CFLAGS: device-experiment knobs, e.g. -DGBUC_SEED_F1=1 (plan2-port §F14 addendum 6)
 LDFLAGS   ?= -shared -Wl,-O1
 LDLIBS    ?= -lm
@@ -99,6 +99,21 @@ endif
 ifneq ($(wildcard tests/sd_test.c),)
 tests/sd_test: tests/sd_test.c $(filter-out $(OBJDIR)/libretro.o,$(OBJS)) | $(BUILDDIR)
 	$(CC) $(CFLAGS) -o $@ tests/sd_test.c \
+	    $(filter-out $(OBJDIR)/libretro.o,$(OBJS)) $(LDLIBS)
+endif
+
+# The generated header is checked in (the cross image has no avr binutils, plan.md §8), and it is
+# regenerable from the source we ship: the rule below is how a change to bios/gbuc_boot_shim.S becomes
+# the bytes src/board.c installs.
+src/boot_shim_bytes.h: bios/gbuc_boot_shim.S bios/gen-boot-shim.sh
+	./bios/gen-boot-shim.sh
+
+# Self-programming unit stage (plan.md §12 OD-26, tests/spm_test.c): our own boot-section routine
+# (bios/) executed by the engine's SPM model on a synthetic app — page erase/load/commit, the 4.6 ms
+# stall, the privilege, the SPMEE rule and the 4-cycle self-timeout. Gate member.
+ifneq ($(wildcard tests/spm_test.c),)
+tests/spm_test: tests/spm_test.c $(filter-out $(OBJDIR)/libretro.o,$(OBJS)) src/boot_shim_bytes.h | $(BUILDDIR)
+	$(CC) $(CFLAGS) -o $@ tests/spm_test.c \
 	    $(filter-out $(OBJDIR)/libretro.o,$(OBJS)) $(LDLIBS)
 endif
 
@@ -292,7 +307,7 @@ my355:
 
 clean:
 	rm -rf $(BUILDDIR) tests/smoke tests/ihex_test tests/cpu_test tests/board_test \
-	       tests/lcd_test tests/sd_test tests/hostview tests/probe_halt tests/probe_stall \
+	       tests/lcd_test tests/sd_test tests/spm_test tests/hostview tests/probe_halt tests/probe_stall \
 	       tests/probe_draw tests/probe_lcdpins tests/probe_union tests/probe_lpm \
 	       tests/probe_restart tests/probe_audio tests/probe_batchspeed \
 	       tests/probe_sdcensus

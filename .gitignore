@@ -86,5 +86,9 @@ Saves/
 # committed, the binary is a dev tool like every other test binary — never committed)
 tests/sd_test
 
+# self-programming unit stage binary (tests/spm_test.c, gate member stage 3f: the SOURCE is committed,
+# the binary is a dev tool — never committed; plan.md §12 OD-26)
+tests/spm_test
+
 # SD session census probe binary (tests/probe_sdcensus.c, Makefile target outside `all`)
 tests/probe_sdcensus

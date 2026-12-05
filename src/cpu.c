@@ -37,6 +37,7 @@
 
 #include "ctx.h"
 #include "timer.h"
+#include "eeprom.h"
 #include "log.h"
 
 #include <stddef.h>
@@ -1655,19 +1656,158 @@ mul_done:
 		}
 		return 3;
 
-	/* --- SPM (plan.md §6.2 minimal, upstream throws): the R1:R0 pair lands
-	 * in ctx->spm_page at the page-buffer word position (Z & 0x7F, byte
-	 * pair), spm_writes counts every executed SPM, flash is never touched.
-	 * SPM Z+ (0x95F8) is ILLEGAL at decode and never reaches here. */
+/* A log-once guard for the self-programming refusals: a refused operation repeats per page
+ * (COMMUNIT calls the routine 231 times in 120 frames), so each refusal kind is named ONCE and
+ * counted in ctx (the census src/board.c prints). The library has no log-once helper; the pattern
+ * is a bit set per message id (plan.md §12 OD-26). */
+static unsigned gbuc_spm_logged;
+#define GBUC_SPM_LOG(id, ...) do {                                   \
+			if (!(gbuc_spm_logged & (1u << (id)))) {                   \
+				gbuc_spm_logged |= (1u << (id));                      \
+				LOGI(__VA_ARGS__);                                    \
+			}                                                          \
+		} while (0u)
+
+	/* --- SPM (plan.md §12 OD-26, owner ruling 2026-12-05 "full path"; doc/simulation-flaws.md §F20
+	 * is the measurement that asked for it). With GBUC_SPM_MODEL = 1 (shipped) this is the data
+	 * sheet's operation (DS40011 §7.6): SPMCSR picks the operation, RAMPZ:Z is a BYTE address, R1:R0
+	 * is the data for a page-buffer load, SPMEN is cleared by hardware when the operation completes,
+	 * and erase / write / fuse-lock operations owe the 4.6 ms internal write time with the CPU on
+	 * standby. With the knob 0 it is the pre-OD-26 minimal shape (landing buffer, flash untouched,
+	 * nothing charged), kept as the measuring stick. SPM Z+ (0x95F8) is ILLEGAL at decode and never
+	 * reaches here. */
 	case GBUC_OP_SPM:
+		ctx->spm_writes++;
+#if GBUC_SPM_MODEL
+		{
+			uint8_t csr = ctx->io[GBUC_IO_SPMCSR];
+			uint32_t addr = ((uint32_t)ctx->io[GBUC_IO_RAMPZ] << 16) |
+			                  (uint32_t)PTR_GET(ctx, GBUC_PTR_Z);
+			uint8_t modes = (uint8_t)(csr & (GBUC_SPMCSR_PGERS | GBUC_SPMCSR_PGMEN | GBUC_SPMCSR_CT));
+
+			if (!(csr & GBUC_SPMCSR_SPMEN)) {
+				/* No operation was enabled: the instruction does nothing (Table 7-2). Counted, because a
+				 * routine that arrives here is a routine that lost its self-timeout window. */
+				ctx->spm_noenable++;
+				GBUC_SPM_LOG(0, "SPM without SPMEN: SPMCSR=0x%02X at word 0x%04X\n", csr, ctx->pc);
+				return 2;
+			}
+			if ((ctx->io[GBUC_IO_EECR] & (1u << GBUC_EE_EEPE)) != 0u) {   /* an EEPROM write is in progress */
+				/* DS40011 §7.6.5: "The SPM instruction must not be executed while an EEPROM write is in
+				 * progress", and SPMEE together with SELFPRMEN is not allowed. The enable bit stays armed,
+				 * exactly as a write that the hardware refused. */
+				ctx->spm_ee_block++;
+				GBUC_SPM_LOG(1, "SPM refused, EEPROM write in progress (SPMEE rule) at word 0x%04X\n", ctx->pc);
+				return 2;
+			}
+			if (modes == 0u) {
+				/* 0x01 — Load Page Data: R1:R0 into the page buffer at the byte address. No internal write
+				 * time, SPMEN stays armed (the reference routine re-arms SPMCSR for every word), and this
+				 * operation is not privileged. */
+				uint16_t b = (uint16_t)(addr & 0x7Fu) & ~1u;
+
+				ctx->spm_page[b] = GBUC_R(ctx, 0);
+				ctx->spm_page[(uint16_t)(b + 1u) & 0x7Fu] = GBUC_R(ctx, 1);
+				ctx->spm_loads++;
+				return 2;
+			}
+			/* Erase / write / fuse-lock are self-programming: executed only by code in the boot section
+			 * (DS40011 §7.6.3). GBUC's privilege test is the PC, and SPMCSR.SELFPRMEN is recorded as
+			 * UNENFORCED: measured 2026-12-05 in the corpus boot section, the routine erases with
+			 * SPMCSR = 0x03 and commits with 0x05 — SPMEN and PGERS/PGMEN, no SELFPRMEN bit — so requiring
+			 * the bit here would refuse the very shape the applications call. An application-section page
+			 * also needs the SPM Lock bit (LMB); GBUC_SPM_LOCK models it as programmed (2026-12-05). */
+			if (ctx->pc < GBUC_BOOT_START_WORD) {
+				ctx->spm_priv_fail++;
+				GBUC_SPM_LOG(2, "SPM refused at word 0x%04X: boot-section privilege (SPMCSR=0x%02X, boot "
+				              "section starts at word 0x%04X)\n", ctx->pc, csr, GBUC_BOOT_START_WORD);
+				return 2;
+			}
+			if (modes == GBUC_SPMCSR_CT) {
+				/* 0x11 — conditional write of a fuse (RAMPZ = 0) or of the LOCK byte (RAMPZ = 1), the
+				 * shape the reference boot section ends with. This is NOT a flash-page operation: its
+				 * address lives in the fuse/lock byte space (DS40011 Table 7-1 — the lock bytes are the
+				 * last 128 BYTES of the flash, byte addresses 0x7F80..0x7FFF, reached with RAMPZ = 1),
+				 * so it must not run through the page-index math below. Measured 2026-12-05 with the
+				 * first draft doing exactly that: addr = (RAMPZ<<16)|Z = 0x17FE0 -> page word 0xBFC0,
+				 * outside ctx->flash[], swallowed by the range guard, and COMMUNIT's lock-byte write
+				 * vanished (fuses = 0, no internal write time charged, SPMEN silently cleared).
+				 * GBUC records the lock byte and charges the 4.6 ms; a fuse write is counted and NOT
+				 * applied — chip configuration is not part of this machine's state (plan.md §2). */
+				if (ctx->io[GBUC_IO_RAMPZ] == 1u) {
+					ctx->lockbits = GBUC_R(ctx, 0);
+					GBUC_SPM_LOG(5, "SPM lock-byte write: 0x%02X at word 0x%04X\n", GBUC_R(ctx, 0), ctx->pc);
+				} else {
+					GBUC_SPM_LOG(6, "SPM fuse write (RAMPZ=%u, Z=0x%04X): counted, not applied\n",
+					              ctx->io[GBUC_IO_RAMPZ], (unsigned)PTR_GET(ctx, GBUC_PTR_Z));
+				}
+				ctx->spm_fuses++;
+				ctx->flash_op_cycles = GBUC_SPM_PAGE_CYCLES;
+				ctx->spm_cycles += GBUC_SPM_PAGE_CYCLES;
+				ctx->io[GBUC_IO_SPMCSR] = (uint8_t)(csr & (uint8_t)~GBUC_SPMCSR_SPMEN);
+				ctx->spm_window = 0u;
+				return 2;
+			}
+			{
+				/* The page's first flash WORD. A page is 128 BYTES (DS40011 Table 7-1), so the page index is
+				 * addr >> 7 and one page is 64 words. Measured 2026-12-05 with the first draft of this line
+				 * written as (addr >> 8) * 64: COMMUNIT's write_flash_page(0x7380) then erased the page at
+				 * byte 0x3980 — inside the app's own code — and the run degenerated (exec=1, load=0, page=0,
+				 * panel frozen at 2016 bytes). */
+				uint32_t w0 = (addr >> 7) * 64u;
+				uint32_t kw;
+
+				if (w0 >= GBUC_BOOT_START_WORD && !GBUC_SPM_LOCK) {
+					/* the boot section is locked to self-writes (LMB unprogrammed): the data sheet's
+					 * "The SPM Lock bit ... must be programmed to allow Self Programming" */
+					ctx->spm_priv_fail++;
+					GBUC_SPM_LOG(9, "SPM refused: page word 0x%04X is in the boot section and LMB is\n", w0);
+					return 2;
+				}
+
+				if (w0 + 64u > GBUC_FLASH_WORDS) {
+					ctx->spm_noenable++;
+					return 2;
+				}
+				if (modes == GBUC_SPMCSR_PGERS) {
+					/* 0x03 — erase the page: 128 bytes to 0xFF, then 4.6 ms of standby. */
+					for (kw = 0u; kw < 64u; kw++)
+						ctx->flash[w0 + kw] = 0xFFFFu;
+					ctx->spm_erases++;
+					GBUC_SPM_LOG(3, "SPM erase: page byte 0x%05X -> word 0x%04X at PC=0x%04X\n", addr, w0, ctx->pc);
+				} else if (modes == GBUC_SPMCSR_PGMEN) {
+					/* 0x05 — write the page buffer into the page: from here on flash[] is MUTABLE state
+					 * (GBUC_STATE_FLASH, plan2-port §4 P5 note: the save state must carry it). */
+					for (kw = 0u; kw < 64u; kw++)
+						ctx->flash[w0 + kw] = (uint16_t)(ctx->spm_page[2u * kw] |
+						                                  ((uint16_t)ctx->spm_page[2u * kw + 1u] << 8));
+					ctx->spm_pages++;
+					GBUC_SPM_LOG(4, "SPM write page: byte 0x%05X -> word 0x%04X\n", addr, w0);
+				} else {
+					ctx->spm_noenable++;
+					GBUC_SPM_LOG(7, "SPM: unmodelled SPMCSR mode 0x%02X at word 0x%04X\n", csr, ctx->pc);
+					return 2;
+				}
+				ctx->flash_op_cycles = GBUC_SPM_PAGE_CYCLES;
+				ctx->spm_cycles += GBUC_SPM_PAGE_CYCLES;
+			}
+			/* Hardware clears the enable bit when the operation completes, so the poll loops fall through. */
+			ctx->io[GBUC_IO_SPMCSR] = (uint8_t)(csr & (uint8_t)~GBUC_SPMCSR_SPMEN);
+			ctx->spm_window = 0u;
+			return 2;
+		}
+#else
 		{
 			unsigned off = (unsigned)(PTR_GET(ctx, GBUC_PTR_Z) & 0x7Fu) & ~1u;
 
 			ctx->spm_page[off] = GBUC_R(ctx, 0);
 			ctx->spm_page[off + 1u] = GBUC_R(ctx, 1);
-			ctx->spm_writes++;
+			GBUC_SPM_LOG(8, "SPM page-buffer store: Z=0x%04X (flash self-programming is not modelled, "
+			              "plan.md §2; GBUC_SPM_MODEL=1 builds the data-sheet model)\n",
+			              (unsigned)(ctx->r[26] | (ctx->r[27] << 8)));
 		}
 		return 2;
+#endif
 
 	/* --- XCH Rd,Z: legal ONLY under GBUC_LEGALITY_GOLDEN=1 (plan2-port §3 P0.5).
 	 * Translated from AtmelProcessor.cs:1460-1468 (MIT): a plain exchange of Rd
@@ -1833,13 +1973,18 @@ int gbuc_cpu_step(struct gbuc_ctx *ctx)
 
 	/* an interrupt eats the step, exactly like upstream Step() returning after
 	 * CheckInterrupts (T9's dispatcher below implements the vector) */
-	taken = gbuc_cpu_check_interrupts(ctx);
-	if (taken) {
-		/* AtmelProcessor.cs:130-134: Step() re-arms the queue right after a
-		 * serviced vector, before returning. plan2-port §3 P0.7. */
-		gbuc_irq_rearm(ctx);
-		ctx->cycles += taken;
-		return 0;
+	/* plan.md §12 OD-26: while a flash operation is in progress the CPU is on standby — no fetch, and no
+	 * interrupt service (DS40011 §7.6.2). Timers are still served, so a flag that was raised during the
+	 * write is taken as soon as the operation completes. */
+	if (!ctx->flash_op_cycles) {
+		taken = gbuc_cpu_check_interrupts(ctx);
+		if (taken) {
+			/* AtmelProcessor.cs:130-134: Step() re-arms the queue right after a
+			 * serviced vector, before returning. plan2-port §3 P0.7. */
+			gbuc_irq_rearm(ctx);
+			ctx->cycles += taken;
+			return 0;
+		}
 	}
 
 	return (int)gbuc_cpu_exec(ctx, &end);
@@ -1861,6 +2006,21 @@ static unsigned gbuc_cpu_exec(struct gbuc_ctx *ctx, int *end)
 	if (ctx->halted) {
 		*end = GBUC_BATCH_END_HALT;
 		return 0u;
+	}
+
+	/* plan.md §12 OD-26: a flash erase/write/fuse operation owes its 4.6 ms internal write time, and
+	 * during it the data sheet has the CPU on standby (DS40011 §7.6.2): no fetch, no interrupt service,
+	 * timers running. The debt is paid GBUC_SPM_SLICE (= the batch cap's divisor, 4) cycles at a time, so
+	 * plan.md §12 OD-9 (b)'s budget proof keeps holding (no exec() charges more than 4 cycles) and the
+	 * slice ends at the stall, which is what runs the timer service while a page is being written. */
+	if (ctx->flash_op_cycles) {
+		uint64_t slice = (ctx->flash_op_cycles > GBUC_SPM_SLICE)
+		                     ? (uint64_t)GBUC_SPM_SLICE : ctx->flash_op_cycles;
+
+		ctx->flash_op_cycles -= slice;
+		ctx->cycles += slice;
+		*end = GBUC_BATCH_END_STALL;
+		return (unsigned)slice;
 	}
 
 	ctx->instr_seq++;   /* plan.md §12 OD-16: ONE id per executed instruction, so the
@@ -1898,6 +2058,21 @@ static unsigned gbuc_cpu_exec(struct gbuc_ctx *ctx, int *end)
 	 * jump; jumps set *mod (handoff §8.2). Wrap modulo flash size (plan.md §2). */
 	if (!mod)
 		ctx->pc = (ctx->pc + size) % GBUC_FLASH_WORDS;
+
+	/* plan.md §12 OD-26: the 4-cycle self-timeout (DS40011 §7.6.1, "the SPM instruction must be executed
+	 * within four cycles after SPMEN has been written"). It is armed by the SPMCSR write in gbuc_io_write()
+	 * and spent here, by the cycles this instruction charged — so a batch cannot smuggle an `spm` past the
+	 * window. Expiry clears SPMEN the way the hardware's timeout does, and is counted. */
+	if (ctx->spm_window) {
+		if (cycles >= (uint8_t)ctx->spm_window) {
+			ctx->spm_window = 0u;
+			if (ctx->io[GBUC_IO_SPMCSR] & GBUC_SPMCSR_SPMEN) {
+				ctx->io[GBUC_IO_SPMCSR] = (uint8_t)(ctx->io[GBUC_IO_SPMCSR] & ~GBUC_SPMCSR_SPMEN);
+				ctx->spm_window_expired++;
+			}
+		} else
+			ctx->spm_window = (uint8_t)(ctx->spm_window - cycles);
+	}
 
 	ctx->cycles += cycles;
 
@@ -2003,11 +2178,12 @@ uint64_t gbuc_cpu_run(struct gbuc_ctx *ctx, uint64_t cycles)
 			break;
 
 		/* one timer service + one interrupt check per batch, in upstream's order
-		 * (RunTo: UpdateTimers, then CheckInterrupts, then the instruction run) */
+		 * (RunTo: UpdateTimers, then CheckInterrupts, then the instruction run).
+		 * OD-26: during a flash operation's standby the interrupt check is skipped, like the n = 1 path. */
 		if (ctx->cycles >= ctx->next_timer_event)
 			gbuc_timer_update(ctx);
 		{
-			uint64_t taken = gbuc_cpu_check_interrupts(ctx);
+			int taken = ctx->flash_op_cycles ? 0 : gbuc_cpu_check_interrupts(ctx);
 
 			ctx->io_sync = 0u;   /* the boundary serves the flag */
 			if (taken) {

@@ -95,6 +95,61 @@
 #define GBUC_SP_MASK  0xFFFu
 #define GBUC_SPH_MASK 0x0Fu
 #endif
+
+/* ---- plan.md §12 OD-26 (owner ruling 2026-12-05, "full path"): the self-programming model.
+ * A ROM that calls the boot section's write_flash_page (COMMUNIT, sim-flaws §F20) halts on erased
+ * flash today; this axis makes `spm` do what the data sheet says (DS40011 §7.6 "Self-Programming")
+ * so the boot routine our own core provides can put a downloaded song into flash.
+ *
+ *   GBUC_SPM_MODEL   0 = the pre-OD-26 shape (R1:R0 lands in ctx->spm_page, flash untouched, no
+ *                      timing) — the measuring stick, the shipped behaviour up to 2026-12-05;
+ *                    1 = decode SPMCSR, honour the self-timeout window and the boot-section
+ *                      privilege, and commit erase / load / write to flash[].
+ *   GBUC_SPM_PAGE_CYCLES  the data sheet's "Internal Write Time: 4.6 ms" at 16 MHz = 73 600 cycles,
+ *                      charged for an erase, for a write commit and for a fuse/lock write. The CPU
+ *                      is stalled for it (no fetch, no interrupt service), timers keep running.
+ *   GBUC_BOOT_START_WORD  word address of the boot section: the ATmega328P default BOOTSZ gives a
+ *                      2048-byte boot section at byte 0x7800 = word 0x3C00, which is what the
+ *                      Gamebuino fuse bytes carry (the reference boot section starts at 0x7FA0).
+ *                      self-programming of the application section is accepted from PC >= here, with
+ *                      SPMCSR.SELFPRMEN set, and refused below it.
+ *   GBUC_SPM_LOCK    1 = the SPM Lock bit (LMB) is modelled as programmed, i.e. the boot section may
+ *                      erase/write an application page — the state the retail card ends in, because
+ *                      the reference write_flash_page ends by writing the lock byte itself. 0 = LMB
+ *                      unprogrammed: application-page writes from the boot section are refused.
+ *                      Lock bits are otherwise not modelled (plan.md §2), and fuse writes are counted
+ *                      and answered 0, never applied (a fuse write is a chip-configuration act, not a
+ *                      part of the machine's state). */
+#ifndef GBUC_SPM_MODEL
+#define GBUC_SPM_MODEL 1
+#endif
+#ifndef GBUC_SPM_PAGE_CYCLES
+#define GBUC_SPM_PAGE_CYCLES 73600u
+#endif
+#ifndef GBUC_BOOT_START_WORD
+#define GBUC_BOOT_START_WORD 0x3C00u
+#endif
+#ifndef GBUC_SPM_LOCK
+#define GBUC_SPM_LOCK 1
+#endif
+
+/* The stall is charged in slices of GBUC_BATCH_MAX_CYCLES (= 4) so plan.md §12 OD-9 (b)'s frame-budget
+ * proof keeps holding: that proof divides the batch's instruction cap by the table's largest charge, so
+ * no exec() may charge more than 4 cycles. A slice is that number, and a slice ends the batch, which is
+ * what gets the timer service running during a 4.6 ms write. */
+#define GBUC_SPM_SLICE 4u
+
+/* SPMCSR bit ids, DS40011 Table 7-2 (ATmega328P): the operations the reference boot section uses are
+ * 0x01 load page data, 0x03 erase page, 0x05 write page, 0x11 write lock/fuse. */
+#define GBUC_SPMCSR_SPMEN     0x01u   /* SELFPRGEN — the operation enable, cleared by hardware on completion */
+#define GBUC_SPMCSR_PGERS     0x02u   /* erase enable */
+#define GBUC_SPMCSR_PGMEN     0x04u   /* program (write) enable */
+#define GBUC_SPMCSR_RFLB      0x08u   /* read fuse and lock byte */
+#define GBUC_SPMCSR_CT        0x10u   /* conditional write (fuse/lock) */
+#define GBUC_SPMCSR_SPMIE     0x20u   /* interrupt enable — not modelled, counted */
+#define GBUC_SPMCSR_SELFPRMEN 0x40u   /* self-programming enable (application section) */
+#define GBUC_SPMCSR_SPMEE     0x80u   /* EEPROM write enable — see GBUC_SPM_EE_GUARD note in cpu.c */
+
 /* IN/OUT/SBI/CBI/SBIC/SBIS carry the 5-bit I/O address; ctx->io[] is indexed
  * by DATA address, so every I/O access adds 0x20 (plan.md §6.2 OD-14, iom328p
  * _SFR_IO8(x) == _SFR_MEM8(x + 0x20)). */
@@ -163,6 +218,8 @@
 #define GBUC_IO_SPCR     0x4Cu   /* I/O 0x2C (LCD/SD SPI, plan.md §6.4) */
 #define GBUC_IO_SPSR     0x4Du   /* I/O 0x2D — SPI status; NOT the stack-pointer SPSR */
 #define GBUC_IO_SPDR     0x4Eu   /* I/O 0x2E */
+#define GBUC_IO_RAMPZ    0x53u   /* I/O 0x33 — program-memory read/write address high byte (plan.md §12 OD-26) */
+#define GBUC_IO_SPMCSR   0x57u   /* I/O 0x37 — Store Program Memory Control and Status (OD-26) */
 #define GBUC_IO_CLKPR    0x61u
 #define GBUC_IO_PRR      0x64u
 #define GBUC_IO_OSCCAL   0x66u
@@ -411,8 +468,33 @@ struct gbuc_ctx {
 	uint8_t t1_ocf;       /* AtmelContext.Timer1OutputCompareFlag (the millis tick) */
 	uint8_t t1_ovf;       /* AtmelContext.Timer1OverflowFlag */
 	uint8_t clock_prescale; /* CLKPR divide, plan.md §2 (16 MHz fixed; recorded, not applied) */
-	uint8_t spm_page[256];  /* SPM landing buffer — SPM never touches flash (plan.md §6.2) */
-	uint8_t lockbits;       /* lock bits: counted/documented divergence, not modelled (handoff §11) */
+	uint8_t spm_page[256];  /* SPM landing buffer — plan.md §12 OD-26: with GBUC_SPM_MODEL=1 the low
+	                       * 128 bytes (the ATmega328P page size, DS40011 Table 7-1) are the page buffer
+	                       * and a write commit copies them into flash[]; with the knob 0 this stays the
+	                       * pre-OD-26 landing buffer that never reaches flash. */
+	uint8_t lockbits;       /* lock bits: counted/documented divergence, not modelled (handoff §11);
+	                         * OD-26 records a lock-byte write here (the CT operation's R0 value). */
+
+	/* ---- plan.md §12 OD-26: self-programming state and census -----------------
+	 * flash_op_cycles is the data sheet's internal write time still owed: while it is non-zero the CPU
+	 * is stalled (no instruction fetch, no interrupt service — DS40011 §7.6.2 "the CPU is on standby"),
+	 * GBUC_SPM_SLICE cycles are charged per exec() and the batch ends, so the timers are served during
+	 * the operation and their vectors are taken as soon as it completes. spm_window is the 4-cycle
+	 * self-timeout (DS40011 §7.6.1: "the SPM ... instruction must be executed within four cycles after
+	 * SPMEN has been written"); it is armed by the SPMCSR write in gbuc_io_write() and spent per
+	 * instruction. The counters are the census the gate reports: every refusal is counted, and the
+	 * doc/simulation-flaws.md §F20 repro reads them. */
+	uint64_t flash_op_cycles;
+	uint64_t spm_cycles;
+	uint32_t spm_loads;
+	uint32_t spm_erases;
+	uint32_t spm_pages;
+	uint32_t spm_fuses;
+	uint32_t spm_priv_fail;
+	uint32_t spm_ee_block;
+	uint32_t spm_noenable;
+	uint32_t spm_window_expired;
+	uint8_t spm_window;
 
 	/* plan2-port P0.2: AtmelContext.Active (AtmelContext.cs:52-59, "some registers
 	 * cause hardware changes when simply read e.g. reading SPDR clears the SPIF

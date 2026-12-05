@@ -1428,7 +1428,9 @@ program of app flash (the loader's own guard refuses `addr > 0x7800-2*SPM_PAGESI
 settings page and the boot section survive) → `WDTCSR`=16 ms + `sei` + `while(1)` → **reset**. Here the call returns
 with the app's own stack and its interrupts alive, the app prints "No SD card or no LOADER.HEX / :Exit" and waits for
 A. Out of scope from this date, and stated in code and docs as unmodelled: SPM/RWW self-programming, the WDT reset,
-the `SP` repoint, SD/FAT16. Device-visible consequence, kept as is: pressing C shows that library screen.
+the `SP` repoint, SD/FAT16. **(Narrowed by §12 OD-26, 2026-12-05: self-programming is modelled — see the OD-26 entry and
+`doc/simulation-flaws.md` §F20 addendum 2. The WDT reset, the `SP=RAMEND-9` repoint and the loader's SD/FAT16
+path stay out of scope, and stay named as such.)** Device-visible consequence, kept as is: pressing C shows that library screen.
 
 **Implemented 2026-11-26, the same date as the ruling (gates re-run after it):** `src/options.{h,c}` —
 `GBUC_LOPT_SHIM=0`, `GBUC_LOPT_OFF=1`, the `bios`/`require` constants and their strings deleted, the menu
@@ -2180,6 +2182,65 @@ with `cmd0=1 cmd8=1 cmd55=1 acmd41=1 cmd17=4` on both. Gate `rc=0`: ihex 129/0, 
 contention when both chip selects are active (two drivers on one wire) - `tests/sd_test` leg 14(d)
 pins the deterministic part (both devices consume the same byte) and names the rest.
 
+
+**OD-26 — RATIFIED 2026-12-05 (owner, on the question "Write code in bios/? Or intercept the call and
+manipulate memory?": “I want to avoid distributing and using bootloader image”, then “full path”): the boot
+section is answered by our own code, and the SPM is modelled underneath it.**
+§F20 is the measurement that asked for it: `COMMUNIT.HEX` reaches the erased jump slot at word `0x3FFD`
+(the bootloader's `write_flash_page`) and freezes there; answering it with `ret` (OD-10) un-freezes the
+game and leaves the downloaded song out of flash, i.e. silent audio. Three shapes were on the table —
+extend the shim with a `ret`, ship a bootloader image, intercept the call by PC in C. The image is out
+(owner's constraint, and it keeps the licence baseline OD-1 Option A clean); the PC tripwire is out
+("invent" in the fidelity order, and a magic PC is not a machine). What ships: our own MIT routine
+`bios/gbuc_boot_shim.S` → `bios/gen-boot-shim.sh` → `src/boot_shim_bytes.h`, installed by
+`gbuc_board_loader_shim()` **into erased cells only** (an image with its own boot section keeps its own
+code), entry = `rjmp` at word `0x3FFD`, behind `GBUC_BOOT_SHIM = 1`; `GBUC_BOOT_SHIM = 0` is the OD-10
+measuring stick (the `ret`), gated by `tests/spm_test`. Under it, `src/cpu.c` with `GBUC_SPM_MODEL = 1`
+implements the data sheet: SPMCSR `0x01` load / `0x03` erase / `0x05` write / `0x11` CT; page erase,
+64-word page-buffer load and commit into a **mutable `flash[]`**; the 4-cycle self-timeout window armed by
+the SPMCSR write and spent by the cycles the instruction charged; the "Internal Write Time 4.6 ms"
+(`GBUC_SPM_PAGE_CYCLES = 73600`) as CPU **standby** in `GBUC_SPM_SLICE = 4` slices — timers live, no
+instruction executed, no vector taken; privilege = **boot-section PC**, with `SPMCSR.SELFPRMEN` recorded
+**unenforced** (measured: the corpus routine erases with `0x03` and commits with `0x05`, so requiring the
+bit would refuse the shape the applications call); the SPMEE/EEPROM-busy refusal; the lock byte recorded,
+fuse writes counted and not applied (chip configuration is not machine state).
+**Measured** (`tests/probe_restart ~/Arduino/hex/COMMUNIT.HEX 120 60=256 62=0 --sdimg=Saves/GBUC/SDCARD.IMG`):
+`exec=536 load=512 erase=8 page=8 fuse=8 stall=1 766 400 cy`, `priv=0 ee=0 noen=0 win=512`, `halted=0`,
+`lit=523`, panel `frames=48`, `audio w=1017` (7 with nothing written), `s=0`. The 8 pages are the
+legitimate rate (the 8 `loadSong` calls, all in frame 4), so the honest cost is 8 × 3 × 4.6 ms = **8.3 %**
+of the 120-frame budget — §F20's "106 % of budget" counted page-buffer loads as calls. Gate
+`./tests/run-tests.sh rc=0`, 63 `ok` (new stage 3f), all §10.1 hashes match; cross build + `tools/audit-so.sh`
+AUDIT PASS. **Open in this OD:** samples stay 0 with the page written (the song-page semantics at
+`0x7380`); `GBUC_STATE_FLASH` stays 0, so a save state does not carry `flash[]` and a restore loses the
+written song page — the owner's ruling is needed before P5 can call flash part of the state.
+
+
+- 2026-12-05 (host, plan.md §12 **OD-26 RATIFIED**, owner: "full path" + "I want to avoid distributing
+  and using bootloader image"): **the boot section is ours, the SPM is modelled, and COMMUNIT writes its
+  song pages on the host.** *Code*: `bios/gbuc_boot_shim.S` (+ `bios/gen-boot-shim.sh`, generated
+  `src/boot_shim_bytes.h`, 48 words at word `0x3E80`, entry `rjmp` at word `0x3FFD`), installed by
+  `gbuc_board_loader_shim()` behind `GBUC_BOOT_SHIM = 1` into erased cells only, so `GBUC_BOOT_SHIM = 0`
+  is the OD-10 measuring stick; `src/cpu.c`'s SPM handler (`GBUC_SPM_MODEL = 1`, modes 0x01/0x03/0x05/0x11,
+  `flash[]` mutable, the 4-cycle window, the 4.6 ms standby in 4-cycle slices with the timers live, the
+  boot-section PC privilege with `SELFPRMEN` recorded unenforced, the SPMEE/EEPROM-busy refusal, the lock
+  byte); `src/ctx.{h,c}` carry the state and the counters; `src/diag.c` adds the census row
+  `spm e= l= w= f= priv= ee= noen= win= stall=` to the perf line (device-visible, **no new menu option**:
+  nothing on this axis is left open by the measurements, so it is a code default, per OD-14).
+  *Test*: `tests/spm_test.c` = stage 3f of `tests/run-tests.sh` (pair/pointer shapes → the installed
+  section word for word → the whole call → the standby → the lock leg → the refusals).
+  *Measured*: `COMMUNIT.HEX` with the card in the slot, 120 frames, `60=256`: `erase=8 page=8 fuse=8
+  load=512 exec=536 stall=1 766 400 cy`, `halted=0`, `lit=523`, panel `frames=48`, `audio w=1017`, `s=0`;
+  with **no** card the routine is never reached (`exec=0` on both shim sides, byte-identical lines) — the
+  card wait comes first, the flash call second. *Cost fact, which retires §F20's timing objection*: 8 pages
+  × 3 ops × 4.6 ms = 1 766 400 cycles = **8.3 %** of the 120-frame budget; the addendum's 106 % counted
+  the 64 page-buffer loads as if each were a call. *Two toolchain traps, both silent, both now comments in
+  the source*: binutils 2.45.50 emits `push`/`pop`/`bst`/`bld` as the AVRdx 1-word short forms (avr5 needs
+  two words — the missing address word made the engine run `cli` as PUSH's payload, so PUSH/POP are
+  hand-encoded as `.word 0x920F/.word 0x0000` pairs); and the CT (fuse/lock) op is not a page op — routing
+  it through the page-index math put the write outside `flash[]` where a silent range guard ate it.
+  *Gate*: `rc=0`, 63 `ok` (was 62), all §10.1 hashes match; cross build `AUDIT PASS`.
+  *Open*: samples stay 0 with the page written (the song-page semantics at `0x7380`); `GBUC_STATE_FLASH`
+  stays 0, so a restore loses the written song page — the owner's ruling is needed before P5.
 
 - 2026-12-05 (host, plan.md §12 **OD-25 RATIFIED**, owner: "One SPI bus, now two subscribers —
   make changes to support both lcd and sd card"): **the coexistence ruling is the machine** — each

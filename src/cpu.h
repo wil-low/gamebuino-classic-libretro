@@ -150,7 +150,9 @@ int gbuc_cpu_step_batch(const struct gbuc_ctx *ctx);
 #define GBUC_BATCH_END_SLEEP   2u   /* a SLEEP entry */
 #define GBUC_BATCH_END_SYNC    3u   /* a synchronous model write (SPI/EEPROM/SREG/…) */
 #define GBUC_BATCH_END_BUDGET  4u   /* the batch's instruction/cycle cap was used up */
-#define GBUC_BATCH_END_ROWS    5u
+#define GBUC_BATCH_END_STALL   5u   /* plan.md §12 OD-26: a flash operation's internal write time is being
+                                     * paid (CPU on standby, timers served, no interrupt service) */
+#define GBUC_BATCH_END_ROWS    6u
 
 /* The cap's divisor: the largest charge the opcode table gives one instruction (4 cycles,
  * RET/RETI). tests/cpu_test stage 11 pins that the table never exceeds it, because the

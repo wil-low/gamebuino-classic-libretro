@@ -524,6 +524,23 @@ Same per-phase ship list as P0. Upstream source named per phase; MIT headers + p
   supported, the 2015 library contains **no SD code at all** (`grep -n "sd\." Gamebuino.cpp` = the printed strings at
   `:136` and `:516`) and `.SAV` was the LOADER's product, so a card has no consumer. The `sd_freeze` behaviour of
   §6.7 (CS active → notice + silent audio + MISO 0xFF) stays as the shipped answer for a title outside the corpus.
+* **P4-S self-programming: `bios/gbuc_boot_shim.S` + `src/cpu.c` (plan.md §12 **OD-26**, the axis P4b
+  unlocked; `doc/simulation-flaws.md` §F20 + its addendum 2 are the measurements).** The read-only card made
+  `COMMUNIT.HEX` reach the erased jump slot at word `0x3FFD` — the bootloader's `write_flash_page` — and stop:
+  answering it with `ret` un-freezes the game and leaves the song out of flash (silent). Owner ruling
+  2026-12-05: no bootloader image is distributed or read, so the slot is answered by **our own** MIT routine
+  (assembled from `bios/`, generated into `src/boot_shim_bytes.h`, installed into **erased cells only** behind
+  `GBUC_BOOT_SHIM = 1`; `-DGBUC_BOOT_SHIM=0` is the OD-10 measuring stick), and the `spm` instructions under it
+  are modelled from DS40011 §7.6 (`GBUC_SPM_MODEL = 1`): load/erase/write/CT, a mutable `flash[]`, the 4-cycle
+  self-timeout window, the 4.6 ms internal write time as CPU standby with the timers live, boot-section PC
+  privilege with `SELFPRMEN` recorded unenforced, the SPMEE/EEPROM-busy refusal, the lock byte.
+  **Measured** (`tests/probe_restart ~/Arduino/hex/COMMUNIT.HEX 120 60=256 62=0 --sdimg=Saves/GBUC/SDCARD.IMG`):
+  `erase=8 page=8 fuse=8 load=512 exec=536 stall=1 766 400 cy`, `halted=0`, `lit=523`, panel `frames=48`,
+  `audio w=1017` (7 with nothing written), `s=0`; with no card `exec=0` on both shim sides, so the card wait
+  precedes the flash call. Cost: 8 pages × 3 ops × 4.6 ms = **8.3 %** of the 120-frame budget.
+  **Gate:** `tests/spm_test` as stage 3f, `rc=0` with 63 `ok` and all §10.1 hashes matching; cross build AUDIT PASS.
+  **Not closed here:** samples stay 0 with the page written (the song-page semantics at `0x7380`), and
+  `GBUC_STATE_FLASH` stays 0, so a restore loses a written page — the P5 block table is where that ruling lands.
 * **P5 `src/state.c`** (plan.md §6.11, after P2+P3): **EXECUTED 2026-11-25** — `src/state.c` +
   `src/state.h` (1023 + 186 lines, 12 blocks, `GBUC_STATE_MAGIC` "GBUC", `GBUC_STATE_VERSION = 2`,
   `GBUC_STATE_FLASH` axis), `src/libretro.c` wired to it (`retro_serialize_size` / `_serialize` /

@@ -3881,3 +3881,150 @@ every panel hash (`fnv1a`/`fbhash`) matches on all five titles, both machines. W
 *live* gate is content-independent: `tests/cpu_test` **stages 13/14/15** (the synthetic `__pro_restores`
 idiom that publishes its own SP), which is exactly why the OD-16 family stays gated with the marker gone.
 The end-to-end '?' repro now needs `doc/artifacts/braverats-instrumented-c973ca9d.hex.xz`, not the corpus.
+
+## F20. OPEN (device 2026-12-05 + host 2026-12-05): `COMMUNIT.HEX` (gamebuino-community-rpg) freezes on "SD card found." — the ROM calls the **bootloader's `write_flash_page`** at flash word `0x3FFD`, and GBUC ships no bootloader
+
+**Symptom (tg5040, owner's log `/tmp/GBUC.txt`, 2026-12-05 12:51).** The panel shows the setup screen's last
+line — `gamebuino-community-rpg.ino:56` prints "SD card found." and calls `loadSong(0)` at `:60` — and the
+machine goes dead: every frame from 5 on prints `frame N: 0 AVR cycles (budget 266666), PC=0x3FFD`, the
+diag line is `PC=0x3FFD halted=1 … opcode 0xFFFF illegal_count=1 … lit=85`, and the panel stops
+streaming (`sent=2016` forever). So it is the **halt path** (handoff §8.6), not a stall and not a menu
+waiting for a key.
+
+**Host repro (identical, frame 4, not frame 5):**
+```
+tools/mksdimg.sh --import ~/Arduino/hex --ls            # the card the game reads (DATA.DAT/SOUND.DAT)
+tests/probe_restart ~/Arduino/hex/COMMUNIT.HEX 120 --sdimg=$PWD/Saves/GBUC/SDCARD.IMG --settings=defaults
+#   frame   4: PC=3FFD …  frames=120 cycles=0 halted=1 illegal=1 lit=85 panel_bytes=2016
+#   watch f=4 PC=0x3FFD FFFF .word SP=08EE X=063D Y=08F0 Z=3FFD prev=21E2 … 21E9 3FFD
+```
+
+**The chain, named.** Word `0x21E9` (byte `0x43D2`) is `icall` with `Z = 0x3FFD`; the pointer is built at
+bytes `0x43C2..0x43C8` (`ldi r31,0xFD` / `mov r14,r31` / `ldi r31,0x3F` / `mov r15,r31`), and the argument
+registers at the call are `r25:r24 = 0x7380`. That is the library macro
+`~/Arduino/libraries/Gamebuino/Gamebuino.h:34`
+`#define write_flash_page (*((void(*)(const char*,unsigned char*))(0x7ffa/2)))` — `0x7ffa/2 = 0x3FFD` —
+called eight times in a row from `src/gamebuino-community-rpg/util.cpp:32-40` (`loadSong(0)`), the first with
+`SOUNDBUFFER_OFFSET = 231*128 = 0x7380` (`settings.h:21`). It is the **only** such site in this ROM: a
+word-aligned scan of the decoded image finds one `ldi r31,0xFD` (byte `0x43C2`) and zero `ldi r31,0xFE`.
+
+**Why it is erased here.** The image ends at byte `0x52C7` (21 192 B, md5 `4ac686ee671ef231d3c0c350aa3787d8`),
+so word `0x3FFD` is erased flash = `0xFFFF` = illegal on the 328p-true side (`halt_tag=328p(0)`). On a real
+Gamebuino `0x7FFA` is **code in the bootloader** (the boot section, byte `0x7800..0x7FFF`): the library keeps
+the flash-write routine there because the ATmega328P only self-programs from inside the boot section, and the
+app reaches it by absolute word address. plan.md §12 **OD-11** ships no bootloader and answers **only**
+word `0x3FFE` (`load_game`) with our own `ret`; nothing answers `0x3FFD`. `ihex_load()` with `keep_boot = 0`
+(also src/ihex.h:84, the default in every caller including this probe) **drops every byte ≥ 0x7800**, so no
+app file can ever fill that word.
+
+**What this ROM's `load_game` call does: nothing, and that is fine.** The device log's
+`this ROM calls the LOADER vector (… icall at byte 0x2D7C)` is the library's `changeGame()` path (plan.md
+§12 OD-11's table), the shim's `ret` answers it, and the game never depends on it. **The SD model is ruled
+out as the cause**: with the card in the slot the census shows the app's own `GB_Fat` driver working —
+`sd cs=124 active=yes cmd0=1 cmd8=1 cmd17=48 acmd41=1 bytes=25151` (host, same numbers), i.e. SOUND.DAT and
+DATA.DAT opened and `loadTilemap()` ran, which is exactly why the panel reached "SD card found." at all.
+
+**Measured candidate (probe-only instrument, new flag `--pokeflash=WORD=VAL`):**
+```
+tests/probe_restart ~/Arduino/hex/COMMUNIT.HEX 600 --sdimg=$PWD/Saves/GBUC/SDCARD.IMG \
+                    --settings=defaults --pokeflash=0x3FFD=0x9508          # 0x9508 = ret
+#   frames=600 cycles=0 halted=0 illegal=0 lit=523 panel_bytes=101304 isr=589090
+#   panel: … frames=241 lit=523 mode=normal vop=60 | sd … cmd17=49 | audio … s=0 rms=0
+```
+Answering `0x3FFD` with our own `ret` — one word, the same shape as the `0x3FFE` shim — turns the freeze into
+a running game (frames 4..600 stream 2520 panel bytes each, `lit` 85 → 523). What it does **not** buy: the
+`write_flash_page` call is dropped, so the sound buffer page at `0x7380` stays erased, the app's sound ISR
+reads erased flash and `audio … s=0 rms=0` (silent). Fixing the audio is a different, bigger axis: the
+routine is bootloader **code** that does SPM page writes, and plan.md §2 keeps self-programming unmodelled.
+
+**Doc correction this measurement forces.** plan.md §12 OD-11's bullet "`write_flash_page` (word `0x3FFD`)
+is never called: zero call sites in all six corpus ROMs … We do not need it" is true for those six ROMs and
+**false as a general statement** — this ROM has a call site. Measured with two scans (word-aligned, the
+flattened images): the byte window `FD EF FE FF 09 95` has **0 hits in all seven** files including this one,
+so the census as written cannot see this shape at all; the looser word-aligned scan for `ldi r31,0xFD`
+(`FD EF`) gives **0 hits in blocks / a2k / braverats / moumou / sndfx / 101STARS** and **1 hit here, byte
+`0x43C2`** — GCC splits the pointer into `r15:r14` (`FD EF EF 2E FF E3 FF 2E … F7 01 09 95`), which is why
+the six-byte window misses it. That looser scan is the census to re-run over the catalogue.
+
+**Open (owner's call, plan.md §12 needs the entry):** (a) extend `gbuc_board_loader_shim()` to answer
+`0x3FFD` with a `ret` under the same `GBUC_LOADER_SHIM` knob — measured above, ships a playable game with
+silent music; (b) re-open the boot-file input (`bios`, removed by OD-11) and model SPM, which is the only
+path to the music and reopens plan.md §2 and OD-11; (c) ship nothing and make the freeze **named** in the
+log (today the halt line says only `opcode 0xFFFF … PC=0x3FFD`, which reads as a random crash, not as "this
+ROM needs the Gamebuino bootloader's flash-write routine at `0x7ffa`").
+
+### F20 addendum (2026-12-05, host): the probe-side `write_flash_page` leg ran — the page write IS the missing input, and the honest page time is not affordable at the observed entry rate
+
+New instruments, all in `tests/probe_restart.c` (dev-only, nothing in `src/` reads them):
+`--pokeflash=WORD=VAL`, `--wfp=on|off` (+ `--wfpms=MS` charge scale, `--wfpmax=N` calls to service).
+Gate re-run after them: `./tests/run-tests.sh` **rc=0, 60 `ok`, all golden hashes match**.
+
+COMMUNIT.HEX, 120 frames, `--sdimg=Saves/GBUC/SDCARD.IMG --settings=defaults`:
+
+| leg | halted | lit | panel_bytes | `audio w=` | `rms`/`peak` |
+|---|---|---|---|---|---|
+| shipped machine (word `0x3FFD` erased) | **1** at frame 4 | 85 | 2016 | 7 | 0 / 0 |
+| `--pokeflash=0x3FFD=0x9508` (a `ret` answers it) | 0 | 523 | 21336 | 7 | 0 / 0 |
+| `ret` + `--wfp=on --wfpms=0` (page written, no time) | 0 | 523 | 21168 | **1080** | 0 / 0 |
+| `ret` + `--wfp=on` (page written **+ 147200 cycles** = 9.2 ms) | 0 | 523 | 20664 | 1045 | 0 / 0 |
+
+**What the page write buys, measured.** The audio-register writes jump **7 → 1080** the moment the
+`0x7380` page has the file's bytes in it: the app's sound ISR engages its real path, which is exactly the
+axis the feature exists to open. It does **not** yet produce samples in this machine (`s=0 rms=0`,
+`range=0..2`), so the sound-buffer semantics (what the ISR expects at `0x7380`: the pattern/VM format our
+own `src/pattern.c` models) is the next thing to measure — with the page written, the ISR **executes the
+written song data as code**: the `--watchpc=0x3FFD` chains show the 8 legit `loadSong` icall sites
+(words `0x21E9, 0x21F3, 0x21F6, 0x2206, 0x2218, 0x2222, 0x222B, 0x2235`) **and** repeated landings on
+`0x3FFD` coming through data-as-pointer chains.
+
+**The call-rate fact, which decides the timing model.** On the healthy machine (shim `ret`, nothing
+written) word `0x3FFD` is entered **exactly 8 times, all in frame 4** — `setup()`'s `loadSong(0)`,
+`util.cpp:32-40`. With the page written it is entered **231 times in 120 frames**; charging the datasheet's
+4.6 ms erase + 4.6 ms write per call (`--wfpms=9.2`) charges **34 003 200 cycles = 106 % of the 120-frame
+budget (32 000 000)**. So a faithful page-write time cannot ship before the *legitimate* entry rate is
+named; at the observed rate the console spends its whole budget inside flash programming.
+
+**Probe-instrument honesty note earned here.** The watch line's `ret2=`/`ret3=` (bytes read **above** SP,
+the F14-era decoding) do **not** name a caller on today's machine: on the `0x3FFD` landing `ret2=0xEA00`
+while the core's `ret` pops the word after the `icall` at `0x21E9`. Name callers with `prev=` on
+`--watchpc=`, which is derived from executed PCs.
+
+### F20 addendum 2 (2026-12-05, host): the **full path is built** — our own boot-section routine + a modelled SPM, and COMMUNIT writes 8 pages on the host
+
+Owner ruling 2026-12-05: no bootloader image is distributed or read ("full path"), so the erased slot at
+word `0x3FFD` is answered by code we write. What ships:
+
+| piece | file | what it is |
+|---|---|---|
+| the routine | `bios/gbuc_boot_shim.S` -> `bios/gen-boot-shim.sh` -> `src/boot_shim_bytes.h` | 48 words, MIT, our own: save SREG, `cli`, RAMPZ = 0, EEPROM-busy poll, erase, poll, 64 page-buffer loads, poll, write commit, poll, RAMPZ = 1 + `SPMCSR = SPMEN\|CT` (the lock byte), RAMPZ = 0, restore SREG, `ret` |
+| install | `gbuc_board_loader_shim()` in `src/board.c`, behind `GBUC_BOOT_SHIM = 1` | writes **erased cells only** (an image with its own boot section keeps its own code); entry = `rjmp` at word `0x3FFD`; `GBUC_BOOT_SHIM = 0` is the OD-10 measuring stick (the `ret`) |
+| the machine | `src/cpu.c`, `GBUC_SPM_MODEL = 1` | SPMCSR 0x01 load / 0x03 erase / 0x05 write / 0x11 CT; erase + 64-word load + commit into a now-**mutable** `flash[]`; 4-cycle self-timeout window armed by the SPMCSR write and spent by the cycles the instruction charged; 4.6 ms internal write time (`GBUC_SPM_PAGE_CYCLES = 73600`) as CPU **standby** in `GBUC_SPM_SLICE = 4` slices — timers live, no instruction executed, no vector taken; privilege = boot-section PC (`SELFPRMEN` recorded **unenforced**, measured: the corpus routine erases with 0x03 and commits with 0x05); SPMEE/EEPROM-busy refusal; lock byte recorded, fuse writes counted and not applied |
+| the gate | `tests/spm_test.c`, stage 3f of `tests/run-tests.sh` | pair/pointer shapes (`movw`, `ld X+`, `adiw`) → the installed section word for word → the whole call → the standby → the lock leg → the refusals |
+| the device row | `src/diag.c` census row `\| spm e= l= w= f= priv= ee= noen= win= stall=` | in the perf line's summary, so a page written on tg5040 is visible without a rebuild |
+
+**Measured** (`tests/probe_restart ~/Arduino/hex/COMMUNIT.HEX 120 60=256 62=0
+--sdimg=$PWD/Saves/GBUC/SDCARD.IMG`): `spm exec=536 load=512 erase=8 page=8 fuse=8 stall=1 766 400 cy`,
+`priv=0 ee=0 noen=0 win=512`, `halted=0`, `lit=523`, panel `frames=48`, `audio w=1017`, `s=0 rms=0`.
+
+**This kills the addendum's timing objection.** The 8 pages are the legitimate rate — the 8 `loadSong`
+calls, all in frame 4 — so the honest cost is 8 × 3 × 4.6 ms = **1 766 400 cycles = 8.3 %** of the
+120-frame budget (32 000 000), not the 106 % above: that figure counted **page-buffer loads** (231 ≈ 8 ×
+64 − 1) as if they were calls. The `231 entries` line in the addendum above is a per-word count; the entry
+rate is 8.
+
+**Card first, flash second.** With no card in the slot the routine is never reached (`exec=0` on both
+`GBUC_BOOT_SHIM` sides, byte-identical perf lines): that freeze is the card wait, and the `0x3FFD` story
+only starts once the card answers. F1/F16's census and this axis are ordered, not interchangeable.
+
+**Two silent toolchain traps measured here** (both are comments in `bios/gbuc_boot_shim.S` and in
+`src/cpu.c`): binutils 2.45.50 emits `push`/`pop`/`bst`/`bld` as the **AVRdx 1-word short forms** — avr5
+needs two words, so the missing address word ate the next instruction (the installed body began
+`B60F 920F 94F8` and the engine ran PUSH's address word as a `cli`); and the **CT (fuse/lock) operation is
+not a page operation** — routing it through the page-index math gave `addr = (RAMPZ<<16)|Z = 0x17FE0` →
+page word `0xBFC0`, outside `flash[]`, swallowed by the silent range guard: `fuses = 0`, no write time
+charged, `SPMEN` cleared, nothing logged.
+
+**Still open (not closed by this addendum).** Samples stay 0 with the page written (`d=0`, duty 0): the
+song-page semantics the ISR expects at `0x7380` is the next measurement. `GBUC_STATE_FLASH` stays 0, so a
+save state does not carry `flash[]` and a restore loses the written song page — owner ruling (plan2-port
+§4 P5). Gate: `./tests/run-tests.sh` rc=0, 63 `ok` (was 62), all golden hashes match.

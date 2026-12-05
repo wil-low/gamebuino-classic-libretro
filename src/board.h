@@ -173,6 +173,19 @@ void gbuc_board_reset(struct gbuc_board *b);
 /* 1 = this image contains the loader-call idiom; *at_byte = its byte address. */
 int gbuc_board_find_loader_call(const struct gbuc_board *b, uint16_t *at_byte);
 
+/* plan.md §12 OD-26 (owner ruling 2026-12-05, "full path", no bootloader image): the boot-section
+ * write routine. gbuc_board_loader_shim() installs our own routine (bios/gbuc_boot_shim.S, generated
+ * into bios/boot_shim_bytes.h) into ERASED flash words, together with the rjmp entry at the erased
+ * slot 0x3FFD and the `ret` at 0x3FFE that OD-10 already answered. It is the same install rule as the
+ * vector shim: an image that carries its own boot section keeps it, word by word.
+ *   1  shipped: slot + body installed where erased (the §F20 path: COMMUNIT's song reaches flash)
+ *   0  measuring stick: the OD-10 shape only — slot 0x3FFD left erased, the answer is the 0x3FFE `ret`
+ * Build knob, not a menu option (plan.md §12 OD-14): `make EXTRA_CFLAGS=-DGBUC_BOOT_SHIM=0`, with the
+ * object trees wiped. */
+#ifndef GBUC_BOOT_SHIM
+#define GBUC_BOOT_SHIM 1
+#endif
+
 /* plan.md §12 OD-12 — the SETTINGS_PAGE (app-space flash 0x7780..0x77FF, the last 128 bytes
  * of the app region; the library's SETTINGS_PAGE = 0x7800-128, settings.c:48).
  *

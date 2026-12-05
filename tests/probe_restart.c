@@ -29,7 +29,7 @@
  *   "30=8 presses A from frame 30" (the old comment line here) was the bug, not the recipe.
  *   "30=256" presses A from frame 30, "42=0" releases it. With no masks, the default script
  *   presses A at frame 30 (the reported case).
- * Flags: --watchpc=<word list> --watchcap=N (print cap, default 300) --watchframe=<n> --deep=<addr> --stream=from,to --pokeframe2=ADDR=VAL
+ * Flags: --watchpc=<word list> --watchcap=N (print cap, default 300) --watchframe=<n> --deep=<addr> --stream=from,to --pokeframe2=ADDR=VAL --pokeflash=WORD=VAL
  *   --watchaddr=<addr list> (per-instruction change census of SRAM words)
  *   --findptr=<16-bit value> (per frame, list the SRAM addresses that hold this
  *   value little-endian — locate a pointer variable you do not know the address of,
@@ -54,6 +54,16 @@
  *   reports batches=0 here at every value — see the census facts in plan.md §13 2026-11-30; the
  *   batch's speed/A/V axis is measured with tests/hostview and tests/board_test, and the probe's
  *   --batch value is its STATE A/B (halts, panel hash, per-frame IRQ census: identical 1/8/32/64).
+ *   --wfp=on|off (F20 prototype, probe-only): emulate the bootloader's write_flash_page at flash
+ *   word 0x3FFD (byte 0x7FFA, Gamebuino.h:34 = `0x7ffa/2`) IN THE PROBE — on landing, read the
+ *   args the real routine reads (page byte address in r25:r24, SRAM buffer in r23:r22), erase the
+ *   128-byte page, copy the 128 bytes from SRAM into ctx->flash[], charge the datasheet's internal
+ *   write time and return like a `ret`. It answers ONE question before any engine code exists: does
+ *   the sound ISR reading the written page move the audio counters? Nothing in src/ reads it and
+ *   the gate never sees it. Reference body (read-only): the real bootloader's 0x7FFA -> 0x7F5E,
+ *   poll SPMCSR / erase / 64 x (ld X+ , movw r0, r20, spm) / write / poll / ret.
+ *
+ *   --pokeflash=WORD=VAL[,...]: overwrite flash WORDS after the load (see the block below).
  *   --mask / --bits-stub are deliberately NOT flags here: plan.md §6.9 measures the input-shape
  *   hedge with tests/hostview (`--mask on|off`, `--bits-stub=VAL`), which emulates the frontend's
  *   input_state contract (MASK vs the per-id ids). This probe drives gbuc_keys_update() directly, so
@@ -286,6 +296,27 @@ static struct poke_req ioforce[POKE_MAX];
 static unsigned n_ioforce;
 static struct poke_req pokes[POKE_MAX];
 static unsigned n_pokes;
+/* --pokeflash=WORD=VAL[,...]: overwrite flash WORDS after gbuc_board_load_flash()
+ * (probe-only, nothing in src/ reads it). The instrument the COMMUNIT.HEX diagnosis needed:
+ * word 0x3FFD (byte 0x7FFA = `0x7ffa/2`, the library's `write_flash_page` macro) is erased in
+ * every app .hex, and ihex_load() DROPS bytes >= 0x7800 with keep_boot=0, so the only way to
+ * A/B "answer that bootloader entry point with our own ret" is to write the word from the
+ * probe. VAL is the full 16-bit instruction word (0x9508 = ret). */
+static struct { uint16_t word, val; } pokesf[POKE_MAX];
+static unsigned n_pokesf;
+
+/* --wfp=on|off: the probe-side write_flash_page (see the header, F20). The ATmega328P's internal
+ * write time is 4.6 ms typ per page operation (tPE for the erase+write, tW for the write), so
+ * erase + write = 9.2 ms = 147200 cycles at 16 MHz. The ~900 instruction cycles of the real
+ * routine's own body are NOT charged: this leg replaces the poll loops with the time they wait. */
+#define WFP_ENTRY_WORD 0x3FFDu
+#define WFP_PAGE_CYCLES 147200u
+static int wfp_on;
+static unsigned wfp_calls, wfp_pages;
+static uint64_t wfp_cycles;
+static unsigned wfp_charge = WFP_PAGE_CYCLES;   /* --wfpms=MS scales it; 0 = write, no time */
+static unsigned wfp_max = 8u;                   /* --wfpmax=N: calls to service, then the leg stops */
+
 /* --pokeframe1=ADDR=VAL[,...]: the same seed applied AFTER frame 0. The app's own .bss clear runs
  * in frame 0 and re-zeroes any base pair seeded with --poke= (§F14 item 8b), so a hypothesis about a
  * variable the app clears can only be tested behind the clear. Probe-only, nothing in src/ reads it. */
@@ -605,6 +636,43 @@ int main(int argc, char **argv)
 
 	for (i = 3u; i < (unsigned)argc; i++) {
 		char *eq = strchr(argv[i], '=');
+		/* --wfpmax=N: how many calls the leg services (default 8 = setup()'s loadSong). */
+		if (!strncmp(argv[i], "--wfpmax=", 9)) {
+			wfp_max = (unsigned)atoi(argv[i] + 9);
+			continue;
+		}
+		/* --wfpms=MS: the page operation time the --wfp=on leg charges (0 = write only). */
+		if (!strncmp(argv[i], "--wfpms=", 8)) {
+			wfp_charge = (unsigned)(strtod(argv[i] + 8, NULL) * 16000.0);
+			continue;
+		}
+		/* --wfp=on|off: the F20 prototype leg (see the header). */
+		if (!strncmp(argv[i], "--wfp=", 6)) {
+			if (!strcmp(argv[i] + 6, "on"))
+				wfp_on = 1;
+			else if (!strcmp(argv[i] + 6, "off"))
+				wfp_on = 0;
+			else {
+				fprintf(stderr, "--wfp=on|off\n");
+				return 2;
+			}
+			printf("wfp: probe-side write_flash_page at flash word 0x%X = %s\n",
+			       WFP_ENTRY_WORD, wfp_on ? "ON" : "off");
+			continue;
+		}
+		/* --pokeflash=WORD=VAL: two '=' in one argument, parsed before the generic eq logic. */
+		if (!strncmp(argv[i], "--pokeflash=", 12)) {
+			char *sep = strchr(argv[i] + 12, '=');
+
+			if (!sep || n_pokesf >= POKE_MAX) {
+				fprintf(stderr, "--pokeflash=WORD=VAL[,...] (hex word, max %u)\n", POKE_MAX);
+				return 2;
+			}
+			pokesf[n_pokesf].word = (uint16_t)strtoul(argv[i] + 12, NULL, 0);
+			pokesf[n_pokesf].val = (uint16_t)strtoul(sep + 1, NULL, 16);
+			n_pokesf++;
+			continue;
+		}
 		/* --poke=ADDR=VAL: two '=' in one argument, so parse it before the generic eq logic. */
 		if (!strncmp(argv[i], "--poke=", 7)) {
 			char *sep = strchr(argv[i] + 7, '=');
@@ -992,6 +1060,13 @@ int main(int argc, char **argv)
 			sd_r == 1 ? "image open" : (sd_r == 0 ? "no --sdimg= (no card)" : "refused"),
 			gbuc_sd_enabled(gbuc_board_sd(&b)), (unsigned)gbuc_sd_blocks(gbuc_board_sd(&b)));
 	}
+	/* --pokeflash=: overwrite flash words after the load/shim/settings (probe-only, header). */
+	for (i = 0u; i < n_pokesf; i++) {
+		if (pokesf[i].word < GBUC_FLASH_WORDS)
+			b.ctx.flash[pokesf[i].word] = pokesf[i].val;
+		printf("pokeflash: word 0x%04X = 0x%04X\n", pokesf[i].word,
+		       (unsigned)b.ctx.flash[pokesf[i].word]);
+	}
 	/* --poke=: seed guest RAM after the flash decode, before frame 0 (probe-only, see the header). */
 	for (i = 0u; i < n_pokes; i++) {
 		gbuc_mem_write(&b.ctx, pokes[i].addr, pokes[i].val);
@@ -1092,6 +1167,61 @@ int main(int argc, char **argv)
 
 			if (sp_watch_hi != 0u || sp_stats_n != 0u)
 				sp_sample((uint16_t)(b.ctx.sp & GBUC_SP_MASK));
+
+			/* --wfp=: the guest's icall lands on word 0x3FFD (Gamebuino.h:34 = 0x7ffa/2). On a
+			 * real console that word is the bootloader's jump table; GBUC ships no bootloader
+			 * (plan.md §12 OD-11), so this leg IS the routine's body: read the args the real body
+			 * reads (page byte address in r25:r24, SRAM buffer in r23:r22), erase the 128-byte
+			 * page, copy the buffer in, charge the internal write time with the timers running.
+			 * The RETURN is deliberately NOT faked: PC stays on 0x3FFD and the next step executes
+			 * the word there, so combine it with --pokeflash=0x3FFD=0x9508 and the CORE's own ret
+			 * pops the return address (a hand-written pop here is F13/F14/F18 class). Dev-only:
+			 * nothing in src/ reads it. */
+			if (wfp_on && before == WFP_ENTRY_WORD) {
+				uint16_t page = (uint16_t)((GBUC_R(&b.ctx, 25) << 8) | GBUC_R(&b.ctx, 24)) & 0xFF80u;
+				uint16_t buf  = (uint16_t)((GBUC_R(&b.ctx, 23) << 8) | GBUC_R(&b.ctx, 22));
+				uint16_t retw;
+				unsigned k;
+
+				if (wfp_calls >= wfp_max) {
+					printf("wfp: leg OFF at call %u (--wfpmax=N), PC=0x%04X page=0x%04X\n",
+					       wfp_calls, before, page);
+					wfp_on = 0;
+					goto wfp_done;
+				}
+				/* A raw stack PEEK, labelled as such: the bytes at SP-1..SP. The watch line's
+				 * ret2/ret3 are two candidate decodings and this machine's pop is neither — use
+				 * prev= on --watchpc=0x3FFD to name a caller, that chain is derived from executed
+				 * PCs and cannot lie. */
+				retw = (uint16_t)((spbyte(&b.ctx, (uint16_t)(b.ctx.sp - 1u)) << 8) |
+							spbyte(&b.ctx, (uint16_t)b.ctx.sp));
+				if (b.ctx.flash[WFP_ENTRY_WORD] != 0x9508u) {
+					printf("wfp: word 0x%X = 0x%04X, not a ret — add --pokeflash=0x%X=0x9508 "
+					       "(the core's ret must pop the return); leg OFF\n",
+					       WFP_ENTRY_WORD, (unsigned)b.ctx.flash[WFP_ENTRY_WORD], WFP_ENTRY_WORD);
+					wfp_on = 0;
+					goto wfp_done;
+				}
+				for (k = 0u; k < 64u; k++)
+					b.ctx.flash[(uint16_t)(page / 2u + k)] = 0xFFFFu;   /* page erase */
+				for (k = 0u; k < 64u; k++) {
+					uint8_t lo = gbuc_mem_read(&b.ctx, (uint16_t)(buf + 2u * k));
+					uint8_t hi = gbuc_mem_read(&b.ctx, (uint16_t)(buf + 2u * k + 1u));
+
+					b.ctx.flash[(uint16_t)(page / 2u + k)] = (uint16_t)((hi << 8) | lo);
+				}
+				b.ctx.cycles += wfp_charge;
+				(void)gbuc_timer_update(&b.ctx);
+				wfp_calls++; wfp_pages++;
+				wfp_cycles += wfp_charge;
+				printf("wfp f=%u #%u page=0x%04X buf=0x%04X -> 128 B written, +%u cycles, "
+				       "peek[SP-1..SP]=0x%04X (SP=0x%04X)\n",
+				       f, wfp_calls, page, buf, wfp_charge, (unsigned)retw, (unsigned)b.ctx.sp);
+				budget = (budget > wfp_charge) ? budget - wfp_charge : 0u;
+				ring_push(&b.ctx, 0);
+				continue;
+			}
+wfp_done:
 
 			ring_push(&b.ctx, 0);
 			if (dump_wild && n_pc_watch && pc_watched(before) && GBUC_Y(&b.ctx) > 0x8FFu
@@ -1656,6 +1786,11 @@ frame_end:
 	       b.ctx.halted, b.ctx.illegal_count, (unsigned)gbuc_lcd_lit_pixels(&b.lcd),
 	       (unsigned long long)b.lcd.bytes_data,
 	       (unsigned long long)b.ctx.irq_taken);   /* vectors taken: the device perf line prints the same */
+	if (wfp_on)
+		printf("wfp: calls=%u pages=%u bytes=%u cycles_charged=%llu (entry word 0x%X, "
+		       "spm_writes=%lu)\n", wfp_calls, wfp_pages, wfp_pages * 128u,
+		       (unsigned long long)wfp_cycles, WFP_ENTRY_WORD,
+		       (unsigned long)b.ctx.spm_writes);
 	printf("reset-area landings=%u (first at frame %u, PC=0x%04X)\n", events, event_frame,
 	       (unsigned)event_pc);
 	sp_stats_dump();   /* --spstats: the SP values this run visited most */
@@ -1719,6 +1854,17 @@ frame_end:
 	printf("census: lpm reads=%u over0x8000=%u zmax=0x%04X (GBUC_PM_CENSUS=%u)\n",
 		(unsigned)b.ctx.pm_reads, (unsigned)b.ctx.pm_over,
 		(unsigned)b.ctx.pm_z_max, (unsigned)b.ctx.pm_census);
+	/* plan.md §12 OD-26: the self-programming census of this run — the operations the guest executed,
+	 * the refusals, the cycles the 4.6 ms internal writes cost, and the SPMCSR self-timeout expiries. */
+	printf("spm:    exec=%u load=%u erase=%u page=%u fuse=%u | refuse priv=%u ee=%u noen=%u win=%u | "
+	       "stall=%llu cy (SPM_MODEL=%u PAGE_CYCLES=%u BOOT_START=0x%X, BOOT_SHIM=%u)\n",
+		(unsigned)b.ctx.spm_writes, (unsigned)b.ctx.spm_loads, (unsigned)b.ctx.spm_erases,
+		(unsigned)b.ctx.spm_pages, (unsigned)b.ctx.spm_fuses,
+		(unsigned)b.ctx.spm_priv_fail, (unsigned)b.ctx.spm_ee_block, (unsigned)b.ctx.spm_noenable,
+		(unsigned)b.ctx.spm_window_expired,
+		(unsigned long long)b.ctx.spm_cycles,
+		(unsigned)GBUC_SPM_MODEL, (unsigned)GBUC_SPM_PAGE_CYCLES,
+		(unsigned)GBUC_BOOT_START_WORD, (unsigned)GBUC_BOOT_SHIM);
 	printf("bus:  %s\n", bus);
 	}
 
