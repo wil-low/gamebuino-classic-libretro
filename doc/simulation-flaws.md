@@ -4024,6 +4024,15 @@ not a page operation** — routing it through the page-index math gave `addr = (
 page word `0xBFC0`, outside `flash[]`, swallowed by the silent range guard: `fuses = 0`, no write time
 charged, `SPMEN` cleared, nothing logged.
 
+**The "ISR executes the song data as code" reading was the fake write's artifact.** With the real path
+installed, the 8 entries at word `0x3FFD` all arrive through real code chains —
+`--watchpc=0x3FFD` gives `prev=` chains ending at the eight `loadSong` sites (`0x21E9, 0x21F3, 0x21F6,
+0x2206, 0x2218, 0x2222, 0x222B, 0x2235`), one per frame over frames 4..10, each landing on our installed
+`rjmp` (`CE82`) with `Z = 0x3FFD`, `r25:r24` = the destination byte address and `r23:r22` = the SRAM
+buffer. No data-as-pointer chains, no repeated landings. Repro:
+`tests/probe_restart ~/Arduino/hex/COMMUNIT.HEX 120 60=256 62=0 --sdimg=$PWD/Saves/GBUC/SDCARD.IMG
+--watchpc=0x3FFD`.
+
 **Still open (not closed by this addendum).** Samples stay 0 with the page written (`d=0`, duty 0): the
 song-page semantics the ISR expects at `0x7380` is the next measurement. `GBUC_STATE_FLASH` stays 0, so a
 save state does not carry `flash[]` and a restore loses the written song page — owner ruling (plan2-port
