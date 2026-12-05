@@ -3467,6 +3467,20 @@ Web
 Terms: *pak* = NextUI folder with `launch.sh`; *.pakz* = SD-root zip installed at boot;
 *minarch* = NextUI's libretro frontend; *TAG* = ROM-folder tag mapping a folder to
 `Emus/<platform>/<TAG>.pak`; *page RAM* = PCD8544's 84x6 byte shift RAM.
+- 2026-12-05 (host, tooling, owner: "copied /home/willow/Arduino/hex/B-RALLY.DAT -> :/BRALLY.DAT,
+  don't drop '-' from filenames", then "allow '_' and '!' as well"): **the 8+3 fold keeps `-`, `_`
+  and `!`** in `tools/mksdimg.sh` — a character that is *dropped* renames the game, and the LOADER
+  opens cards by name (plan.md §12 OD-19). `card_name` now folds only the characters outside
+  `[A-Z0-9._!-]` to `_` and strips the rest; a name that still cannot be expressed (the stem must
+  start with `[A-Z0-9]`, 1-8 of `[A-Z0-9-_!]`, extension 1-3 of the same) is a **refusal** naming the
+  file, never a silent rename. Measured on the folder the owner copied from, `~/Arduino/hex`:
+  `B-RALLY.DAT -> B-RALLY.DAT` (it gave `BRALLY.DAT` before), `B-Rally_SimbuinoVersion.hex ->
+  B-RALLY_.HEX`, `AttoTracker-binary.zip -> ATTOTRAC.ZIP`, `my game (v2).hex -> MY_GAME_.HEX`;
+  `--import` of that whole folder is **refused** because four `*-binary.zip` files all map to
+  `GAMEBUIN.ZIP` (the collision preflight names them), and `!!!.hex -> !!!.HEX` is refused as
+  unmappable. The card lists the dashes: `mdir` shows `B-RALLY  DAT`, `B-RALLY_ HEX`; `--cat
+  B-RALLY.DAT` is byte-exact. Gate `./tests/run-tests.sh` rc=0, unchanged.
+
 - 2026-11-27 (host, §F17 cont.): the PORTD D/C hypothesis is **inert** — `l->dc_source` (`GBUC_LCD_DC_PORTC` default,
   probe `--dc=portc|portd5|portd0`) takes D/C from PORTD bit5/bit0 and the census degrades (frame 0: `data 0 / cmd 504`,
   blank; frames 2+ unchanged). PC2 is the only reading that ever passes display data. Mechanism of the app's PORTD writes

@@ -282,6 +282,21 @@ arguments`), which is also what catches an old-style call.
 | `--output P --import DIR --overwrite` | same, replacing card files that already exist |
 | `--output P --ls` / `--cat NAME` / `--fill NAME=TEXT` | inspect / print / seed lines |
 
+**Name mapping** (`card_name`): upper case, the extension is what follows the **last** dot, the stem
+is cut to 8 and the extension to 3, and **`-`, `_` and `!` are kept** — every other character outside
+`[A-Z0-9]` folds to `_`. Characters are never *dropped*: a dropped character renames the game, and the
+LOADER opens cards by name (plan.md §12 **OD-19**). Measured on `~/Arduino/hex`, which is where the
+names come from:
+
+| host file | card name |
+|---|---|
+| `B-RALLY.DAT` | `B-RALLY.DAT` (dash kept; the old fold gave `BRALLY.DAT`, which matches nothing on the host) |
+| `B-Rally_SimbuinoVersion.hex` | `B-RALLY_.HEX` (stem cut to 8, `_` kept) |
+| `AttoTracker-binary.zip` | `ATTOTRAC.ZIP` |
+| `my game (v2).hex` | `MY_GAME_.HEX` |
+| `LONG-NAME-ONE.TXT` + `LONG-NAME-TWO.TXT` | both `LONG-NAM.TXT` → **import refused**, naming the pair |
+| `!!!.hex` | `!!!.HEX` — no 8+3 name (a stem must start with `[A-Z0-9]`) → **import refused** |
+
 The protective rule, learned by breaking it: **an image is created only when it does not exist,
 and only `--new` rebuilds one that does.** The first version of `--import` inherited the create
 mode and reformatted the card on every import — the `skip (exists)` leg silently reported nothing
@@ -292,7 +307,8 @@ never crash" shape), each with a name and a number:
 
 | check | refusal message, measured |
 |---|---|
-| 8+3 name collision (two host files → one card name) | `--import REFUSED: these card names are claimed by more than one host file` + the pair (`LONGNAME-AAA.TXT` and `LONGNAME-BBB.TXT` are both `LONGNAME.TXT`), rc=1 |
+| 8+3 name collision (two host files → one card name) | `--import REFUSED: these card names are claimed by more than one host file` + the pair (`LONG-NAME-ONE.TXT` and `LONG-NAME-TWO.TXT` are both `LONG-NAM.TXT`), rc=1 |
+| a host file with no 8+3 name on the card | `--import REFUSED: these host files have no FAT16 8+3 name on the card` + `path -> name` (`!!!.hex -> !!!.HEX`, the stem must start with a letter or digit), rc=1 |
 | root-directory slots (512, from `minfo`) | `--import REFUSED: $USED card entries + $COUNT to import > $SLOTS root slots` |
 | space (mdir's own `bytes free`, each file rounded **up to a cluster** = 1024 B) | `--import REFUSED: 1 files need 9437184 bytes (cluster-rounded), the card has 8337408 free` |
 
@@ -301,6 +317,10 @@ never writes the card, and neither does the tool by default.
 
 Measured on 2026-12-05 (the proof chain, host to guest):
 1. `--import` 3 files → `mdir` shows `LONGNAME TXT`, `SETTINGS PAG`, `NOTES TXT` (8+3, upper case).
+1a. `--import ~/Arduino/hex` (132 files, the corpus folder itself) → **refused**, naming the four
+    `*-binary.zip` files that all map to `GAMEBUIN.ZIP`; a 5-file subset of the same folder imports
+    and lists `B-RALLY  DAT`, `B-RALLY  HEX`, `B-RALLY_ HEX` — the dashes survive into the FAT.
+    `--cat B-RALLY.DAT` returns the host bytes byte-exact (`head -c 32` = `1388 03e8 0000 0100 …`).
 2. `--cat NOTES.TXT` = the host file, md5-equal (`3654eeb6…`) — the FAT16 write is byte-exact.
 3. `./tests/sd_test /tmp/imp.img` → **72/0**: **the model serves the imported image**, block 0
    byte-for-byte (leg 13 compares against the host file at the same offset).

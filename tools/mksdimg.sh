@@ -157,19 +157,41 @@ if [ "$MODE" = fill ]; then
 fi
 
 # --- the card name of a host file (8+3, the device's own limit, plan.md §12 OD-19) ---
-# Upper case, every character outside [A-Z0-9] folded to '_', stem cut to 8, extension to 3.
+# Upper case; '-', '_' and '!' are KEPT, every other character outside [A-Z0-9] folds to
+# '_'; the stem is cut to 8, the extension to 3 (the extension is what follows the LAST
+# dot). Nothing is ever *dropped*: a dropped character silently renames the game, and the
+# LOADER opens cards by name (plan.md §12 OD-19). Measured on the corpus of
+# ~/Arduino/hex: B-RALLY.DAT stays B-RALLY.DAT; the old fold dropped the '-' and the card
+# got BRALLY.DAT, which no name on the host matches.
+#   B-RALLY.DAT                  -> B-RALLY.DAT
+#   B-Rally_SimbuinoVersion.hex  -> B-RALLY_.HEX
+#   AttoTracker-binary.zip       -> ATTOTRAC.ZIP
+#   my game (v2).hex             -> MY_GAME_.HEX
 card_name() {
 	BN=$(basename "$1" | tr '[:lower:]' '[:upper:]')
-	BN=$(printf '%s' "$BN" | sed 's/[^A-Z0-9._-]/_/g')
+	BN=$(printf '%s' "$BN" | sed 's|[^A-Z0-9._!-]|_|g')
 	if [ "$BN" = "${BN%.*}" ]; then
 		STEM="$BN"; EXT=""
 	else
 		STEM="${BN%.*}"; EXT="${BN##*.}"
 	fi
-	STEM=$(printf '%s' "$STEM" | sed 's/[^A-Z0-9]//g' | cut -c1-8)
-	EXT=$(printf '%s' "$EXT"  | sed 's/[^A-Z0-9]//g' | cut -c1-3)
+	STEM=$(printf '%s' "$STEM" | sed 's|[^A-Z0-9_!-]||g' | cut -c1-8)
+	EXT=$(printf '%s' "$EXT"  | sed 's|[^A-Z0-9_!-]||g' | cut -c1-3)
 	[ -n "$STEM" ] || STEM="FILE"
 	if [ -n "$EXT" ]; then printf '%s.%s' "$STEM" "$EXT"; else printf '%s' "$STEM"; fi
+}
+
+# A FAT16 8+3 name is 1-8 characters from [A-Z0-9-_!] starting with a letter or digit, plus a
+# 1-3 character extension of the same shape. name_ok is checked on every card name this tool
+# writes; a name that cannot be expressed is a refusal, never a silent rename.
+name_ok() {
+	case "$1" in
+	*.*) NAME_STEM=${1%.*}; NAME_EXT=${1##*.} ;;
+	*)   NAME_STEM=$1; NAME_EXT="" ;;
+	esac
+	printf '%s' "$NAME_STEM" | grep -Eq '^[A-Z0-9][A-Z0-9_!-]{0,7}$' || return 1
+	[ -z "$NAME_EXT" ] && return 0
+	printf '%s' "$NAME_EXT" | grep -Eq '^[A-Z0-9][A-Z0-9_!-]{0,2}$'
 }
 
 # Is NAME already a card entry? (mdir exits non-zero on a missing file; the count is the answer)
@@ -211,6 +233,7 @@ fi
 for F in $FILES; do
 	[ -f "$F" ] || { echo "not a file: $F" >&2; exit 1; }
 	CN=$(card_name "$F")
+	name_ok "$CN" || { echo "not a FAT16 8+3 card name: $F -> $CN (rename it on the host)" >&2; exit 1; }
 	EXISTS=$(card_exists "$CN")
 	if [ "$EXISTS" = 1 ] && [ "$OVERWRITE" -ne 1 ]; then
 		echo "  skip (exists) :/$CN  <- $F   # --overwrite replaces it"
@@ -241,18 +264,27 @@ if [ -n "$IMPORT" ]; then
 	SLOTS=${SLOTS:-512}; USED=${USED:-0}
 
 	NEED=0; COUNT=0
-	MAP=$(mktemp); TMPMAP=$(mktemp)
+	MAP=$(mktemp); TMPMAP=$(mktemp); BAD=$(mktemp)
 	for F in "$IMPORT"/*; do
 		[ -f "$F" ] || continue
 		FSZ=$(stat -c%s "$F")
 		NEED=$((NEED + ((FSZ + CLUSTER - 1) / CLUSTER) * CLUSTER))
 		COUNT=$((COUNT + 1))
 		CN=$(card_name "$F")
+		name_ok "$CN" || printf '%s -> %s\n' "$F" "$CN" >> "$BAD"
 		printf '%s\t%s\t%s\n' "$F" "$CN" "$(card_exists "$CN")" >> "$MAP"
 	done
 
 	[ "$COUNT" -gt 0 ] || { echo "no regular file in $IMPORT: nothing to import" >&2;
-		rm -f "$MAP" "$TMPMAP"; exit 1; }
+		rm -f "$MAP" "$TMPMAP" "$BAD"; exit 1; }
+
+	if [ -s "$BAD" ]; then
+		echo "--import REFUSED: these host files have no FAT16 8+3 name on the card" >&2
+		sed 's/^/  /' "$BAD" >&2
+		echo "  (stem 1-8 of [A-Z0-9-_!] starting with a letter or digit, extension 1-3 of the" >&2
+		echo "   same shape; see the header). Rename on the host and run again." >&2
+		rm -f "$MAP" "$TMPMAP" "$BAD"; exit 1
+	fi
 
 	DUPES=$(cut -f2 "$MAP" | sort | uniq -d)
 	if [ -n "$DUPES" ]; then
@@ -261,17 +293,17 @@ if [ -n "$IMPORT" ]; then
 			awk -F'\t' -v n="$D" '$2==n {print "  " $1 " -> " $2}' "$MAP" >&2
 		done
 		echo "  rename the host files (the card speaks 8+3, see the header) and run again" >&2
-		rm -f "$MAP" "$TMPMAP"
+		rm -f "$MAP" "$TMPMAP" "$BAD"
 		exit 1
 	fi
 
 	if [ $((USED + COUNT)) -gt "$SLOTS" ]; then
 		echo "--import REFUSED: $USED card entries + $COUNT to import > $SLOTS root slots" >&2
-		rm -f "$MAP" "$TMPMAP"; exit 1
+		rm -f "$MAP" "$TMPMAP" "$BAD"; exit 1
 	fi
 	if [ -n "$FREE" ] && [ "$NEED" -gt "$FREE" ]; then
 		echo "--import REFUSED: $COUNT files need $NEED bytes (cluster-rounded), the card has $FREE free" >&2
-		rm -f "$MAP" "$TMPMAP"; exit 1
+		rm -f "$MAP" "$TMPMAP" "$BAD"; exit 1
 	fi
 
 	echo "== importing $COUNT file(s), $NEED bytes cluster-rounded (free was ${FREE:-?}), into $IMAGE"
@@ -287,7 +319,7 @@ if [ -n "$IMPORT" ]; then
 		mcopy -i "$IMAGE" -o "$F" "::$CN"
 		echo "  $(basename "$F") -> :/$CN"
 	done < "$MAP"
-	rm -f "$MAP" "$TMPMAP"
+	rm -f "$MAP" "$TMPMAP" "$BAD"
 
 	echo "  free now: $(mdir -i "$IMAGE" :: 2>/dev/null | grep 'bytes free' | sed 's/^ *//')"
 	mdir -i "$IMAGE" -f ::
