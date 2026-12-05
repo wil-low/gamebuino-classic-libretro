@@ -45,6 +45,15 @@ the ATmega decoder (`src/cpu.c`) is the rest of this M1 unit.
    http://legacy.gamebuino.com/classic_games/index.html, and a `.hex` from there is exactly what this core
    runs (the games belong to their authors, plan.md §4).
    Saves live in `Saves/GBUC/<rom>.SAV`, one file per game, named after the ROM (plan.md §6.6).
+5. **Read-only SD card (optional, plan2-port §4 P4b).** `Emulator → Options → SD Card (Read-Only)`
+   (default **On**). The core answers SD commands from **one shared image**,
+   `Saves/GBUC/SDCARD.IMG` — on the device `/mnt/SDCARD/Saves/GBUC/SDCARD.IMG`, the same folder as
+   the `.SAV` files. Create the folder and copy an image in; `tools/mksdimg.sh` builds an 8 MiB FAT16
+   image with mtools (SdFat v1 refuses FAT12, so the cluster size matters). **The core never writes
+   that file** — it opens it read-only, and `Off` is plan.md §6.7's shipped answer (the card stays
+   silent and `MISO` answers 0xFF, so a probing game terminates). No shipped title is known to use the
+   card: the corpus census is `sd cs=… active=no` on all five titles, so with no image in the slot
+   nothing changes.
 4. Exit a game with the **Menu** button (NextUI handles the exit; the core adds
    nothing, plan.md §3 turn #18).
 
