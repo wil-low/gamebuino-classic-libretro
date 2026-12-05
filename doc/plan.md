@@ -2248,6 +2248,33 @@ pins the deterministic part (both devices consume the same byte) and names the r
   `make cross_all && ./make-pakz.sh cross_all` first (§7/§8). P4c (writes) and P5 (the LOADER's
   `.SAV` path) stay closed.
 
+- 2026-12-05 (host, tooling, owner: "extend tools/mksdimg.sh to accept --import <folder>",
+  "add --output param with resulting image filename", "don't use free param IMAGE or IMG"):
+  **`tools/mksdimg.sh` is flag-only now** — the image is `--output PATH`, never a positional, and a
+  stray positional is refused. Modes: `--files`, `--add` (existing image only, refuses if missing),
+  `--import FOLDER` (+ `--overwrite`), `--ls`, `--cat NAME`, `--fill NAME=TEXT`, `--new`.
+  *The protective rule, learned by breaking it*: an image is created only when it does not exist and
+  only `--new` rebuilds one — the first `--import` inherited the create mode and reformatted the card
+  on every import, which is why its `skip (exists)` leg had nothing to skip (measured: the card had
+  just been wiped; the same family as the AGENTS.md object-tree rules, "the measurement ran on the
+  wrong machine").
+  *`--import` measures its three failure modes BEFORE writing* (plan.md §9's report-never-crash
+  shape): 8+3 collisions (two host files mapping to one card name, e.g. `LONGNAME-AAA.TXT` and
+  `LONGNAME-BBB.TXT` → both `LONGNAME.TXT`) refuse with the pair named; root slots (512, from
+  `minfo`); space (mdir's own `bytes free`, each file rounded **up to a cluster** = 1024 B —
+  measured refusal: `1 files need 9437184 bytes (cluster-rounded), the card has 8337408 free`).
+  A card file that exists is skipped, never clobbered, because the core never writes the card and
+  neither does the tool by default.
+  *Proof chain, host to guest*: `--import` 3 files → `mdir` shows the 8+3 names; `--cat NOTES.TXT`
+  is md5-equal to the host file (`3654eeb6…`); `./tests/sd_test /tmp/imp.img` → **72/0** with the
+  imported image in the slot (leg 13 compares the model's block 0 against the host file at the same
+  offset); and the content reaches the guest's screen with nothing else moving — `--import` of a
+  `HELLO.TXT` containing `IMPORTED123` and `--fill HELLO.TXT=IMPORTED123` on two independent images
+  give the **same** panel hash `16DE55952D8A2219` at frame 120 (`sd_read_test` prints the file),
+  `CHANGED456` gives `2877337125E10F60`, the date-stamped seed `154AFDA7D776D760`.
+  Gate re-run after the tool rewrite: `./tests/run-tests.sh` rc=0 (129/418/519, lcd all, sd 72,
+  golden match both machines).
+
 ## 13. Appendix — evidence and references
 
 Local material

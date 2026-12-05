@@ -23,14 +23,26 @@
 #       in SdFatConfig.h). Measured 2026-12-05, and that is why -c 2 is not optional.
 #     - 2 sectors/cluster gives 8144 clusters -> FAT16, accepted.
 #
-# Usage:
-#   tools/mksdimg.sh                       # -> Saves/GBUC/SDCARD.IMG + the seed file
-#   tools/mksdimg.sh PATH.IMG              # any target path
-#   tools/mksdimg.sh PATH.IMG FILE [FILE]  # image + the host files to copy in
-#   tools/mksdimg.sh --add PATH.IMG FILE   # copy FILE into an EXISTING image
-#   tools/mksdimg.sh --ls  PATH.IMG        # list an image (the sd-ls leg of doc/sdcard.md)
-#   tools/mksdimg.sh --cat PATH.IMG NAME   # print one card file
-#   tools/mksdimg.sh --fill NAME=TEXT ...  # seed lines written into the card files
+# Usage — every parameter is a FLAG; the image is `--output`, never a bare positional
+# (owner's rule of 2026-12-05: "add --output param with resulting image filename",
+# "don't use free param IMAGE or IMG"):
+#
+#   tools/mksdimg.sh                                   # -> Saves/GBUC/SDCARD.IMG + HELLO.TXT
+#   tools/mksdimg.sh --output PATH.IMG                 # the same image at any path
+#   tools/mksdimg.sh --output PATH.IMG --files A B     # create + copy A and B in
+#   tools/mksdimg.sh --output PATH.IMG --add --files A # copy A into an EXISTING image
+#   tools/mksdimg.sh --output PATH.IMG --import DIR    # every regular file of DIR into the
+#                                                      # image (created first if missing);
+#                                                      # --overwrite replaces a card file that
+#                                                      # exists, without it it is SKIPPED
+#   tools/mksdimg.sh --output PATH.IMG --new           # REBUILD an existing image (wipe +
+#                                                      # format + seed); without --new an
+#                                                      # existing image is never reformatted
+#   tools/mksdimg.sh --output PATH.IMG --ls            # list an image (the sd-ls leg)
+#   tools/mksdimg.sh --output PATH.IMG --cat NAME      # print one card file
+#   tools/mksdimg.sh --output PATH.IMG --fill NAME=TEXT ...   # seed lines into card files
+#                                                      # one word per TEXT (a pair with a
+#                                                      # space is refused: the shell split it)
 #
 # The mtools family (mformat/mcopy/mdir/minfo) works on a raw image via `-i IMAGE ::`
 # (no loop device, no root): mtools 4.0.49 on this host.
@@ -43,14 +55,18 @@ DEFAULT="$ROOT/Saves/GBUC/SDCARD.IMG"
 
 MBLOCKS=16384            # 8 MiB, sd.h GBUC_SD_BLOCKS
 MBYTES=$((MBLOCKS * 512))
+CLUSTER=$((2 * 512))     # 2 sectors/cluster, the FAT16 geometry the header explains
 SEED_NAME=HELLO.TXT
 SEED_TEXT="GBUC read-only SD test $(date -u '+%Y-%m-%dT%H:%M:%SZ')"
 
-MODE=new
-IMAGE=""
+MODE=create
+NEW=0
+OUT=""
 FILES=""
 FILLS=""
+IMPORT=""
 NAME=""
+OVERWRITE=0
 
 if [ ! -w "$ROOT" ]; then
 	echo "repo root $ROOT is not writable" >&2
@@ -58,14 +74,42 @@ if [ ! -w "$ROOT" ]; then
 fi
 
 # --- args ---------------------------------------------------------------------
-if [ "$1" = "--ls" ]; then MODE=ls; shift; IMAGE="${1:-$DEFAULT}";
-elif [ "$1" = "--cat" ]; then MODE=cat; shift; IMAGE="${1:-$DEFAULT}"; NAME="$2";
-elif [ "$1" = "--add" ]; then MODE=add; shift; IMAGE="$2"; shift; FILES="$*";
-elif [ "$1" = "--fill" ]; then MODE=fill; shift; IMAGE="$2"; shift; FILLS="$*";
-else
-	IMAGE="${1:-$DEFAULT}"
-	FILES="$2"
-fi
+# Flags consume their own value; --files/--fill/--add take a LIST and stop at the next
+# flag, so a list can sit anywhere in the command line.
+while [ $# -gt 0 ]; do
+	case "$1" in
+	--output)
+		[ $# -ge 2 ] || { echo "--output needs a filename" >&2; exit 1; }
+		OUT="$2"; shift 2 ;;
+	--import)
+		[ $# -ge 2 ] || { echo "--import needs a folder" >&2; exit 1; }
+		IMPORT="$2"; shift 2 ;;
+	--files)
+		shift
+		while [ $# -gt 0 ] && [ "${1#-}" = "$1" ]; do FILES="$FILES $1"; shift; done ;;
+	--fill)
+		MODE=fill; shift
+		while [ $# -gt 0 ] && [ "${1#-}" = "$1" ]; do FILLS="$FILLS $1"; shift; done ;;
+	--add)
+		MODE=copy; shift ;;
+	--new)
+		NEW=1; shift ;;
+	--ls)
+		MODE=ls; shift ;;
+	--cat)
+		[ $# -ge 2 ] || { echo "--cat needs a card file name" >&2; exit 1; }
+		MODE=cat; NAME="$2"; shift 2 ;;
+	--overwrite)
+		OVERWRITE=1; shift ;;
+	-)
+		echo "unknown flag: $1 (see the usage block in this file)" >&2; exit 1 ;;
+	*)
+		echo "no bare positional arguments (the image is --output): stray '$1'" >&2
+		exit 1 ;;
+	esac
+done
+
+IMAGE=${OUT:-$DEFAULT}
 
 for T in mformat mcopy mdir minfo; do
 	command -v "$T" >/dev/null 2>&1 || {
@@ -74,42 +118,76 @@ for T in mformat mcopy mdir minfo; do
 	}
 done
 
-card() { # every mtools call takes the image this way
-	echo "-i $IMAGE"
-}
-
 # --- listing legs -------------------------------------------------------------
 if [ "$MODE" = ls ]; then
 	[ -f "$IMAGE" ] || { echo "no image: $IMAGE" >&2; exit 1; }
 	echo "== $IMAGE"
-	minfo $(card) :: 2>/dev/null | sed -n 's/^\(sectors per cluster\|size\|FAT count\|media status\|volume id\)/  \1/p' || true
-	mdir -i "$IMAGE" ::
+	minfo -i "$IMAGE" :: 2>/dev/null |
+		sed -n 's/^\(sectors per track\|heads\|cylinders\|cluster size\|fats\|max available root directory slots\): */  \1: /p' || true
+	mdir -i "$IMAGE" -f ::
 	exit 0
 fi
 
 if [ "$MODE" = cat ]; then
-	[ -n "$NAME" ] || { echo "--cat needs a file name" >&2; exit 1; }
-	mcopy -i "$IMAGE" "::$NAME" - ::/tmp/gbuc-sd-cat 2>/dev/null
-	mcopy -i "$IMAGE" "::$NAME" ::/tmp/gbuc-sd-cat
+	[ -f "$IMAGE" ] || { echo "no image: $IMAGE" >&2; exit 1; }
+	rm -f /tmp/gbuc-sd-cat
+	# Target with no `::` prefix = the HOST file: mtools decides direction by the prefix,
+	# so `::$NAME` is the card side and /tmp/... is the host side (one copy, no round trip).
+	mcopy -i "$IMAGE" "::$NAME" /tmp/gbuc-sd-cat
 	cat /tmp/gbuc-sd-cat
 	rm -f /tmp/gbuc-sd-cat
 	exit 0
 fi
 
 if [ "$MODE" = fill ]; then
+	[ -f "$IMAGE" ] || { echo "no image: $IMAGE" >&2; exit 1; }
 	for PAIR in $FILLS; do
+		case "$PAIR" in
+		*=*) : ;;
+		*) echo "--fill takes NAME=TEXT pairs (got: $PAIR)" >&2; exit 1 ;;
+		esac
 		FN=${PAIR%%=*}; TXT=${PAIR#*=}
 		printf '%s\n' "$TXT" > "/tmp/gbuc-sd-$FN"
 		mcopy -i "$IMAGE" -o "/tmp/gbuc-sd-$FN" "::$FN"
 		rm -f "/tmp/gbuc-sd-$FN"
 		echo "  wrote $FN: $TXT"
 	done
-	mdir -i "$IMAGE" ::
+	mdir -i "$IMAGE" -f ::
 	exit 0
 fi
 
+# --- the card name of a host file (8+3, the device's own limit, plan.md §12 OD-19) ---
+# Upper case, every character outside [A-Z0-9] folded to '_', stem cut to 8, extension to 3.
+card_name() {
+	BN=$(basename "$1" | tr '[:lower:]' '[:upper:]')
+	BN=$(printf '%s' "$BN" | sed 's/[^A-Z0-9._-]/_/g')
+	if [ "$BN" = "${BN%.*}" ]; then
+		STEM="$BN"; EXT=""
+	else
+		STEM="${BN%.*}"; EXT="${BN##*.}"
+	fi
+	STEM=$(printf '%s' "$STEM" | sed 's/[^A-Z0-9]//g' | cut -c1-8)
+	EXT=$(printf '%s' "$EXT"  | sed 's/[^A-Z0-9]//g' | cut -c1-3)
+	[ -n "$STEM" ] || STEM="FILE"
+	if [ -n "$EXT" ]; then printf '%s.%s' "$STEM" "$EXT"; else printf '%s' "$STEM"; fi
+}
+
+# Is NAME already a card entry? (mdir exits non-zero on a missing file; the count is the answer)
+card_exists() {
+	if mdir -i "$IMAGE" -f "::/$1" >/dev/null 2>&1; then printf '1'; else printf '0'; fi
+}
+
+card_free() {
+	mdir -i "$IMAGE" :: 2>/dev/null | grep 'bytes free' | tr -dc '0-9' | tail -1
+}
+
 # --- the create leg -----------------------------------------------------------
-if [ "$MODE" = new ]; then
+# The rule that protects a card someone already filled in: an image is created when it does
+# NOT exist, and only `--new` rebuilds one that does. `--add` never creates (it refuses
+# instead), so there is no way to wipe a card by accident. (Measured the hard way: the first
+# version of --import inherited MODE=create and reformatted the image on every import, which
+# is why the exists/skip leg reported nothing to skip.)
+if [ "$MODE" != copy ] && { [ ! -f "$IMAGE" ] || [ "$NEW" = 1 ]; }; then
 	mkdir -p "$(dirname "$IMAGE")"
 	rm -f "$IMAGE"
 	echo "== creating $IMAGE: $MBYTES bytes, $MBLOCKS blocks, FAT16, 2 sectors/cluster"
@@ -125,19 +203,96 @@ if [ "$MODE" = new ]; then
 fi
 
 if [ ! -f "$IMAGE" ]; then
-	echo "no image: $IMAGE (use the create form first)" >&2
+	echo "no image: $IMAGE (--add needs an existing image; drop it to create one)" >&2
 	exit 1
 fi
 
-# --- the copy leg: host files into the card -----------------------------------
+# --- the copy leg: named host files into the card -----------------------------
 for F in $FILES; do
 	[ -f "$F" ] || { echo "not a file: $F" >&2; exit 1; }
-	# Card names are 8+3: SdFat v1 opens "NAME.EXT" as given, so keep the plain
-	# upper-case 8.3 shape every real Gamebuino file uses (LOADER.HEX, MOUMOU.HEX).
-	BN=$(basename "$F" | tr '[:lower:]' '[:upper:]' | sed 's/[^A-Z0-9._-]/_/g')
-	mcopy -i "$IMAGE" -o "$F" "::$BN"
-	echo "  copied $F -> :/$BN"
+	CN=$(card_name "$F")
+	EXISTS=$(card_exists "$CN")
+	if [ "$EXISTS" = 1 ] && [ "$OVERWRITE" -ne 1 ]; then
+		echo "  skip (exists) :/$CN  <- $F   # --overwrite replaces it"
+		continue
+	fi
+	mcopy -i "$IMAGE" -o "$F" "::$CN"
+	echo "  copied $F -> :/$CN"
 done
 
-echo "== $IMAGE ($(stat -c%s "$IMAGE") bytes)"
-mdir -i "$IMAGE" ::
+# --- the import leg: a folder of host files into the card --------------------
+# Three ways this can go wrong, and all three are measured BEFORE any write, because a
+# half-imported card is worse than a refused import:
+#   names:  the card speaks 8+3 (plan.md §12 OD-19 is the same limit on the device side), so
+#           two host files can map to ONE card name (LONGNAME-ONE.TXT and LONGNAME-TWO.TXT
+#           are both LONGNAM.TXT). That is a REFUSAL naming the pair, never a silent
+#           overwrite: the core never writes the card and neither does this tool by default.
+#   slots:  the root directory has 512 entries (minfo's "max available root directory slots").
+#   space:  8 MiB minus the FAT/root overhead; the number is mdir's own "bytes free", and
+#           each file is rounded UP to a cluster (1024 B), because that is what FAT16 charges.
+if [ -n "$IMPORT" ]; then
+	[ -d "$IMPORT" ] || { echo "not a folder: $IMPORT" >&2; exit 1; }
+
+	FREE=$(card_free)
+	SLOTS=$(minfo -i "$IMAGE" :: 2>/dev/null |
+		sed -n 's/^max available root directory slots: *\([0-9]*\).*/\1/p')
+	USED=$(mdir -i "$IMAGE" -f :: 2>/dev/null | sed -n 's/^ *[0-9]* *file *//p' |
+		sed -n 's/^\([0-9]*\).*/\1/p' | head -1)
+	SLOTS=${SLOTS:-512}; USED=${USED:-0}
+
+	NEED=0; COUNT=0
+	MAP=$(mktemp); TMPMAP=$(mktemp)
+	for F in "$IMPORT"/*; do
+		[ -f "$F" ] || continue
+		FSZ=$(stat -c%s "$F")
+		NEED=$((NEED + ((FSZ + CLUSTER - 1) / CLUSTER) * CLUSTER))
+		COUNT=$((COUNT + 1))
+		CN=$(card_name "$F")
+		printf '%s\t%s\t%s\n' "$F" "$CN" "$(card_exists "$CN")" >> "$MAP"
+	done
+
+	[ "$COUNT" -gt 0 ] || { echo "no regular file in $IMPORT: nothing to import" >&2;
+		rm -f "$MAP" "$TMPMAP"; exit 1; }
+
+	DUPES=$(cut -f2 "$MAP" | sort | uniq -d)
+	if [ -n "$DUPES" ]; then
+		echo "--import REFUSED: these card names are claimed by more than one host file" >&2
+		for D in $DUPES; do
+			awk -F'\t' -v n="$D" '$2==n {print "  " $1 " -> " $2}' "$MAP" >&2
+		done
+		echo "  rename the host files (the card speaks 8+3, see the header) and run again" >&2
+		rm -f "$MAP" "$TMPMAP"
+		exit 1
+	fi
+
+	if [ $((USED + COUNT)) -gt "$SLOTS" ]; then
+		echo "--import REFUSED: $USED card entries + $COUNT to import > $SLOTS root slots" >&2
+		rm -f "$MAP" "$TMPMAP"; exit 1
+	fi
+	if [ -n "$FREE" ] && [ "$NEED" -gt "$FREE" ]; then
+		echo "--import REFUSED: $COUNT files need $NEED bytes (cluster-rounded), the card has $FREE free" >&2
+		rm -f "$MAP" "$TMPMAP"; exit 1
+	fi
+
+	echo "== importing $COUNT file(s), $NEED bytes cluster-rounded (free was ${FREE:-?}), into $IMAGE"
+	while IFS='	' read -r F CN EXISTS; do
+		if [ "$EXISTS" = 1 ]; then
+			if [ "$OVERWRITE" = 1 ]; then
+				echo "  overwrite :/$CN  <- $(basename "$F")"
+			else
+				echo "  skip (exists) :/$CN  <- $(basename "$F")   # --overwrite replaces it"
+				continue
+			fi
+		fi
+		mcopy -i "$IMAGE" -o "$F" "::$CN"
+		echo "  $(basename "$F") -> :/$CN"
+	done < "$MAP"
+	rm -f "$MAP" "$TMPMAP"
+
+	echo "  free now: $(mdir -i "$IMAGE" :: 2>/dev/null | grep 'bytes free' | sed 's/^ *//')"
+	mdir -i "$IMAGE" -f ::
+	exit 0
+fi
+
+echo "== $IMAGE ($(stat -c%s "$IMAGE") bytes, $(card_free) bytes free)"
+mdir -i "$IMAGE" -f ::

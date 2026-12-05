@@ -49,7 +49,10 @@ the ATmega decoder (`src/cpu.c`) is the rest of this M1 unit.
    (default **On**). The core answers SD commands from **one shared image**,
    `Saves/GBUC/SDCARD.IMG` — on the device `/mnt/SDCARD/Saves/GBUC/SDCARD.IMG`, the same folder as
    the `.SAV` files. Create the folder and copy an image in; `tools/mksdimg.sh` builds an 8 MiB FAT16
-   image with mtools (SdFat v1 refuses FAT12, so the cluster size matters). **The core never writes
+   image with mtools (SdFat v1 refuses FAT12, so the cluster size matters). The tool takes flags, not
+   bare paths: `--output PATH` names the image, `--import FOLDER` copies a folder of files into it
+   (8+3 names; a card file that exists is **skipped** unless you pass `--overwrite`), `--new` rebuilds
+   an image that already exists — without it an existing image is never reformatted. **The core never writes
    that file** — it opens it read-only, and `Off` is plan.md §6.7's shipped answer (the card stays
    silent and `MISO` answers 0xFF, so a probing game terminates). No shipped title is known to use the
    card: the corpus census is `sd cs=… active=no` on all five titles, so with no image in the slot

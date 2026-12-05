@@ -263,3 +263,49 @@ report, not by log), so no `perf:`/`cs_sessions=` device number exists for these
 cycles/s at `batch=16`) is **not run** and is the leg that puts the card's presence into the
 shipped-title numbers. `Saves/GBUC/SDTEST`-style per-ROM card files are not a thing (OD-8: one
 shared card per machine).
+
+## 6. `tools/mksdimg.sh` — flag-only CLI, `--output`, `--import` (2026-12-05)
+
+Owner's shape rules: *"add --output param with resulting image filename"* and *"don't use free
+param IMAGE or IMG"*. So the tool takes **no bare positional path**: the image is always
+`--output PATH`, and the modes are flags (`--files`, `--add`, `--import`, `--ls`, `--cat`,
+`--fill`, `--new`, `--overwrite`). A stray positional is refused (`no bare positional
+arguments`), which is also what catches an old-style call.
+
+| form | what it does |
+|---|---|
+| `--output P` | create `P` if it does not exist, then report it |
+| `--output P --new` | **rebuild** an existing image (wipe + `mformat` + seed) |
+| `--output P --files A B` | create-if-missing, copy `A`, `B` in (8+3 names) |
+| `--output P --add --files A` | copy into an **existing** image; refuses if `P` is missing |
+| `--output P --import DIR` | every regular file of `DIR` into the image (created first if missing) |
+| `--output P --import DIR --overwrite` | same, replacing card files that already exist |
+| `--output P --ls` / `--cat NAME` / `--fill NAME=TEXT` | inspect / print / seed lines |
+
+The protective rule, learned by breaking it: **an image is created only when it does not exist,
+and only `--new` rebuilds one that does.** The first version of `--import` inherited the create
+mode and reformatted the card on every import — the `skip (exists)` leg silently reported nothing
+because the card had just been wiped. `--add` never creates.
+
+`--import` measures its three failure modes **before writing anything** (plan.md §9's "report,
+never crash" shape), each with a name and a number:
+
+| check | refusal message, measured |
+|---|---|
+| 8+3 name collision (two host files → one card name) | `--import REFUSED: these card names are claimed by more than one host file` + the pair (`LONGNAME-AAA.TXT` and `LONGNAME-BBB.TXT` are both `LONGNAME.TXT`), rc=1 |
+| root-directory slots (512, from `minfo`) | `--import REFUSED: $USED card entries + $COUNT to import > $SLOTS root slots` |
+| space (mdir's own `bytes free`, each file rounded **up to a cluster** = 1024 B) | `--import REFUSED: 1 files need 9437184 bytes (cluster-rounded), the card has 8337408 free` |
+
+A card file that exists is **skipped**, never clobbered (`--overwrite` replaces it): the core
+never writes the card, and neither does the tool by default.
+
+Measured on 2026-12-05 (the proof chain, host to guest):
+1. `--import` 3 files → `mdir` shows `LONGNAME TXT`, `SETTINGS PAG`, `NOTES TXT` (8+3, upper case).
+2. `--cat NOTES.TXT` = the host file, md5-equal (`3654eeb6…`) — the FAT16 write is byte-exact.
+3. `./tests/sd_test /tmp/imp.img` → **72/0**: **the model serves the imported image**, block 0
+   byte-for-byte (leg 13 compares against the host file at the same offset).
+4. Content reaches the guest's screen, and only the content decides it: `--import` of a `HELLO.TXT`
+   containing `IMPORTED123` and `--fill HELLO.TXT=IMPORTED123`, on two independent images, give the
+   **same** panel hash `16DE55952D8A2219` at frame 120 (`sd_read_test` reads the file and prints it);
+   a `CHANGED456` image gives `2877337125E10F60`, the date-stamped seed of the default image gives
+   `154AFDA7D776D760`.
