@@ -2221,6 +2221,33 @@ pins the deterministic part (both devices consume the same byte) and names the r
   *Gate*: `./tests/run-tests.sh` **rc=0** — ihex 129/0, cpu 418/0, board 519/0, lcd_test all pass,
   sd_test 72/0, all golden hashes match (both machines), step-batch invariance on all five titles.
 
+- 2026-12-05 (device, tg5040, plan2-port §4 **P4b device leg 1 LANDED**, owner ran it and reported
+  "steps 1-3 all work"): **the read-only card works on the device, driven by a real SdFat v1 driver.**
+  Payload named for the record: `out/nextui.gbuc.tg5040.pakz` (inner `.so` md5
+  `66d0ef230644f431de28f3c94687a7ca`, §8 audit PASS), `Roms/Gamebuino Classic (GBUC)/SDTEST.HEX`
+  (= `~/prj/nextui/sd_read_test/bin/sd_read_test.hex`, renamed to the 8+3 the device needs, §12 OD-19)
+  and `Saves/GBUC/SDCARD.IMG` (`tools/mksdimg.sh`, 8 MiB FAT16).
+  (1) `Emulator → Options` shows **3** rows with `SD Card (Read-Only)` preselected **On** → the v2
+  wire format and `GBUC_NOPTS = 3` exist on hardware, the same count `tests/run-tests.sh` stage 2b
+  registers. (2) On + logging on: the app prints its SD **OK** line and the text read from
+  `HELLO.TXT` → for the first time on hardware the whole path is confirmed: the core's derived path
+  `/mnt/SDCARD/Saves/GBUC/SDCARD.IMG` (from `GET_SAVEGAME_DIRECTORY`, the §6.6 directory the `.SAV`
+  files already proved), PB2 CS seen active, CMD0/CMD8/CMD55/ACMD41/CMD58 answered, CMD17 blocks
+  served, and **a real SdFat v1 driver on a real ATmega328 image accepting our answer bytes** — the
+  claim the host could only reach through the panel hash `A3CDC0C97AB0235F`. (3) Row flipped to
+  **Off** in the same session, no rebuild, game restarted → the app's **FAIL** line: the menu row is
+  a live switch (the §12 OD-14 rule's device-visible A/B) and `enabled = 0` is §6.7's shipped answer
+  (no command answered, `off=` climbing, MISO idle 0xFF so the driver's poll loop terminates).
+  **Recorded as a report, not as a log**: no raw `.txt` came back, so no device `perf:` /
+  `cs_sessions=` / `cmd=` number exists for these legs and none is claimed here (`doc/sdcard.md` §5a,
+  `doc/device_runs.md`). **Device leg 2 is NOT run**: moumou + braverats 30-60 s with the card in the
+  slot, logging off — expect `sd cs=… active=no`, `stalls=0 halted=0`, ≥ 16 M cycles/s at
+  `GBUC_STEP_BATCH = 16`; that is the leg that puts the card's presence into the shipped-title numbers.
+  Release side, measured the same day: `./publish.sh --dry-run` **REFUSES** —
+  `out/nextui.gbuc.all.pakz is older than build/cross/tg5040/gbuc_libretro.so` — so publishing needs
+  `make cross_all && ./make-pakz.sh cross_all` first (§7/§8). P4c (writes) and P5 (the LOADER's
+  `.SAV` path) stay closed.
+
 ## 13. Appendix — evidence and references
 
 Local material

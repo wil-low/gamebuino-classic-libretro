@@ -366,3 +366,16 @@ so a mis-wiped object tree shows up as two sides printing the same `batch=`. Rep
 **min** and median of the 30 `perf:` samples (the gate is a floor; the measured n = 64 spread is 17.00-18.30),
 plus `isr/frame`, `sent/frame`, `rms` and any `stalls`/`halted`. Accept: min ≥ 16 M at the shipped `n = 16`;
 a median > 18 M (≈ 113 %) counts as **too fast** and is reported as such, not as a win.
+
+## Run protocol 2026-12-05: the read-only card (plan2-port §4 P4b) — **LANDED, owner-reported, no log attached**
+
+Three steps, one pakz, one session each: (1) the 3-row menu with `SD Card (Read-Only)` preselected
+On; (2) `SDTEST.HEX` (the SdFat v1 app, `~/prj/nextui/sd_read_test`, shipped under the 8+3 name) with
+logging on and `Saves/GBUC/SDCARD.IMG` in place → the app's SD **OK** line + the text from `HELLO.TXT`;
+(3) the row flipped Off in the same session, game restarted → the app's **FAIL** line.
+Owner: **"all work"**. Recorded in `doc/sdcard.md` §5a. Not closed by it: the raw log (so no device
+`perf:`/`cs_sessions=` number exists for these legs) and **device leg 2** — moumou + braverats 30-60 s
+with the card in the slot, logging off, expecting `sd cs=… active=no`, `stalls=0 halted=0` and
+≥ 16 M cycles/s at `batch=16`: the leg that puts the card's presence into the shipped-title numbers.
+Everything above this line stays parked as it was (M2's length, the press-by-press run, the
+`8/16/32` ladder, F19's 101STARS A/V).

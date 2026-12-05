@@ -242,3 +242,24 @@ CE axis moves the panel's decode state and its final frame hash, not the light.
 `--sd=off` is also what `-DGBUC_SD_ENABLED=0` builds (measured: `off=1044015` — the driver's
 retry loop consumes every SPDR write of every frame). The app prints its own OK/FAIL line, so the
 panel hash is the device-visible half of the A/B (AGENTS.md's switch rule).
+
+### 5a. Device leg landed — tg5040, 2026-12-05 (owner-run, **no raw log attached**)
+
+Payload: `out/nextui.gbuc.tg5040.pakz` (inner `.so` md5 `66d0ef230644f431de28f3c94687a7ca`),
+`Roms/Gamebuino Classic (GBUC)/SDTEST.HEX` (= `~/prj/nextui/sd_read_test/bin/sd_read_test.hex`, the
+8+3 name the device needs), `Saves/GBUC/SDCARD.IMG` (= `tools/mksdimg.sh`'s 8 MiB FAT16 image).
+Owner's report, steps 1-3: **"all work"**. What those three steps are, and what each one therefore
+confirms on hardware for the first time:
+
+| # | step | what it confirms |
+|---|---|---|
+| 1 | `Emulator → Options` shows **3** rows, `SD Card (Read-Only)` preselected **On** | the v2 option wire (the `minarch.cfg` round-trip) survives the third row, i.e. `GBUC_NOPTS = 3` on the device, matching `tests/run-tests.sh` stage 2b's constant |
+| 2 | game starts, logging on: the app prints its SD **OK** line and the text read from `HELLO.TXT` | the whole read-only path on hardware: `sd image: … blocks=16384` (the `/mnt/SDCARD/Saves/GBUC/SDCARD.IMG` path the core derives from `GET_SAVEGAME_DIRECTORY`), CS seen active on PB2, CMD0/CMD8/CMD55/ACMD41/CMD58 answered, CMD17 blocks served, and **a real SdFat v1 driver on a real ATmega328 image accepting our answer bytes** — the claim the host could only prove through the panel hash `A3CDC0C97AB0235F` |
+| 3 | row flipped to **Off** in the same session (no rebuild, game restarted): the app's **FAIL** line | the menu row is a live switch (the OD-14 rule's device-visible A/B), and `enabled=0` gives plan.md §6.7's shipped answer: no command answered, `off=` climbing, MISO idle 0xFF so the driver's loop terminates |
+
+Kept as **not** closed by this run: the raw `.txt` is not in `doc/device-logs/` (evidence by
+report, not by log), so no `perf:`/`cs_sessions=` device number exists for these legs; device leg 2
+(shipped titles stay inert with the card in the slot: `sd cs=… active=no`, `stalls=0`, ≥ 16 M
+cycles/s at `batch=16`) is **not run** and is the leg that puts the card's presence into the
+shipped-title numbers. `Saves/GBUC/SDTEST`-style per-ROM card files are not a thing (OD-8: one
+shared card per machine).
