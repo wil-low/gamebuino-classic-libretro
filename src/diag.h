@@ -153,6 +153,15 @@ struct gbuc_diag {
 	int32_t  audio_peak, audio_rms;
 	int      audio_seen;
 
+	/* Self-programming census (plan.md §12 OD-26, owner ruling "full path" 2026-12-05). The events
+	 * are owned by src/cpu.c's SPM handler, so they live in the ctx and diag reports them from the
+	 * ctx it is attached to: erase / page-buffer load / write-commit / fuse-or-lock counts, the two
+	 * refusals (boot-section privilege, EEPROM-busy SPMEE rule), a store with SPMEN clear, the
+	 * 4-cycle self-timeout expiries, and `stall` = the AVR cycles this process owed to the internal
+	 * write time (4.6 ms per erase, write and lock-byte operation at 16 MHz). This is the row the
+	 * device perf line shows, so a page written on the device is visible without a rebuild. */
+	struct gbuc_ctx *spm_ctx;
+
 	/* Progress watch, fed once per watched frame with the panel counters.
 	 * "progress" = panel refresh bytes advanced (see diag.c: a menu that draws
 	 * the same picture every frame still advances them, so it is not a stall). */
@@ -247,7 +256,7 @@ void gbuc_diag_usart_ucsr0b_w(struct gbuc_diag *d);
  * a line that reaches it. Grown again for the P4b `sd` command census (the same
  * command, moumou.ino.hex, 600 frames: the length is measured at run-tests time by
  * tests/board_test's sd stage, which prints the summary it produced). */
-#define GBUC_DIAG_SUMMARY_LEN 768
+#define GBUC_DIAG_SUMMARY_LEN 960
 void gbuc_diag_summary(const struct gbuc_diag *d, char *buf, size_t len);
 
 /* Called once per watched frame (every 60 frames from libretro.c).

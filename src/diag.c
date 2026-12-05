@@ -533,6 +533,8 @@ void gbuc_diag_attach(struct gbuc_diag *d, struct gbuc_ctx *ctx)
 	if (!d || !ctx)
 		return;
 
+	d->spm_ctx = ctx;      /* plan.md §12 OD-26: the self-programming census is read from the ctx */
+
 	/* plan2-port P0.2: the bus is a CHAIN, so diag counters sit on the same
 	 * addresses the models own instead of being fed by a fan-out dispatcher.
 	 * Attach order is the firing order: board.c's ioport mirror first, then the
@@ -600,7 +602,8 @@ void gbuc_diag_summary(const struct gbuc_diag *d, char *buf, size_t len)
 		" | ports c=%llu d=%llu"
 		" | pin r=%llu/%llu/%llu obs=%02X/%02X/%02X low=%02X/%02X/%02X first=%c@f%u %02X ddr=%02X pc=%X"
 		" | audio w=%llu range=%u..%u <128=%llu ==128=%llu s=%llu muted=%llu lost=%llu "
-		"rms=%d peak=%d mode=%u d=%u f=%u.%02u dw=%llu frz=%llu",
+		"rms=%d peak=%d mode=%u d=%u f=%u.%02u dw=%llu frz=%llu"
+		" | spm e=%llu l=%llu w=%llu f=%llu priv=%llu ee=%llu noen=%llu win=%llu stall=%llu",
 		(unsigned long long)d->eeprom_w, (unsigned long long)d->eeprom_r,
 		(unsigned long long)d->ee_ok,
 		(unsigned long long)d->ee_no, (unsigned long long)d->ee_busy,
@@ -651,7 +654,17 @@ void gbuc_diag_summary(const struct gbuc_diag *d, char *buf, size_t len)
 		(unsigned)d->audio_mode, (unsigned)(d->audio_d16 >> 8),
 		(unsigned)(d->audio_hz100 / 100u), (unsigned)(d->audio_hz100 % 100u),
 		(unsigned long long)d->audio_wave_changed,
-		(unsigned long long)d->audio_wave_frozen);
+		(unsigned long long)d->audio_wave_frozen
+		,
+		(unsigned long long)(d->spm_ctx ? d->spm_ctx->spm_erases : 0u),
+		(unsigned long long)(d->spm_ctx ? d->spm_ctx->spm_loads : 0u),
+		(unsigned long long)(d->spm_ctx ? d->spm_ctx->spm_pages : 0u),
+		(unsigned long long)(d->spm_ctx ? d->spm_ctx->spm_fuses : 0u),
+		(unsigned long long)(d->spm_ctx ? d->spm_ctx->spm_priv_fail : 0u),
+		(unsigned long long)(d->spm_ctx ? d->spm_ctx->spm_ee_block : 0u),
+		(unsigned long long)(d->spm_ctx ? d->spm_ctx->spm_noenable : 0u),
+		(unsigned long long)(d->spm_ctx ? d->spm_ctx->spm_window_expired : 0u),
+		(unsigned long long)(d->spm_ctx ? d->spm_ctx->spm_cycles : 0u));
 }
 
 /* Progress = the panel is being REFRESHED, i.e. the game's Display::update() is
