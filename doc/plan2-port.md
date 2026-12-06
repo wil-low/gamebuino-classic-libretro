@@ -256,6 +256,34 @@ and `tests/cpu_test` stage 9 asserts exactly that bar on both knob values. One f
 the EERDY row's flag/enable shortcut (`EECR.EERE` for both), measured as the only source the queue
 gate suppresses on this corpus.
 
+### P0.8 TWI master — **EXECUTED 2026-12-06** (plan.md §12 **OD-28**, flaws §F22)
+No upstream counterpart exists: Simbuino4Web and the C# emulator ship ADC/SPI/USART/Lcd/Buttons/
+EEPROM/SdDevice/Loader and **no TWI device**, so this unit has nothing to port and its authority is the
+datasheet (DS40011 §20.7 "Master Mode", Table 20-7) plus the compiled consumer. `B-RALLY.HEX` is that
+consumer: it pinned in the Wire library's bus-wait loop (word `0x0A53`, byte `0x14A6`) because the core
+had no `TWCR`, no TWI vector row, no self-clearing `TWSTA`/`TWSTO` and no `TWINT`.
+*Acceptance:* the master answers Table 20-7 with **no subscriber** (`0x08`/`0x10`/`0x20`/`0x30`/`0x48`/
+`0x58`/`0xA0`), `TWSTA`/`TWSTO` self-clear (the two polls the game runs, bytes `0x34C8` and `0x1490`),
+`TWINT` is raised by the model and cleared by the dispatcher's service, `TWSR` bits 7..3 are the
+hardware's and bits 2..0 the guest's prescaler, a `TWINT` strobe with no action bit on an idle bus is
+acknowledged without an invented status, and the vector at word `0x30` is taken on the `TWINT`+`TWIE`
+pair. → **met**: `src/twi.h`/`src/twi.c`, `GBUC_IO_TWCR 0xBCu` + `GBUC_IRQ_TWI = 22` in `src/ctx.h`, the
+row in `src/cpu.c` (**inside the knob** — with the row unconditional the guest's own `sts TWCR, 0xD1`
+arms the vector and `GBUC_TWI=0` stops reproducing the machine it measures), `struct gbuc_twi` in
+`src/board.h` + `gbuc_twi_attach()` in `src/board.c`, the `twi` census column in `src/diag.c`, and
+`tests/twi_test.c` (gate stage 3g: 53 checks 0 fails at knob 1, 12/0 at knob 0).
+*Measured A/B* (`./tests/probe_restart tests/games/B-RALLY.HEX 240 60=256 62=0 --sdimg=Saves/GBUC
+--watchpc=0x0A53,0x1A68,0x2A07`): knob 0 pins on `0x0A53` from frame 61 with `cmd0=0`/`eeprom w=0`;
+knob 1 has **0 hits** there, runs the escape at `0x1A68` and the ISR at `0x2A07`, drives the card
+(`cmd0/8/16/55/ACMD41` + 34×`CMD17`, 22 304 bytes published) and writes the EEPROM (`w=9210`,
+`ok=1024`); both `halted=0`, panel 10 584 B. Gate rc=0, all ten golden frame-hash rows unchanged (the
+corpus never writes `0xB8..0xBC`).
+*Not in this unit, named:* slave mode, arbitration, clock stretching, SCL/SDA line state, `0x68`; the
+save-state block (`GBUC_STATE_VERSION` stays 3); the ~400 cycles/byte transfer time (zero time is the
+house rule); the Wire library's retry livelock (158 260 repeated starts in 240 frames, ~35 % of the
+frame budget in the ISR chain); and the `CMD17` data phase answering zeros (`sd_reads=0`,
+`sd_zeros=17408` — a P4b/P5 matter).
+
 **Phase P0 exit:** all seven items closed (implemented+measured, or ratified), the
 `doc/port-simbuino-gaps.md` §2 table re-dated with the closure column, `THIRD-PARTY.md`'s four
 stale rows fixed (ADC/Buttons/USART marked `planned`, `SPI.cs` marked `ported`), gates reporting

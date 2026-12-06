@@ -102,6 +102,17 @@ tests/sd_test: tests/sd_test.c $(filter-out $(OBJDIR)/libretro.o,$(OBJS)) | $(BU
 	    $(filter-out $(OBJDIR)/libretro.o,$(OBJS)) $(LDLIBS)
 endif
 
+# TWI/I2C master unit stage (plan.md §12 OD-28, tests/twi_test.c): the Table 20-7 answers with no
+# subscriber, the self-clearing TWSTA/TWSTO the B-Rally Wire loop polls, the TWSR ownership split,
+# the TWI vector through src/cpu.c's row, and the GBUC_TWI = 0 side (plain storage, the pin F22
+# measures). Gate member; the other knob side is `rm -rf build/obj && make
+# EXTRA_CFLAGS=-DGBUC_TWI=0 tests/twi_test`.
+ifneq ($(wildcard tests/twi_test.c),)
+tests/twi_test: tests/twi_test.c $(filter-out $(OBJDIR)/libretro.o,$(OBJS)) | $(BUILDDIR)
+	$(CC) $(CFLAGS) -o $@ tests/twi_test.c \
+	    $(filter-out $(OBJDIR)/libretro.o,$(OBJS)) $(LDLIBS)
+endif
+
 # The generated header is checked in (the cross image has no avr binutils, plan.md §8), and it is
 # regenerable from the source we ship: the rule below is how a change to bios/gbuc_boot_shim.S becomes
 # the bytes src/board.c installs.
@@ -307,7 +318,7 @@ my355:
 
 clean:
 	rm -rf $(BUILDDIR) tests/smoke tests/ihex_test tests/cpu_test tests/board_test \
-	       tests/lcd_test tests/sd_test tests/spm_test tests/hostview tests/probe_halt tests/probe_stall \
+	       tests/lcd_test tests/sd_test tests/twi_test tests/spm_test tests/hostview tests/probe_halt tests/probe_stall \
 	       tests/probe_draw tests/probe_lcdpins tests/probe_union tests/probe_lpm \
 	       tests/probe_restart tests/probe_audio tests/probe_batchspeed \
 	       tests/probe_sdcensus

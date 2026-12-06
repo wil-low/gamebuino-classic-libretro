@@ -46,6 +46,13 @@
 #     the 4.6 ms internal write time with the CPU on standby (no instruction, no vector), the lock byte,
 #     and the refusals the data sheet names (privilege by PC, EEPROM-busy SPMEE rule, SPMEN clear, the
 #     4-cycle self-timeout window). No bootloader image is read or shipped (owner ruling 2026-12-05).
+# 3g. TWI/I2C master (tests/twi_test, plan.md §12 OD-28, doc/simulation-flaws.md F22): the
+#     master state machine a Wire title needs — the Table 20-7 answers with NO subscriber
+#     (0x08/0x10/0x20/0x30/0x48/0xA0), the self-clearing TWSTA/TWSTO that B-Rally's own polls
+#     (bytes 0x34C8 and 0x1490) wait for, the TWSR split (status bits hardware, prescaler guest),
+#     the no-row strobe answered without inventing a status, the TWI vector (word 0x30) taken on
+#     the TWINT+TWIE pair and TWINT cleared by the service, and the GBUC_TWI = 0 side (plain
+#     storage, TWSTA never clears — the pin F22 measures).
 # 4. §10.1 frame hashes: run tests/smoke over the corpus and diff against
 #    tests/golden/hashes.txt. Golden hashes are self-generated after eyeball
 #    approval (§10.1), so an unfrozen golden is a FAILURE once tests/smoke exists.
@@ -198,12 +205,15 @@ if [ -f "$HERE/tests/hostview.c" ] && [ -f "$CORE" ]; then
 		# are NOT menu options any more; plan.md §12 **OD-15** (same day) adds the audio enable and
 		# the audio volume to that list; plan.md §12 **OD-17** (2026-11-28) adds the LCD gray blend
 		# and the RNG seed; plan.md §12 **OD-18** (2026-11-28) adds gbuc_step_batch. The gate is on
+		# plan.md §12 **OD-28** (2026-12-06) adds gbuc_twi: the answer is hardware-derived (a bus with
+		# no subscriber NACKs every address phase), so the TWI master ships as the machine's default
+		# with -DGBUC_TWI=0 kept as the measuring stick — not a player-facing row. The menu stays 3.
 		# the printed menu lines: a key back here means a removed switch is wired into the frontend
 		# again. The defaults they carried are
 		# checked where they live (src/board.h / src/audio.h / src/ctx.h + tests/board_test stages
 		# A12 and 20, tests/cpu_test stage 11; the volume/mute maths itself is stage A5).
 		for K in gbuc_audio_dcblock gbuc_audio_pace gbuc_loader gbuc_audio_enabled gbuc_audio_volume \
-			gbuc_lcd_gray_blend gbuc_rng_seed gbuc_step_batch; do
+			gbuc_lcd_gray_blend gbuc_rng_seed gbuc_step_batch gbuc_twi; do
 			if echo "$OUT" | grep -q "^  option $K"; then
 				rm -rf "$OPT_TMP"
 				fail "core options version $v registers the removed option $K (plan.md §12 OD-14/OD-15/OD-17/OD-18)"
@@ -281,6 +291,16 @@ if [ -f "$HERE/tests/spm_test.c" ]; then
 	echo "  ok: movw/ld-X+/adiw + 48 words installed at 0x3E80 (entry 0x3FFD) + erase/load64/write/lock + 3x4.6 ms standby + lock byte + refusals"
 else
 	echo "  SKIP: tests/spm_test.c not present"
+fi
+
+# ------------------------------------------- 3g. TWI/I2C master (§12 OD-28, flaws F22)
+echo "== TWI master: Table 20-7 with no subscriber + the TWI vector (plan.md §12 OD-28)"
+if [ -f "$HERE/tests/twi_test.c" ]; then
+	[ -x "$HERE/tests/twi_test" ] || fail "tests/twi_test not built (run make)"
+	"$HERE/tests/twi_test" || fail "TWI master test failed"
+	echo "  ok: 0x08/0x10/0x20/0x30/0x48/0xA0 + self-clearing TWSTA/TWSTO (B-Rally's polls at 0x34C8 and 0x1490) + TWSR ownership split + word 0x30 taken with TWIE, not without"
+else
+	echo "  SKIP: tests/twi_test.c not present"
 fi
 
 # ------------------------------------------------------- 4. frame hashes

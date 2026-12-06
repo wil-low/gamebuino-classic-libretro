@@ -259,6 +259,10 @@
 #define GBUC_IO_TWSR     0xB9u
 #define GBUC_IO_TWAR     0xBAu
 #define GBUC_IO_TWDR     0xBBu
+#define GBUC_IO_TWCR     0xBCu   /* plan.md §12 OD-28: the TWI control register twi.h models
+	                               * (TWINT/TWEN/TWEA/TWSTA/TWSTO/TWWC/TWIE) — the register the
+	                               * ctx.h comment above called "the TWI register nothing here
+	                               * has a reason to name" until B-RALLY.HEX pinned in twi.c */
 #define GBUC_IO_TWAMR    0xBDu
 #define GBUC_IO_UCSR0A   0xC0u
 #define GBUC_IO_UCSR0B   0xC1u
@@ -305,7 +309,11 @@ enum gbuc_irq {
 	GBUC_IRQ_ADC     = 21,  /* __vector_21, word 0x2A, priority 21 ADC conversion complete  */
 	GBUC_IRQ_PCINT0  = 17,  /* __vector_3,  word 0x06, priority 3  Pin change 0 (port B)    */
 	GBUC_IRQ_PCINT1  = 18,  /* __vector_4,  word 0x08, priority 4  Pin change 1 (port C)    */
-	GBUC_IRQ_PCINT2  = 19   /* __vector_5,  word 0x0A, priority 5  Pin change 2 (port D)    */
+	GBUC_IRQ_PCINT2  = 19   /* __vector_5,  word 0x0A, priority 5  Pin change 2 (port D)    */,
+	GBUC_IRQ_TWI     = 22   /* __vector_24, word 0x30, priority 24 TWI (I2C) — the flag is TWCR.TWINT,
+	                         * its enable TWCR.TWIE. The bit 22 was free in this list (the mirror the
+	                         * §6.2 flag picture carries); the row lives in src/cpu.c, the model raising
+	                         * the flag is src/twi.c (plan.md §12 OD-28). */
 };
 
 /* plan.md §6.1: this struct is the save-state payload together with the state
@@ -495,6 +503,16 @@ struct gbuc_ctx {
 	uint32_t spm_noenable;
 	uint32_t spm_window_expired;
 	uint8_t spm_window;
+
+	/* plan.md §12 **OD-26** (2026-12-06): the boot-section EXECUTION census. COMMUNIT.HEX is the first
+	 * corpus title that calls the bootloader's page-write routine (`write_flash_page` is the macro at
+	 * libraries/Gamebuino/Gamebuino.h:34, the function pointer at flash word 0x3FFD), so "did the guest
+	 * ever reach our shim, and how many times" has to be a number, not a reading of the disassembly.
+	 * Counted once per executed instruction with PC in the boot section (one compare in gbuc_cpu_exec),
+	 * printed on src/libretro.c's short `key:` line — the tg5040 logger cuts long lines at 1083 chars,
+	 * which is why this is not appended to the perf line (measured on doc/device-logs/
+	 * GBUC-2026-12-06-communit-1.txt: its spm census is cut mid-row). */
+	uint32_t boot_exec;
 
 	/* plan2-port P0.2: AtmelContext.Active (AtmelContext.cs:52-59, "some registers
 	 * cause hardware changes when simply read e.g. reading SPDR clears the SPIF

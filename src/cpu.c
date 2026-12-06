@@ -37,6 +37,7 @@
 
 #include "ctx.h"
 #include "timer.h"
+#include "twi.h"      /* plan.md §12 OD-28: GBUC_TWI, the knob the TWI vector row sits inside */
 #include "eeprom.h"
 #include "log.h"
 
@@ -2027,6 +2028,11 @@ static unsigned gbuc_cpu_exec(struct gbuc_ctx *ctx, int *end)
 	                     * early-enable defer can key to an INSTRUCTION and not to a check
 	                     * (gbuc_cpu_check_interrupts) or to a batch boundary (OD-9 (b)). */
 	w = ctx->flash[ctx->pc % GBUC_FLASH_WORDS];
+	/* plan.md §12 OD-26 (2026-12-06): the boot-section census. COMMUNIT.HEX reaches our write_flash_page
+	 * shim, so "did the guest enter the boot section, how often" is printed on libretro.c's short `key:`
+	 * line. One compare per executed instruction, on the fetch line that already reads flash[]. */
+	if (ctx->pc >= GBUC_BOOT_START_WORD)
+		ctx->boot_exec++;
 	id = gbuc_decode[w];
 	size = gbuc_size[w];
 	cycles = gbuc_cycles[w];
@@ -2315,6 +2321,21 @@ static const struct gbuc_irq_ent gbuc_irq_table[] = {
 	 * flag = the model-raised ctx->eeardy, enable = EECR.EERIE bit 3), and the
 	 * dispatcher honours it in two places — the flag/enable test and the clear. */
 	{ GBUC_IRQ_EEREADY, 25, GBUC_IO_EECR,   2, GBUC_IO_EECR,   2, 0, 0x002C },
+#if GBUC_TWI
+	/* The TWI row (plan.md §12 OD-28, 2026-12-06): the flag is TWCR.TWINT (bit 7), its enable
+	 * is TWCR.TWIE (bit 0) — the same register, the ADC/EEARDY shape — and the vector is the
+	 * LAST one the ATmega328P has, word 0x30. Nothing raises the flag but src/twi.c (the model
+	 * sets it when an operation completes), and nothing clears it but the dispatcher here
+	 * (§12.6.2).
+	 *
+	 * The row is INSIDE the knob on purpose. Measured 2026-12-06: with the row unconditional and
+	 * GBUC_TWI = 0, B-Rally's own `sts TWCR, 0xD1` (TWINT|TWEN|TWSTA|TWIE) arms the vector, the
+	 * Wire ISR runs off the guest's byte, and the 0x0A53 pin disappears — so the knob would have
+	 * stopped reproducing the machine it is the measuring stick FOR. With the row inside the knob,
+	 * GBUC_TWI = 0 is the 2026-12-06 machine exactly (no row, no model, TWSTA never clears) and
+	 * the pin returns; tests/twi_test.c asserts both sides. */
+	{ GBUC_IRQ_TWI,    24, GBUC_IO_TWCR,   7, GBUC_IO_TWCR,   0, 0, 0x0030 },
+#endif
 };
 #define GBUC_IRQ_ROWS ((int)(sizeof(gbuc_irq_table) / sizeof(gbuc_irq_table[0])))
 
@@ -2342,6 +2363,9 @@ static const char *const gbuc_irq_names[GBUC_IRQ_ROWS] = {
 	"int0", "pcint0", "pcint1", "pcint2", "ocfa2", "ocfb2", "ovf2",
 	"icf1", "oca1", "ocb1", "ovf1", "oca0", "ovf0", "spi_stc",
 	"usart_rx", "usart_udre", "usart_txc", "adc", "eeprom"
+#if GBUC_TWI
+	, "twi"   /* the row above: the census name must stay aligned with gbuc_irq_table */
+#endif
 };
 #endif
 

@@ -329,3 +329,28 @@ Measured on 2026-12-05 (the proof chain, host to guest):
    **same** panel hash `16DE55952D8A2219` at frame 120 (`sd_read_test` reads the file and prints it);
    a `CHANGED456` image gives `2877337125E10F60`, the date-stamped seed of the default image gives
    `154AFDA7D776D760`.
+
+## 7. The TWI leg that gates a Wire title (2026-12-06, plan.md §12 **OD-28**, flaws §F22)
+
+`B-RALLY.HEX` is the first corpus title whose `setup()` touches the **accelerometer** before the card,
+and that leg is a `Wire` (TWI) transaction: `Wire.begin()` → `testACC()` → `beginTransmission(0x53)` →
+`twi_writeTo()`. With no TWI model the core had no `TWCR`, no TWI vector row, no self-clearing
+`TWSTA`/`TWSTO` and no `TWINT`, so the title pinned in the Wire library's bus-wait loop (word `0x0A53`,
+byte `0x14A6`) and **never reached `PFFS.begin()`** — measured: `DDRB` bit 2 clear, `sd cmd0=0`,
+`eeprom w=0` at the freeze. The card model was never the problem; the card was simply never asked for.
+
+The cure is the TWI master with **no subscribers** (OD-28, ruling T1): every address phase NACKs
+(`0x20`/`0x48`), which is what a real ATmega328P does with nothing on SDA/SCL, and the game's own
+`adxl345.ino:4-7` ("use the accelerometer *if available*") is designed for exactly that answer.
+Measured A/B (`./tests/probe_restart tests/games/B-RALLY.HEX 240 60=256 62=0 --sdimg=Saves/GBUC`):
+
+| side | pin word `0x0A53` | card | EEPROM |
+|---|---|---|---|
+| `GBUC_TWI=0` (the 2026-12-06 machine) | hits from frame 61 | `cmd0=0`, CS never active | `w=0` |
+| `GBUC_TWI=1` (shipped) | **0 hits** | `cmd0/8/16/55/ACMD41` + 34×`CMD17`, 22 304 B published | `w=9210`, `ok=1024` |
+
+Two facts this leaves open, both named in §F22: the `CMD17` **data phase answers zeros**
+(`sd_reads=0`, `sd_zeros=17408` — a P4b/P5 matter, not this axis), and the Wire library's error path
+**retries forever** with no ACK (158 260 repeated starts in 240 frames, ~35 % of the frame budget in the
+ISR chain), so the panel stops advancing after frame ~120. Whether B-Rally enters the gate/pak set is
+the owner's call; it is not a gate title today.

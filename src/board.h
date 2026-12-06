@@ -49,6 +49,7 @@
 #include "usart.h"  /* struct gbuc_usart, the USART0/Serial model (plan2-port §4 P1) */
 #include "eeprom.h" /* struct gbuc_eeprom, the EEPROM model (plan.md §6.6, plan2-port §4 P2) */
 #include "sd.h"     /* struct gbuc_sd, the READ-ONLY card (plan.md §6.7, plan2-port §4 P4b) */
+#include "twi.h"    /* struct gbuc_twi, the TWI/I2C master with no subscribers (plan.md §12 OD-28) */
 #include "audio.h"  /* struct gbuc_audio, the OCR2B sound model (plan.md §6.5, plan2-port §4 P3) */
 #include "settings.h" /* the SETTINGS_PAGE 0x7780..0x77FF (plan.md §12 OD-12, plan2-port §2 D32) */
 
@@ -95,6 +96,8 @@ struct gbuc_board {
 	struct gbuc_audio audio;  /* audio: the OCR2B write stream -> 735 samples/frame */
 	struct gbuc_sd sd;      /* the read-only SD card: PB2 CS + the image blocks
 	                     * (plan.md §6.7, plan2-port §4 P4b, doc/sdcard.md) */
+	struct gbuc_twi twi;    /* TWI/I2C master, no subscribers: TWCR/TWSR/TWDR/TWAR + the TWI
+	                     * vector (plan.md §12 OD-28 — the axis that pinned B-Rally in twi.c) */
 	struct gbuc_diag diag;    /* counters only: EEPROM/ADC/SD CS/USART touches */
 
 	/* Frame/clock counters. cycles_ran is the plan.md §10.2 perf numerator:

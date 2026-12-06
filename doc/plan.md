@@ -2336,6 +2336,114 @@ written song page — the owner's ruling is needed before P5 can call flash part
   Gate re-run after the tool rewrite: `./tests/run-tests.sh` rc=0 (129/418/519, lcd all, sd 72,
   golden match both machines).
 
+**OD-27 — RATIFIED 2026-12-06 (owner: “let's ditch COMMUNIT support, it's unfinished and laggy, sound is
+monotonic with the latest changes. Revert changes in volume”): COMMUNIT.HEX is out of scope, and the
+settings page's volume pair stays 1/1.**
+
+*The axis.* The page's volume pair (offsets 29/30) is the one field whose “maximum” depends on which
+library a title was built against: the 2015 corpus library scales amplitude **linearly** by
+`globalVolume` (`libraries/Gamebuino/Sound.cpp:437`, `VOLUME_GLOBAL_MAX 1`), the 2016 board-manager
+library uses it as a **bit shift** (`Gamebuino-Classic/utility/Sound.cpp:437`:
+`(out*chanVol*stepVol) << globalVolume) / 128`, `VOLUME_GLOBAL_MAX 7`). Page 1/1 is therefore the corpus
+ceiling (duty 252) and 1/64 scale for a 2016-era title — COMMUNIT's measured −48 dBFS on tg5040. §F21
+is the measurement, §F21a the 79-ROM census of the cure: **7/7 costs 52 titles 1.3 dB (duty ceiling
+252 → 228) and 7 more up to 2.5 dB, and gains 16 titles +6…+23 dB; median ×0.862.**
+
+*The ruling.* GBUC ships the corpus machine, so the shipped value stays **1/1** (`src/settings.c`
+`GBUC_SET_OFF_VOL_MAX`/`VOL_DEF`), the page equals the compiled fallbacks again, and `tests/board_test`
+`:3786`/`:3972` (which assert exactly that) are green: gate `./tests/run-tests.sh` rc=0, 63 `ok`,
+board 519/0, lcd all, sd 72/0, spm PASS, golden hashes match on both machines. No menu row was added:
+the axis has no consumer in the shipped title set (plan.md §12 OD-14: an axis with no consumer gets no
+knob), so the menu stays at the two rows OD-17/OD-18 counted.
+
+*The scope line.* COMMUNIT.HEX is **not a target**: not a gate title, not in the pak payload
+(`make-pakz.sh:41` ships `BRAVERAT.HEX`/`MOUMOU.HEX` only), and its `write_flash_page` line (§F20) stays
+recorded as measured fact. “Monotonic” is the title's own design, not a core defect: it has one sound
+feature (`loadSong(0)` once in `setup()` → `playTrack(0)`/`playTrack(1)` looping one self-programmed
+1024-byte page; §F21), and its lag is its own 672 k cycles per drawn frame against a 20 fps target.
+What is kept from the investigation because it measures and costs nothing: the `key:` line's
+`song@0x7380` digest and SPM census, and the probe legs `--sdimg=`/`--setpage=`/`--setvol=`
+(`tests/probe_audio.c`) that produced §F21a. Reopen triggers, named so this is not re-litigated: a
+2016-era title enters the gate/pak set, a per-ROM discriminator is built (the page layout is identical
+in both generations — `OFFSET_VOLUME_MAX 29` in both `settings.c` — so it must come from the code, i.e.
+the shift-vs-multiply in the ISR's amplitude stage), or the owner asks for a volume knob.
+
+**OD-28 — RATIFIED 2026-12-06 (owner: “T1”): the TWI master is modelled with NO subscribers; an
+ADXL345 device model is NOT built.**
+
+*The axis.* `B-RALLY.HEX` is the first corpus title with a `Wire` leg, and it pinned: after the A press
+the machine ran at full speed with the PC stuck on word `0x0A53` (byte `0x14A6`,
+`lds r24,0x0544` — the Wire library's status byte) and the panel frozen. The core had **no TWI model at
+all**: `src/ctx.h` named `TWBR`/`TWSR`/`TWAR`/`TWDR`/`TWAMR` and no `TWCR`, and the dispatcher had no
+TWI row, so `TWINT` was never raised and `TWSTA`/`TWSTO` never cleared. §F22 is the ledger row.
+
+*What the compiled game owes the master* (read out of `B-RALLY.HEX`, not recalled): the ISR is at vector
+word `0x30` (word `0x60` holds `jmp 0x540E`) and switches on `lds r24,0x00B9; andi 0xF8` = `TW_STATUS`
+over `0x00/0x08/0x10/0x18/0x20/0x28/0x30/0x38/0x40/0x48/0x50/0x58/0x60/0x68/0x70/0x78/0x88/0x98`;
+byte `0x1490` polls **TWCR bit 3 (TWSTO) clearing**, byte `0x34C8` polls **TWCR bit 4 (TWSTA)
+clearing**, and only then does byte `0x34D0` write the Wire status byte Idle — the loop's own escape.
+The timeout dword at `0x0546..0x0549` has **no writer** (8 reads, 0 stores), so it is 0 = “no timeout”:
+the loop waits for a state only a TWI interrupt advances.
+
+*The ruling.* Model the master, **no subscribers on the bus** — which is what a real ATmega328P does
+with nothing on SDA/SCL, and the reading the game is designed for (`adxl345.ino:4-7`: “use the
+accelerometer *if available*”):
+
+- Table 20-7 answers: START `0x08`, repeated start `0x10`, SLA+W **NACK `0x20`**, data **NACK `0x30`**,
+  SLA+R **NACK `0x48`**, data-received-not-ack `0x58`, STOP `0xA0`.
+- `TWSTA`/`TWSTO` are **self-clearing**, `TWINT` is **raised** by the model and cleared by the
+  dispatcher's service (§12.6.2), `TWSR` bits 7..3 are the hardware's status and bits 2..0 the guest's
+  prescaler, `TWCR` bit 2 (`TWWC`) clears on every completed op.
+- A `TWINT` strobe with no action bit while the bus is idle has **no row in Table 20-7**: the model
+  acknowledges the strobe and leaves `TWSR` alone (counted `idle`, never answered with an invented
+  status). That shape is reachable — the game's own ISR writes `TWCR = 0xA4` at byte `0x5604`.
+- Slave mode (`TWAR.TWEN` + `TWEA`, the `0x68..0x98` statuses), arbitration lost (`0x38`/`0x40`), clock
+  stretching, SCL/SDA line state and the bus-busy status `0x68` are **not modelled** and named in
+  `src/twi.h`; a `TWAR` write with bit 0 is counted `slave`, not answered.
+- Zero time, the house rule (`spi.c`/`usart.c`/`adc.c` all complete on the write). Real hardware at
+  `TWBR = 12` (Arduino's `Wire.begin()` for 400 kHz) spends ~25 µs per byte (~400 cycles); a title with
+  a real ADXL345 pays ~2 800 cycles for `getAccelerometerData()` per 20 Hz frame (~0.35 % of the
+  800 000-cycle frame). Not modelled, named.
+
+*Why not an ADXL345 device model (T2).* tg5040 has no accelerometer to read, so its 6 axis bytes would
+be invention — plan2-port §6's last tier. Golden has **no TWI device at all** (Simbuino4Web ships
+ADC/SPI/USART/Lcd/Buttons/EEPROM/SdDevice/Loader), and the corpus ships a WIREON-off B-Rally build
+(`bin/B-Rally_SimbuinoVersion.hex` touches `0xB8..0xBC` **0** times, the published build **25**) — that
+is how golden runs this title. THIRD-PARTY.md §6 carries the “we do more than golden” row.
+
+*The knob.* `GBUC_TWI` (default 1) is a **build knob**, not a menu row (OD-14: an axis whose measurements
+settled the answer ships as a code default): `0` is the 2026-12-06 machine exactly — no model **and no
+dispatcher row**, because with the row unconditional the guest's own `sts TWCR, 0xD1` (TWINT|TWEN|TWSTA|
+TWIE) arms the vector, the Wire ISR runs off the guest's byte and the pin disappears, so the knob would
+stop reproducing the machine it measures. `gbuc_twi` is in `tests/run-tests.sh` stage 2b's forbidden-key
+list; the menu stays at the 3 rows OD-18 counted.
+
+*The A/B, measured 2026-12-06* (`./tests/probe_restart tests/games/B-RALLY.HEX 240 60=256 62=0
+--sdimg=Saves/GBUC --watchpc=0x0A53,0x1A68,0x2A07`):
+
+| side | pin word `0x0A53` | escape `0x1A68` | ISR `0x2A07` | card | EEPROM | panel |
+|---|---|---|---|---|---|---|
+| `GBUC_TWI=0` (the 2026-12-06 machine) | **hits from frame 61** | 0 | 0 | `cmd0=0`, CS never active | `w=0` | 10 584 B |
+| `GBUC_TWI=1` (shipped) | **0 hits** | hits | hits | `cmd0/8/16/55/ACMD41` + 34×`CMD17`, 22 304 B published | `w=9210`, `ok=1024` | 10 584 B |
+
+Both sides: `halted=0`, no illegal opcode, the same panel picture. The model is what moves the title from
+“stuck in the Wire busy-wait” to “drives the card and writes the EEPROM”.
+
+*What the model exposes, named.* With no ACK ever, the Wire library's error path **retries forever**:
+158 260 repeated starts and 316 523 ops in 240 frames, 556 412 IRQs (~2 318/frame ≈ 35 % of the
+266 666-cycle frame budget in the ISR chain), and the panel stops advancing after frame ~120. On real
+hardware the same livelock costs bus time (~400 cycles/byte), so the CPU mostly waits; our zero-time rule
+charges ~0, so the livelock is visible as ISR traffic instead. That is a divergence, not a defect: the
+title has no subscriber to talk to, and the honest answer is NACK.
+
+*The state-format deferral.* The TWI block is **not** in the save state (`GBUC_STATE_VERSION` stays 3):
+a restore re-seeds `phase = IDLE` and the census. Named in `src/twi.h`; reopen trigger: a title that
+saves mid-transaction, or the next format bump (the `sd`/`usart`/`eeprom` blocks are the precedent).
+
+*Reopen triggers.* A subscriber model (an ADXL345, or a second master for arbitration), a title that
+needs the bus to ACK, the owner asking for the state block, or a device log showing the card leg still
+not reached on tg5040.
+
 ## 13. Appendix — evidence and references
 
 Local material
@@ -4378,3 +4486,84 @@ F18 stays gated content-independently by `tests/cpu_test` stages 13/14/15.
   `=0` leg, and the 3 subscriber-count assertions (373/431/433) need "panel + card + sink = 3"
   because `src/board.c` now subscribes `gbuc_sd_mosi` to the SPI list). Changing what a gate
   accepts is the owner's call (AGENTS.md), so nothing was weakened and no assertion was edited.
+
+- 2026-12-06 (host + device, doc/simulation-flaws.md **§F21**, owner: "I can hear no sound in
+  COMMUNIT.HEX, it runs silently" → "still no sound on device, new log"): **the settings page's
+  volume pair is a bit SHIFT in the 2016 library, and the shipped 1/1 played COMMUNIT's own BGM at
+  1 % of full scale.** The device log `doc/device-logs/GBUC-2026-12-06-communit-2.txt` shows a
+  healthy game (`lit=523`, 267 panel frames, player moving, `stalls=0`, 101-102 % of 16 MHz) whose
+  audio axis is `vals=0..2`, `-48..-54 dBFS`, and whose own boot line names the source of the
+  value: `settings: defaults page at 0x7780 … volume=1/1`. Host A/B
+  (`tests/probe_audio ~/Arduino/hex/COMMUNIT.HEX 120 60=256 --sdimg=<card with SOUND.DAT+DATA.DAT>
+  --sd=on --setvol=N`): page volume 1 → duty 0..2 / −48 dBFS; 2 → 0..6; 3 → 0..14;
+  **7 → 0..252 / −12 dBFS**; erased page → 0..252. Mechanism: the 2016 board-manager library's output
+  stage is `(outputVolume * chanVolumes * stepVolume) << globalVolume) / 128`
+  (`Gamebuino-Classic/utility/Sound.cpp:437`) with `VOLUME_GLOBAL_MAX 7` (`utility/settings.c:78`,
+  page offsets 29/30), where the 2015 corpus library scales linearly with `VOLUME_GLOBAL_MAX 1`
+  (`libraries/Gamebuino/Sound.cpp:437`, `settings.c:78`). **7 is full scale in both** because
+  (`libraries/Gamebuino/Sound.cpp:437`, `settings.c:78`). 7 is full scale in the *formula* of both
+  generations, because `setVolume()` clamps `globalVolume = volume % (volumeMax + 1)`
+  (`libraries/Gamebuino/Sound.cpp:595`): a 2015-era title maps `7 % 2 = 1`. **It is not free in
+  loudness** — the 79-ROM census of `--setvol=1` vs `--setvol=7` at 600 frames
+  (`doc/artifacts/volab-page-volume-census-2026-12-06.txt.xz`, doc/simulation-flaws.md **§F21a**) says:
+  52 titles at **×0.86 (−1.3 dB**, duty ceiling 252 → 228**)**, 7 more at −1.4…−2.5 dB, 2 unchanged,
+  and **16 titles at +6…+23 dB** (the 2016-era ones, from inaudible to full: ELVENTUR −66→−42 dB,
+  CHUCKIEG, MAKERBU4, GEMGEM, SIENATOW, POKER, HIRAGANA, MAZE, MYRPG …); median **×0.862**. So the pair
+  moves from 1/1 to **7/7** in `src/settings.c` as the shape that makes the 2016-era titles audible, and
+  §F21a names the cost and the two alternatives (1/1 + a menu row for an axis the measurements have not
+  settled — plan.md §12 OD-14's rule; or a per-ROM choice, which needs the shift-vs-multiply fingerprint
+  because both generations put the volume pair at page offsets 29/30). That call is the owner's.
+  *Also measured, and the reason the card question is closed for this title:* COMMUNIT has exactly
+  one sound feature — `loadSong(0)` once in `setup()` (`gamebuino-community-rpg.ino:64`), which reads
+  1024 bytes from `SOUND.DAT` and self-programs them at program byte `0x7380`, then `playTrack(0)`
+  and `playTrack(1)` on a loop; **no title has per-event melodies**, so a silent card means a silent
+  game. A card whose `SOUND.DAT` is erased (`0xFF`-filled) reproduces the device's census *exactly*
+  (`spm 536/512/8/8`, `boot 5408`, −54 dBFS, 7 OCR2B writes) and is distinguishable from the volume
+  axis by the write count (7 vs ~1000), which is why the `key:` line now also prints
+  `song@0x7380:` (the first eight words the title self-programmed: `0000 FFFF …` with the real
+  `SOUND.DAT`, `FFFF FFFF …` with an erased file). *Gate:* with 7/7 `tests/run-tests.sh` is red on
+  the two `tests/board_test` rows that assert the old value (`:3786`, `:3972` — "the defaults page
+  does not change the game's volume" / "the same OCR2B range as the erased page"); §F21 is the
+  evidence that the second holds only for the 2015-era scaling, and changing what they accept is the
+  owner's call, so no assertion was edited.
+
+- 2026-12-06 (host + device, §12 **OD-27**, owner: "let's ditch COMMUNIT support, it's unfinished and
+  laggy, sound is monotonic with the latest changes. Revert changes in volume"): **COMMUNIT.HEX is out of
+  scope and the settings page's volume pair goes back to 1/1.** The same day measured the axis (§F21,
+  §F21a): page volume 1 is the corpus ceiling (duty 252, COMMUNIT −48 dBFS) and 7 is the 2016-era ceiling
+  (duty 252, COMMUNIT −12 dBFS), and the 79-ROM census at 600 frames priced the swap — 52 titles ×0.86
+  (−1.3 dB), 7 titles −1.4…−2.5 dB, 2 unchanged, 16 titles +6…+23 dB, median ×0.862
+  (`doc/artifacts/volab-page-volume-census-2026-12-06.txt.xz`). The corpus machine is the product, so the
+  value that costs it 1.3 dB is not shipped: `src/settings.c` VOL_MAX/VOL_DEF 7 → **1**, `src/settings.h`
+  and the OD-12 block in `src/libretro.c` carry the reason, and no menu row was added (OD-14: an axis with
+  no consumer in the shipped title set gets no knob).
+  *Gate, both sides of the revert measured*: with 7/7 `tests/board_test` was red on the two rows that
+  assert the fallback equality (`:3786`, `:3972`); with 1/1 restored — `./tests/run-tests.sh` **rc=0,
+  63 `ok`**, board_test 519/0, lcd_test all, sd_test 72/0, spm_test PASS, "all golden hashes match (both
+  machines: erased, page)". Device-visible confirmation through the shipping glue (`tools/host-view.sh`,
+  which applies the page exactly as the `.so` does): `blocks.hex key: f=60 … vals=0..252 db=-30` (ceiling
+  restored) and `COMMUNIT.HEX settings: … volume=1/1 … vals=0..2 db=-48` (the accepted state of a dropped
+  title). `./build.sh tg5040` → AUDIT PASS, `.so` md5 `fb500210f4f177d074cd8f04dd729502`;
+  `./make-pakz.sh tg5040` → `out/nextui.gbuc.tg5040.pakz`
+  sha256 `116bc0a705814169ee2108abc4aed4392c7bca03d23fba61ddf3562964e1a48b` (the payload ships
+  `BRAVERAT.HEX`/`MOUMOU.HEX` only — `make-pakz.sh:41` — so nothing had to be removed for COMMUNIT).
+
+- 2026-12-06 (host, §12 **OD-28**, owner: "T1"): **the TWI master is modelled** — `src/twi.h`/`src/twi.c`
+  (the Table 20-7 answers with no subscriber, self-clearing `TWSTA`/`TWSTO`, model-raised `TWINT`, the
+  `TWSR` ownership split), `GBUC_IO_TWCR 0xBCu` + `GBUC_IRQ_TWI = 22` in `src/ctx.h`, the TWI row in
+  `src/cpu.c`'s dispatcher table (word `0x30`, flag `TWCR.7`, enable `TWCR.0`, **inside the knob**),
+  `struct gbuc_twi` in `src/board.h` + `gbuc_twi_attach()` in `src/board.c`, the `twi` census column in
+  `src/diag.c`, and `tests/twi_test.c` (gate stage 3g). `GBUC_TWI = 0` is the 2026-12-06 machine: no
+  model, no row.
+  *Measured, both sides* (`./tests/probe_restart tests/games/B-RALLY.HEX 240 60=256 62=0
+  --sdimg=Saves/GBUC --watchpc=0x0A53,0x1A68,0x2A07`): knob 0 pins on word `0x0A53` from frame 61 with
+  `cmd0=0`/`eeprom w=0`; knob 1 has **0 hits** on that word, runs the escape at `0x1A68` and the ISR at
+  `0x2A07`, drives the card (`cmd0/8/16/55/ACMD41` + 34×`CMD17`, 22 304 bytes published) and writes the
+  EEPROM (`w=9210`, `ok=1024`). Both `halted=0`, panel 10 584 B.
+  *Gate*: `make -j8` warning-free on **both** knob sides, `./tests/run-tests.sh` **rc=0** — twi_test
+  53/0 (knob 1) and 12/0 (knob 0), board/lcd/sd/spm/ihex/cpu all green, and **all ten golden frame-hash
+  rows unchanged** (`C933B8D1`/`8FFC20CF`/`8F6B3B51`/`3F7DF22B`/`CC32F84F` erased, the same five on the
+  page machine, `halts=0`): the corpus never writes `0xB8..0xBC`, so the model is inert on it.
+  *Named, not modelled*: slave mode, arbitration, clock stretching, line state, `0x68`; the save-state
+  block (version stays 3); the ~400 cycles/byte transfer time; and the Wire library's retry livelock
+  (158 260 repeated starts in 240 frames, ~35 % of the frame budget in the ISR chain) — §F22.

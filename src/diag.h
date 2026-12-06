@@ -121,6 +121,23 @@ struct gbuc_diag {
 	uint32_t usart_frame;
 	uint32_t usart_pc;
 
+	/* TWI master (plan.md §12 OD-28, src/twi.c): the GUEST writes of the registers the TWI
+	 * exposes, and what the master state machine answered. Fed by the model, which owns
+	 * TWCR/TWSR/TWDR/TWAR — the spi/usart/eeprom precedent, so diag has NO hook on those
+	 * addresses (a hook there would count the model's own stores as guest writes). The op
+	 * counts follow the enum gbuc_diag_twi_kind order below; twi_status is the last Table 20-7
+	 * status answered, twi_frame/twi_pc the first op (B-Rally's freeze is a Wire busy-wait, so
+	 * "which title touched TWI, from where" is the row the device perf line has to show).
+	 * GBUC_TWI = 0 attaches no hooks, so every field here stays 0 — the A side of the knob,
+	 * asserted in tests/twi_test.c. */
+	uint64_t twi_cr_w, twi_sr_w, twi_dr_w, twi_ar_w;
+	uint64_t twi_ops, twi_starts, twi_restarts, twi_stops, twi_nacks, twi_idle, twi_off;
+	uint64_t twi_held, twi_irq, twi_slave;
+	uint8_t  twi_status;
+	int      twi_seen;
+	uint32_t twi_frame;
+	uint32_t twi_pc;
+
 	/* SPI (plan2-port P0.1, src/spi.c): SPDR writes, the SPE=1 subset of them,
 	 * bytes broadcast to subscribers, MISO reads, bytes a slave published, and
 	 * bytes assembled by the software-SPI bit-bang (knob GBUC_SPI_BITBANG).
@@ -239,6 +256,31 @@ void gbuc_diag_usart_read(struct gbuc_diag *d);
 void gbuc_diag_usart_held(struct gbuc_diag *d);
 void gbuc_diag_usart_ucsr0a_w(struct gbuc_diag *d);
 void gbuc_diag_usart_ucsr0b_w(struct gbuc_diag *d);
+
+/* The TWI feeds (plan.md §12 OD-28): src/twi.c owns TWCR/TWSR/TWDR/TWAR, so these are the only
+ * way that census advances (the spi_publish/usart_* precedent). `reg` is the enum
+ * gbuc_diag_twi_reg order; `kind` the enum gbuc_diag_twi_kind order, `status` the Table 20-7 byte
+ * the model answered (0 for the refusals), frame/pc from the machine at the moment of the op. */
+enum gbuc_diag_twi_reg {
+	GBUC_DIAG_TWI_TWCR = 0, GBUC_DIAG_TWI_TWSR = 1, GBUC_DIAG_TWI_TWDR = 2, GBUC_DIAG_TWI_TWAR = 3
+};
+
+enum gbuc_diag_twi_kind {
+	GBUC_DIAG_TWI_OP = 0,   /* a completed op with no more specific row below            */
+	GBUC_DIAG_TWI_START,    /* 0x08 start transmitted                                   */
+	GBUC_DIAG_TWI_RESTART,  /* 0x10 repeated start transmitted                        */
+	GBUC_DIAG_TWI_STOP,     /* 0xA0 stop generated, operation over                    */
+	GBUC_DIAG_TWI_NACK,     /* 0x20 / 0x30 / 0x48 / 0x58: the no-subscriber answer     */
+	GBUC_DIAG_TWI_IDLE,     /* the strobe Table 20-7 has NO row for (named in twi.h)  */
+	GBUC_DIAG_TWI_OFF,      /* strobe with TWEN clear: the interface is off            */
+	GBUC_DIAG_TWI_IRQ,      /* TWINT left set with TWIE set: the vector is armed       */
+	GBUC_DIAG_TWI_SLAVE,    /* TWAR write with TWEN (bit 0): slave mode asked, not modelled */
+	GBUC_DIAG_TWI_HELD      /* strobe ctx->active refused (plan2-port §2 D11, §3 P0.2)  */
+};
+
+void gbuc_diag_twi_write(struct gbuc_diag *d, unsigned reg, uint8_t val);
+void gbuc_diag_twi_op(struct gbuc_diag *d, unsigned kind, uint8_t status,
+	uint32_t frame, uint32_t pc);
 
 /* One-line summary for the log: "eeprom w=.. r=.. EEWE=1 pc=0x.. | adc ... |
  * sd ... | usart ...". Returns buf for chaining.

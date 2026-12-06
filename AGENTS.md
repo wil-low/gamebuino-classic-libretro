@@ -94,15 +94,27 @@ state.c` do not exist). The licence baseline is OD-1 Option A: MIT→MIT transla
   menu entry — the shipped menu is **2 options** (`gbuc_lcd_contrast_ramp`, `gbuc_logging`), and
   `tests/run-tests.sh` stage 2b fails if a settled axis's key
   (`gbuc_audio_dcblock`, `gbuc_audio_pace`, `gbuc_loader`, `gbuc_audio_enabled`, `gbuc_audio_volume`,
-  `gbuc_lcd_gray_blend`, `gbuc_rng_seed`, `gbuc_step_batch`) reappears in the payload. Count history: 8 → 7 (OD-14) → 5
+  `gbuc_lcd_gray_blend`, `gbuc_rng_seed`, `gbuc_step_batch`, `gbuc_twi`) reappears in the payload. Count history: 8 → 7 (OD-14) → 5
   (OD-15) → **3** (plan.md §12 **OD-17**, 2026-11-28: gray blend and RNG seed left the menu, the blend depth
   stays 3 in code — inert, no consumer — and the RNG mode stays `random`; `gbuc_options_read()` asks for
   neither key, so a stale `minarch.cfg` cannot move the machine) → **2** (plan.md §12 **OD-18**, 2026-11-28:
   the step batch left the menu as `GBUC_STEP_BATCH = 16` in `src/ctx.h`, because the measured curve saturates
   and 16 is the smallest value the device anchors put over the 16 M cycles/s gate) → **3** (plan2-port §4 P4b,
   2026-12-05: `gbuc_sd_enabled` joined the menu — the one axis the measurements have **not** settled, so it is a
-  switch and not a code default; no shipped title is known to drive CS active). Adding an option moves
-  stage 2b's count constant, and an axis with no consumer gets no knob either (there is nothing to A/B).
+  switch and not a code default; no shipped title is known to drive CS active) → **3** (plan.md §12
+  **OD-28**, 2026-12-06: the TWI master ships as the code default `GBUC_TWI = 1` with `-DGBUC_TWI=0` as the
+  measuring stick — the answer is hardware-derived (a bus with no subscriber NACKs every address phase), so
+  it is not a player-facing axis; `gbuc_twi` is in the forbidden list above and the menu stays 3).
+  Adding an option moves stage 2b's count constant, and an axis with no consumer gets no knob either
+  (there is nothing to A/B).
+- **The TWI master is modelled with NO subscribers (plan.md §12 OD-28, flaws §F22):** `src/twi.c` answers
+  Table 20-7 (`0x08`/`0x10`/`0x20`/`0x30`/`0x48`/`0x58`/`0xA0`), self-clears `TWSTA`/`TWSTO`, raises
+  `TWINT`, and the dispatcher's TWI row (word `0x30`, flag `TWCR.7`, enable `TWCR.0`) sits **inside the
+  knob** — with the row unconditional the guest's own `sts TWCR, 0xD1` arms the vector and `GBUC_TWI=0`
+  stops reproducing the machine it measures. `B-RALLY.HEX` is the title that proved it: knob 0 pins on
+  word `0x0A53` (the Wire bus-wait) with `sd cmd0=0`, knob 1 has 0 hits there and drives the card
+  (`cmd0/8/16/55/ACMD41` + 34×`CMD17`). An ADXL345 device model is **not** built (tg5040 has no
+  accelerometer; golden has no TWI device at all and the corpus ships a WIREON-off B-Rally build).
 - **No bootloader, no loader (plan.md §12 OD-11, menu closed by **OD-14**):** the core ships and reads **no**
   `gamebuino_boot.hex`; word `0x3FFE` is answered by our own `ret` — `GBUC_LOADER_SHIM = 1` in `src/board.h` is the
   machine's default (the erased-vector measuring stick is `-DGBUC_LOADER_SHIM=0`, gated by `tests/board_test`

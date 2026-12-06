@@ -370,6 +370,52 @@ void gbuc_diag_usart_read(struct gbuc_diag *d)
 	d->usart_rd++;
 }
 
+/* The TWI feeds (plan.md §12 OD-28): src/twi.c owns every TWI register, so these are the
+ * only way the census moves — the spi/usart/eeprom precedent (see diag.h). */
+void gbuc_diag_twi_write(struct gbuc_diag *d, unsigned reg, uint8_t val)
+{
+	if (d == NULL) {
+		return;
+	}
+	switch (reg) {
+	case GBUC_DIAG_TWI_TWCR: d->twi_cr_w++;  break;
+	case GBUC_DIAG_TWI_TWSR: d->twi_sr_w++;  break;
+	case GBUC_DIAG_TWI_TWDR: d->twi_dr_w++;  break;
+	case GBUC_DIAG_TWI_TWAR: d->twi_ar_w++;  break;
+	default: return;
+	}
+	(void)val;   /* the registers are plain storage in ctx->io; diag keeps counts, not copies */
+}
+
+void gbuc_diag_twi_op(struct gbuc_diag *d, unsigned kind, uint8_t status,
+	uint32_t frame, uint32_t pc)
+{
+	if (d == NULL) {
+		return;
+	}
+	switch (kind) {
+	case GBUC_DIAG_TWI_OP:      d->twi_ops++;     break;
+	case GBUC_DIAG_TWI_START:   d->twi_ops++; d->twi_starts++;  break;
+	case GBUC_DIAG_TWI_RESTART: d->twi_ops++; d->twi_restarts++; break;
+	case GBUC_DIAG_TWI_STOP:    d->twi_ops++; d->twi_stops++;   break;
+	case GBUC_DIAG_TWI_NACK:    d->twi_ops++; d->twi_nacks++;   break;
+	case GBUC_DIAG_TWI_IDLE:    d->twi_ops++; d->twi_idle++;    break;
+	case GBUC_DIAG_TWI_OFF:     d->twi_off++;   break;
+	case GBUC_DIAG_TWI_IRQ:     d->twi_irq++;   break;
+	case GBUC_DIAG_TWI_SLAVE:   d->twi_slave++; break;
+	case GBUC_DIAG_TWI_HELD:    d->twi_held++;  break;
+	default: return;
+	}
+	if (status != 0u) {
+		d->twi_status = status;
+	}
+	if (!d->twi_seen && kind != GBUC_DIAG_TWI_IRQ) {
+		d->twi_seen = 1;
+		d->twi_frame = frame;
+		d->twi_pc = pc;
+	}
+}
+
 void gbuc_diag_usart_held(struct gbuc_diag *d)
 {
 	if (d == NULL) {
@@ -603,7 +649,9 @@ void gbuc_diag_summary(const struct gbuc_diag *d, char *buf, size_t len)
 		" | pin r=%llu/%llu/%llu obs=%02X/%02X/%02X low=%02X/%02X/%02X first=%c@f%u %02X ddr=%02X pc=%X"
 		" | audio w=%llu range=%u..%u <128=%llu ==128=%llu s=%llu muted=%llu lost=%llu "
 		"rms=%d peak=%d mode=%u d=%u f=%u.%02u dw=%llu frz=%llu"
-		" | spm e=%llu l=%llu w=%llu f=%llu priv=%llu ee=%llu noen=%llu win=%llu stall=%llu",
+		" | spm e=%llu l=%llu w=%llu f=%llu priv=%llu ee=%llu noen=%llu win=%llu stall=%llu"
+		" | twi w=%llu/%llu/%llu/%llu ops=%llu sta=%llu rst=%llu sto=%llu nack=%llu "
+		"idle=%llu off=%llu held=%llu irq=%llu slave=%llu sts=0x%02X f%u@0x%X",
 		(unsigned long long)d->eeprom_w, (unsigned long long)d->eeprom_r,
 		(unsigned long long)d->ee_ok,
 		(unsigned long long)d->ee_no, (unsigned long long)d->ee_busy,
@@ -664,7 +712,15 @@ void gbuc_diag_summary(const struct gbuc_diag *d, char *buf, size_t len)
 		(unsigned long long)(d->spm_ctx ? d->spm_ctx->spm_ee_block : 0u),
 		(unsigned long long)(d->spm_ctx ? d->spm_ctx->spm_noenable : 0u),
 		(unsigned long long)(d->spm_ctx ? d->spm_ctx->spm_window_expired : 0u),
-		(unsigned long long)(d->spm_ctx ? d->spm_ctx->spm_cycles : 0u));
+		(unsigned long long)(d->spm_ctx ? d->spm_ctx->spm_cycles : 0u),
+		(unsigned long long)d->twi_cr_w, (unsigned long long)d->twi_sr_w,
+		(unsigned long long)d->twi_dr_w, (unsigned long long)d->twi_ar_w,
+		(unsigned long long)d->twi_ops, (unsigned long long)d->twi_starts,
+		(unsigned long long)d->twi_restarts, (unsigned long long)d->twi_stops,
+		(unsigned long long)d->twi_nacks, (unsigned long long)d->twi_idle,
+		(unsigned long long)d->twi_off, (unsigned long long)d->twi_held,
+		(unsigned long long)d->twi_irq, (unsigned long long)d->twi_slave,
+		(unsigned)d->twi_status, (unsigned)d->twi_frame, (unsigned)d->twi_pc);
 }
 
 /* Progress = the panel is being REFRESHED, i.e. the game's Display::update() is
