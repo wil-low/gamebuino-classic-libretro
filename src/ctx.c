@@ -409,6 +409,7 @@ void gbuc_ctx_reset(struct gbuc_ctx *ctx)
 	ctx->spm_noenable = 0u;
 	ctx->spm_window_expired = 0u;
 	ctx->spm_window = 0u;
+	ctx->boot_exec = 0u;   /* plan.md §12 OD-26: boot-section executions (the shim entry census) */
 	ctx->timer0 = 0u;
 	ctx->timer1 = 0u;
 	ctx->t0_ocf = 0u;

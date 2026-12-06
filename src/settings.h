@@ -40,7 +40,15 @@
  *  - The page's default values ARE the compiled fallbacks (contrast 60 = SCR_CONTRAST, volume
  *    1/1 = VOLUME_GLOBAL_MAX, timer 255 = START_MENU_TIMER, thresholds 3500/3550/3700/3900 =
  *    BAT_LVL_*, backlight 0/255, ambient 800/980), so writing the defaults page changes the
- *    `settingsAvailable()` branch, not the numbers the game runs on.
+ *    `settingsAvailable()` branch, not the numbers the game runs on. **The volume pair is the one field
+ *    whose "maximum" is library-generation dependent** (measured 2026-12-06, doc/simulation-flaws.md
+ *    §F21/§F21a): the 2015 corpus library scales amplitude by `globalVolume` (Sound.cpp:437,
+ *    VOLUME_GLOBAL_MAX 1) while the 2016 board-manager library uses it as a bit SHIFT,
+ *    `(out*chanVol*stepVol) << globalVolume) / 128` (Gamebuino-Classic/utility/Sound.cpp:437,
+ *    VOLUME_GLOBAL_MAX 7), so a 2016-era title plays at 1/64 scale with our page (COMMUNIT on tg5040:
+ *    OCR2B 0..2, -48 dBFS). Raising the pair to 7/7 makes those titles audible (16 titles, +6…+23 dB)
+ *    and costs the 2015-era ones 1.3 dB (52 titles, duty ceiling 252 → 228; 79-ROM census, median
+ *    x0.862), so the owner ruled 2026-12-06: **the page stays 1/1 and COMMUNIT support is dropped.**
  *  - No app reaches the page window: the widest corpus app ends at 0x6B53 (101STARS), so all
  *    128 bytes of 0x7780..0x77FF are free on all six ROMs.
  *
@@ -77,8 +85,8 @@
 #define GBUC_SET_OFF_BKLIT_MAX   24u     /* BACKLIGHT_MAX = 255 */
 #define GBUC_SET_OFF_LIGHT_MIN   25u     /* word: AMBIENTLIGHT_MIN = 800 */
 #define GBUC_SET_OFF_LIGHT_MAX   27u     /* word: AMBIENTLIGHT_MAX = 980 */
-#define GBUC_SET_OFF_VOL_MAX     29u     /* VOLUME_GLOBAL_MAX = 1 */
-#define GBUC_SET_OFF_VOL_DEF     30u     /* VOLUME_GLOBAL_MAX = 1 */
+#define GBUC_SET_OFF_VOL_MAX     29u     /* VOLUME_GLOBAL_MAX = 1 (shipped; §F21a for the axis) */
+#define GBUC_SET_OFF_VOL_DEF     30u     /* VOLUME_GLOBAL_MAX = 1 (shipped; §F21a for the axis) */
 #define GBUC_SET_OFF_MENU_TIMER  31u     /* START_MENU_TIMER = 255 */
 #define GBUC_SET_OFF_BAT_CRITIC  32u     /* word: BAT_LVL_CRITIC = 3500 */
 #define GBUC_SET_OFF_BAT_LOW     34u     /* word: BAT_LVL_LOW    = 3550 */

@@ -1051,11 +1051,14 @@ int main(int argc, char **argv)
 	/* plan2-port §4 P4b, doc/sdcard.md: --sdimg= is the probe's card slot. tg5040 has no
 	 * stdin, so the path can only come from argv; in the core the same file is
 	 * <save dir>/SDCARD.IMG (src/libretro.c's sd_file_open). --sd=off is plan.md §6.7's
-	 * measuring stick: the model publishes nothing and MISO stays 0xFF. */
-	if (sd_on >= 0)
-		gbuc_sd_set_enabled(gbuc_board_sd(&b), sd_on);
+	 * measuring stick: the model publishes nothing and MISO stays 0xFF.
+	 * ORDER MATTERS, measured 2026-12-06: gbuc_sd_set_path() ends in gbuc_sd_reset(), which re-seeds
+	 * `enabled` from GBUC_SD_ENABLED (src/sd.c:476), so a --sd=off applied BEFORE the path was silently
+	 * re-enabled and the "no card" side measured the card side. The path goes first, the switch second. */
 	{
 		int sd_r = gbuc_sd_set_path(gbuc_board_sd(&b), sd_img);
+		if (sd_on >= 0)
+			gbuc_sd_set_enabled(gbuc_board_sd(&b), sd_on);
 		fprintf(stderr, "census: sd %s (enabled=%d, blocks=%u)\n",
 			sd_r == 1 ? "image open" : (sd_r == 0 ? "no --sdimg= (no card)" : "refused"),
 			gbuc_sd_enabled(gbuc_board_sd(&b)), (unsigned)gbuc_sd_blocks(gbuc_board_sd(&b)));
@@ -1857,12 +1860,13 @@ frame_end:
 	/* plan.md §12 OD-26: the self-programming census of this run — the operations the guest executed,
 	 * the refusals, the cycles the 4.6 ms internal writes cost, and the SPMCSR self-timeout expiries. */
 	printf("spm:    exec=%u load=%u erase=%u page=%u fuse=%u | refuse priv=%u ee=%u noen=%u win=%u | "
-	       "stall=%llu cy (SPM_MODEL=%u PAGE_CYCLES=%u BOOT_START=0x%X, BOOT_SHIM=%u)\n",
+	       "stall=%llu cy | boot exec=%u (SPM_MODEL=%u PAGE_CYCLES=%u BOOT_START=0x%X, BOOT_SHIM=%u)\n",
 		(unsigned)b.ctx.spm_writes, (unsigned)b.ctx.spm_loads, (unsigned)b.ctx.spm_erases,
 		(unsigned)b.ctx.spm_pages, (unsigned)b.ctx.spm_fuses,
 		(unsigned)b.ctx.spm_priv_fail, (unsigned)b.ctx.spm_ee_block, (unsigned)b.ctx.spm_noenable,
 		(unsigned)b.ctx.spm_window_expired,
 		(unsigned long long)b.ctx.spm_cycles,
+		(unsigned)b.ctx.boot_exec,
 		(unsigned)GBUC_SPM_MODEL, (unsigned)GBUC_SPM_PAGE_CYCLES,
 		(unsigned)GBUC_BOOT_START_WORD, (unsigned)GBUC_BOOT_SHIM);
 	printf("bus:  %s\n", bus);

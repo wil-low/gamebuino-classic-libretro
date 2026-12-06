@@ -69,6 +69,7 @@
 #include "../src/input.h"
 #include "../src/lcd.h"
 #include "../src/timer.h"
+#include "../src/settings.h"   /* --setpage/--setvol: the settings-page axis (plan.md §12 OD-12) */
 
 #define TIMER2_N 5
 static const uint16_t t2addr[TIMER2_N] = { 0xB0, 0xB1, 0xB2, 0xB3, 0xB4 };
@@ -312,6 +313,10 @@ int main(int argc, char **argv)
 	struct ihex_stats st;
 	unsigned frames = (argc > 2) ? (unsigned)atoi(argv[2]) : 120u;
 	unsigned f, i;
+	const char *sd_img = NULL;   /* --sdimg=PATH: the read-only card image (plan2-port §4 P4b) */
+	int sd_on = -1;              /* --sd=on|off: gbuc_sd_enabled, -1 = leave the shipped default */
+	int set_page = 0;            /* --setpage=on: apply the defaults page the shipped machine applies */
+	int set_vol = -1;            /* --setvol=N: override BOTH volume bytes of that page (the axis A/B) */
 
 	if (argc < 2) { fprintf(stderr, "usage: probe_audio game.hex [frames] [frame=bits...]\n"); return 2; }
 	for (i = 3u; i < (unsigned)argc; i++) {
@@ -325,7 +330,16 @@ int main(int argc, char **argv)
 		if (!strncmp(argv[i], "--stream=", 9)) { stream_want = (unsigned)atoi(argv[i] + 9); continue; }
 			if (!strncmp(argv[i], "--scope=", 8)) { scope_want = (unsigned)atoi(argv[i] + 8); continue; }
 		if (!strcmp(argv[i], "--perframe")) { perframe_want = 1; continue; }
-		if (!strncmp(argv[i], "--wav=", 6)) { wav_path = argv[i] + 6; continue; }
+	if (!strncmp(argv[i], "--wav=", 6)) { wav_path = argv[i] + 6; continue; }
+		/* plan.md §12 OD-26 (2026-12-06): the card slot, same flags and the same meaning as
+		 * tests/probe_restart. COMMUNIT.HEX is the measurement that asked for it: with no card its boot
+		 * stops in the SD init and the audio census is 3 writes in 300 frames; with SOUND.DAT + DATA.DAT
+		 * in the slot it reaches loadSong()/playTrack() and the OCR2B stream is 9 writes/frame. Without
+		 * these two flags the audio model can only ever measure the no-card half of that. */
+		if (!strncmp(argv[i], "--sdimg=", 8)) { sd_img = argv[i] + 8; continue; }
+		if (!strncmp(argv[i], "--sd=", 5)) { sd_on = (strcmp(argv[i] + 5, "off") == 0) ? 0 : 1; continue; }
+		if (!strncmp(argv[i], "--setpage=", 10)) { set_page = (strcmp(argv[i] + 10, "off") == 0) ? 0 : 1; continue; }
+		if (!strncmp(argv[i], "--setvol=", 9)) { set_vol = atoi(argv[i] + 9); continue; }
 		if (!eq) { fprintf(stderr, "bad mask %s (want frame=bits)\n", argv[i]); return 2; }
 		add_press((unsigned)atoi(argv[i]), (uint64_t)strtoul(eq + 1, NULL, 0));
 	}
@@ -345,11 +359,47 @@ int main(int argc, char **argv)
 
 	gbuc_board_init(&b);
 	gbuc_board_load_flash(&b, image, GBUC_FLASH_SIZE);
+
+	/* --setpage=on: the page the shipped machine applies (the glue calls gbuc_board_set_settings_page
+	 * before the pack; the probe applies it after, which lands in the same flash). --setvol=N overrides
+	 * BOTH volume bytes. The axis this measures: the library's output stage ends in
+	 * `(outputVolume * chanVolumes * stepVolume) << globalVolume) / 128` (Gamebuino-Classic/utility/
+	 * Sound.cpp:437) - the page's volume is a SHIFT index, so 1 is 1/64 of 7, not 1 %.
+	 * Measured 2026-12-06 on COMMUNIT with its own SOUND.DAT: page volume 1 -> OCR2B 0..2, -54 dBFS
+	 * (the device's silent signature, log GBUC-2026-12-06-communit-2.txt, vals 0..2, -48..-54);
+	 * volume 7 -> 0..252, -12 dBFS; erased page (what the probe saw before this flag) -> 0..252. */
+	if (set_page || set_vol >= 0) {
+		uint8_t page[GBUC_SETTINGS_SIZE];
+		struct gbuc_settings_census sc;
+
+		memcpy(page, gbuc_settings_defaults, sizeof(page));
+		if (set_vol >= 0) {
+			page[GBUC_SET_OFF_VOL_MAX] = (uint8_t)set_vol;
+			page[GBUC_SET_OFF_VOL_DEF] = (uint8_t)set_vol;
+		}
+		gbuc_settings_apply(&b.ctx, page, &sc);
+		printf("  settings: %u page bytes placed (app kept %u), token 0x%04X, volume %u/%u\n",
+		       sc.placed, sc.kept_app, (unsigned)gbuc_settings_token(&b.ctx),
+		       (unsigned)gbuc_settings_byte(&b.ctx, GBUC_SET_OFF_VOL_MAX),
+		       (unsigned)gbuc_settings_byte(&b.ctx, GBUC_SET_OFF_VOL_DEF));
+	}
 	gbuc_bus_attach_write(&b.ctx, 0xB0, hook_0, NULL);
 	gbuc_bus_attach_write(&b.ctx, 0xB1, hook_1, NULL);
 	gbuc_bus_attach_write(&b.ctx, 0xB2, hook_2, NULL);
 	gbuc_bus_attach_write(&b.ctx, 0xB3, hook_3, NULL);
 	gbuc_bus_attach_write(&b.ctx, 0xB4, hook_4, NULL);
+	/* The card slot, before frame 0. set_path() ends in gbuc_sd_reset(), which re-seeds `enabled`
+	 * from GBUC_SD_ENABLED, so the path goes first and the --sd= switch second: the order probe_restart
+	 * measured on 2026-12-05 (a --sd=off that ran after the path was silently re-enabled). */
+	{
+		int sd_r = gbuc_sd_set_path(gbuc_board_sd(&b), sd_img);
+
+		if (sd_on >= 0)
+			gbuc_sd_set_enabled(gbuc_board_sd(&b), sd_on);
+		printf("card: %s (enabled=%d, blocks=%u)\n",
+			sd_r == 1 ? "in the slot" : (sd_r == 0 ? "no --sdimg= (no card)" : "refused"),
+			gbuc_sd_enabled(gbuc_board_sd(&b)), (unsigned)gbuc_sd_blocks(gbuc_board_sd(&b)));
+	}
 	printf("loaded %s: %u records, %u bytes 0x%04X..0x%04X, crc=%08X\n", argv[1],
 	       st.data_records, st.bytes_written, st.min_addr, st.max_addr, (unsigned)st.crc32);
 
@@ -560,6 +610,45 @@ int main(int argc, char **argv)
 		       (unsigned long long)(a->gap_n ? a->gap_min : 0u),
 		       (unsigned long long)(a->gap_n ? a->gap_sum / a->gap_n : 0u),
 		       (unsigned long long)(a->gap_n ? a->gap_max : 0u));
+		/* plan.md §12 OD-26 (2026-12-06): the loudness row and the machine census the silent-audio
+		 * question needs. `db=` is this frame's peak in dB below full scale (6 dB/bit, the same helper the
+		 * core's `key:` line prints, so host and device read ONE definition); the sd/spm/boot columns say
+		 * whether the title reached its sound path at all — for COMMUNIT that is the whole difference
+		 * between the no-card run (w=3 in 300 frames, spm exec=0) and the card run. */
+		{
+			struct gbuc_sd *sd = gbuc_board_sd(&b);
+
+			printf("  loudness: peak=%d db=%d | OCR2B w=%llu values=%u..%u\n",
+				(int)(a->peak_frame ? a->peak_frame : a->peak), gbuc_audio_peak_db(a),
+				(unsigned long long)a->w, (unsigned)a->val_min, (unsigned)a->val_max);
+			{
+			/* The song buffer COMMUNIT self-programmed (plan2-port P4b/P5 question): program byte
+			 * 0x7380 = the patched library's SOUNDBUFFER_OFFSET = flash word 0x39C0, and the SAME
+			 * eight words the core's `key:` line carries on device. 0xFFFF... = the card answered the
+			 * song read with erased bytes -> playTrack() stops at once -> silence. Measured 2026-12-06:
+			 * 0xFF-filled SOUND.DAT = -54 dB/7 writes (the device's signature), real SOUND.DAT and
+			 * all-zero SOUND.DAT = -12 dB, ~8k rms. */
+			char song[8 * 5 + 1];
+			size_t at = 0;
+
+			song[0] = '\0';
+			for (unsigned k = 0u; k < 8u; k++)
+				at += (size_t)snprintf(song + at, sizeof(song) - at, "%s%04X",
+				                       k ? " " : "", (unsigned)b.ctx.flash[0x39C0u + k]);
+			printf("  song@0x7380: %s\n", song);
+		}
+		printf("  machine: sd cmd17=%llu bytes=%llu zero=%llu oob=%llu card=%s | "
+				"spm exec=%llu load=%llu erase=%llu page=%llu refuse=%llu/%llu/%llu win=%llu | boot=%llu\n",
+				(unsigned long long)sd->cmd[GBUC_SD_CMD17],
+				(unsigned long long)sd->bytes_sent, (unsigned long long)sd->zeros,
+				(unsigned long long)sd->out_of_range, sd->present ? "yes" : "no",
+				(unsigned long long)b.ctx.spm_writes, (unsigned long long)b.ctx.spm_loads,
+				(unsigned long long)b.ctx.spm_erases, (unsigned long long)b.ctx.spm_pages,
+				(unsigned long long)b.ctx.spm_priv_fail, (unsigned long long)b.ctx.spm_ee_block,
+				(unsigned long long)b.ctx.spm_noenable,
+				(unsigned long long)b.ctx.spm_window_expired,
+				(unsigned long long)b.ctx.boot_exec);
+		}
 		if (stream_want && slog_n) {
 			printf("  frame %u samples:", slog_frame);
 			for (i = 0u; i < STREAM_LOG; i++)

@@ -404,4 +404,11 @@ int32_t gbuc_audio_level(uint8_t ocr2b);
  * `rms` keeps its own meaning (energy including the DC term). */
 int32_t gbuc_audio_ac_frame(const struct gbuc_audio *a);
 
+/* plan.md §12 OD-26 (2026-12-06): the loudness, in dB below full scale. The tg5040 report asked
+ * "COMMUNIT runs silently": the answer is a NUMBER, not a listening impression. Integer-only and
+ * deliberately coarse — 6 dB per bit, the log2 depth of the peak — because the hot path carries no
+ * libm (the same rule as isqrt_u64 below) and the question is "is it 48 dB under full scale or 4".
+ * 0 = at full scale, -99 = the frame emitted nothing at all. */
+int gbuc_audio_peak_db(const struct gbuc_audio *a);
+
 #endif /* GBUC_AUDIO_H */

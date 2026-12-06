@@ -665,7 +665,9 @@ bool retro_load_game(const struct retro_game_info *game)
 	 * = restoreSettings.ino:3), so `settingsAvailable()` is true and the library takes the values
 	 * out of flash instead of its compiled fallbacks - and every one of those values IS its
 	 * fallback (the else-branch at Gamebuino.cpp:551-566 assigns the same constants, volume 1/1
-	 * included), which is why this shape needs no knob: the levers stay where they were
+	 * included — the pair stays 1/1 by the owner's ruling of 2026-12-06, doc/simulation-flaws.md §F21a:
+	 * 7/7 would make the 2016-era titles audible at 1.3 dB off every 2015-era title, and COMMUNIT support
+	 * is dropped), which is why this shape needs no knob: the levers stay where they were
 	 * (gbuc_lcd_contrast_ramp, and the audio pair that left the menu on 2026-11-30: the
 	 * code defaults GBUC_AUDIO_ENABLED / GBUC_AUDIO_VOLUME, plan.md §12 OD-15). Set BEFORE the pack, like the shim, so the dev
 	 * probes measure the device's machine; the apply is per byte and never overwrites a byte the
@@ -1189,6 +1191,7 @@ void retro_run(void)
 
 		gbuc_diag_summary(d, sum, sizeof(sum));
 		gbuc_bus_summary(&g_board.ctx, bus, sizeof(bus));
+
 		LOGI("perf: %.2f M AVR cycles/s = %.0f%% of 16 MHz | frame %llu PC=0x%X "
 			"halted=%d stalls=%llu pad=0x%04X batch=%d isr=%llu | lcd %s lit=%u sent=%llu dc_hi=%llu byte=0x%02X | "
 			"audio w=%llu chg=%u ac=%d tone=%u.%02uHz rms=%d peak=%d gaps=%llu/%llu/%llu "
@@ -1213,6 +1216,56 @@ void retro_run(void)
 			(unsigned)GBUC_SAMPLES_PER_FRAME, (unsigned)(2u * GBUC_SAMPLES_PER_FRAME),
 			g_frame_dt * 1000.0,
 			sum, bus);
+
+		/* plan.md §12 OD-26 (2026-12-06): the SAME facts in a line the device keeps. The tg5040 logger
+		 * cuts a line at 1083 chars (measured on the COMMUNIT run: every `perf:` row there ends mid-
+		 * `spm`, so the self-programming census never reaches the log). This line is ~200 chars and
+		 * carries only what a silent-audio / no-card question needs: the amplitude axis the guest
+		 * actually drives (OCR2B values), the frame's loudness in dB, the card census, the SPM census
+		 * and the boot-section executions. */
+		{
+			const struct gbuc_sd *sd = gbuc_board_sd(&g_board);
+			/* COMMUNIT's song buffer as the machine sees it. COMMUNIT.HEX self-programs 1024 bytes at program
+			 * byte 0x7380 (the patched library's SOUNDBUFFER_OFFSET = 0x7380, word 0x39C0) and plays it as
+			 * track 0/1; playTrack() reads 0xFFFF as end-of-track. So the leading words tell the whole story:
+			 * 0xFFFF... = the song read was answered with erased bytes, the game programmed an empty song and
+			 * the audio axis is the silence floor. Measured 2026-12-06 on the device
+			 * (GBUC-2026-12-06-communit-2.txt: vals 0..2, -48..-54 dBFS, spm 536/512/8/8, boot 5408) and
+			 * reproduced on the host by a 0xFF-filled SOUND.DAT: -54 dB, 7 writes, same spm/boot census. */
+			char song[8 * 5 + 1];
+			size_t song_at = 0;
+
+			song[0] = '\0';
+			for (unsigned sk = 0u; sk < 8u; sk++)
+				song_at += (size_t)snprintf(song + song_at, sizeof(song) - song_at, "%s%04X",
+				                                sk ? " " : "", g_board.ctx.flash[0x39C0u + sk]);
+
+			LOGI("key: f=%llu pc=0x%X | audio w=%llu vals=%u..%u chg=%u ac=%d peak=%d db=%d "
+				"| song@0x7380 %s | sd %s cmd17=%llu bytes=%llu zero=%llu oob=%llu "
+				"| spm e=%llu ld=%llu er=%llu pg=%llu ref=%llu/%llu/%llu win=%llu | boot=%llu",
+				(unsigned long long)g_board.frames_ran, (unsigned)g_board.ctx.pc,
+				(unsigned long long)g_board.audio.w,
+				(unsigned)g_board.audio.val_min, (unsigned)g_board.audio.val_max,
+				(unsigned)g_board.audio.chg_frame,
+				(int)gbuc_audio_ac_frame(&g_board.audio),
+				(int)(g_board.audio.peak_frame ? g_board.audio.peak_frame : g_board.audio.peak),
+				gbuc_audio_peak_db(&g_board.audio),
+				song,
+				sd->present ? "card" : "nocard",
+				(unsigned long long)sd->cmd[GBUC_SD_CMD17],
+				(unsigned long long)sd->bytes_sent,
+				(unsigned long long)sd->zeros,
+				(unsigned long long)sd->out_of_range,
+				(unsigned long long)g_board.ctx.spm_writes,
+				(unsigned long long)g_board.ctx.spm_loads,
+				(unsigned long long)g_board.ctx.spm_erases,
+				(unsigned long long)g_board.ctx.spm_pages,
+				(unsigned long long)g_board.ctx.spm_priv_fail,
+				(unsigned long long)g_board.ctx.spm_ee_block,
+				(unsigned long long)g_board.ctx.spm_noenable,
+				(unsigned long long)g_board.ctx.spm_window_expired,
+				(unsigned long long)g_board.ctx.boot_exec);
+		}
 
 		/* Device-visible switch of the buzz census: the frame that ends this line
 		 * transitioned the output more often than golden's own AudioPlayer ever does

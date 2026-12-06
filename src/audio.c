@@ -437,6 +437,31 @@ int32_t gbuc_audio_ac_frame(const struct gbuc_audio *a)
 	return ac - 1;
 }
 
+int gbuc_audio_peak_db(const struct gbuc_audio *a)
+{
+	int p;
+	int db = 0;
+
+	if (a == NULL)
+		return -99;
+
+	p = a->peak_frame ? a->peak_frame : a->peak;   /* this frame's peak, the run's as a fallback */
+	if (p < 0)
+		p = -p;
+	if (p == 0)
+		return -99;   /* the frame emitted nothing at all: name it, do not report -∞ */
+
+	/* 6 dB per doubling = the bit distance to full scale. Integer-only, no libm in the hot path
+	 * (the same rule as isqrt_u64 below). A 152-count peak reads -48 dB: that is the COMMUNIT
+	 * answer to "I hear nothing" (doc/device-logs/GBUC-2026-12-06-communit-1.txt, peak 80..152,
+	 * ac 62). */
+	while (p < 32767 && db < 180) {
+		p <<= 1;
+		db += 6;
+	}
+	return -db;
+}
+
 /* Integer square root for the RMS census (no libm in the hot path). */
 static uint32_t isqrt_u64(uint64_t v)
 {

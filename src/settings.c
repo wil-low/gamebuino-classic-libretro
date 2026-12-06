@@ -93,9 +93,19 @@ const uint8_t gbuc_settings_defaults[GBUC_SETTINGS_SIZE] = {
 	[GBUC_SET_OFF_LIGHT_MIN + 1]  = GBUC_SET_HI(800),
 	[GBUC_SET_OFF_LIGHT_MAX]      = GBUC_SET_LO(980),   /* AMBIENTLIGHT_MAX  980 = 0x03D4 */
 	[GBUC_SET_OFF_LIGHT_MAX + 1]  = GBUC_SET_HI(980),
-	[GBUC_SET_OFF_VOL_MAX]        = 1u,    /* VOLUME_GLOBAL_MAX (settings.c:78)       */
-	[GBUC_SET_OFF_VOL_DEF]        = 1u,    /* the fallback assigns VOLUME_GLOBAL_MAX  */
-	                                       /* to BOTH fields (Gamebuino.cpp:558-559)  */
+	[GBUC_SET_OFF_VOL_MAX]        = 1u,    /* VOLUME_GLOBAL_MAX (corpus settings.c:78) = 1 */
+	[GBUC_SET_OFF_VOL_DEF]        = 1u,    /* the fallback assigns VOLUME_GLOBAL_MAX to BOTH fields
+	                                       * (Gamebuino.cpp:558-559), so the page equals the compiled
+	                                       * fallback and `tests/board_test` :3786/:3972 assert exactly
+	                                       * that. Measured 2026-12-06, doc/simulation-flaws.md §F21/§F21a:
+	                                       * the 2016 board-manager library uses this byte as a bit SHIFT
+	                                       * (`(out*chanVol*stepVol) << globalVolume) / 128`,
+	                                       * Gamebuino-Classic/utility/Sound.cpp:437, VOLUME_GLOBAL_MAX 7),
+	                                       * so 1 plays such a title at 1/64 scale (COMMUNIT on tg5040:
+	                                       * OCR2B 0..2, -48 dBFS). 7 fixes those titles and costs the
+	                                       * 2015-era ones 1.3 dB (79-ROM census, median x0.862), so the
+	                                       * owner ruled (2026-12-06): **stay at 1/1, drop COMMUNIT
+	                                       * support** - the corpus ceiling 252 is the machine's answer. */
 	[GBUC_SET_OFF_MENU_TIMER]     = 255u,  /* START_MENU_TIMER: menu until A is hit   */
 	[GBUC_SET_OFF_BAT_CRITIC]     = GBUC_SET_LO(3500),  /* BAT_LVL_CRITIC 3500 = 0x0DAC */
 	[GBUC_SET_OFF_BAT_CRITIC + 1] = GBUC_SET_HI(3500),

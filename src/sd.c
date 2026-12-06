@@ -274,6 +274,20 @@ int gbuc_sd_feed(struct gbuc_sd *sd, uint8_t data)
 					sd->out_of_range++;   /* past THIS card: the census of golden's zeros */
 				}
 				read_block(sd, offset, &sd->buffer[2u]);
+				/* plan2-port §4 P4b (2026-12-06): the first eight sectors the guest asks for, named on the
+			 * device. The FAT lives in the guest, so a "the card is not the card I seeded" report can only
+			 * be answered by the sector sequence the driver walks (MBR 0, boot sector, the root-directory
+			 * scan, then the file's clusters) — measured on COMMUNIT: 49 CMD17 in the first 120 frames, then
+			 * the census freezes, and nothing in the log says WHICH sectors those were. Bounded by design:
+			 * eight lines, counted, never a per-byte log. */
+				if (sd->cmd[GBUC_SD_CMD17] < 8u) {
+					LOGI("sd: CMD17 #%llu sector=%llu (byte 0x%llX) answered %s",
+						(unsigned long long)(sd->cmd[GBUC_SD_CMD17] + 1u),
+						(unsigned long long)(offset / GBUC_SD_BLOCK),
+						(unsigned long long)offset,
+						(sd->fd < 0) ? "as zeros (no card image)"
+						:(offset >= sd->bytes) ? "as zeros (past EOF)" : "from the image");
+				}
 				sd->bytes_to_send += GBUC_SD_BLOCK;
 				sd->buffer[GBUC_SD_BLOCK + 2u] = 0x00u;   /* CRC16, the two filler */
 				sd->buffer[GBUC_SD_BLOCK + 3u] = 0x00u;   /* bytes upstream sends */
