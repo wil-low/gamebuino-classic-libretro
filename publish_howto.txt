@@ -1,0 +1,10 @@
+make clean
+make cross_all
+./make-pakz.sh cross_all
+
+./publish.sh --commit --version v1.0.1 --changes 'Added binaries for tg5050, my355, h700 (untested)'
+
+cd /home/willow/prj/nextui/nextui-gbuc-pak
+git tag -a v1.0.1 -m "GBUC v1.0.1"      # tag == version; push <tag> needs an EXISTING tag
+git push origin main && git push origin v1.0.1
+gh release create v1.0.1 GBUC.pakz GBUC.pakz.sha256 --generate-notes -t "v1.0.1"
