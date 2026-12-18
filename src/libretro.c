@@ -51,7 +51,7 @@
 
 #define GBUC_CORE_ID        "gbuc"            /* minarch core name, turn #17 */
 #define GBUC_CORE_NAME_LONG "Gamebuino Classic"
-#define GBUC_CORE_VERSION   "1.0.1"   /* the published version: version == tag == asset (publish.sh gate 1) */
+#define GBUC_CORE_VERSION   "1.1.0"   /* the published version: version == tag == asset (publish.sh gate 1) */
 
 #define GBUC_FPS             60.0
 #define GBUC_SAMPLE_RATE     44100.0

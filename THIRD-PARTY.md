@@ -300,7 +300,7 @@ M1-b translation notes (the engine modules above, recorded in the same commit as
 | Use | Behaviour reference for LCD page-RAM state and audio timbre (plan.md §10.4) |
 | Licence | MIT — it is shipped inside the Simbuino repo |
 
-## 4. Game ROMs — the two shipped samples (the core author's own) and the third-party gate titles
+## 4. Game ROMs — the three shipped samples and the third-party gate titles
 
 Copied by `tests/run-tests.sh` from `/home/willow/Arduino/Simbuino4Web-patched/hex` into
 gitignored `tests/games/` (plan.md §10.4 corpus, interview turn #14):
@@ -323,7 +323,7 @@ toggling, so it paints nothing here and nothing in Simbuino4Web either (same two
 "LcdDevice pin wiring"), while the rebuild paints on the plan.md §2 pins (host: lit=686, 9
 `Display::update()` frames; confirmed on tg5040 by the user).
 
-### 4a. Shipped: the two samples are the core author's own games
+### 4a. Shipped: the samples are the core author's own games
 
 `braverats.ino.hex` → **`BRAVERAT.HEX`** and `moumou.ino.hex` → **`MOUMOU.HEX`** (the ship list, plan.md
 §12 **OD-19**) are **written by the core's author, Andrii Ivushkin** (owner's statement 2026-11-29). They are
@@ -332,6 +332,10 @@ grant is needed, and no third-party grant is implied. They were published by the
 never on gamebuino.com, so the gamebuino.com shared-creation terms (legal notice Art. 9: credit, licence link,
 share-alike) attach to nothing in this pak. Distribution beyond this pak is the author's call; this document
 records authorship, it does not license the ROMs to anybody.
+
+The third sample, **`TOP_CAP.HEX`** (plan.md §12 **OD-29**, 2026-12-18), is the core author's own
+Gamebuino port of *Top Cap* (Thunder Gryph Games, 2024): the port code is his, the game a third
+party's.
 
 ### 4b. Not shipped: the rest of the gate corpus is third-party
 

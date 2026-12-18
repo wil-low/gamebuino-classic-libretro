@@ -32,13 +32,18 @@ PAK="Emus/$PLATFORM/$TAG.pak"
 NAME="nextui.$EXE.$PLATFORM"
 CROSS="$HERE/build/cross/$PLATFORM/$EXE"_libretro.so
 ROMS="Roms/Gamebuino Classic ($TAG)"
-# plan.md §12 **OD-19** (owner, 2026-11-28): the pak ships **two** samples, renamed to 8+3
-# (DOS) names — the device's rom names are 8+3, and the corpus sources are longer than that
-# (`braverats.ino` = 13 chars, `moumou.ino` = 10). Format: <source in tests/games>:<shipped name>.
-# The §10.4 gate corpus is UNCHANGED (5 titles + 101STARS stay the measuring stick); only the
-# shipped sample set shrank. blocks/a2k/sndfx are not shipped (a2k's pre-R2 wiring caveat in
+# plan.md §12 **OD-19** (owner, 2026-11-28) + **OD-29** (owner, 2026-12-18): the pak ships samples,
+# renamed to 8+3 (DOS) names — the device's rom names are 8+3, and the corpus sources are longer than
+# that (`braverats.ino` = 13 chars, `moumou.ino` = 10). Format: <source>:<shipped name>; a source
+# containing '/' is a path (`~` expanded), any other source is read from tests/games/ — the §10.4
+# corpus dir. TOP_CAP.HEX (OD-29) is the third sample: the owner's own Gamebuino port of Top Cap,
+# read from its build output (the same outside-the-repo sourcing as the corpus pair), with
+# GBUC_TOPCAP_HEX as the override.
+# The §10.4 gate corpus is UNCHANGED (5 titles + 101STARS stay the measuring stick) — samples are
+# not gate subjects. blocks/a2k/sndfx are not shipped (a2k's pre-R2 wiring caveat in
 # README.md goes with it — see plan.md §10.4 for the fact itself).
-SHIPSPECS="braverats.ino.hex:BRAVERAT.HEX moumou.ino.hex:MOUMOU.HEX"
+TOPCAP_HEX="${GBUC_TOPCAP_HEX:-$HOME/prj/top_cap/src/gamebuino/bin/TOP_CAP.HEX}"
+SHIPSPECS="braverats.ino.hex:BRAVERAT.HEX moumou.ino.hex:MOUMOU.HEX $TOPCAP_HEX:TOP_CAP.HEX"
 
 if [ "$PLATFORM" = cross_all ]; then
 	for p in $CROSS_PLATFORMS; do "$HERE/make-pakz.sh" "$p" || exit 1; done
@@ -72,11 +77,17 @@ mkdir -p "$DIST/$ROMS"
 SHIP=""
 for spec in $SHIPSPECS; do
 	src="${spec%%:*}"; dst="${spec##*:}"
-	if [ ! -s "$HERE/tests/games/$src" ]; then
-		echo "missing sample $HERE/tests/games/$src; run ./tests/run-tests.sh first" >&2
+	case "$src" in
+		*/*)   # a path (OD-29: the TOP_CAP build output); ~ expands
+			case "$src" in "~"*) src="$HOME${src#\~}" ;; esac
+			;;
+		*)     src="$HERE/tests/games/$src" ;;   # the §10.4 corpus dir
+	esac
+	if [ ! -s "$src" ]; then
+		echo "missing sample $src; run ./tests/run-tests.sh first (GBUC_TOPCAP_HEX for TOP_CAP.HEX)" >&2
 		exit 1
 	fi
-	cp -f "$HERE/tests/games/$src" "$DIST/$ROMS/$dst"
+	cp -f "$src" "$DIST/$ROMS/$dst"
 	SHIP="$SHIP $dst"
 done
 
@@ -107,7 +118,7 @@ for f in "$DIST/$PAK"/*; do
 	esac
 done
 
-# --- same rule for the rom staging dir (§12 OD-19: 8+3 names, two titles). Without this a
+# --- same rule for the rom staging dir (§12 OD-19 + OD-29: 8+3 names, three titles). Without this a
 # previously staged sample (blocks.hex, a2k.hex, sndfx.ino.hex, braverats.ino.hex,
 # moumou.ino.hex) rides along in the next .pakz forever.
 for f in "$DIST/$ROMS"/*; do

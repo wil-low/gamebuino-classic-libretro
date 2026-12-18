@@ -250,8 +250,8 @@ done
 for f in "$STAGE/$ROMS_SUB"/*; do
 	[ -f "$f" ] || continue
 	case "$(basename "$f")" in
-		BRAVERAT.HEX|MOUMOU.HEX) ;;
-		*) die "non-contract rom inside $PAKZ: $(basename "$f") (plan.md §12 OD-19 ship list)" ;;
+		BRAVERAT.HEX|MOUMOU.HEX|TOP_CAP.HEX) ;;
+		*) die "non-contract rom inside $PAKZ: $(basename "$f") (plan.md §12 OD-19/OD-29 ship list)" ;;
 	esac
 done
 [ -d "$STAGE/Bios/$TAG" ] || log "note: $PAKZ has no Bios/$TAG entry (plan.md §12 OD-11: nothing is read there)"

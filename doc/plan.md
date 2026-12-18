@@ -778,10 +778,14 @@ which is the library's own "no SD card or no LOADER.HEX" case, so the C key show
 Emus/tg5040/GBUC.pak/launch.sh                      (0755)
 Emus/tg5040/GBUC.pak/gbuc_libretro.so
 Emus/tg5040/GBUC.pak/default.cfg
-Roms/Gamebuino Classic (GBUC)/BRAVERAT.HEX        (sample set = **two** titles, renamed to
+Roms/Gamebuino Classic (GBUC)/BRAVERAT.HEX        (sample set = **three** titles, renamed to
 Roms/Gamebuino Classic (GBUC)/MOUMOU.HEX           8+3 (DOS) names — §12 **OD-19**, 2026-11-28;
-                                                   sources `tests/games/braverats.ino.hex` and
-                                                   `moumou.ino.hex`, copied byte-for-byte)
+Roms/Gamebuino Classic (GBUC)/TOP_CAP.HEX          sources `tests/games/braverats.ino.hex` and
+                                                   `moumou.ino.hex`, copied byte-for-byte;
+                                                   TOP_CAP.HEX — §12 **OD-29**, 2026-12-18 — is the
+                                                   owner's Gamebuino port of Top Cap, read from its
+                                                   build output `~/prj/top_cap/src/gamebuino/bin/`,
+                                                   `GBUC_TOPCAP_HEX` overrides)
 Bios/GBUC/            (created by launch.sh; empty by default — **§12 OD-11, 2026-11-26: no file is expected
                       here; the shim is the machine's own default `GBUC_LOADER_SHIM = 1` (§12 OD-14 removed the
                       `gbuc_loader` menu entry) and the core reads no bootloader)**
@@ -2443,6 +2447,27 @@ saves mid-transaction, or the next format bump (the `sd`/`usart`/`eeprom` blocks
 *Reopen triggers.* A subscriber model (an ADXL345, or a second master for arbitration), a title that
 needs the bus to ACK, the owner asking for the state block, or a device log showing the card leg still
 not reached on tg5040.
+
+**OD-29 — RATIFIED 2026-12-18 (owner: “I want to add my another game from ~/prj/top_cap/src/gamebuino/bin
+into into pakz”; sourcing “build output, env override”; attribution “minimal mention”): the pak ships a
+THIRD sample — `TOP_CAP.HEX` — read from its build output, not from `tests/games/`.**
+
+*What.* OD-19's ship list grows from two titles to three: `Roms/Gamebuino Classic (GBUC)/TOP_CAP.HEX`
+joins `BRAVERAT.HEX` and `MOUMOU.HEX`. The source is `~/prj/top_cap/src/gamebuino/bin/TOP_CAP.HEX` —
+the arduino-cli (`arduino:avr:uno` + the Gamebuino library) build output of the owner's own port of
+*Top Cap* (Thunder Gryph Games, 2024) — with `GBUC_TOPCAP_HEX` as the override (the `GBUC_HEX_SRC`
+shape). No binary is committed: the sample stays the current build, the way the corpus pair is sourced
+from outside the repo. The §10.4 gate corpus is unchanged — TOP_CAP is a sample, not a gate subject.
+`make-pakz.sh` takes a spec whose source contains `/` as a path (`~` expanded); `publish.sh` gate 4's
+whitelist and the publishing README's sample list carry the third name.
+
+*Measured first* (the measure-then-design rule): `tests/probe_restart` on the hex — 600 frames,
+`halted=0 illegal=0`, panel alive (`lit=1117`, 49 896 panel bytes, 289 373 ISRs), rc=0. The game uses
+EEPROM for settings/stats; the per-ROM `<rom>.SAV` path (§6.6) covers it.
+
+*Attribution* (owner: minimal mention): `THIRD-PARTY.md` §4a and the publishing README name the game
+as a port of Top Cap (Thunder Gryph Games, 2024); the port code is the core author's own, like the
+OD-19 pair.
 
 ## 13. Appendix — evidence and references
 
@@ -4567,3 +4592,18 @@ F18 stays gated content-independently by `tests/cpu_test` stages 13/14/15.
   *Named, not modelled*: slave mode, arbitration, clock stretching, line state, `0x68`; the save-state
   block (version stays 3); the ~400 cycles/byte transfer time; and the Wire library's retry livelock
   (158 260 repeated starts in 240 frames, ~35 % of the frame budget in the ISR chain) — §F22.
+
+- 2026-12-18 (host, §12 **OD-29**, owner: "I want to add my another game from
+  ~/prj/top_cap/src/gamebuino/bin into pakz", version "I want version 1.1.0"): **the pak ships a
+  third sample, `TOP_CAP.HEX`** — the owner's own Gamebuino port of Top Cap (Thunder Gryph Games,
+  2024), read from its build output (`GBUC_TOPCAP_HEX` override, default
+  `~/prj/top_cap/src/gamebuino/bin/TOP_CAP.HEX`), not from the gate corpus. `make-pakz.sh` takes a
+  SHIPSPECS source containing `/` as a path (`~` expanded); `publish.sh` gate 4 whitelists the
+  third name; `GBUC_CORE_VERSION` → **1.1.0**; THIRD-PARTY.md §4a + the publishing README name it
+  (owner: minimal mention — "a port of Top Cap (Thunder Gryph Games, 2024)").
+  *Measured*: `tests/probe_restart` on the hex — 600 frames, `halted=0 illegal=0`, panel alive
+  (`lit=1117`, 49 896 panel bytes, 289 373 ISRs), rc=0; `make cross_all` → AUDIT PASS × 4 with
+  `1.1.0` in every `.so`; `out/nextui.gbuc.all.pakz` carries three roms (TOP_CAP.HEX 58 199 B,
+  byte-for-byte the build output); `tests/run-tests.sh` rc=0 — all golden hashes match,
+  step-batch invariance holds, sd 72/0 + spm PASS + twi 53/0. The §10.4 corpus is unchanged:
+  samples are not gate subjects. Release flow (tag/push/`gh release`) stays with the owner.
