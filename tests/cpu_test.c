@@ -1906,6 +1906,114 @@ static void test_irq_batch_phase(void)
 	}
 }
 
+/* ---- stage 17: ADIW's carry is the carry OUT of bit 15 (handoff-millis-corruption) ----
+ *
+ * The first cut transposed the ADIW/SBIW carry formulas: it passed SBIW's borrow
+ * (not(Rdh7) & R15) for ADIW's C as well, instead of the carry out of bit 15
+ * (Rdh7 & not(R15)). Measured consequence (handoff-millis-corruption.md, bare
+ * millisprobe, 4096-frame hostview runs): the Arduino core's millis() ISR does the
+ * 32-bit increment `adiw r24, 2; adc r26, r1; adc r27, r1` on its m+=2 path, so
+ * an inverted C corrupts byte 2 of the guest's timer0_millis by +-0x10000 — the
+ * counter jumped 32766 -> 98304 (+65538, true carry 0 read as 1) and
+ * 131070 -> 65536 (-65534, true carry 1 read as 0), one sample each, keyed to the
+ * counter value. Golden agrees with the fixed side: AtmelProcessor.js ADIW sets
+ * `C = not_R15 & Rdh7`, SBIW `C = R15 & not_Rdh7`.
+ *
+ * Part 1 is the flag table one instruction at a time; part 2 runs the ISR idiom
+ * verbatim (words assembled with avr-as 2.45, objdump-verified) over the two
+ * measured starting values and reads the published SRAM cells back.
+ */
+static void test_adiw_carry(void)
+{
+	static struct gbuc_ctx ctx;
+	static const struct {
+		uint16_t pair;      /* R25:R24 before */
+		uint16_t word;      /* the adiw/sbiw word */
+		uint16_t result;    /* R25:R24 after */
+		uint8_t c, n, v, z, s;
+		const char *name;
+	} cases[] = {
+		/* ADIW: C = Rdh7 & !R15 (carry out), V = !Rdh7 & R15 */
+		{ 0x7FFE, 0x9602, 0x8000, 0, 1, 1, 0, 0, "adiw r24,2 from 0x7FFE (the +65538 jump)" },
+		{ 0xFFFE, 0x9602, 0x0000, 1, 0, 0, 1, 0, "adiw r24,2 from 0xFFFE (the -65534 jump)" },
+		{ 0xFFFF, 0x9601, 0x0000, 1, 0, 0, 1, 0, "adiw r24,1 from 0xFFFF wraps with C=1" },
+		{ 0x8000, 0x9601, 0x8001, 0, 1, 0, 0, 1, "adiw r24,1 from 0x8000: C stays 0" },
+		{ 0x0001, 0x96CF, 0x0040, 0, 0, 0, 0, 0, "adiw r24,0x3f (max K) does not carry" },
+		/* SBIW: C = !Rdh7 & R15 (borrow), V = Rdh7 & !R15 — unchanged by the fix */
+		{ 0x0001, 0x9702, 0xFFFF, 1, 1, 0, 0, 1, "sbiw r24,2 from 0x0001 borrows C=1" },
+		{ 0x8001, 0x9702, 0x7FFF, 0, 0, 1, 0, 1, "sbiw r24,2 from 0x8001: C=0, V=1" },
+		{ 0x0000, 0x9701, 0xFFFF, 1, 1, 0, 0, 1, "sbiw r24,1 from 0x0000 borrows C=1" },
+	};
+	/* the ISR idiom, byte for byte: eor r1,r1 / case A (0x00007FFE+2) published at
+	 * 0x0200 / case B (0x0001FFFE+2) published at 0x0204 / adiw+sbiw max-K / rjmp . */
+	static const uint16_t prog[] = {
+		0x2411, 0xEF8E, 0xE79F, 0xE0A0, 0xE0B0,   /* eor r1,r1; ldi r24,0xFE; ldi r25,0x7F;
+			                                       ldi r26,0; ldi r27,0 */
+		0x9602, 0x1DA1, 0x1DB1,                   /* adiw r24,2; adc r26,r1; adc r27,r1 */
+		0x9380, 0x0200, 0x9390, 0x0201,           /* sts 0x0200,r24; sts 0x0201,r25 */
+		0x93A0, 0x0202, 0x93B0, 0x0203,           /* sts 0x0202,r26; sts 0x0203,r27 */
+		0xEF8E, 0xEF9F, 0xE0A1, 0xE0B0,           /* ldi r24,0xFE; ldi r25,0xFF;
+			                                       ldi r26,1; ldi r27,0 */
+		0x9602, 0x1DA1, 0x1DB1,                   /* adiw r24,2; adc r26,r1; adc r27,r1 */
+		0x9380, 0x0204, 0x9390, 0x0205,           /* sts 0x0204,r24; sts 0x0205,r25 */
+		0x93A0, 0x0206, 0x93B0, 0x0207,           /* sts 0x0206,r26; sts 0x0207,r27 */
+		0x96CF, 0x97CF, 0xC000                    /* adiw r24,0x3f; sbiw r24,0x3f; rjmp . */
+	};
+	static const uint8_t want_a[4] = { 0x00, 0x80, 0x00, 0x00 };   /* 0x00008000 */
+	static const uint8_t want_b[4] = { 0x00, 0x00, 0x02, 0x00 };   /* 0x00020000 */
+	unsigned i;
+
+	printf("stage 17: ADIW's carry is the carry out of bit 15 (handoff-millis-corruption)\n");
+
+	for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+		uint8_t sreg_pre = (uint8_t)(GBUC_FLAG_H | GBUC_FLAG_T);
+		uint8_t sreg;
+
+		gbuc_ctx_init(&ctx);
+		ctx.flash[0x0100u] = cases[i].word;
+		ctx.pc = 0x0100u;
+		ctx.sreg = sreg_pre;                 /* I stays clear: no vector can interfere */
+		GBUC_R(&ctx, 24) = (uint8_t)(cases[i].pair & 0xFFu);
+		GBUC_R(&ctx, 25) = (uint8_t)(cases[i].pair >> 8);
+		ctx.cycles = 0u;
+		ctx.next_timer_event = GBUC_CLOCK_HZ;
+
+		(void)gbuc_cpu_step(&ctx);
+		sreg = ctx.sreg;
+
+		CHECK((uint16_t)(GBUC_R(&ctx, 24) | ((uint16_t)GBUC_R(&ctx, 25) << 8))
+		        == cases[i].result,
+		      cases[i].name);   /* the result word pins the opcode decode too */
+		CHECK(((sreg & GBUC_FLAG_C) != 0) == (cases[i].c != 0),
+		      "C: the carry out of bit 15 (the transposed formula inverts it)");
+		CHECK(((sreg & GBUC_FLAG_N) != 0) == (cases[i].n != 0), "N = R15");
+		CHECK(((sreg & GBUC_FLAG_V) != 0) == (cases[i].v != 0), "V per the opcode family");
+		CHECK(((sreg & GBUC_FLAG_Z) != 0) == (cases[i].z != 0), "Z = the 16-bit result is zero");
+		CHECK(((sreg & GBUC_FLAG_S) != 0) == (cases[i].s != 0), "S = N ^ V");
+		if (i == 0u) {
+			CHECK((sreg & GBUC_FLAG_H) == (sreg_pre & GBUC_FLAG_H)
+			       && (sreg & GBUC_FLAG_T) == (sreg_pre & GBUC_FLAG_T),
+			      "H and T are untouched");
+		}
+	}
+
+	/* part 2: the measured corruption end to end — the idiom's published cells. */
+	gbuc_ctx_init(&ctx);
+	for (i = 0; i < sizeof(prog) / sizeof(prog[0]); i++)
+		ctx.flash[0x0100u + i] = prog[i];
+	ctx.pc = 0x0100u;
+	ctx.cycles = 0u;
+	ctx.next_timer_event = GBUC_CLOCK_HZ;
+	(void)gbuc_cpu_run(&ctx, 200u);
+
+	for (i = 0; i < 4u; i++) {
+		CHECK(ctx.sram[0x0200u + i - 0x0100u] == want_a[i],
+		      "case A cell: 0x00007FFE + 2 = 0x00008000 (the old C wrote 0x00018000)");
+		CHECK(ctx.sram[0x0204u + i - 0x0100u] == want_b[i],
+		      "case B cell: 0x0001FFFE + 2 = 0x00020000 (the old C wrote 0x00010000)");
+	}
+}
+
 int main(int argc, char **argv)
 {
 	printf("GBUC cpu_test\n");
@@ -1923,6 +2031,7 @@ int main(int argc, char **argv)
 	test_irq_batch_latency();
 	test_irq_pending_window();
 	test_irq_batch_phase();
+	test_adiw_carry();
 	test_flag_writes();
 	test_batch();
 

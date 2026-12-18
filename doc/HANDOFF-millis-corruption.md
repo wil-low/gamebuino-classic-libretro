@@ -1,8 +1,11 @@
 # Handoff: GBUC core corrupts the guest's millis() counter (AI-turn stalls on device)
 
-Status: **reproduced and localized; mechanism hypothesis, not yet pinned to an
-instruction.** Everything below is measured with `tests/hostview` (4096 frames
-= 68.3 s of emulated time) on the host build of `build/gbuc_libretro.so`, not
+Status: **RESOLVED 2026-12-18 (host)** — root cause pinned to one instruction: the
+port's `GBUC_OP_ADIW` carry formula was transposed (SBIW's borrow used for ADIW's C).
+Fixed in `src/cpu.c`, regression-gated by `tests/cpu_test` stage 17; both probes and
+the MJP AIBATTLE run are monotonic, gate rc=0, golden hashes unmoved. See the
+Resolution section at the end. Everything below is measured with `tests/hostview`
+(4096 frames = 68.3 s of emulated time) on the host build of `build/gbuc_libretro.so`, not
 estimated. The MJP-side context (why this matters for that game) is
 `/home/willow/prj/mr_jack_pocket/doc/ai-turn-stalls-handoff.md` — note that
 document's stalls were measured on Simbuino4Web (a different codebase); the
@@ -166,3 +169,72 @@ i= 91123 T=  65537 raw=  65537 t0=  0
 Gamebuino-probe windows (same values, plus the frame-tick coincidence and the
 self-healing raw-only +256 read artifact) are in the MJP repo's
 `progress.txt` ("AI-stall root cause FOUND" entry, 2026-12-18).
+
+## Resolution (2026-12-18) — the ADIW carry was transposed
+
+**Root cause.** `src/cpu.c`'s `GBUC_OP_ADIW` passed SBIW's borrow formula for its
+C flag: `gbuc_flags(ctx, (rdh7 ^ 1) & r15, ...)` — i.e. `C = not(Rdh7) & R15` —
+instead of the carry OUT of bit 15, `C = Rdh7 & not(R15)`. (SBIW's own C, the
+borrow `not(Rdh7) & R15`, was correct; the comment above the case even quoted the
+correct pair — the code transposed them.) Real hardware and the golden engine both
+agree with the fixed side: AtmelProcessor.js ADIW sets `C = not_R15 & Rdh7`, SBIW
+`C = R15 & not_Rdh7`. The port was the deviation.
+
+**Why it corrupts `millis()`.** The Arduino core's millis() ISR does the 32-bit
+increment `adiw r24, 2; adc r26, r1; adc r27, r1` on its `m += 2` path (the
+fract accumulator's carry path; the bare probe's `__vector_16`, words 0x1C8-0x201).
+With C inverted at the ADC, byte 2 of the guest's `timer0_millis` is off by one
+whenever the true carry disagrees with the formula — exactly the ±0x10000-scale,
+value-keyed jumps of §3:
+
+- jump 1: cell 0x7FFE, `adiw` gives 0x8000, true C=0, formula C=1 → `adc r26` adds
+  1 → cell 0x18000 (+65538);
+- jump 2: cell 0x1FFFE, `adiw` gives 0x10000, true C=1, formula C=0 → `adc r26`
+  adds 0 → cell 0x10000 (−65534).
+
+**How it was pinned (§5.1's order, followed).** A dev-only SRAM watch
+(`GBUC_MEM_WATCH=1` build knob over the `timer0_millis` cell — temporary, removed
+after the diagnosis) logged every read/write of the window with cycles/pc/seq plus
+every vector entry. The trace shows the ISR's four LDS reading the CORRECT bytes
+(e.g. `memr addr=0x013b val=0x00` at the jump-1 execution) and the four STS writing
+`r26` one higher/lower than read — between them only `adiw` + `adc r26, r1` /`adc
+r27, r1`. **The re-entrance hypothesis of §4 is NOT the mechanism**: the `vecin`
+trace shows one clean vector entry per ISR and I=0 through the whole RMW window;
+no batch boundary vectors into the ISR. The corruption is purely the arithmetic
+flag. (The watch also re-confirmed §3's "real corruption, not read tearing": every
+STS writes the jumped value.)
+
+**The fix.** One line in `src/cpu.c` (`rdh7 & (r15 ^ 1)` for ADIW's C) + the comment
+recording the measurement. `tests/cpu_test` **stage 17** pins it: the flag table
+(5 ADIW + 3 SBIW cases, C/N/V/Z/S + H/T untouched, one instruction at a time) and
+the ISR idiom end to end (the objdump-verified program over both measured starting
+values, published cells read back: 0x00007FFE+2 → 0x00008000 and
+0x0001FFFE+2 → 0x00020000). Stage 17 fails 5 checks on the old formula and passes
+on the fixed one (cpu_test 475/0).
+
+**Verification (all host, `build/gbuc_libretro.so`).**
+
+- bare millisprobe, 4096 frames: 99,968 samples, **0 jumps** (pre-fix: 95,023
+  samples with the two appendix windows), final T=68264 ms — rate still correct.
+  (Sample count moved because the guest's own 32-bit arithmetic — `Serial.print`
+  long formatting — was perturbed by the same inverted carry; the fixed core runs
+  the guest as the real machine does.)
+- Gamebuino millisprobe (library active), 4096 frames: 59,228 samples, **0 jumps**,
+  final T=68263 ms.
+- MJP `AIBATTLE=1 SP=1 SERIAL=1 LEVEL=2 SEED=1` (MJP repo Makefile), 4096 frames:
+  `tools/mjp_serial_analyze.py` rc=0 — impossible frame deltas 0, replay
+  step-sequence mismatches 0, late steps (>250 ms) 0, max step drift 74 ms (normal
+  scheduling jitter), T= series monotonic (118 values, 0 backward).
+- `./tests/run-tests.sh` rc=0; **golden frame hashes unmoved** ("all golden hashes
+  match", both machines — the corpus never hits the divergent ADIW case); step-batch
+  invariance green; cpu_test/board_test/ihex_test/lcd_test/sd_test/twi_test/spm_test
+  green.
+
+**§5.3's t0_ocf collapse, audited — unreachable, left as-is.** One flag per update
+can only lose an overflow if a single `gbuc_timer_update` spans two overflow
+periods: a batch is ≤ 256 instructions × ≤ 4 cycles = 1024 cycles (plus the 4-cycle
+vector latency) against timer0's 16384-cycle period at prescaler 64, and the horizon
+re-arms at every overflow; the n=1 path checks after every instruction. The rate
+measurements (§3: ~1.0×) agree. No code change.
+
+Recorded as flaws-ledger entry **F23** (`doc/simulation-flaws.md`).

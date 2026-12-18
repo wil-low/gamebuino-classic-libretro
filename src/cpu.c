@@ -1277,7 +1277,19 @@ mul_done:
 	/* --- 16-bit immediate on R25:R24 .. R31:R30, 2 cycles. Flags per upstream
 	 * OpCode_ADIW/OpCode_SBIW: N = R15, V = not(Rdh7)&R15 (ADIW) /
 	 * Rdh7&not(R15) (SBIW), C = not(R15)&Rdh7 (ADIW) / R15&not(Rdh7) (SBIW),
-	 * Z = 16-bit result zero; H untouched. */
+	 * Z = 16-bit result zero; H untouched.
+	 *
+	 * ADIW's C is the carry OUT of bit 15 (rdh7 & !r15: the pair wraps iff the
+	 * old bit 15 was 1 and the result's is 0, K <= 63) and SBIW's is the borrow
+	 * (!rdh7 & r15). The first cut transposed the two: it passed SBIW's borrow
+	 * formula for ADIW's C too, so `adiw r24, K` left C at the BORROW value.
+	 * Measured (handoff-millis-corruption.md, 2026-12-18): the Arduino core's
+	 * millis() ISR does the 32-bit increment `adiw r24, 2; adc r26, r1;
+	 * adc r27, r1` on the m+=2 path; a stale/inverted C corrupts byte 2 of the
+	 * guest's timer0_millis by +-0x10000 (the bare millisprobe jumped
+	 * 32766 -> 98304 and 131070 -> 65536, one sample each, deterministic on the
+	 * counter value). Golden agrees with the fix: AtmelProcessor.js ADIW sets
+	 * `C = not_R15 & Rdh7`, SBIW `C = R15 & not_Rdh7`. */
 	case GBUC_OP_ADIW: {
 		uint8_t lo = PAIR_LO(w);
 		int p = gbuc_pair_get(ctx, lo);
@@ -1286,7 +1298,7 @@ mul_done:
 		int rdh7 = (p >> 15) & 1, r15 = (r >> 15) & 1;
 
 		gbuc_pair_set(ctx, lo, r);
-		gbuc_flags(ctx, (rdh7 ^ 1) & r15, (r & 0xFFFF) == 0, r15,
+		gbuc_flags(ctx, rdh7 & (r15 ^ 1), (r & 0xFFFF) == 0, r15,
 		           (rdh7 ^ 1) & r15, -1, -1);
 		return 2;
 	}

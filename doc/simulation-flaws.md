@@ -4197,3 +4197,49 @@ save state (`GBUC_STATE_VERSION` stays 3): a restore re-seeds `phase = IDLE`. (4
 `CMD17` data phase answers **zeros** (`sd_reads=0`, `sd_zeros=17408`) — a P4b/P5 matter, not this axis.
 (5) B-Rally is not a gate title and not in the pak payload; whether it enters the corpus is the owner's
 call.
+
+## F23. RESOLVED 2026-12-18 (host): the core corrupted the guest's `millis()` counter — `ADIW`'s carry flag was transposed with `SBIW`'s borrow
+
+`src/cpu.c` `GBUC_OP_ADIW` passed `gbuc_flags(ctx, (rdh7 ^ 1) & r15, ...)` — SBIW's
+borrow `not(Rdh7) & R15` — where ADIW's C is the carry OUT of bit 15, `Rdh7 & not(R15)`
+(the pair wraps iff the old bit 15 was 1 and the result's is 0, K ≤ 63). SBIW's own C
+was correct; the comment above the case quoted the correct pair, the code transposed it.
+Hardware and golden agree with the fixed side (AtmelProcessor.js ADIW `C = not_R15 &
+Rdh7`, SBIW `C = R15 & not_Rdh7`) — the port was the deviation.
+
+**The measured corruption** (handoff `doc/HANDOFF-millis-corruption.md`, bare
+millisprobe sketch, 4096-frame `tests/hostview` runs): the Arduino core's millis() ISR
+does the 32-bit increment `adiw r24, 2; adc r26, r1; adc r27, r1` on its `m += 2`
+path, so an inverted C puts byte 2 of the guest's `timer0_millis` one high/low:
+32766 → 98304 (+65538, true carry 0 read as 1) and 131070 → 65536 (−65534, true
+carry 1 read as 0), one sample each, deterministic on the counter value, cli-confirmed
+real writes. On device this is MJP's "AI turn looks stuck for ~10 s" (its `aiStepDue()`
+compares against `millis()`); the handoff's re-entrance hypothesis was measured NOT to
+be the mechanism (one clean `vecin` per ISR, I=0 through the RMW).
+
+```
+# repro (host): the bare probe, 4096 frames, monotonic-counter parse
+arduino-cli compile --fqbn arduino:avr:uno --build-path /tmp/mb \
+    /home/willow/prj/mr_jack_pocket/src/gamebuino/millisprobe-bare
+tests/hostview build/gbuc_libretro.so /tmp/mb/millisprobe-bare.ino.hex 4096 /tmp/out 1 \
+    2>/tmp/hv.log
+sed -n 's/.*usart tx: //p' /tmp/hv.log   # flag T= steps < 0 or |Δ| > 100
+```
+
+Pre-fix: 95,023 samples, both appendix windows. Post-fix: 99,968 samples, 0 jumps,
+final T=68264 ms (rate still correct); the sample count moved because the guest's own
+32-bit arithmetic (`Serial.print` long formatting) was perturbed by the same carry.
+Gamebuino millisprobe: 59,228 samples, 0 jumps. MJP `AIBATTLE=1 SP=1 SERIAL=1 LEVEL=2
+SEED=1`: `tools/mjp_serial_analyze.py` rc=0 — impossible frame deltas 0, replay
+mismatches 0, late steps 0, T= monotonic.
+
+**The cure.** One line (`rdh7 & (r15 ^ 1)` for ADIW's C) + the measurement comment;
+`tests/cpu_test` **stage 17** pins it — the flag table (5 ADIW + 3 SBIW cases,
+C/N/V/Z/S, H/T untouched) and the ISR idiom end to end over both measured starting
+values (published cells read back: 0x00007FFE+2 → 0x00008000, 0x0001FFFE+2 →
+0x00020000). Stage 17 fails 5 checks on the old formula, passes on the fixed one
+(cpu_test 475/0). Gate: `./tests/run-tests.sh` rc=0, golden frame hashes unmoved
+("all golden hashes match" — the corpus never hits the divergent ADIW case),
+step-batch invariance green. The handoff §5.3 `t0_ocf` collapse was audited in the
+same pass: unreachable at the current batch sizes (≤ 1024 cycles per batch vs
+timer0's 16384-cycle overflow period), left as-is.
