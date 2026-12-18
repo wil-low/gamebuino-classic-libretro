@@ -90,5 +90,9 @@ tests/sd_test
 # the binary is a dev tool — never committed; plan.md §12 OD-26)
 tests/spm_test
 
+# TWI master unit stage binary (tests/twi_test.c, gate member stage 3g: the SOURCE is committed,
+# the binary is a dev tool — never committed; plan.md §12 OD-28)
+tests/twi_test
+
 # SD session census probe binary (tests/probe_sdcensus.c, Makefile target outside `all`)
 tests/probe_sdcensus
