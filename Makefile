@@ -97,6 +97,7 @@ endif
 # src/sd.c through gbuc_sd_mosi() on a real ctx + SPI model — CS gate, response queue,
 # command decoder, image read, MISO publisher — with no CPU and no game. Gate member.
 ifneq ($(wildcard tests/sd_test.c),)
+all: tests/sd_test
 tests/sd_test: tests/sd_test.c $(filter-out $(OBJDIR)/libretro.o,$(OBJS)) | $(BUILDDIR)
 	$(CC) $(CFLAGS) -o $@ tests/sd_test.c \
 	    $(filter-out $(OBJDIR)/libretro.o,$(OBJS)) $(LDLIBS)
@@ -108,6 +109,7 @@ endif
 # measures). Gate member; the other knob side is `rm -rf build/obj && make
 # EXTRA_CFLAGS=-DGBUC_TWI=0 tests/twi_test`.
 ifneq ($(wildcard tests/twi_test.c),)
+all: tests/twi_test
 tests/twi_test: tests/twi_test.c $(filter-out $(OBJDIR)/libretro.o,$(OBJS)) | $(BUILDDIR)
 	$(CC) $(CFLAGS) -o $@ tests/twi_test.c \
 	    $(filter-out $(OBJDIR)/libretro.o,$(OBJS)) $(LDLIBS)
@@ -123,6 +125,7 @@ src/boot_shim_bytes.h: bios/gbuc_boot_shim.S bios/gen-boot-shim.sh
 # (bios/) executed by the engine's SPM model on a synthetic app — page erase/load/commit, the 4.6 ms
 # stall, the privilege, the SPMEE rule and the 4-cycle self-timeout. Gate member.
 ifneq ($(wildcard tests/spm_test.c),)
+all: tests/spm_test
 tests/spm_test: tests/spm_test.c $(filter-out $(OBJDIR)/libretro.o,$(OBJS)) src/boot_shim_bytes.h | $(BUILDDIR)
 	$(CC) $(CFLAGS) -o $@ tests/spm_test.c \
 	    $(filter-out $(OBJDIR)/libretro.o,$(OBJS)) $(LDLIBS)

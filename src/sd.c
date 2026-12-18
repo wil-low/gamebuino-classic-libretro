@@ -47,7 +47,6 @@
 #include <fcntl.h>
 #include <stddef.h>
 #include <string.h>
-#include <sys/stat.h>
 #include <unistd.h>
 
 #define SD_CS_BIT 2u                    /* SdDevice.cs:21 CS_BIT = 2, plan.md §2 pin map */
@@ -533,7 +532,7 @@ void gbuc_sd_set_enabled(struct gbuc_sd *sd, int on)
 
 int gbuc_sd_set_path(struct gbuc_sd *sd, const char *path)
 {
-	struct stat st;
+	off_t bytes;
 	int fd;
 
 	if (sd == NULL) {
@@ -551,19 +550,26 @@ int gbuc_sd_set_path(struct gbuc_sd *sd, const char *path)
 		LOGW("sd: cannot open %s: %s (no card, plan.md §6.7)", sd->path, strerror(errno));
 		return -1;
 	}
-	if (fstat(fd, &st) != 0) {
-		LOGW("sd: stat(%s) failed: %s", sd->path, strerror(errno));
+	/* Size via lseek(SEEK_END), not stat()/fstat(): measured 2026-12-18 — the tg5050
+	 * image's sysroot binds fstat() to fstat@GLIBC_2.33 (the tg5040 image's older
+	 * <sys/stat.h> expands it to the unversioned __fxstat), which fails the §8 gate
+	 * (plan.md §8, tools/audit-so.sh caps every shipped .so at GLIBC_2.17).
+	 * lseek() binds to GLIBC_2.17 in the toolchain images; reads go through pread()
+	 * with explicit offsets, so the moved file position matters to nobody. */
+	bytes = lseek(fd, 0, SEEK_END);
+	if (bytes < 0) {
+		LOGW("sd: seek-to-end(%s) failed: %s", sd->path, strerror(errno));
 		(void)close(fd);
 		return -1;
 	}
-	if (st.st_size < (off_t)GBUC_SD_BLOCK) {
+	if (bytes < (off_t)GBUC_SD_BLOCK) {
 		LOGW("sd: %s is %lld bytes, below one 512-byte block: no card",
-			sd->path, (long long)st.st_size);
+			sd->path, (long long)bytes);
 		(void)close(fd);
 		return -1;
 	}
 	sd->fd = fd;
-	sd->bytes = (uint64_t)st.st_size;
+	sd->bytes = (uint64_t)bytes;
 	sd->blocks = sd->bytes / GBUC_SD_BLOCK;
 	if (sd->blocks > GBUC_SD_BLOCKS) {
 		sd->blocks = GBUC_SD_BLOCKS;   /* the cap of sd.h; reads beyond it are counted */
@@ -574,7 +580,7 @@ int gbuc_sd_set_path(struct gbuc_sd *sd, const char *path)
 		gbuc_diag_sd_card(sd->diag, 1, sd->blocks);   /* diag prints `card=read-only` */
 	}
 	LOGI("sd: card image %s: %lld bytes, %llu blocks (512 B), read-only "
-		"(GBUC_SD_BLOCKS=%u, doc/sdcard.md)", sd->path, (long long)st.st_size,
+		"(GBUC_SD_BLOCKS=%u, doc/sdcard.md)", sd->path, (long long)bytes,
 		(unsigned long long)sd->blocks, (unsigned)GBUC_SD_BLOCKS);
 	return 1;
 }
